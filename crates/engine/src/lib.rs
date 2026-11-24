@@ -26,7 +26,6 @@ mod host_tests;
 mod host_tools;
 pub mod keys;
 mod permits;
-mod legacy;
 pub mod readers;
 mod replay_link;
 mod rows;
@@ -38,7 +37,6 @@ pub use embed::{active_scenes, serve_daemon, Engine, EngineConfig, InProcessEngi
 pub use gate::WakeGate;
 pub use host::{unattended_tools, Chains, HostSide};
 pub use keys::{KeyPlace, ProviderKeys};
-pub use legacy::strip_package_skills;
 pub use replay_link::{Recorder, Recording, ReplayLink};
 pub use rows::PASSTHROUGH;
 pub use translate::REQUIRED_CAPABILITIES;

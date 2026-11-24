@@ -161,7 +161,7 @@ where
     let kernel: Arc<dyn Kernel> = Arc::new(KernelClient(Arc::new(weak.expect("made with the wire")) as Arc<dyn Wire>));
     // With an engine of its own, its tool calls' progress and turn chains stay here.
     let local = match (&options.engine, &options.run) {
-        (Some(_), Some(run)) => Some(Local::new(&options.ext, &run.join("engine"), kernel.clone())),
+        (Some(_), Some(_)) => Some(Local::new(&options.ext, kernel.clone())),
         (Some(_), None) => {
             wire.close("the extension process could not be set up").await;
             return Err(anyhow!("`--engine-fd` needs `--run`: its engine's data root is `run/engine/`").context(Setup));

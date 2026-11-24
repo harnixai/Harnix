@@ -8,7 +8,6 @@
 //! policy is in it.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
@@ -53,8 +52,7 @@ pub(crate) struct Local {
 }
 
 impl Local {
-    pub(crate) fn new(ext: &str, data_root: &Path, wire: Arc<dyn Kernel>) -> Arc<Self> {
-        harnix_engine::strip_package_skills(data_root);
+    pub(crate) fn new(ext: &str, wire: Arc<dyn Kernel>) -> Arc<Self> {
         Arc::new(Self {
             instance: format!("proc.{ext}"),
             wire,

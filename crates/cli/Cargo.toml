@@ -8,14 +8,13 @@ publish      = false
 description  = "The Harnix app, `harnix`: the built-ins and the flow module (xops-02 §6)"
 
 # The binary lives here, not in `crates/harnix`, so an application that depends on the `harnix`
-# library does not compile `harnix-ext-flow` for a binary it never builds (`tests/layering.rs`).
+# library does not compile the flow extension for a binary it never builds (`tests/layering.rs`).
 [[bin]]
 name = "harnix"
 path = "src/main.rs"
 
 [dependencies]
 harnix      = { workspace = true }
-harnix-ext-flow = { workspace = true, optional = true }
 anyhow      = { workspace = true }
 
 [features]
@@ -25,7 +24,7 @@ default = ["wasm", "flow", "schedule", "proc"]
 wasm = ["harnix/wasm"]
 # Extension processes: the `ext-proc` subcommand this binary is re-executed as (mode 3).
 proc = ["harnix/proc"]
-flow = ["harnix/flow", "dep:harnix-ext-flow"]
+flow = ["harnix/flow"]
 # Schedules: turns, new sessions and tasks at set times (`docs/harnix-app.md` §9).
 schedule = ["harnix/schedule"]
 

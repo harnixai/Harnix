@@ -39,7 +39,7 @@
 
 
 use harnix::prelude::*;
-use harnix_ext_flow::{
+use harnix::first_party::flow::{
     FileStore, Flow, GateResult, Gates, MemPacks, Programs, RunRecord, Tools, WorkItem,
 };
 use serde_json::{json, Value};
@@ -396,13 +396,13 @@ pub fn module() -> Flow {
         .template(
             InstanceTemplate::spawn("remote", template_engine()),
         )
-        .packs_with(|dir| harnix_ext_flow::DirPacks::writable(dir.join("packs")).with_builtin(packs()))
+        .packs_with(|dir| harnix::first_party::flow::DirPacks::writable(dir.join("packs")).with_builtin(packs()))
         .programs(DemoPrograms)
         .gates(DemoGates)
         .tools(DemoTools)
         .command_gates(true)
         .guarded_tools(
-            harnix_ext_flow::module::DEFAULT_GUARDED
+            harnix::first_party::flow::module::DEFAULT_GUARDED
                 .iter()
                 .copied()
                 .chain(["TodoWrite"]),
@@ -509,7 +509,7 @@ impl Tools for DemoTools {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use harnix_ext_flow::{validate_yaml, Packs};
+    use harnix::first_party::flow::{validate_yaml, Packs};
 
     #[test]
     fn the_demo_flows_are_valid() {

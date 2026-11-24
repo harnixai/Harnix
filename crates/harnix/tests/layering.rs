@@ -324,10 +324,8 @@ fn the_library_does_not_carry_the_empty_applications_flow_module() {
         "`crates/harnix` builds no binary: the Harnix app's `harnix` is `crates/cli`"
     );
     let cli = dependencies("cli");
-    assert!(
-        cli.contains("harnix") && cli.contains("harnix-ext-flow"),
-        "{cli:?}"
-    );
+    // The flow module comes through the facade (`harnix::first_party::flow`, feature `flow`).
+    assert!(cli.contains("harnix") && !cli.contains("harnix-ext-flow"), "{cli:?}");
     let cli_manifest =
         std::fs::read_to_string(workspace_root().join("crates/cli/Cargo.toml")).unwrap();
     assert!(

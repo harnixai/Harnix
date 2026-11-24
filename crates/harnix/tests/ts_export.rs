@@ -15,8 +15,9 @@
 //! mirror of them would be a third copy with no check behind it either.
 //!
 //! Where a file goes: a type several UI packages read, or the shell, is `@harnix/core`'s; one a
-//! single first-party package reads could be generated into that package instead (the first-party
-//! packages do not import each other, `tests/ui-layering.mjs`).
+//! single first-party package reads is generated into that package (flow's, schedule's): the
+//! first-party packages do not import each other, and `@harnix/core` holds no extension's own
+//! types (`tests/ui-layering.mjs`, U5).
 #![cfg(feature = "ts")]
 
 use std::path::{Path, PathBuf};
@@ -269,12 +270,11 @@ fn settings(cfg: &Config) -> Generated {
 }
 
 /// `harnix-ext-schedule`: the schedules `schedule.*` answer with and the topic `schedule.list`
-/// carries, and their params. In `@harnix/core`: the session menu, the project's overview and the
-/// home page all show them.
+/// carries, and their params. Only `@harnix/schedule` reads them.
 fn schedule(cfg: &Config) -> Generated {
     use harnix_ext_schedule::wire::*;
     Generated {
-        path: "core/src/protocol/generated/schedule.ts",
+        path: "schedule/src/generated/schedule.ts",
         text: joined(
             header(""),
             declarations![cfg;

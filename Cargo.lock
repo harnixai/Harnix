@@ -1439,12 +1439,10 @@ version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
  "async-trait",
- "axum",
  "clap",
  "harnix-authz",
  "harnix-contract",
  "harnix-engine",
- "harnix-engine-api",
  "harnix-engine-link",
  "harnix-ext",
  "harnix-ext-devices",
@@ -1459,9 +1457,7 @@ dependencies = [
  "harnix-instance",
  "harnix-kernel",
  "harnix-router",
- "harnix-supervise",
  "harnix-transport",
- "http-body-util",
  "libc",
  "serde",
  "serde_json",
@@ -1552,7 +1548,6 @@ version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
  "harnix",
- "harnix-ext-flow",
  "serde_json",
 ]
 
@@ -1964,7 +1959,6 @@ dependencies = [
  "futures",
  "harnix",
  "harnix-carrier-shared",
- "harnix-ext-flow",
  "harnix-host-api",
  "harnix-package",
  "harnix-supervise",

@@ -5,7 +5,7 @@
  * of those asks of the list: the schedules of a session, of a project, the one that started a run.
  */
 
-import type { ModelJob, Schedule, ScheduleList, Target } from "@harnix/core";
+import type { ModelJob, Schedule, ScheduleList, Target } from "./generated/schedule";
 import type { HostApi } from "@harnix/react";
 
 export const TOPIC = "schedule.list";

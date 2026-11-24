@@ -206,9 +206,6 @@ impl Factory {
         template: Option<&InstanceTemplate>,
     ) -> anyhow::Result<Built> {
         std::fs::create_dir_all(&data_root)?;
-        if !matches!(carrier, TemplateCarrier::Attach(_)) {
-            harnix_engine::strip_package_skills(&data_root);
-        }
         // Not for an engine somebody else runs: its settings are theirs. One built in this process
         // has them written by `in_process`.
         if matches!(carrier, TemplateCarrier::Spawn { .. }) {

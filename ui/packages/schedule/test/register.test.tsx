@@ -9,7 +9,7 @@
 import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ScheduleList } from "@harnix/core";
+import type { ScheduleList } from "../src/generated/schedule";
 import { Registry, setLocale, type ActionTarget } from "@harnix/react";
 
 import { AllSchedules, STRINGS, STRINGS_OWNER, ScheduleStore, extension, register } from "../src/index";

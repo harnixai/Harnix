@@ -9,7 +9,6 @@ description  = "App::builder(): a Harnix process assembled from extensions"
 
 [dependencies]
 harnix-instance  = { workspace = true }
-harnix-engine-api = { workspace = true }
 harnix-engine-link = { workspace = true }
 harnix-engine    = { workspace = true }
 harnix-authz     = { workspace = true }
@@ -21,11 +20,7 @@ harnix-host      = { workspace = true }
 harnix-host-api  = { workspace = true }
 harnix-hub       = { workspace = true }
 harnix-transport = { workspace = true }
-harnix-supervise = { workspace = true }
 tokio       = { workspace = true }
-# An extension's routes, served by the transport.
-axum           = { workspace = true }
-http-body-util = { workspace = true }
 async-trait = { workspace = true }
 anyhow      = { workspace = true }
 clap        = { workspace = true }

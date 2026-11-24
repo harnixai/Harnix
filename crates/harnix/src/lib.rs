@@ -67,6 +67,11 @@ pub mod first_party {
     #[cfg(feature = "flow")]
     pub use harnix_ext_flow::Flow;
 
+    /// The flow extension's whole surface (its builder, pack stores, validators, wire types), for
+    /// an application that configures [`Flow`] without naming the extension's crate.
+    #[cfg(feature = "flow")]
+    pub use harnix_ext_flow as flow;
+
     #[cfg(feature = "schedule")]
     pub use harnix_ext_schedule::Schedules;
 
