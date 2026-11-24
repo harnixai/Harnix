@@ -656,6 +656,47 @@ async fn a_sub_agents_usage_and_the_main_sessions_turns_are_each_counted_once() 
     assert!(rn.stop(Duration::from_secs(5)).await);
 }
 
+/// A session of a task's own is opened with its station's budget, for its engine to hold it to
+/// (the same for every attempt, so a session opened again is opened alike); a sub-agent is started
+/// with what the task's attempts so far left of it.
+#[tokio::test(start_paused = true)]
+async fn the_host_is_told_the_stations_budget() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.station("a", vec![Turn::Ends { output: Some(json!({"n": 1})) }]);
+    let extra = MemPacks::new().skill("do", "Do it.").flow(
+        "{name: f, token_budget: 5000, stations: [{id: a, executor: {kind: session, scene: flow-harnix, session: new}, skill: do, \
+         token_budget: 300, output: {type: object, required: [n]}, exit: [{kind: output}]}, {id: b, exit: [{kind: confirm}]}]}",
+    );
+    let (rn, engine) = runner(host.clone(), Some(extra), data.path());
+    rn.start().await;
+    let run = start(&rn, "f", None).await;
+    station_is(&engine, &run, "b", StationStatus::Working).await;
+    let opened = host.opened();
+    assert_eq!(opened.iter().find(|s| !s.main).map(|s| s.token_budget), Some(Some(300)), "{opened:#?}");
+    assert!(opened.iter().filter(|s| s.main).all(|s| s.token_budget.is_none()), "the run's budget is the kernel's to hold");
+    assert!(rn.stop(Duration::from_secs(5)).await);
+
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    let spent = Usage { input_tokens: 120, cache_read_input_tokens: 900, ..Default::default() };
+    host.agent(
+        "check",
+        vec![
+            runner::AgentScript::Hands { output: json!({"nothing": 1}), usage: Some(spent) },
+            runner::AgentScript::Hands { output: json!({"ok": true}), usage: None },
+        ],
+    );
+    let budgeted = MemPacks::new().skill("report", "Report what you found.").flow(&FAN.replace("skill: report,", "skill: report, token_budget: 300,"));
+    let (rn, engine) = runner_with(host.clone(), Some(budgeted), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a"])).await;
+    station_is(&engine, &run, "sign", StationStatus::Working).await;
+    let budgets: Vec<Option<u64>> = host.agents_started().iter().map(|s| s.token_budget).collect();
+    assert_eq!(budgets, [Some(300), Some(180)], "what the first left");
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
 /// An output the flow does not take starts another sub-agent with what was wrong; a second one
 /// that is right passes.
 #[tokio::test(start_paused = true)]

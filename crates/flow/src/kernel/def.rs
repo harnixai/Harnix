@@ -20,6 +20,8 @@ use super::parts::Permission;
 pub const DEFAULT_REWORK_LIMIT: u32 = 10;
 /// The most `rework_limit` may be.
 pub const MAX_REWORK_LIMIT: u32 = 20;
+/// The most a `token_budget` (a flow's, a station's) may be.
+pub const MAX_TOKEN_BUDGET: u64 = 1_000_000_000;
 
 /// A flow: a directed acyclic graph of stations.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -43,6 +45,12 @@ pub struct FlowDef {
     /// How many rounds one station may run (first entry included). Default 10, at most 20.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rework_limit: Option<u32>,
+    /// The tokens a run may spend (input, cache written and output; cache read is not counted),
+    /// every task's and the main session's other turns together. A soft limit: once reached the
+    /// run is paused, once; resumed, it goes on. At most [`MAX_TOKEN_BUDGET`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1_000_000_000))]
+    pub token_budget: Option<u64>,
     /// The run's main session — the flow's main Agent (xops-03 §1): where it goes and which
     /// model it talks to. Absent: the module's main scene in the module's space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -237,6 +245,13 @@ pub struct Station {
     /// With `executor`: how many times a failed task is dispatched again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<Retry>,
+    /// The tokens each work item of the station may spend, all its attempts together (counted as
+    /// the flow's `token_budget` is). A soft limit: the task that reaches it while in hand fails,
+    /// with no attempt after; a session of its own is opened with it as its engine's limit too.
+    /// Only for session and sub-agent work. At most [`MAX_TOKEN_BUDGET`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1_000_000_000))]
+    pub token_budget: Option<u64>,
     /// JSON Schema every task's output must satisfy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]

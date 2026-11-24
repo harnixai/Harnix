@@ -502,6 +502,10 @@ pub struct RunRecord {
     /// being taken away, and nothing else is done with it; the record goes last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleting: Option<DeleteRec>,
+    /// When the run was paused for reaching its flow's `token_budget`: it is paused for that
+    /// once, and goes on when resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_paused_at: Option<u64>,
 }
 
 /// Who asked for a run to be deleted, and when.

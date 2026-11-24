@@ -117,6 +117,10 @@ const ENGINE_SESSION_NOT_FOUND: i32 = -32000;
 const ENGINE_SESSION_EXISTS: i32 = -32025;
 const ENGINE_TASK_LIMIT: i32 = -32019;
 
+/// How the engine says a turn stopped at a token budget (`stop_reason`), and the kind of error the
+/// runner is told it is.
+const BUDGET_EXCEEDED: &str = "budget_exceeded";
+
 /// A hub error in the host's words: a session that is not there is `Gone`; the hub or the
 /// engine being away `Unavailable`; a refusal `Refused` — a key's session id that the engine
 /// holds under other options among them, so a second open of a key with another spec is refused
@@ -268,6 +272,9 @@ impl SessionHost for HarnixSessionHost {
         }
         if let Some(r) = &spec.recording {
             s = s.recording(r);
+        }
+        if let Some(b) = spec.token_budget {
+            s = s.token_budget(b);
         }
         let created = cx.sessions().open_or_create(s).await.map_err(host_error)?;
         let session = created.session;
@@ -653,7 +660,8 @@ impl Translator {
 }
 
 /// How a turn ended, from `harnix.turn_settled`'s params: an `error` (the engine's kind and
-/// whether a retry may work ride in its `data`), an interrupted `stop_reason`, else done.
+/// whether a retry may work ride in its `data`), an interrupted `stop_reason`, one stopped at a
+/// token budget (an error no retry gets past: the session's budget stays spent), else done.
 fn turn_end(params: &Value) -> TurnEnd {
     if let Some(e) = params.get("error").filter(|e| !e.is_null()) {
         let data = e.get("data").cloned().unwrap_or(Value::Null);
@@ -665,6 +673,15 @@ fn turn_end(params: &Value) -> TurnEnd {
     }
     match params.pointer("/outcome/stop_reason").and_then(Value::as_str) {
         Some("interrupted") => TurnEnd::Interrupted,
+        Some(BUDGET_EXCEEDED) => TurnEnd::Error {
+            retryable: false,
+            kind: BUDGET_EXCEEDED.into(),
+            message: params
+                .pointer("/outcome/message")
+                .and_then(Value::as_str)
+                .unwrap_or("the session's token budget is used up")
+                .to_string(),
+        },
         _ => TurnEnd::Done,
     }
 }
@@ -750,6 +767,12 @@ mod tests {
         assert_eq!(end, &TurnEnd::Error { retryable: false, kind: "no_credentials".into(), message: "no_credentials: none for acme".into() });
         let Frame::TurnSettled { end, .. } = &t.translate(&settled(json!({"turn_id": "t4", "error": {"code": -32000, "message": "boom"}})))[0] else { panic!() };
         assert!(matches!(end, TurnEnd::Error { retryable: true, .. }), "an error that says nothing may pass");
+        // A turn stopped at its session's budget: no retry gets past it.
+        let budget = json!({"turn_id": "t5", "result": "done", "outcome": {"stop_reason": "budget_exceeded",
+            "message": "this session's token budget of 300 is used up", "usage": {"input_tokens": 280, "output_tokens": 30}}});
+        let Frame::TurnSettled { end, usage, .. } = &t.translate(&settled(budget))[0] else { panic!() };
+        assert_eq!(end, &TurnEnd::Error { retryable: false, kind: "budget_exceeded".into(), message: "this session's token budget of 300 is used up".into() });
+        assert_eq!(usage.map(|u| u.input_tokens), Some(280), "what it spent is still counted");
     }
 
     /// A sub-agent for a flow task is started under the run's main session, tagged, held to the

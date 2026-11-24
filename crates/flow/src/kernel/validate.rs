@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::def::{Assert, Executor, ExitCond, FlowDef, Station, TaskSpec, Work, MAX_REWORK_LIMIT};
+use super::def::{Assert, Executor, ExitCond, FlowDef, Station, TaskSpec, Work, MAX_REWORK_LIMIT, MAX_TOKEN_BUDGET};
 use super::host::{Catalog, Packs, EVENT_KINDS};
 use super::parts::{
     permissions_of, GateDef, GateKind, HookDef, PartKind, Permission, PolicyDef, MAX_GATE_SECONDS,
@@ -109,6 +109,9 @@ pub fn validate(def: &FlowDef, packs: &dyn Packs) -> Vec<Problem> {
                 "rework_limit {n} must be between 1 and {MAX_REWORK_LIMIT}"
             ));
         }
+    }
+    if let Some(why) = def.token_budget.and_then(budget_problem) {
+        c.flow(why);
     }
     for (k, i) in &def.inputs {
         if !is_name(k, b"_") {
@@ -344,6 +347,15 @@ fn station_problems(c: &mut Ctx, s: &Station, cyclic: bool) {
     }
     if s.max_parallel == Some(0) {
         c.at(id, "max_parallel must be at least 1");
+    }
+    if let Some(n) = s.token_budget {
+        if let Some(why) = budget_problem(n) {
+            c.at(id, why);
+        }
+        let spends = s.task_specs().iter().any(|t| matches!(t.executor, Executor::Session { .. } | Executor::Agent { .. }));
+        if !spends {
+            c.at(id, "token_budget only goes with session or sub-agent work: nothing else of the station spends tokens");
+        }
     }
     if s.tasks.is_some() && (s.skill.is_some() || s.retry.is_some()) {
         c.at(id, "with tasks, skill and retry go on each task");
@@ -1098,4 +1110,9 @@ fn hook_problems(h: &HookDef) -> Vec<String> {
         out.push("secret_env is empty".to_string());
     }
     out
+}
+
+/// Why a `token_budget` cannot be one.
+fn budget_problem(n: u64) -> Option<String> {
+    (n == 0 || n > MAX_TOKEN_BUDGET).then(|| format!("token_budget {n} must be between 1 and {MAX_TOKEN_BUDGET}"))
 }

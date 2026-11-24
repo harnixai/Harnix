@@ -152,18 +152,21 @@ where
         if running {
             match wait_own_turn(rn, frames, key, token, &mut own).await {
                 Waited::Settled(s) => {
-                    // A turn that failed and would fail again: the attempt is over now, not
-                    // after two more turns like it.
-                    if let TurnEnd::Error { retryable: false, message, .. } = &s.end {
-                        fail(rn, key, token, &format!("the session's turn failed: {message}")).await;
-                        return false;
-                    }
-                    handed = s.output.filter(|v| !v.is_null());
-                    // A main session's turns are counted by its watch.
+                    // A main session's turns are counted by its watch; a turn that failed spent
+                    // what it spent too (one stopped at its budget, say).
                     if let (false, Some(u)) = (turns.main, s.usage) {
                         let r = engine.account(&key.run, Some((&key.station, &key.task)), u).await;
                         settle_quiet(rn, &key.run, r).await;
                     }
+                    // A turn that failed and would fail again: the attempt is over now, not
+                    // after two more turns like it.
+                    if let TurnEnd::Error { retryable: false, message, .. } = &s.end {
+                        if standing(rn, key, token).await == Standing::Claimed {
+                            fail(rn, key, token, &format!("the session's turn failed: {message}")).await;
+                        }
+                        return false;
+                    }
+                    handed = s.output.filter(|v| !v.is_null());
                 }
                 Waited::Superseded => return true,
                 Waited::Gone => {

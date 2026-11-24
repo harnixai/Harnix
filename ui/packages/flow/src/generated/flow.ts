@@ -23,6 +23,12 @@ inputs?: { [key in string]: InputDef },
  */
 rework_limit?: number | null, 
 /**
+ * The tokens a run may spend (input, cache written and output; cache read is not counted),
+ * every task's and the main session's other turns together. A soft limit: once reached the
+ * run is paused, once; resumed, it goes on. At most [`MAX_TOKEN_BUDGET`].
+ */
+token_budget?: number | null, 
+/**
  * The run's main session — the flow's main Agent (xops-03 §1): where it goes and which
  * model it talks to. Absent: the module's main scene in the module's space.
  */
@@ -126,6 +132,13 @@ skill?: string | null,
  * With `executor`: how many times a failed task is dispatched again.
  */
 retry?: Retry | null, 
+/**
+ * The tokens each work item of the station may spend, all its attempts together (counted as
+ * the flow's `token_budget` is). A soft limit: the task that reaches it while in hand fails,
+ * with no attempt after; a session of its own is opened with it as its engine's limit too.
+ * Only for session and sub-agent work. At most [`MAX_TOKEN_BUDGET`].
+ */
+token_budget?: number | null, 
 /**
  * JSON Schema every task's output must satisfy.
  */
@@ -671,7 +684,12 @@ worktree?: WorktreeRec | null,
  * Set once someone asked for the run to be deleted (`Engine::mark_deleted`): what it left is
  * being taken away, and nothing else is done with it; the record goes last.
  */
-deleting?: DeleteRec | null, };
+deleting?: DeleteRec | null, 
+/**
+ * When the run was paused for reaching its flow's `token_budget`: it is paused for that
+ * once, and goes on when resumed.
+ */
+budget_paused_at?: number | null, };
 
 /**
  * What a run is doing now, for people (xops-03 §3): `running` (work in hand), `waiting` (on a

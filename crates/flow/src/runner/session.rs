@@ -285,6 +285,10 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
             };
             spec.recording = job.recording.clone();
             spec.tools = rn.tools().specs().to_vec();
+            // A session of the claim's own: its engine holds it to the station's budget too.
+            if job.session_key.is_none() {
+                spec.token_budget = rec.def.stations.iter().find(|s| s.id == key.station).and_then(|s| s.token_budget);
+            }
             match host.open(spec).await {
                 Ok(o) => o.id,
                 Err(e) => {

@@ -799,6 +799,10 @@ impl Engine {
     /// Count a turn's tokens (xops-03 §4): on the task it worked on, or — no task — on the
     /// run's other turns. No history: it is bookkeeping, not a step of the run. A task of
     /// another round or gone counts as the run's.
+    ///
+    /// The budgets are held here, softly (counted as [`super::run::Usage::budgeted`]): a task in
+    /// hand whose tokens reach its station's `token_budget` fails, with no attempt after it; a run
+    /// whose tokens reach its flow's is paused — once: resumed, it is not paused for it again.
     pub async fn account(
         &self,
         run: &str,
@@ -808,18 +812,44 @@ impl Engine {
         transact!(self, Actor::flow("dispatch"), |t| {
             t.load(run).await?;
             let mut m = t.m(run);
+            let mut over = None;
             let counted = match task {
-                Some((sid, tid)) => match m.task_mut(sid, tid) {
-                    Some(tr) => {
-                        tr.usage.add(&usage);
-                        true
+                Some((sid, tid)) => {
+                    let budget = m.rec.def.stations.iter().find(|s| s.id == sid).and_then(|s| s.token_budget);
+                    match m.task_mut(sid, tid) {
+                        Some(tr) => {
+                            tr.usage.add(&usage);
+                            let used = tr.usage.budgeted();
+                            if let Some(b) = budget.filter(|b| used >= *b && tr.in_flight()) {
+                                over = Some((sid, tid, used, b));
+                            }
+                            true
+                        }
+                        None => false,
                     }
-                    None => false,
-                },
+                }
                 None => false,
             };
             if !counted {
                 m.rec.usage_other.add(&usage);
+            }
+            if let Some((sid, tid, used, b)) = over {
+                let why = format!("its token budget of {b} is used up ({used} spent)");
+                m.task_failed_for_good(sid, tid, why);
+            }
+            if let Some(b) = m.rec.def.token_budget {
+                let used = m.rec.usage().budgeted();
+                if used >= b && m.rec.budget_paused_at.is_none() && m.rec.is_active() && !m.rec.is_paused() {
+                    let at = m.fx.now;
+                    m.rec.paused = Some(super::run::PauseRec { by: Actor::flow("budget"), at });
+                    m.rec.budget_paused_at = Some(at);
+                    let data = json!({"reason": "budget", "used": used, "budget": b});
+                    m.emit("run.paused", None, None, data.clone());
+                    m.log("pause", None, None, data);
+                }
+            }
+            if over.is_some() {
+                t.settle().await?;
             }
             Ok(json!({"run": run}))
         })

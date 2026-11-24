@@ -42,6 +42,7 @@ pub struct SessionSpec {
     output_schema: Option<Value>,
     recording: Option<String>,
     session_id: Option<String>,
+    token_budget: Option<u64>,
 }
 
 impl SessionSpec {
@@ -134,12 +135,24 @@ impl SessionSpec {
         self
     }
 
+    /// The tokens the session may spend from its creation on (the engine's
+    /// `session.token_budget`: input, cache written and output). Spent, each of its turns ends
+    /// with `stop_reason: "budget_exceeded"` and calls no model. It can only be narrower than the
+    /// settings'.
+    pub fn token_budget(mut self, tokens: u64) -> Self {
+        self.token_budget = Some(tokens);
+        self
+    }
+
     /// What the session decides for itself over the settings: its reasoning effort, its
-    /// permission mode and rules.
+    /// permission mode and rules, its token budget.
     fn settings(&self) -> Option<Value> {
         let mut settings = serde_json::Map::new();
         if let Some(effort) = &self.effort {
             settings.insert("model".into(), json!({"effort": effort}));
+        }
+        if let Some(tokens) = self.token_budget {
+            settings.insert("session".into(), json!({"token_budget": tokens}));
         }
         let mut permissions = serde_json::Map::new();
         if let Some(mode) = &self.permission_mode {
@@ -921,6 +934,11 @@ mod tests {
             json!({"options": {"settings": {"permissions": {"mode": "acceptEdits", "ask": ["Write", "mcp__db"], "deny": ["Bash(rm:*)"]}}}})
         );
         assert_eq!(SessionSpec::new().session_id("abc").params(), json!({"options": {}, "session_id": "abc"}));
+        // Its token budget is a setting of its own too.
+        assert_eq!(
+            SessionSpec::new().token_budget(300_000).effort("low").params(),
+            json!({"options": {"settings": {"model": {"effort": "low"}, "session": {"token_budget": 300_000}}}})
+        );
     }
 
     #[tokio::test]

@@ -929,6 +929,12 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 （消息以 `[sub-agent <侧链会话>]` 开头），流程照这个任务的权限答；它调的 `flow_state`、`flow_propose` 算这个任务的。它自己的用量记到这个站上，
 主会话各轮的用量里没有它。进程重启后按 `tag` 在 `engine.session.tasks` 里找回它；找不到就在同一次认领下重起一次。
 
+**token 预算**：流程与站的 `token_budget` 由内核按记下的用量软执行（指南「token 预算」一行）。`flow` 扩展另把站的预算交给引擎：
+任务自己的会话开时带 `options.settings.session.token_budget`（这一站的预算，每次尝试一样）；引擎截住的一轮（`stop_reason: "budget_exceeded"`）
+算作不可重试的失败，这次尝试立刻结束，它花的照记。子 Agent 站的预算引擎还不收，只靠内核。运行因预算暂停时，`run.paused` 事件带
+`{reason: "budget", used, budget}`，暂停人是 `flow:budget`，记录里的 `budget_paused_at` 是那一刻；恢复后不再因预算暂停。主会话不设引擎的预算：
+它用完了主会话就再也开不了一轮，人恢复运行也接不下去。
+
 **删除已结束的运行**：`flow.run.delete {run}`（设备可调，试运行不收）连同它下面的子运行一起删，先子后父；其中有还在跑的就拒绝，消息写明是哪个、在什么阶段。
 删的是记录与历史、它的会话（主会话、任务会话、按键共用的，`harnix.session.delete`；子 Agent 的侧链会话随主会话一起删）、过程目录、没有项目的运行自己的目录、worktree 与分支；
 worktree 有没提交的改动、分支上有没合进项目 `HEAD` 的提交就留下，输出目录（交付物）从来不删。答 `{runs: [{run, deleted, removed, kept, failed}]}`，

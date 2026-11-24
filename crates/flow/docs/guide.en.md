@@ -42,6 +42,7 @@ A **run** carries one subject through the graph; each work item is done by an **
 | **Lease** | Claiming a work item takes a lease for a while, renewed as the work goes on; when it runs out the work item is ready again (or retried by `retry`). |
 | **Rework** | Send the run back to a station (`rework_to` says where it may go; `on_unmet` does it automatically), optionally only some of its work items. |
 | **Pause** | What is in hand finishes: a running turn is not cut off and its result is recorded; nothing new is entered or dispatched; the run goes on when resumed. See "A run's states" below. |
+| **Token budget** | `token_budget` at the top of the flow (the whole run: every work item, and the main session's turns that are no work item's) and on a session or sub-agent station (each of its work items, all its attempts together): a whole number up to 1,000,000,000. What counts is input, what was written to the cache and output — not what was read from it. A soft limit, judged as each turn's tokens are counted: a work item that reaches its station's budget while in hand fails, and is not tried again; a session of its own is held to the same number by its engine besides, which ends the turn there (Harnix's does). A run that reaches the flow's budget is paused, once: a person decides whether it goes on, and resumed it is not paused for it again. Either may go over by what one turn or sub-agent spent last. |
 
 ## 3. Constraints and checks
 

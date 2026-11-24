@@ -277,6 +277,7 @@ impl Agent<'_> {
         spec.provider = job.placement.provider.clone();
         spec.output_schema = Some(job.output_schema.clone().unwrap_or_else(|| json!({"type": "object"})));
         spec.disallowed_tools = vec![TOOL_SUBMIT.to_string()];
+        spec.token_budget = self.budget_left().await;
         let mut backoff = BUSY_FIRST;
         loop {
             match rn.host().start_agent(spec.clone()).await {
@@ -299,6 +300,16 @@ impl Agent<'_> {
                 }
             }
         }
+    }
+
+    /// What is left of the station's `token_budget` for the task, when it has one: what its
+    /// attempts so far did not spend.
+    async fn budget_left(&self) -> Option<u64> {
+        let key = self.key();
+        let rec = self.rn.engine().record(&key.run).await.ok()?;
+        let budget = rec.def.stations.iter().find(|s| s.id == key.station)?.token_budget?;
+        let used = rec.station(&key.station)?.tasks.iter().find(|t| t.id == key.task).map_or(0, |t| t.usage.budgeted());
+        Some(budget.saturating_sub(used).max(1))
     }
 
     /// Sleep `d`, renewing the claim as it goes; `false` when it is gone or the runner stops.

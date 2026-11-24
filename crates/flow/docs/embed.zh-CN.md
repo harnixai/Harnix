@@ -142,8 +142,10 @@ Feature：
 `OpenSpec` 带 `key`（任务自己的会话 `flow:<运行>/<站>/<任务>@<token>`，共享的 `flow:<运行>#<键>`，主会话 `flow:<运行>@main`）、
 `run`、`main`、`profile`、主会话的 `title`、`project_root`、`Placement`（模型、provider、`effort`，以及 `instance`/`template`/
 `params`/`space`——宿主自己解释的名字，不认识的要拒开，不能悄悄忽略）、`asks`（这些工具模式的每一次调用都必须作为 `Frame::Asked`
-送来）、`output_schema`（`Delivery::StructuredOutput` 时）、`delivery`、`shown_in`、`recording`，以及 `tools`（要注册的流程工具，§4）。
-它是 `#[non_exhaustive]`：只加字段，不删。
+送来）、`output_schema`（`Delivery::StructuredOutput` 时）、`delivery`、`shown_in`、`recording`、`tools`（要注册的流程工具，§4），以及
+`token_budget`（任务自己的会话：这一站的预算，每次尝试都一样，给能按会话设上限的引擎——Harnix 把它交给 Agix 的 `session.token_budget`；
+无论如何内核都按它把所有尝试合计起来管住这个任务）。它是 `#[non_exhaustive]`：只加字段，不删。引擎在预算处截住的一轮，最好报成带用量的
+`TurnEnd::Error { retryable: false, .. }`：这次尝试立刻失败，花的 token 照记。
 
 `Frame` 是宿主报告的会话动静：`TurnStarted { turn, text }`、`ToolCall`、`ToolResult`、`Asked { turn, ask, call, tool, paths, agent }`、
 `AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: TurnEnd, output, usage }`、`AgentTask(AgentTask)`、
@@ -402,6 +404,10 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
   `ScriptedHost::agent`、`starting_agents`、`agents_started`、`agent_tasks`、`agents_running`、`agent_stops`、`finish_agent`、
   `spend_agent`、`forget_agent` 与 `AgentScript`；`Usage::budgeted`（输入、写入缓存的与输出：token 预算算的就是这些）；`Subject::agent_prompt` 和一致性检查 `a_sub_agent_is_started_and_hands_in`。引擎保持原样的宿主
   什么都不用改：主 Agent 照旧转交子 Agent 工作项。
+- **token 预算**：`FlowDef`、`Station` 的 `token_budget`（至多 `MAX_TOKEN_BUDGET`，在根下新增；`DEFINITION_FORMAT` 不变），由
+  `Engine::account` 管：手上的任务用到这一站的预算就失败、不再重试，运行用到流程的预算就暂停一次（`PauseRec { by: flow:budget }`，
+  `run.paused` 带 `{reason: "budget", used, budget}`），`RunRecord::budget_paused_at`；`OpenSpec::token_budget`，以及设成任务还剩多少的
+  `AgentSpec::token_budget`。用结构体字面量构造 `RunRecord` 的宿主要补上这个字段。
 
 ### `FLOW_API_VERSION = 1`
 

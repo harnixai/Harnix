@@ -37,6 +37,7 @@ fn record(id: &str, flow: &str, subject: &str, rev: u64, at: u64) -> RunRecord {
         shown_in: None,
         worktree: None,
         deleting: None,
+        budget_paused_at: None,
         def,
     }
 }

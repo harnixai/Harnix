@@ -178,8 +178,12 @@ the `profile`, the main session's `title`, the `project_root`, the `Placement` (
 `effort`, and `instance`/`template`/`params`/`space` — names the host interprets, and refuses
 rather than ignores when it does not know them), `asks` (tool patterns each call of which must come
 as `Frame::Asked`), `output_schema` (with `Delivery::StructuredOutput`), `delivery`, `shown_in`,
-`recording`, and `tools` (the flow's tools to register, §4). It is `#[non_exhaustive]`: fields
-are added, never removed.
+`recording`, `tools` (the flow's tools to register, §4), and `token_budget` (a task's session of
+its own: its station's budget, the same for every attempt, for an engine that holds a session to a
+limit — Harnix gives it to Agix as `session.token_budget`; the kernel holds the task to it across
+attempts either way). It is `#[non_exhaustive]`: fields are added, never removed. A turn the
+engine stopped at a budget is best reported as `TurnEnd::Error { retryable: false, .. }` with its
+usage: the attempt fails at once, its tokens counted.
 
 `Frame` is what the host reports of a session: `TurnStarted { turn, text }`, `ToolCall`,
 `ToolResult`, `Asked { turn, ask, call, tool, paths, agent }`, `AgentStarted`, `AgentEnded`,
@@ -568,6 +572,12 @@ added while the number was still 1 (after Harnix 0.4.7):
   written and output: what a token budget counts); `Subject::agent_prompt` and the conformance
   check `a_sub_agent_is_started_and_hands_in`. A host that leaves the engine as it was changes
   nothing: the main Agent hands sub-agent tasks on as before.
+- **Token budgets**: `token_budget` on `FlowDef` and `Station` (at most `MAX_TOKEN_BUDGET`, new at the
+  root; `DEFINITION_FORMAT` unchanged), held by `Engine::account` — a task in hand over its
+  station's fails for good, a run over its flow's is paused once (`PauseRec { by: flow:budget }`,
+  `run.paused` with `{reason: "budget", used, budget}`), `RunRecord::budget_paused_at`;
+  `OpenSpec::token_budget`, and `AgentSpec::token_budget` set to what the task has left. A host
+  that builds `RunRecord` as a struct literal adds the field.
 
 ### `FLOW_API_VERSION = 1`
 

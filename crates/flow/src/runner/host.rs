@@ -87,6 +87,12 @@ pub struct OpenSpec {
     /// for the host to register; it answers each call through `FlowTools::call`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolSpec>,
+    /// The tokens the session may spend, for an engine that holds a session to a limit: a task's
+    /// session of its own gets its station's `token_budget` (the same for each attempt, so a
+    /// session opened again is opened alike); the kernel holds the task to it across attempts
+    /// either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_budget: Option<u64>,
 }
 
 impl OpenSpec {
@@ -106,6 +112,7 @@ impl OpenSpec {
             shown_in: None,
             recording: None,
             tools: vec![],
+            token_budget: None,
         }
     }
 }
