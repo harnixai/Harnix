@@ -10,8 +10,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agix::contracts::credentials::{CredentialSource, Secret};
-use agix::settings::ProviderConfig;
 
 /// Where a store keeps its keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,28 +96,12 @@ impl ProviderKeys {
     pub fn present(&self, provider: &str) -> bool {
         self.get(provider).ok().flatten().is_some()
     }
-
-    /// The engine's view of the store: what it asks for a provider's key.
-    pub fn source(self: &Arc<Self>) -> agix::embed::HostCredentials {
-        agix::embed::HostCredentials(Arc::new(Source(self.clone())))
-    }
 }
 
 /// Where it keeps them, never what.
 impl std::fmt::Debug for ProviderKeys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProviderKeys").field("place", &self.place).finish_non_exhaustive()
-    }
-}
-
-struct Source(Arc<ProviderKeys>);
-
-impl CredentialSource for Source {
-    fn api_key(&self, provider_id: &str, _config: &ProviderConfig) -> Result<Secret, String> {
-        match self.0.get(provider_id)? {
-            Some(key) => Ok(Secret::new(key)),
-            None => Err("no key saved in Harnix's settings".to_string()),
-        }
     }
 }
 

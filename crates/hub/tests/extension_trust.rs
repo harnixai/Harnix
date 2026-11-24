@@ -25,6 +25,8 @@ use harnix_engine_link::events::{Completion, DaemonEventKind, EngineEvent, Fragm
 use harnix_engine_link::link::{EngineControl, EngineIdentity, EngineLink, EventReceiver, InstanceCarrier, LinkStatus};
 use harnix_engine_link::ops::{Answer, EngineOps, Entry, HistoryPage, Said, SessionCreated, SessionInfo, SessionSetup, Subscribed, Tasks, TurnInput};
 use harnix_hub::{Hub, HubCell, HubConfig, HubRow, Spaces};
+
+mod engine_table;
 use harnix_kernel::{CallContext, Handler, InstanceBook, InstanceObserver, InstanceTrust, Listed, Rpc};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
@@ -225,9 +227,9 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let book = Arc::new(Book { acme_spaces: acme_spaces.iter().map(|s| s.to_string()).collect(), ..Book::default() });
         let spaces = Spaces::load(dir.path().join("spaces.json"), declared, Default::default()).unwrap();
-        let hub = Hub::new(HubConfig { instances: book.clone(), spaces, turns: Default::default() });
+        let hub = Hub::new(HubConfig { instances: book.clone(), spaces, turns: Default::default(), engine_rows: engine_table::TABLE });
         let cell = HubCell::default();
-        let rows = Hub::rows(&cell)
+        let rows = Hub::rows(&cell, engine_table::TABLE)
             .into_iter()
             .filter_map(|row| match row {
                 HubRow::Method { name, handler: Some(h), .. } => Some((name, h)),

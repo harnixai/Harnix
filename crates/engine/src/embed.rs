@@ -126,7 +126,7 @@ impl EngineConfig {
         }
         config.model = self.model.clone();
         config.settings = self.cli_settings();
-        config.credentials = self.keys.as_ref().map(ProviderKeys::source);
+        config.credentials = self.keys.clone().map(|keys| agix::embed::HostCredentials(Arc::new(KeySource(keys))));
         // The data root is guarded by Harnix's own lock on it (the instance's), not the engine's.
         config.instance = None;
         config.socket = self.socket.clone();
@@ -161,6 +161,19 @@ impl EngineConfig {
             put("permissions", "allow_exact", json!(self.unattended_tools));
         }
         (!settings.is_empty()).then_some(Value::Object(settings))
+    }
+}
+
+/// The product's key store as the engine asks it: a key for a provider whose variable the
+/// environment does not have.
+struct KeySource(Arc<ProviderKeys>);
+
+impl agix::contracts::credentials::CredentialSource for KeySource {
+    fn api_key(&self, provider_id: &str, _config: &agix::settings::ProviderConfig) -> Result<agix::contracts::credentials::Secret, String> {
+        match self.0.get(provider_id)? {
+            Some(key) => Ok(agix::contracts::credentials::Secret::new(key)),
+            None => Err("no key saved in the product's settings".to_string()),
+        }
     }
 }
 

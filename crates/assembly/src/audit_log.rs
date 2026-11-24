@@ -24,6 +24,7 @@
 use harnix_authz::{AuditEntry, AuditSink};
 use std::sync::Arc;
 
+use harnix_engine_link::PassthroughRow;
 use harnix_hub::Hub;
 
 /// The namespace these entries are filed under. One key, opaque to the
@@ -44,20 +45,22 @@ pub struct TimelineAudit {
     hub: Arc<Hub>,
     /// The runtime the writes are spawned on.
     handle: tokio::runtime::Handle,
+    /// The engine's methods that pass through the hub: which of them are worth an entry.
+    engine_rows: &'static [PassthroughRow],
 }
 
 impl TimelineAudit {
     /// On the runtime this is called on. Entries go to the `main` instance's engine: a session
     /// elsewhere is kept in the ring only.
-    pub fn new(hub: Arc<Hub>) -> Self {
-        Self { hub, handle: tokio::runtime::Handle::current() }
+    pub fn new(hub: Arc<Hub>, engine_rows: &'static [PassthroughRow]) -> Self {
+        Self { hub, handle: tokio::runtime::Handle::current(), engine_rows }
     }
 }
 
 impl AuditSink for TimelineAudit {
     fn append(&self, entry: &AuditEntry) {
         // Only what someone would come looking for.
-        if entry.decision == "allow" && !is_consequential(&entry.method) {
+        if entry.decision == "allow" && !is_consequential(self.engine_rows, &entry.method) {
             return;
         }
         // A session id the engine does not know — a typo in a call that was refused, most likely —
@@ -83,7 +86,13 @@ impl AuditSink for TimelineAudit {
 
 /// Allows worth a timeline entry: the ones that change what this process is
 /// or what it may reach.
-fn is_consequential(method: &str) -> bool {
+fn is_consequential(engine_rows: &[PassthroughRow], method: &str) -> bool {
+    // The engine's settings and plugins, written by an extension holding the capability (a device
+    // reaches none of these): where model traffic goes, what code is loaded; and trusting a
+    // project, or no longer: what its own hooks, MCP servers and settings may do.
+    if engine_rows.iter().any(|row| row.audited && row.name == method) {
+        return true;
+    }
     // A read of a session's inside — its recording, its context, a task's output — is worth going back for.
     method.starts_with("observability.")
         || matches!(
@@ -117,20 +126,8 @@ fn is_consequential(method: &str) -> bool {
             | "harnix.instances.restart"
             // Reloads every instance inheriting `main`'s providers with what was just written.
             | "harnix.instances.inheritProviders"
-            // The engine's settings and plugins, written by an extension holding the capability
-            // (a device reaches none of these): where model traffic goes, what code is loaded.
-            | "engine.config.set"
-            | "engine.config.update"
-            | "engine.config.setProvider"
-            | "engine.config.reload"
-            | "engine.plugin.install"
-            | "engine.plugin.uninstall"
-            | "engine.plugin.enable"
-            | "engine.plugin.disable"
-            | "engine.plugin.reload"
             // Trusting a project, or no longer: what its own hooks, MCP servers and settings may do.
             | "harnix-app.projects.trust"
-            | "engine.project.trust"
         )
 }
 
@@ -142,10 +139,10 @@ mod tests {
     /// line, a routine allow never is.
     #[test]
     fn only_consequential_allows_are_written() {
-        assert!(is_consequential("devices.revoke"));
-        assert!(is_consequential("plugins.install"));
-        assert!(!is_consequential("harnix.sessions.list"));
-        assert!(!is_consequential("engine.session.history"));
+        assert!(is_consequential(harnix_engine::PASSTHROUGH, "devices.revoke"));
+        assert!(is_consequential(harnix_engine::PASSTHROUGH, "plugins.install"));
+        assert!(!is_consequential(harnix_engine::PASSTHROUGH, "harnix.sessions.list"));
+        assert!(!is_consequential(harnix_engine::PASSTHROUGH, "engine.session.history"));
     }
 
     /// Every extension lifecycle call is consequential, not just installing: disabling and
@@ -157,23 +154,23 @@ mod tests {
         for prefix in ["plugins."] {
             for call in ["install", "uninstall", "enable", "disable", "reload"] {
                 let method = format!("{prefix}{call}");
-                assert!(is_consequential(&method), "{method} changes what is installed and is not audited");
+                assert!(is_consequential(harnix_engine::PASSTHROUGH, &method), "{method} changes what is installed and is not audited");
             }
             for call in ["upload", "list"] {
-                assert!(!is_consequential(&format!("{prefix}{call}")));
+                assert!(!is_consequential(harnix_engine::PASSTHROUGH, &format!("{prefix}{call}")));
             }
         }
         for call in ["install", "installFile", "update", "uninstall", "enable", "disable", "clearData"] {
             let method = format!("packages.{call}");
-            assert!(is_consequential(&method), "{method} changes what is installed and is not audited");
+            assert!(is_consequential(harnix_engine::PASSTHROUGH, &method), "{method} changes what is installed and is not audited");
         }
         // The engine's own lifecycle, which only an extension holding `engine.plugins` reaches:
         // the `plugins` extension's call is one entry, the engine's under it another.
         for call in ["install", "uninstall", "enable", "disable", "reload"] {
             let method = format!("engine.plugin.{call}");
-            assert!(is_consequential(&method), "{method} changes what is installed and is not audited");
+            assert!(is_consequential(harnix_engine::PASSTHROUGH, &method), "{method} changes what is installed and is not audited");
         }
-        assert!(!is_consequential("engine.plugin.list"));
+        assert!(!is_consequential(harnix_engine::PASSTHROUGH, "engine.plugin.list"));
     }
 
     /// What an extension writes into the engine's settings with its capability, and the reload
@@ -187,19 +184,19 @@ mod tests {
             "engine.config.reload",
             "harnix.instances.inheritProviders",
         ] {
-            assert!(is_consequential(method), "{method}");
+            assert!(is_consequential(harnix_engine::PASSTHROUGH, method), "{method}");
         }
-        assert!(!is_consequential("engine.config.get"));
-        assert!(!is_consequential("engine.config.getProvider"));
+        assert!(!is_consequential(harnix_engine::PASSTHROUGH, "engine.config.get"));
+        assert!(!is_consequential(harnix_engine::PASSTHROUGH, "engine.config.getProvider"));
     }
 
     /// Trusting a project lets its own hooks and MCP servers run: the device's decision and the
     /// write it makes are both on the record; reading the status is not.
     #[test]
     fn trusting_a_project_is_audited() {
-        assert!(is_consequential("harnix-app.projects.trust"));
-        assert!(is_consequential("engine.project.trust"));
-        assert!(!is_consequential("harnix-app.projects.status"));
-        assert!(!is_consequential("engine.project.status"));
+        assert!(is_consequential(harnix_engine::PASSTHROUGH, "harnix-app.projects.trust"));
+        assert!(is_consequential(harnix_engine::PASSTHROUGH, "engine.project.trust"));
+        assert!(!is_consequential(harnix_engine::PASSTHROUGH, "harnix-app.projects.status"));
+        assert!(!is_consequential(harnix_engine::PASSTHROUGH, "engine.project.status"));
     }
 }

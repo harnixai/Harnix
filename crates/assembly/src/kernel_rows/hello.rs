@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use harnix_contract::wire::{self, HelloDefaults, HelloEngine, HelloShell};
 use harnix_contract::Limits;
+use harnix_engine::PASSTHROUGH;
+use harnix_engine_link::{known, Known};
 use harnix_hub::{Hub, MAIN};
 use harnix_instance::InstanceRegistry;
 use harnix_kernel::Rpc;
@@ -34,9 +36,9 @@ impl Hello {
     pub async fn answer(&self) -> Rpc<Value> {
         // Once per connection, and none of the four waits on another.
         let (status, scenes, commands, providers) = tokio::join!(
-            self.hub.passthrough(MAIN, "engine.daemon.status", json!({})),
-            self.hub.passthrough(MAIN, "engine.scene.list", json!({})),
-            self.hub.passthrough(MAIN, "engine.commands.list", json!({})),
+            self.hub.passthrough(MAIN, known(PASSTHROUGH, Known::DaemonStatus), json!({})),
+            self.hub.passthrough(MAIN, known(PASSTHROUGH, Known::SceneList), json!({})),
+            self.hub.passthrough(MAIN, known(PASSTHROUGH, Known::CommandsList), json!({})),
             self.hub.models(MAIN),
         );
         let listed = |answer: Result<Value, _>, key: &str| -> Vec<Value> {

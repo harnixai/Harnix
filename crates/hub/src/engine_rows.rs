@@ -1,8 +1,10 @@
-//! The engine's methods that pass through the hub: one explicit row each, named `engine.` and the
-//! engine's own name, with how far it is open and what the hub does around it.
+//! The engine's methods that pass through the hub: one row each, from the table the engine's crate
+//! hands the hub (`harnix_engine_link::PassthroughRow`), which says how far each is open and what
+//! the hub does around it.
 //!
 //! An allow-list, not a deny-list: the engine trusts whoever reaches its dispatch, and in this
-//! process that is the hub. A name that is not a row here is not reachable at all.
+//! process that is the hub. A name that is not a row in the table is not reachable at all, and the
+//! hub spells none of the names.
 //!
 //! The hub hands each its own row's name; the engine's link takes the `engine.` off.
 
@@ -11,221 +13,14 @@ use std::sync::Arc;
 use harnix_contract::sync::lock;
 use harnix_contract::wire::{self, AskAnswered, RespondParams};
 use harnix_contract::{codes, RpcError, Subject};
+use harnix_contract::s1::{caps, RowScope};
 use harnix_engine_link::ops::SessionInfo;
-use harnix_contract::s1::{caps, Capability, RowScope};
+use harnix_engine_link::{known, After, Known, PassthroughRow, RowAccess};
 use harnix_kernel::{Access, CallContext, Owner, Rpc};
 use serde_json::{json, Value};
 
 use crate::rows::{answer, HubCell, HubRow};
 use crate::{without_instance, Hub, SessionKey, ANSWERERS_KEPT};
-
-/// What the hub does once the engine has answered.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum After {
-    Nothing,
-    /// The answer carries the session's goal: what the hub tells its watchers.
-    Goal,
-    /// What the session list shows changed, and the engine sends no event for it.
-    Relisted,
-    /// The session's task list changed at once — a task stopped is `stopped` before its work has
-    /// wound down, and the frame saying it is over may come seconds later: its watchers are told now.
-    Tasks,
-    /// What the conversation said is changed in place, and the engine sends no event for it: its
-    /// watchers read it again, as after a rewind, and the session list is told.
-    Redrawn,
-    /// The answer is one session: held to what a session can say, from an extension's engine.
-    OneSession,
-    /// The answer lists sessions: each held so, from an extension's engine.
-    Sessions,
-    /// The answer lists the engine's scenes: the instance's scene layers are added to it.
-    SceneList,
-    /// The call is about one scene: a scene layer is asked of as its base, and answered as itself.
-    OneScene,
-    /// The answer lists the session's entries: the changes of turns a rewind took out are left out.
-    Entries,
-}
-
-/// The engine's scene list, as the hub's row names it.
-pub(crate) const SCENE_LIST: &str = "engine.scene.list";
-
-/// Passed through for any device and any extension, with what each acts on, and whether it reaches the engine's
-/// settings or plugins — which nobody reaches on an extension's engine: its carrier wrote them.
-const DEVICE: &[(&str, RowScope, After, bool)] = &[
-    ("engine.session.list", RowScope::Space, After::Sessions, false),
-    ("engine.session.get", RowScope::Session, After::OneSession, false),
-    ("engine.session.history", RowScope::Session, After::Nothing, false),
-    ("engine.session.entries", RowScope::Session, After::Entries, false),
-    ("engine.session.resume", RowScope::Session, After::Nothing, false),
-    (SCENE_LIST, RowScope::Open, After::SceneList, false),
-    ("engine.scene.describe", RowScope::Open, After::OneScene, false),
-    ("engine.scene.activate", RowScope::Open, After::OneScene, false),
-    ("engine.commands.list", RowScope::Open, After::Nothing, false),
-    ("engine.mcp.status", RowScope::Open, After::Nothing, false),
-    ("engine.plugin.list", RowScope::Open, After::Nothing, true),
-    ("engine.daemon.status", RowScope::Open, After::Nothing, false),
-    ("engine.daemon.ping", RowScope::Open, After::Nothing, false),
-    ("engine.daemon.doctor", RowScope::Open, After::Nothing, false),
-];
-
-/// The capabilities over an engine's settings, plugins and MCP servers: what no row reaches on an
-/// extension's engine.
-const SETTINGS: &[Capability] = &[caps::ENGINE_CONFIG_READ, caps::ENGINE_CONFIG_WRITE, caps::ENGINE_PLUGINS, caps::ENGINE_MCP];
-
-/// What no device calls directly, open to the kernel and an extension holding the capability:
-/// looking into a session and changing its context (a device reaches those through an extension's
-/// own methods, which say what they are doing — `observability.*`), reading settings, managing
-/// packages.
-/// Reaching Agix's own `engine.plugin.install` and friends is not opened to devices, because changing
-/// what is installed changes what this host serves, and going around the host would leave a
-/// disabled package's interface module still being served with nothing to notice it.
-const BY_CAPABILITY: &[(&str, Capability, After)] = &[
-    ("engine.session.tasks", caps::ENGINE_INSPECT, After::Nothing),
-    ("engine.session.taskOutput", caps::ENGINE_INSPECT, After::Nothing),
-    ("engine.session.inspectContext", caps::ENGINE_INSPECT, After::Nothing),
-    ("engine.session.goal", caps::ENGINE_INSPECT, After::Goal),
-    ("engine.session.stopTask", caps::ENGINE_CONTROL, After::Tasks),
-    ("engine.session.messageTask", caps::ENGINE_CONTROL, After::Nothing),
-    ("engine.session.dropMessages", caps::ENGINE_CONTROL, After::Redrawn),
-    ("engine.session.editMessage", caps::ENGINE_CONTROL, After::Redrawn),
-    ("engine.session.compact", caps::ENGINE_CONTROL, After::Relisted),
-    ("engine.session.clear", caps::ENGINE_CONTROL, After::Relisted),
-    ("engine.session.rename", caps::ENGINE_CONTROL, After::Relisted),
-    ("engine.session.setModel", caps::ENGINE_CONTROL, After::Nothing),
-    // Every watcher hears the change from the engine, and the hub with them.
-    ("engine.session.setPermissionMode", caps::ENGINE_CONTROL, After::Nothing),
-    ("engine.session.setGoal", caps::ENGINE_CONTROL, After::Goal),
-    ("engine.session.updateGoal", caps::ENGINE_CONTROL, After::Goal),
-    ("engine.session.export", caps::ENGINE_EXPORT, After::Nothing),
-    ("engine.config.get", caps::ENGINE_CONFIG_READ, After::Nothing),
-    ("engine.config.getProvider", caps::ENGINE_CONFIG_READ, After::Nothing),
-    // A provider's endpoint asked which models it serves, with the credentials it has: nothing is
-    // written, and nothing leaves but to where the provider already sends its model calls.
-    ("engine.config.listModels", caps::ENGINE_CONFIG_READ, After::Nothing),
-    ("engine.config.reload", caps::ENGINE_CONFIG_WRITE, After::Nothing),
-    ("engine.plugin.install", caps::ENGINE_PLUGINS, After::Nothing),
-    ("engine.plugin.uninstall", caps::ENGINE_PLUGINS, After::Nothing),
-    ("engine.plugin.enable", caps::ENGINE_PLUGINS, After::Nothing),
-    ("engine.plugin.disable", caps::ENGINE_PLUGINS, After::Nothing),
-    ("engine.plugin.reload", caps::ENGINE_PLUGINS, After::Nothing),
-];
-
-/// The engine's context requests: it takes one at a time for a session and refuses another that
-/// comes while one is under way (`SESSION_BUSY`, reason `context_operation`). Two readers of a
-/// session's context — the right column's context tab and the composer's gauge, say —
-/// are not a conflict, so the hub sends them one after the other rather than let one be refused.
-/// A turn still refuses them while it runs: that is the engine's to say.
-const CONTEXT_REQUESTS: &[&str] = &["engine.session.inspectContext", "engine.session.dropMessages", "engine.session.editMessage"];
-
-/// A project's trust: whether its own hooks, MCP servers, looser settings, agent types and skills
-/// are in force (`docs/harnix-app.md` §3). Read and written by an extension holding
-/// `engine.control` — a device decides through the projects space's own methods, which say what
-/// they are doing. Trust is kept in the engine's global settings, so an extension's engine refuses
-/// it as it refuses its settings.
-const PROJECT_TRUST: &[(&str, Capability)] = &[
-    ("engine.project.status", caps::ENGINE_CONTROL),
-    ("engine.project.trust", caps::ENGINE_CONTROL),
-];
-
-/// The engine's own schedule: jobs a model made with its cron tools, each a turn in its session,
-/// in UTC (`docs/harnix-app.md` §9). Read by an extension holding `engine.inspect`, a job deleted by
-/// one holding `engine.control`; a device sees and deletes them through the extension that lists
-/// them beside its own schedules. Nobody makes one through here: making them is the model's.
-const ENGINE_SCHEDULE: &[(&str, Capability)] = &[
-    ("engine.schedule.list", caps::ENGINE_INSPECT),
-    ("engine.schedule.delete", caps::ENGINE_CONTROL),
-];
-
-/// The engine methods that change credentials, repoint model endpoints, or hand the caller the
-/// process itself. Refused to devices always, with the reason written out — the engine trusts
-/// whoever reaches its dispatch, and in this process that is the hub (concept §3.4). The kernel may
-/// call one, and an extension holding the capability beside it; `None` is the kernel alone.
-///
-/// `plugin.*` is deliberately **not** in this list. Installing a plugin runs code, but one
-/// process serves one user and a device is that person: the question this layer really answers
-/// is "may installed code do this on their behalf", not "may this person install something". The
-/// enforcement that matters is the engine's — its capability gate, its sandbox, and the
-/// disclosure it returns from the install itself.
-///
-/// `engine.mcp.addServer` stays refused, and the difference is the point: it configures a
-/// subprocess-spawning tool with no manifest, no capability declaration and no disclosure at all.
-/// A device adds one through the `settings` extension, which holds `engine.mcp` and says what it
-/// does; the same goes for changing, removing, switching and reconnecting one, and for signing in
-/// to one.
-pub const ENGINE_REFUSALS: &[(&str, &str, Option<Capability>)] = &[
-    (
-        "engine.config.setProvider",
-        "changing provider credentials or base_url would point model traffic elsewhere",
-        Some(caps::ENGINE_CONFIG_WRITE),
-    ),
-    (
-        "engine.config.set",
-        "changing provider credentials or base_url would point model traffic elsewhere",
-        Some(caps::ENGINE_CONFIG_WRITE),
-    ),
-    (
-        "engine.config.update",
-        "changing provider credentials or base_url would point model traffic elsewhere",
-        Some(caps::ENGINE_CONFIG_WRITE),
-    ),
-    (
-        "engine.mcp.addServer",
-        "adding an MCP server is equivalent to installing a tool that runs subprocesses",
-        Some(caps::ENGINE_MCP),
-    ),
-    (
-        "engine.mcp.updateServer",
-        "changing an MCP server is equivalent to installing a tool that runs subprocesses",
-        Some(caps::ENGINE_MCP),
-    ),
-    (
-        "engine.mcp.removeServer",
-        "removing an MCP server changes which tools run subprocesses",
-        Some(caps::ENGINE_MCP),
-    ),
-    (
-        "engine.mcp.setEnabled",
-        "switching an MCP server on starts a tool that runs subprocesses",
-        Some(caps::ENGINE_MCP),
-    ),
-    (
-        "engine.mcp.reconnect",
-        "reconnecting an MCP server starts its subprocess again",
-        Some(caps::ENGINE_MCP),
-    ),
-    ("engine.mcp.auth.start", MCP_SIGN_IN, Some(caps::ENGINE_MCP)),
-    ("engine.mcp.auth.complete", MCP_SIGN_IN, Some(caps::ENGINE_MCP)),
-    ("engine.mcp.auth.cancel", MCP_SIGN_IN, Some(caps::ENGINE_MCP)),
-    ("engine.mcp.auth.logout", MCP_SIGN_IN, Some(caps::ENGINE_MCP)),
-    ("engine.import.run", "config import runs outside the disclosure this layer is for", None),
-    ("engine.import.list", "config import runs outside the disclosure this layer is for", None),
-];
-
-/// Why a device does not sign in to an MCP server on the engine directly.
-const MCP_SIGN_IN: &str = "an MCP server's sign-in hands its tokens to the engine: it goes through the settings page, which says which server";
-
-/// What the hub owns. Refused to everyone, the kernel and every module included, and never
-/// grantable: each is a way around the hub, and the hub being the only holder of sessions is the
-/// invariant everything else rests on.
-pub const HUB_OWNED: &[(&str, &str)] = &[
-    (
-        "engine.daemon.shutdown",
-        "the process is stopped by whoever started it, not over its own protocol",
-    ),
-    (
-        "engine.session.run_turn",
-        "use harnix.session.send — the hub owns turns, so closing a tab cannot lose one",
-    ),
-    (
-        "engine.session.subscribe",
-        "use harnix.session.attach — the hub subscribes before any client does",
-    ),
-    ("engine.session.unsubscribe", "use harnix.session.detach — the hub owns subscriptions"),
-    ("engine.daemon.subscribeEvents", "host events are the hub's to fan out"),
-    (
-        "engine.session.setPrompt",
-        "use harnix.session.setPrompt — the hub keeps the scene's text in front of yours",
-    ),
-];
 
 /// How one engine row is passed through.
 #[derive(Clone, Copy)]
@@ -235,6 +30,8 @@ struct Through {
     checked: bool,
     /// It reaches the engine's settings or plugins.
     settings: bool,
+    /// The engine takes one such request at a time for a session.
+    context_request: bool,
 }
 
 fn engine(hub: &HubCell, name: &'static str, access: Access, through: Through) -> HubRow {
@@ -246,7 +43,7 @@ fn engine(hub: &HubCell, name: &'static str, access: Access, through: Through) -
     }
 }
 
-pub(crate) fn rows(hub: &HubCell) -> Vec<HubRow> {
+pub(crate) fn rows(hub: &HubCell, table: &'static [PassthroughRow]) -> Vec<HubRow> {
     let mut rows = vec![
         // The engine's, with the hub's semantics around them, under the hub's own names: where a
         // new session lands and who started it; who answered a permission ask.
@@ -294,38 +91,31 @@ pub(crate) fn rows(hub: &HubCell) -> Vec<HubRow> {
             handler: Some(answer(hub, "harnix.session.respond", true, |h, cx, p| async move { h.respond(&cx.subject, p).await })),
         },
     ];
-    rows.extend(DEVICE.iter().map(|(name, scope, after, settings)| {
-        let through = Through { after: *after, checked: *scope == RowScope::Session, settings: *settings };
-        engine(hub, name, Access::device().with_extensions().scoped(*scope), through)
-    }));
-    rows.extend(BY_CAPABILITY.iter().map(|(name, cap, after)| {
-        // A session's inside, read, changed or exported: one session each.
-        let on_a_session = [caps::ENGINE_INSPECT, caps::ENGINE_CONTROL, caps::ENGINE_EXPORT].contains(cap);
-        let scope = if on_a_session { RowScope::Session } else { RowScope::Open };
-        let through = Through { after: *after, checked: false, settings: SETTINGS.contains(cap) };
-        engine(hub, name, Access::capability(cap.clone()).scoped(scope), through)
-    }));
-    rows.extend(PROJECT_TRUST.iter().map(|(name, cap)| {
-        let through = Through { after: After::Nothing, checked: false, settings: true };
-        engine(hub, name, Access::capability(cap.clone()), through)
-    }));
-    rows.extend(ENGINE_SCHEDULE.iter().map(|(name, cap)| {
-        let through = Through { after: After::Nothing, checked: false, settings: false };
-        engine(hub, name, Access::capability(cap.clone()), through)
-    }));
-    rows.extend(ENGINE_REFUSALS.iter().map(|(name, why, cap)| {
-        let access = match cap {
-            Some(cap) => Access::capability(cap.clone()).refusing(why),
-            None => Access::refused(why),
+    rows.extend(table.iter().filter_map(|row| {
+        let through = Through {
+            after: row.after,
+            checked: matches!(row.access, RowAccess::Device(RowScope::Session)),
+            settings: row.settings,
+            context_request: row.context_request,
         };
-        let settings = cap.as_ref().is_some_and(|cap| SETTINGS.contains(cap));
-        engine(hub, name, access, Through { after: After::Nothing, checked: false, settings })
-    }));
-    rows.extend(HUB_OWNED.iter().map(|(name, why)| HubRow::Method {
-        name,
-        owner: Owner::Kernel(harnix_kernel::KernelPart::Hub),
-        access: Access::hub_owned(why),
-        handler: None,
+        match &row.access {
+            RowAccess::Device(scope) => Some(engine(hub, row.name, Access::device().with_extensions().scoped(*scope), through)),
+            RowAccess::Capability(cap, scope) => Some(engine(hub, row.name, Access::capability(cap.clone()).scoped(*scope), through)),
+            RowAccess::Refused { why, capability } => {
+                let access = match capability {
+                    Some(cap) => Access::capability(cap.clone()).refusing(why),
+                    None => Access::refused(why),
+                };
+                Some(engine(hub, row.name, access, through))
+            }
+            RowAccess::HubOwned(why) => Some(HubRow::Method {
+                name: row.name,
+                owner: Owner::Kernel(harnix_kernel::KernelPart::Hub),
+                access: Access::hub_owned(why),
+                handler: None,
+            }),
+            RowAccess::Internal => None,
+        }
     }));
     rows
 }
@@ -365,7 +155,7 @@ impl Hub {
             _ => (params, None),
         };
         let one = match &session {
-            Some(sid) if CONTEXT_REQUESTS.contains(&method) => Some(self.context_request(&(instance.clone(), sid.clone())).await),
+            Some(sid) if through.context_request => Some(self.context_request(&(instance.clone(), sid.clone())).await),
             _ => None,
         };
         let answered = linked.ops().passthrough(method, without_instance(params)).await;
@@ -422,7 +212,7 @@ impl Hub {
         Ok(answer)
     }
 
-    /// The session's turn at the engine for a context request (`CONTEXT_REQUESTS`), held until the
+    /// The session's turn at the engine for a context request (a row's `context_request`), held until the
     /// guard drops. A session's lock is let go of here once nobody holds or waits for it.
     async fn context_request(&self, key: &SessionKey) -> tokio::sync::OwnedMutexGuard<()> {
         let one = {
@@ -448,16 +238,17 @@ impl Hub {
         let space = self.place(cx, &mut params).await?;
         let instance = self.instance_of(&params)?;
         let linked = self.engine(&instance)?;
+        let name = known(self.engine_rows, Known::SessionImport);
         let mut ask = json!({"path": path});
         if let Some(root) = params.get("project_root") {
             ask["project_root"] = root.clone();
         }
         let mut warnings = Vec::new();
-        let mut answer = match linked.ops().passthrough("engine.session.import", ask.clone()).await {
+        let mut answer = match linked.ops().passthrough(name, ask.clone()).await {
             Err(e) if params.get("project_root").is_none() && e.code == codes::INVALID_PARAMS && e.message.contains("project_root") => {
                 ask["project_root"] = Value::Null;
                 warnings.push(json!("the bundle's project is not on this machine; imported with no project"));
-                linked.ops().passthrough("engine.session.import", ask).await?
+                linked.ops().passthrough(name, ask).await?
             }
             other => other?,
         };
@@ -599,7 +390,7 @@ mod context_request_tests {
     async fn a_sessions_context_requests_go_one_at_a_time() {
         let dir = tempfile::tempdir().unwrap();
         let spaces = Spaces::load(dir.path().join("spaces.json"), Vec::new(), Default::default()).unwrap();
-        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default() });
+        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default(), engine_rows: &[] });
         let one: SessionKey = ("main".into(), "s1".into());
         let first = hub.context_request(&one).await;
 

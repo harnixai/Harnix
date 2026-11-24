@@ -115,7 +115,7 @@ where
 pub fn table(behind: &Behind) -> RouteTable {
     let mut hub_rows: Vec<Row> = Vec::new();
     let mut engine_rows: Vec<Row> = Vec::new();
-    for row in Hub::rows(&behind.hub) {
+    for row in Hub::rows(&behind.hub, harnix_engine::PASSTHROUGH) {
         let (owner, row) = hub_row(row);
         match owner {
             Owner::Engine => engine_rows.push(row),
@@ -187,7 +187,8 @@ pub fn table(behind: &Behind) -> RouteTable {
 mod tests {
     use harnix_authz::Audit;
     use harnix_contract::Subject;
-    use harnix_hub::{ENGINE_REFUSALS, HUB_OWNED};
+    use harnix_engine::PASSTHROUGH;
+    use harnix_engine_link::RowAccess;
     use harnix_kernel::Dispatch;
     use harnix_router::Router;
 
@@ -212,7 +213,7 @@ mod tests {
     fn credential_and_endpoint_methods_are_refused() {
         let table = table(&Behind::default());
         let grants = harnix_kernel::GrantTable::new();
-        let names = ENGINE_REFUSALS.iter().map(|(m, _, _)| m).chain(HUB_OWNED.iter().map(|(m, _)| m));
+        let names = PASSTHROUGH.iter().filter(|r| matches!(r.access, RowAccess::Refused { .. } | RowAccess::HubOwned(_))).map(|r| &r.name);
         for method in names {
             assert!(
                 !table.reachable(&device(), &grants).contains(method),
@@ -246,7 +247,7 @@ mod tests {
     #[test]
     fn the_hubs_own_methods_cannot_be_listed() {
         let table = table(&Behind::default());
-        for (method, _) in HUB_OWNED {
+        for method in PASSTHROUGH.iter().filter(|r| matches!(r.access, RowAccess::HubOwned(_))).map(|r| r.name) {
             assert!(table.check_listed(method).is_err(), "{method} could be listed");
         }
     }

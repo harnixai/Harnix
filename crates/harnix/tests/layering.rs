@@ -428,6 +428,112 @@ fn neither_the_hub_nor_the_authorizer_names_a_topology() {
     );
 }
 
+/// The skeleton does not spell the engine's method names. The engine's own crate declares which
+/// of them pass through the hub (`harnix_engine::PASSTHROUGH`), and the hub, the instance layer, the
+/// kernel, the router and the assembly read that table as data. A capability's name starts the
+/// same way (`engine.inspect`), and is the skeleton's own word.
+#[test]
+fn the_skeleton_spells_no_engine_method() {
+    let capabilities = ["engine.inspect", "engine.control", "engine.export", "engine.plugins", "engine.mcp", "engine.config.read", "engine.config.write"];
+    let mut offenders = Vec::new();
+    for layer in ["hub", "instance", "kernel", "router", "assembly"] {
+        let mut files = Vec::new();
+        rust_files(&workspace_root().join("crates").join(layer).join("src"), &mut files);
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for (line, literal) in engine_literals(&text) {
+                if !capabilities.contains(&literal.as_str()) {
+                    offenders.push(format!("{}:{line} spells `{literal}`", path.display()));
+                }
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "the skeleton names engine methods, which are the engine crate's table's:\n{}", offenders.join("\n"));
+}
+
+/// Every `.rs` file under `dir` that is not a test's: not `tests.rs`, nothing under `tests/`.
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|n| n != "tests") {
+                rust_files(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") && path.file_name().is_some_and(|n| n != "tests.rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The string literals of the code outside comments and `#[cfg(test)]` modules that start with
+/// `engine.` and a lowercase letter, with their line, whole.
+fn engine_literals(text: &str) -> Vec<(usize, String)> {
+    // `code_of` keeps the lines, so its braces say where a test module ends.
+    let code = code_of(text);
+    let mut skip_until: Option<usize> = None;
+    let mut depth = 0i32;
+    let mut armed = false;
+    let mut found = Vec::new();
+    for (n, (line, shown)) in text.lines().zip(code.lines()).enumerate() {
+        if skip_until.is_none() && shown.trim_start().starts_with("#[cfg(test)]") {
+            armed = true;
+            continue;
+        }
+        if armed || skip_until.is_some() {
+            depth += shown.matches('{').count() as i32 - shown.matches('}').count() as i32;
+            if armed && (depth > 0 || shown.contains('{')) {
+                skip_until = Some(n);
+                armed = false;
+            }
+            if armed && shown.trim_end().ends_with(';') {
+                armed = false;
+            }
+            if skip_until.is_some() && depth <= 0 {
+                skip_until = None;
+                depth = 0;
+            }
+            continue;
+        }
+        if line.trim_start().starts_with("//") {
+            continue;
+        }
+        // The line up to a trailing comment, which is not in a string.
+        let mut quoted = false;
+        let mut end = line.len();
+        let mut chars = line.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '\\' if quoted => {
+                    chars.next();
+                }
+                '"' => quoted = !quoted,
+                '/' if !quoted && chars.peek().is_some_and(|(_, n)| *n == '/') => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let mut rest = &line[..end];
+        while let Some(at) = rest.find("\"engine.") {
+            let after = &rest[at + 1..];
+            let literal: String = after.chars().take_while(|c| *c != '"').collect();
+            if literal.chars().nth("engine.".len()).is_some_and(|c| c.is_ascii_lowercase()) {
+                found.push((n + 1, literal));
+            }
+            rest = &rest[at + 1..];
+        }
+    }
+    found
+}
+
+#[test]
+fn engine_literals_are_found_in_code_and_not_in_what_a_test_says() {
+    let text = "let a = \"engine.session.get\"; // \"engine.config.set\"\nlet c = \"engine.inspect\";\nlet d = \"engineer\";\n#[cfg(test)]\nmod tests {\n    fn f() { let b = \"engine.scene.list\"; }\n}\nlet e = \"engine.daemon.ping\";\n";
+    let found: Vec<_> = engine_literals(text).into_iter().map(|(_, l)| l).collect();
+    assert_eq!(found, ["engine.session.get", "engine.inspect", "engine.daemon.ping"]);
+}
+
 /// Harnix links no interpreter, and runs WebAssembly in one place only.
 ///
 /// Extending the *agent* is Agix's: its carriers, its sandbox, its
@@ -1410,6 +1516,7 @@ mod rules {
             (format!(".get({quoted})"), ".get()"),
             (format!(".get_mut({quoted})"), ".get_mut()"),
             (format!(".insert({quoted}"), ".insert("),
+            (format!(".entry({quoted})"), ".entry()"),
             (format!(".join({quoted})"), ".join()"),
             (format!("{quoted}:"), ":"),
         ];
@@ -1514,7 +1621,8 @@ mod rules {
     /// literals, bar the ones that are plain words or a model API's block types.
     #[test]
     fn c04_agix_methods_and_frames_are_named_in_the_translation_table_alone() {
-        const PLAIN: &[&str] = &["prompt", "permission", "question", "compact", "withdrawn", "tool_use", "tool_result"];
+        // `mcp` is a settings section as well as the engine's module name.
+        const PLAIN: &[&str] = &["prompt", "permission", "question", "compact", "withdrawn", "tool_use", "tool_result", "mcp"];
         let quoted: Vec<String> =
             agix_names().into_iter().filter(|n| !PLAIN.contains(&n.as_str())).map(|n| format!("\"{n}\"")).collect();
         let needles: Vec<&str> = quoted.iter().map(String::as_str).collect();

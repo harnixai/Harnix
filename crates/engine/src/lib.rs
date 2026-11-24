@@ -29,6 +29,7 @@ mod permits;
 mod legacy;
 pub mod readers;
 mod replay_link;
+mod rows;
 pub mod tiers;
 mod translate;
 
@@ -39,6 +40,7 @@ pub use host::{unattended_tools, Chains, HostSide};
 pub use keys::{KeyPlace, ProviderKeys};
 pub use legacy::strip_package_skills;
 pub use replay_link::{Recorder, Recording, ReplayLink};
+pub use rows::PASSTHROUGH;
 pub use translate::REQUIRED_CAPABILITIES;
 
 /// The Agix this build links, as its manifest says (`build.rs`): for what asks before an engine

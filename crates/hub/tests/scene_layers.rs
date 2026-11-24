@@ -14,6 +14,8 @@ use harnix_engine_link::ops::{codes, Answer, EngineOps, Entry, HistoryPage, Said
 use harnix_engine_api::{PromptText, SceneBase, SceneLayer, Tool, ToolCx, ToolError, ToolOutput, ToolSpec};
 use harnix_engine_link::SceneLayers;
 use harnix_hub::{Hub, HubCell, HubConfig, HubRow, Spaces};
+
+mod engine_table;
 use harnix_kernel::{CallContext, Handler, InstanceBook, InstanceObserver, InstanceTrust, Listed, Rpc};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
@@ -226,9 +228,9 @@ impl Rig {
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let spaces = Spaces::load(dir.path().join("spaces.json"), vec![SpaceDecl::new("lab").scene("probe")], Default::default()).unwrap();
-        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default() });
+        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default(), engine_rows: engine_table::TABLE });
         let cell = HubCell::default();
-        let rows = Hub::rows(&cell)
+        let rows = Hub::rows(&cell, engine_table::TABLE)
             .into_iter()
             .filter_map(|row| match row {
                 HubRow::Method { name, handler: Some(h), .. } => Some((name, h)),

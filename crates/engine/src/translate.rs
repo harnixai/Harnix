@@ -60,10 +60,12 @@ pub const PROJECT_STATUS: &str = "project.status";
 pub const PLUGIN_LIST: &str = "plugin.list";
 
 /// What a daemon must say it has (`daemon.ping`'s `capabilities`) for a link to take it: the
-/// tools and hooks a connection registers, a session's own `attended`, `skill_dirs`, its recorded
-/// calls and search, and the entries a host appends.
+/// tools and hooks a connection registers, a session's own `attended`, `skill_dirs` and settings
+/// (`options.settings`: its effort, permission mode and rules, and the scene layer's prompt), its
+/// recorded calls and search, and the entries a host appends.
 pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "host_tool_provider",
+    "session_settings",
     "host_hooks",
     "host_tool_progress",
     "session_attended",

@@ -16,6 +16,8 @@ use harnix_engine_link::ops::{
     Answer, EngineOps, Entry, HistoryPage, PermissionModeChoice, Said, SessionCreated, SessionInfo, SessionSetup, Subscribed, Tasks, TurnInput,
 };
 use harnix_hub::{Hub, HubCell, HubConfig, HubRow, Spaces};
+
+mod engine_table;
 use harnix_kernel::{Access, CallContext, Handler, InstanceBook, InstanceObserver, InstanceTrust, Listed, RowScope, Rpc};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
@@ -196,10 +198,10 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let declared = vec![SpaceDecl::new("sessions").default_space(), SpaceDecl::new("other")];
         let spaces = Spaces::load(dir.path().join("spaces.json"), declared, Default::default()).unwrap();
-        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default() });
+        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default(), engine_rows: engine_table::TABLE });
         let cell = HubCell::default();
         let (mut rows, mut access) = (HashMap::new(), HashMap::new());
-        for row in Hub::rows(&cell) {
+        for row in Hub::rows(&cell, engine_table::TABLE) {
             match row {
                 HubRow::Method { name, access: a, handler, .. } => {
                     access.insert(name, a);

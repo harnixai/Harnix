@@ -74,6 +74,7 @@ pub(super) async fn assemble(
         instances: registry.clone(),
         spaces,
         turns,
+        engine_rows: harnix_engine::PASSTHROUGH,
     });
     // Before any instance is added: the hub is handed every link the registry builds.
     registry.observe(hub.clone());

@@ -199,8 +199,9 @@ impl Hub {
     }
 
     /// Every row the hub answers: its own methods and topics, and the engine's that pass through
-    /// it. `hub` holds the hub once it is built; until then each answers that it is not up.
-    pub fn rows(hub: &HubCell) -> Vec<HubRow> {
+    /// it, from `engine_rows`, the table the engine's crate declares. `hub` holds the hub once it
+    /// is built; until then each answers that it is not up.
+    pub fn rows(hub: &HubCell, engine_rows: &'static [harnix_engine_link::PassthroughRow]) -> Vec<HubRow> {
         let mut rows = vec![
             own_space(hub, "harnix.sessions.list", |h, _, p| async move {
                 if p.get("space").is_some() {
@@ -272,7 +273,7 @@ impl Hub {
         rows.push(HubRow::Topic { name: FEEDBACK_TOPIC, access: Access::capability(caps::FEEDBACK_READ).scoped(RowScope::Open) });
         rows.extend(Self::seen_rows(hub));
         rows.push(Self::permission_mode_row(hub));
-        rows.extend(crate::engine_rows::rows(hub));
+        rows.extend(crate::engine_rows::rows(hub, engine_rows));
         rows
     }
 }

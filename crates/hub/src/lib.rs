@@ -56,7 +56,6 @@ mod turns;
 mod views;
 
 pub use clients::ClientId;
-pub use engine_rows::{ENGINE_REFUSALS, HUB_OWNED};
 pub use outline::{preview, PROMPT_CHARS, REPLY_CHARS};
 pub use links::{EXTENSION_BUFFER_FRAMES, FRAMES_BURST, FRAMES_PER_SECOND, FRAME_MAX_BYTES};
 pub use rows::{HubCell, HubRow, HUB_TOPICS};
@@ -71,6 +70,7 @@ use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock, Weak};
 use harnix_contract::sync::{lock, read, write};
 use harnix_contract::{codes, FrameSink, RpcError, Subject};
 use harnix_engine_link::ops::Entry;
+use harnix_engine_link::{After, PassthroughRow};
 use harnix_kernel::instances::{holding, holds, Holding, Side};
 use harnix_kernel::{InstanceBook, Listed, TopicSource, TurnChains};
 use serde_json::{json, Value};
@@ -184,6 +184,8 @@ pub struct Hub {
     /// One context request at a time for each session (`engine_rows.rs`): held while one is with
     /// the engine, and dropped from here once nobody holds or waits for it.
     context_requests: StdMutex<HashMap<SessionKey, Arc<Mutex<()>>>>,
+    /// The engine's methods that pass through, as the hub was handed them.
+    engine_rows: &'static [PassthroughRow],
 }
 
 pub struct HubConfig {
@@ -194,12 +196,17 @@ pub struct HubConfig {
     /// Where the hub writes each running turn's chain; the instance layer hands the same one to
     /// every engine it builds in this process.
     pub turns: Arc<TurnChains>,
+    /// The engine's methods that pass through the hub, as its crate declares them: the same table
+    /// the hub's rows are built from (`Hub::rows`).
+    pub engine_rows: &'static [PassthroughRow],
 }
 
 impl Hub {
     /// The hub, asking `config.instances` about instances. Whoever made both has the registry
     /// observe the hub before it adds any instance.
     pub fn new(config: HubConfig) -> Arc<Self> {
+        let mut spaces = config.spaces;
+        spaces.read_engine_rows(config.engine_rows);
         let hub = Arc::new_cyclic(|this: &Weak<Hub>| {
             let mut inner = Inner::default();
             let mut sources: HashMap<String, Arc<dyn TopicSource>> = HashMap::new();
@@ -225,7 +232,8 @@ impl Hub {
                 answerers: StdMutex::new(VecDeque::new()),
                 outlines: StdMutex::new(VecDeque::new()),
                 described: StdMutex::new(BTreeMap::new()),
-                spaces: StdMutex::new(config.spaces),
+                spaces: StdMutex::new(spaces),
+                engine_rows: config.engine_rows,
                 skills: StdRwLock::new(BTreeMap::new()),
                 audit: StdRwLock::new(None),
                 turns: config.turns.clone(),
@@ -340,8 +348,8 @@ impl Hub {
     pub async fn passthrough(&self, instance: &str, method: &str, params: Value) -> Result<Value, RpcError> {
         let linked = self.engine(instance)?;
         let answer = linked.ops().passthrough(method, params).await?;
-        Ok(match method {
-            engine_rows::SCENE_LIST => scenes::listed(&linked.link.scene_layers(), answer),
+        Ok(match harnix_engine_link::find(self.engine_rows, method).map(|row| row.after) {
+            Some(After::SceneList) => scenes::listed(&linked.link.scene_layers(), answer),
             _ => answer,
         })
     }

@@ -175,6 +175,6 @@ fn audit(hub: &Arc<Hub>) -> Arc<Audit> {
     // extension entries (`session.appendEntry` on the `main` instance's link) — in order with everything else, and skippable by
     // anything that does not know what they are (concept §6.5). The ring stays for
     // the diagnostics page.
-    audit.set_sink(Box::new(audit_log::TimelineAudit::new(hub.clone())));
+    audit.set_sink(Box::new(audit_log::TimelineAudit::new(hub.clone(), harnix_engine::PASSTHROUGH)));
     audit
 }
