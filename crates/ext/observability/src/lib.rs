@@ -457,7 +457,7 @@ fn apportion(tokens: u64, weights: &[usize]) -> Vec<u64> {
     let total: u128 = weights.iter().map(|&w| w as u128).sum();
     let mut shares: Vec<u64> = weights
         .iter()
-        .map(|&w| if total == 0 { 0 } else { (tokens as u128 * w as u128 / total) as u64 })
+        .map(|&w| (tokens as u128 * w as u128).checked_div(total).unwrap_or(0) as u64)
         .collect();
     let left = tokens - shares.iter().sum::<u64>();
     if let Some(last) = shares.last_mut() {

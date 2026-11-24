@@ -253,8 +253,9 @@ mod tests {
     }
 
     /// The spans opened, each by its name and fields, and the span each event was logged in.
+    type Spans = Vec<(String, Vec<(String, String)>)>;
     #[derive(Clone, Default)]
-    struct Seen(Arc<std::sync::Mutex<(Vec<(String, Vec<(String, String)>)>, Vec<Option<u64>>)>>);
+    struct Seen(Arc<std::sync::Mutex<(Spans, Vec<Option<u64>>)>>);
 
     struct Put<'a>(&'a mut Vec<(String, String)>);
 

@@ -490,20 +490,6 @@ fn engine_tool_name(name: &str) -> bool {
         && !name.starts_with("mcp__")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::engine_tool_name;
-
-    #[test]
-    fn a_tool_name_is_what_the_engine_takes() {
-        assert!(engine_tool_name("ext__acme_notes__search"));
-        assert!(engine_tool_name("ext__acme_my-notes__do-it"));
-        assert!(!engine_tool_name("ext__acme.notes__search") && !engine_tool_name("-x"));
-        assert!(!engine_tool_name("1x") && !engine_tool_name("") && !engine_tool_name(&"a".repeat(65)));
-        assert!(!engine_tool_name("mcp__github__x"));
-    }
-}
-
 /// The tools of the unattended scene layers among `layers`, sorted, once each: nobody answers a
 /// session there, so the engine is told to let them run without an ask.
 fn unattended_tools(layers: &SceneLayers) -> Vec<String> {
@@ -516,4 +502,18 @@ fn unattended_tools(layers: &SceneLayers) -> Vec<String> {
     names.sort();
     names.dedup();
     names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::engine_tool_name;
+
+    #[test]
+    fn a_tool_name_is_what_the_engine_takes() {
+        assert!(engine_tool_name("ext__acme_notes__search"));
+        assert!(engine_tool_name("ext__acme_my-notes__do-it"));
+        assert!(!engine_tool_name("ext__acme.notes__search") && !engine_tool_name("-x"));
+        assert!(!engine_tool_name("1x") && !engine_tool_name("") && !engine_tool_name(&"a".repeat(65)));
+        assert!(!engine_tool_name("mcp__github__x"));
+    }
 }
