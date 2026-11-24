@@ -52,6 +52,7 @@ pub(crate) fn register_only(
         engine: state.join("engine"),
         projects: state.join("projects"),
         state: state.join("state"),
+        keychain: false,
     };
     std::fs::create_dir_all(&roots.state)?;
     let registered = register::register(entries, profile, &roots)?;

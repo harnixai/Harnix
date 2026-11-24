@@ -155,7 +155,7 @@ impl SessionHost for HarnixSessionHost {
             .space(&space)
             .scene(&spec.profile)
             .permission_mode(TASK_PERMISSION_MODE)
-            .permission_rules(ask_rules(&spec.asks))
+            .ask(ask_rules(&spec.asks))
             .session_id(&session_id_of(&spec.key));
         if let Some(i) = &instance {
             s = s.instance(i);

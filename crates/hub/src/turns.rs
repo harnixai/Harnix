@@ -409,7 +409,7 @@ impl Hub {
         Ok(json!({"session_id": key.1, "title": title}))
     }
 
-    /// `harnix.session.setModel {instance?, session_id, model?, provider?, effort?, thinking_mode?,
+    /// `harnix.session.setModel {instance?, session_id, model?, provider?, effort?, thinking?,
     /// space?}`: what the next model call of a session of the space the caller claims is (the
     /// default space when it claims none) — its model and provider, and its own reasoning effort
     /// and thinking switch (`null` gives either back to the settings'). Never across spaces: a

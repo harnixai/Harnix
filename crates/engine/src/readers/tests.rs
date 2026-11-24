@@ -187,7 +187,7 @@ fn the_protocols_examples_are_read() {
     let detail: Detail = serde_json::from_value(json!({
         "session_id": "s", "index": 0, "generation": 1,
         "request": {"session_id": "s", "turn": 1, "step": 0, "purpose": null, "provider": "anthropic", "model": "m", "max_tokens": 8192,
-            "thinking_mode": "off", "effort": null, "system": [{"blob": "s.0123456789abcdef", "bytes": 70000}],
+            "thinking": "off", "effort": null, "system": [{"blob": "s.0123456789abcdef", "bytes": 70000}],
             "tools": [{"name": "Read"}], "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]},
         "response": {"status": "ok", "text": "t", "thinking_chars": 0, "tool_uses": [{"id": "x", "name": "Read", "input": {"path": "/x"}}],
             "stop_reason": "tool_use", "usage": {}, "ttft_ms": 800, "duration_ms": 4200, "error": null}
@@ -512,7 +512,7 @@ async fn an_envelope_is_taken_in_full_only_where_the_rows_say_it_changed() {
     let mut changed = row(2, "S", None, 1, None);
     changed["input"] = json!({"system": [{"source": "identity", "chars": 99}], "tools": 3, "messages": 2});
     *lock(&engine.rows) = vec![row(0, "S", None, 0, None), row(1, "S", None, 0, None), changed, row(3, "S", None, 1, Some("title"))];
-    let detail = json!({"request": {"turn": 0, "step": 0, "provider": "anthropic", "model": "m", "max_tokens": 100, "thinking_mode": "off",
+    let detail = json!({"request": {"turn": 0, "step": 0, "provider": "anthropic", "model": "m", "max_tokens": 100, "thinking": "off",
         "system": [{"role": "base", "cache": null, "source": "identity", "origin": "kernel", "text": "you"}], "tools": [{"name": "Read"}], "messages": []},
         "response": {}});
     *lock(&engine.details) = vec![(0, detail.clone()), (2, detail)];
@@ -537,14 +537,14 @@ async fn a_call_in_full_has_its_references_fetched_and_its_tool_results() {
     *lock(&engine.blobs) = vec![("s.0123456789abcdef".into(), json!({"role": "base", "cache": null, "source": "identity", "origin": "plugin:p1", "text": "from a blob"}))];
     *lock(&engine.details) = vec![
         (0, json!({
-            "request": {"session_id": "S", "turn": 0, "step": 0, "provider": "anthropic", "model": "m", "max_tokens": 100, "thinking_mode": "off", "effort": "high",
+            "request": {"session_id": "S", "turn": 0, "step": 0, "provider": "anthropic", "model": "m", "max_tokens": 100, "thinking": "off", "effort": "high",
                 "system": [{"blob": "s.0123456789abcdef", "bytes": 1}, {"missing": "s.dead"}],
                 "tools": {"blob": "t.aaaaaaaaaaaaaaaa", "bytes": 99999999999u64},
                 "messages": [{"missing": "m.1"}, {"role": "user", "content": []}]},
             "response": {"status": "ok", "text": "hi", "thinking_chars": 0, "stop_reason": "tool_use", "duration_ms": 5,
                 "tool_uses": [{"id": "u1", "name": "Read", "input": {}}, {"id": "u2", "name": "Bash", "input": {}}]}})),
         (2, json!({
-            "request": {"session_id": "S", "turn": 0, "step": 1, "provider": "anthropic", "model": "m", "max_tokens": 100, "thinking_mode": "off",
+            "request": {"session_id": "S", "turn": 0, "step": 1, "provider": "anthropic", "model": "m", "max_tokens": 100, "thinking": "off",
                 "system": [], "tools": [], "messages": [
                     {"role": "user", "content": [{"type": "text", "text": "go"}]},
                     {"role": "user", "content": [

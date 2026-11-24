@@ -720,7 +720,7 @@ fn set_model_params(session: &str, choice: &ModelChoice) -> Value {
     if let Some(effort) = &choice.effort {
         params["effort"] = json!(effort);
     }
-    if let Some(thinking) = &choice.thinking_mode {
+    if let Some(thinking) = &choice.thinking {
         params["thinking"] = json!(thinking);
     }
     params
@@ -1332,7 +1332,7 @@ mod tests {
 
     #[test]
     fn a_model_choice_names_only_what_it_changes() {
-        let choice = ModelChoice { model: Some("m".into()), effort: Some(Some("high".into())), thinking_mode: Some(None), ..Default::default() };
+        let choice = ModelChoice { model: Some("m".into()), effort: Some(Some("high".into())), thinking: Some(None), ..Default::default() };
         assert_eq!(set_model_params("s", &choice), json!({"session_id": "s", "model": "m", "effort": "high", "thinking": null}));
         let provider = ModelChoice { provider: Some("p".into()), ..Default::default() };
         assert_eq!(set_model_params("s", &provider), json!({"session_id": "s", "provider": "p"}));

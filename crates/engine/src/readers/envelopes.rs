@@ -135,7 +135,7 @@ impl ProtocolReader {
             request.provider,
             request.model,
             request.max_tokens,
-            request.thinking_mode,
+            request.thinking,
             system,
             tools,
         );

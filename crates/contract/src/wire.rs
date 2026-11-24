@@ -1100,16 +1100,16 @@ pub struct ModelChoice {
     #[cfg_attr(feature = "ts", ts(optional, type = "string | null"))]
     pub effort: Option<Option<String>>,
     /// The session's own thinking switch: `auto`, `off` or `on`; `null` gives it back to the
-    /// settings' `model.thinking_mode`.
+    /// settings' `model.thinking`.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "double_option")]
     #[cfg_attr(feature = "ts", ts(optional, type = "string | null"))]
-    pub thinking_mode: Option<Option<String>>,
+    pub thinking: Option<Option<String>>,
 }
 
 impl ModelChoice {
     /// Whether it says anything to change.
     pub fn is_empty(&self) -> bool {
-        self.model.is_none() && self.provider.is_none() && self.effort.is_none() && self.thinking_mode.is_none()
+        self.model.is_none() && self.provider.is_none() && self.effort.is_none() && self.thinking.is_none()
     }
 }
 
@@ -1497,11 +1497,11 @@ mod tests {
     #[test]
     fn a_session_model_change_tells_left_out_from_given_back() {
         let read = |v: serde_json::Value| serde_json::from_value::<SessionModelParams>(v).unwrap();
-        let both = read(json!({"session_id": "s", "model": "m", "effort": "high", "thinking_mode": null, "space": "chat"}));
-        assert_eq!(both.choice, ModelChoice { model: Some("m".into()), provider: None, effort: Some(Some("high".into())), thinking_mode: Some(None) });
+        let both = read(json!({"session_id": "s", "model": "m", "effort": "high", "thinking": null, "space": "chat"}));
+        assert_eq!(both.choice, ModelChoice { model: Some("m".into()), provider: None, effort: Some(Some("high".into())), thinking: Some(None) });
         assert_eq!(both.space.as_deref(), Some("chat"));
         // Written back as read: a key left out stays out, a `null` stays `null`.
-        assert_eq!(serde_json::to_value(&both).unwrap(), json!({"session_id": "s", "space": "chat", "model": "m", "effort": "high", "thinking_mode": null}));
+        assert_eq!(serde_json::to_value(&both).unwrap(), json!({"session_id": "s", "space": "chat", "model": "m", "effort": "high", "thinking": null}));
         let none = read(json!({"session_id": "s"}));
         assert!(none.choice.is_empty());
         assert!(serde_json::from_value::<SessionModelParams>(json!({"session_id": "s", "effort": 3})).is_err());

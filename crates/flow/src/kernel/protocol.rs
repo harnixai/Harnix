@@ -75,9 +75,10 @@ pub fn rule_tool(pattern: &str) -> String {
     }
 }
 
-/// A session's `ask` permission rules for tool patterns, each rule once: every call of those
-/// tools comes to be judged.
-pub fn ask_rules(patterns: &[String]) -> Value {
+/// A session's `ask` permission rules for tool patterns, as the engine's rule strings (a tool's
+/// name, or a namespace for every tool under it), each once: every call of those tools comes to
+/// be judged.
+pub fn ask_rules(patterns: &[String]) -> Vec<String> {
     let mut tools: Vec<String> = vec![];
     for p in patterns {
         let t = rule_tool(p);
@@ -85,12 +86,7 @@ pub fn ask_rules(patterns: &[String]) -> Value {
             tools.push(t);
         }
     }
-    Value::Array(
-        tools
-            .into_iter()
-            .map(|t| serde_json::json!({"source": "session", "behavior": "ask", "tool_name": t}))
-            .collect(),
-    )
+    tools
 }
 
 /// A SKILL.md body without its front matter.
@@ -368,14 +364,7 @@ mod tests {
     fn a_group_is_asked_by_its_namespace() {
         let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let rules = ask_rules(&v(&["Bash", "mcp__db__*", "mcp__db__insert", "Note*", "Bash"]));
-        let names: Vec<&str> = rules
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["tool_name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["Bash", "mcp__db", "mcp__db__insert", "Note"]);
-        assert!(rules.as_array().unwrap().iter().all(|r| r["behavior"] == "ask"));
+        assert_eq!(rules, ["Bash", "mcp__db", "mcp__db__insert", "Note"]);
     }
 
     #[test]

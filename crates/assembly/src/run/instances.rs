@@ -80,6 +80,9 @@ fn registry(
     factory.providers_from = Some(roots.engine.clone());
     factory.recording = recording;
     factory.names = names.clone();
+    // Every engine this process builds or spawns asks the product's key store for a key its
+    // provider's variable does not give.
+    factory.keys = Some(harnix_engine::ProviderKeys::new(roots.keys(names.product_name())));
     // What the extensions give every engine this process builds or spawns.
     factory.providers.extend(lifecycle::everywhere(records));
     let mut registry = RegistryConfig {

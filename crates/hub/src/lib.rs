@@ -539,7 +539,12 @@ pub(crate) fn refuse_hub_owned_options(params: &Value) -> Result<(), RpcError> {
     let Some(options) = params.get("options").and_then(Value::as_object) else {
         return Ok(());
     };
-    match harnix_engine_link::HUB_OWNED_OPTIONS.iter().find(|key| options.contains_key(**key)) {
+    let given = |path: &str| {
+        let mut keys = path.split('.');
+        let first = keys.next().and_then(|k| options.get(k));
+        keys.fold(first, |at, k| at.and_then(|v| v.get(k))).is_some()
+    };
+    match harnix_engine_link::HUB_OWNED_OPTIONS.iter().find(|path| given(path)) {
         Some(key) => Err(RpcError::refused(format!(
             "session option `{key}` is the hub's to set, from the space and the preset: a caller does not give it"
         ))),
@@ -651,11 +656,18 @@ mod options_tests {
     #[test]
     fn options_the_hub_owns_are_refused_by_name_and_the_rest_pass() {
         for key in harnix_engine_link::HUB_OWNED_OPTIONS {
-            let refused = refuse_hub_owned_options(&json!({"options": {"model": "m", key: true}})).unwrap_err();
+            let mut options = json!({"model": "m"});
+            let mut at = &mut options;
+            let keys: Vec<&str> = key.split('.').collect();
+            for (i, k) in keys.iter().enumerate() {
+                at[*k] = if i + 1 == keys.len() { json!(true) } else { json!({}) };
+                at = &mut at[*k];
+            }
+            let refused = refuse_hub_owned_options(&json!({"options": options})).unwrap_err();
             assert_eq!(refused.code, codes::REFUSED);
             assert!(refused.message.contains(key), "{}", refused.message);
         }
-        let allowed = json!({"options": {"model": "m", "permission_mode": "default", "recorder": {"name": "r"}}});
+        let allowed = json!({"options": {"model": "m", "settings": {"permissions": {"mode": "default"}}, "recorder": {"name": "r"}}});
         assert!(refuse_hub_owned_options(&allowed).is_ok());
         assert!(refuse_hub_owned_options(&json!({})).is_ok());
     }

@@ -455,12 +455,7 @@ mod tests {
         let g: Vec<String> = ["Bash", "mcp__db__*"].map(String::from).to_vec();
         assert_eq!(
             ask_rules(&asked_tools(&def, &policies, &g)),
-            json!([
-                {"source": "session", "behavior": "ask", "tool_name": "Bash"},
-                {"source": "session", "behavior": "ask", "tool_name": "mcp__db"},
-                {"source": "session", "behavior": "ask", "tool_name": "mcp__desk__emit_row"},
-                {"source": "session", "behavior": "ask", "tool_name": "Read"},
-            ])
+            ["Bash", "mcp__db", "mcp__desk__emit_row", "Read"]
         );
     }
 

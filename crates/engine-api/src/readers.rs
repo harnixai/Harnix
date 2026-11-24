@@ -367,7 +367,7 @@ pub struct CallDetailInput {
     pub max_tokens: u32,
     /// The engine's.
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
-    pub thinking_mode: Value,
+    pub thinking: Value,
     /// The engine's; `null` when none was set.
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub effort: Value,
@@ -386,14 +386,14 @@ impl CallDetailInput {
         messages: Vec<Value>,
         model: String,
         max_tokens: u32,
-        thinking_mode: Value,
+        thinking: Value,
         effort: Value,
         provider: String,
         purpose: Option<String>,
         turn: u32,
         step: u32,
     ) -> Self {
-        Self { session_id, system, tools, messages, model, max_tokens, thinking_mode, effort, provider, purpose, turn, step }
+        Self { session_id, system, tools, messages, model, max_tokens, thinking, effort, provider, purpose, turn, step }
     }
 }
 
@@ -584,7 +584,7 @@ pub struct Envelope {
     pub model: String,
     pub max_tokens: u32,
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
-    pub thinking_mode: Value,
+    pub thinking: Value,
     pub system: Vec<SystemBlock>,
     #[cfg_attr(feature = "ts", ts(type = "unknown[]"))]
     pub tools: Vec<Value>,
@@ -600,11 +600,11 @@ impl Envelope {
         provider: String,
         model: String,
         max_tokens: u32,
-        thinking_mode: Value,
+        thinking: Value,
         system: Vec<SystemBlock>,
         tools: Vec<Value>,
     ) -> Self {
-        Self { reason: reason.to_string(), turn, step, ts, provider, model, max_tokens, thinking_mode, system, tools }
+        Self { reason: reason.to_string(), turn, step, ts, provider, model, max_tokens, thinking, system, tools }
     }
 }
 

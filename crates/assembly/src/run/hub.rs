@@ -210,6 +210,7 @@ mod tests {
             engine: "/e".into(),
             projects: "/p".into(),
             state: "/s".into(),
+            keychain: false,
         };
         let profile = Profile::default();
         assert_eq!(shell(&profile, &roots, false).brand.icon, None);

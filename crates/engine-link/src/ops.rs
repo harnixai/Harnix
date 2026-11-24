@@ -42,8 +42,9 @@ pub const TITLE_MAX: usize = 200;
 
 /// The session options only the hub fills — from the session's space and its scene layer — and a
 /// caller never gives: the tools and skills a session sees, whether someone answers its
-/// questions and which questions it may put, its naming, and its prompt.
-pub const HUB_OWNED_OPTIONS: [&str; 6] = ["host_tools", "skill_dirs", "attended", "auto_name", "prompt", "prompt_types"];
+/// questions and which questions it may put, its naming, and its prompt (in the session's own
+/// settings). Each is a path in the options, `.` between its keys.
+pub const HUB_OWNED_OPTIONS: [&str; 6] = ["host_tools", "skill_dirs", "attended", "auto_name", "prompt_types", "settings.prompt"];
 
 /// The turn states a session can be in: a turn is running, or the engine holds the session to
 /// rebuild it or to operate on its context.

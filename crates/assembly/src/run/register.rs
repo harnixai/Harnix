@@ -105,6 +105,7 @@ mod tests {
             engine: dir.join("engine"),
             projects: dir.join("projects"),
             state: dir.join("state"),
+            keychain: false,
         }
     }
 
