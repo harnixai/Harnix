@@ -37,6 +37,8 @@ pub(crate) struct Diagnostics {
     /// The router whose table `table` lists; set once it exists, and weak because the router
     /// holds the rows that hold this.
     pub router: OnceLock<Weak<Router>>,
+    /// The resolved profile, redacted (`harnix.diagnostics.bundle`); set at admission.
+    pub profile: OnceLock<Value>,
 }
 
 impl Diagnostics {
@@ -46,7 +48,7 @@ impl Diagnostics {
 
     /// The versions, with the engine's own account of itself in `agix` once the main instance has
     /// answered its handshake: its capabilities and modules besides the compiled-in pair.
-    fn versions(&self) -> Value {
+    pub(crate) fn versions(&self) -> Value {
         let mut versions = self.versions.clone();
         let identity = self.instances.get().and_then(|r| r.identity(harnix_contract::MAIN_INSTANCE));
         if let (Some(identity), Some(agix)) = (identity, versions.get_mut("agix")) {

@@ -940,6 +940,7 @@ worktree 有没提交的改动、分支上有没合进项目 `HEAD` 的提交就
   （iframe 经桥要、被拒的名字与理由，留最近 20 条）。只是这一页的，刷新就清零；一个面 5 分钟内失败 3 次就被置于一旁。
 - **界面部件**：注册表拒掉的贡献与理由，含注册进了没人定义的点、最后被丢掉的那些。
 - **自检**：`engine.daemon.doctor`。
+- **诊断包**：「生成诊断包」按钮，下载一个 JSON（§12.3）。
 - 然后是别的包放进这一节的区块（见下），各在自己的标题下。
 
 `harnix.extensions`（每个扩展：id、信任、载体、版本、启用、授予、行数、停用理由）、`harnix.diagnostics`（扩展、授予、路由表、主题、路由、迁移）与
@@ -1004,3 +1005,23 @@ kv 加 `/data`）；模式 3 另有扩展进程 stderr 的最后几行（至多 
 
 每行：时间、级别（错误、警告着色）、扩展 id、来源（调用中 / 扩展包 / stderr / 宿主，悬停是 tracing 的 target）、消息（之后跟着事件的其余字段 `name=value`）。
 页面至多留 1000 行。
+
+### 12.3 诊断包：`harnix.diagnostics.bundle`
+
+报问题要附的东西一次收齐：设备的内核方法（审计里记为有后果的调用），参数 `{lines?, audit?}`（各缺省 200，至多 1000）。设置 → 诊断的「生成诊断包」调它，把结果存成
+`diagnostics-<时间>.json`。内容：
+
+| 键 | 是什么 |
+|---|---|
+| `versions` | `--version` 的全部：应用、Harnix、Agix（含引擎自报的能力与模块）、扩展 API、贡献点 API、协议 |
+| `diagnostics` | `harnix.diagnostics` 的整份（扩展、路由表、传输） |
+| `doctor` | `engine.daemon.doctor` |
+| `packages` | `packages.list`（含 `runtime`：载体、沙箱、`dev`）；没链 `packages` 扩展就是 `{"unavailable": …}` |
+| `extension_log` | 最近 `lines` 行扩展日志，每行带 `call_id`、`session_id`、`turn_id`、`tool_use_id`（§12.2） |
+| `audit` | 最近 `audit` 条路由决定，新的在前 |
+| `profile` | 解析后的 profile：`[engine]`、`[[instances]]`、`[transport]`、`[brand]`、`[shell]`、`[ui]`、`[extensions]`、`[ext.<id>]` |
+
+整份在返回前统一脱敏，任何深度都一样：键名带 `token`、`secret`、`password`、`credential`、`authorization`、`api_key`、`cookie`、`_key` 的字符串值只留引用
+（`$NAME`、`env:NAME`、`file:`、`keychain:`、`vault:` 开头的原样保留），其余换成 `<redacted>`；键名以 `_env`、`_ref`、`_var`、`_file` 结尾的本来就是引用，不动。
+本机路径（`/…`、`~/…`、`C:\…`，至少两级）整串换成 `path:<64 位哈希>`，一段文字里的路径逐个换；同一路径在整份里哈希相同，所以仍能看出「是同一个」，但还原不了
+（项目根 `project_root` 属于本机路径，同此）。日志消息里夹着的密钥没有键名可认，不在此列：消息本来就不该写密钥。

@@ -61,6 +61,8 @@ pub(super) struct Parts {
     pub package_sections: std::collections::BTreeMap<String, serde_json::Value>,
     /// The components whose section turns their processes' sandbox off.
     pub unsandboxed: std::collections::BTreeSet<String>,
+    /// The resolved profile, redacted, for `harnix.diagnostics.bundle`.
+    pub profile: serde_json::Value,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -88,6 +90,7 @@ pub(super) fn admit(
         extensions: RwLock::new(Vec::new()),
         dynamic: OnceLock::new(),
         router: OnceLock::new(),
+        profile: OnceLock::from(parts.profile.clone()),
     });
     let router = Arc::new(Router::new(table, grants.clone(), audit));
     let _ = diagnostics.router.set(Arc::downgrade(&router));

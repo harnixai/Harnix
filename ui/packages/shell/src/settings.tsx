@@ -263,6 +263,7 @@ export function Diagnostics({ app }: { app: App }) {
   const t = useT();
   const registry = useRegistry(app.registry);
   const [report, setReport] = useState<{ running: true } | { error: string } | { health?: DoctorHealth; settings_tiers?: DoctorTier[] } | null>(null);
+  const [bundle, setBundle] = useState<string | null>(null);
   const refused = registry.refusals();
   return (
     <>
@@ -311,6 +312,30 @@ export function Diagnostics({ app }: { app: App }) {
         <Glyph name="refresh" className="glyph" />
         {t("settings.doctorRun")}
       </button>
+      <button
+        type="button"
+        className="btn sm outline"
+        data-testid="diagnostics-bundle"
+        onClick={() => {
+          app
+            .call("harnix.diagnostics.bundle", {})
+            .then((bundle) => {
+              const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" }));
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = `diagnostics-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+              setBundle(null);
+            })
+            .catch((e: unknown) => setBundle(errorText(e)));
+        }}
+      >
+        <Glyph name="download" className="glyph" />
+        {t("settings.bundle")}
+      </button>
+      {bundle ? <div className="hint err">{bundle}</div> : null}
+      <div className="hint">{t("settings.bundleHint")}</div>
       {report && "running" in report ? <div className="hint">{t("common.running")}</div> : null}
       {report && "error" in report ? <div className="hint err">{report.error}</div> : null}
       {report && "health" in report ? (

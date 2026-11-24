@@ -86,6 +86,7 @@
       "harnix.audit",
       "harnix.bulk.upload",
       "harnix.diagnostics",
+      "harnix.diagnostics.bundle",
       "harnix.extensions",
       "harnix.hello",
       "harnix.inbox",

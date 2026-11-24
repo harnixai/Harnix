@@ -7,6 +7,7 @@
 //! Everything not named anywhere is refused — the table is an allow-list, so a new method is
 //! unreachable until someone writes it down (concept §3.4).
 
+mod bundle;
 mod hello;
 mod ui;
 
@@ -22,6 +23,7 @@ use serde_json::{json, Value};
 
 use crate::gate::{Behind, Diagnostics};
 
+pub(crate) use bundle::{profile_value, Bundle};
 pub(crate) use hello::Hello;
 pub(crate) use ui::{UiModules, UiTopic, UI};
 
@@ -145,6 +147,8 @@ pub fn table(behind: &Behind) -> RouteTable {
         // Every extension, and why one does nothing: what a person asks first.
         Row::method("harnix.extensions", Access::device().with_extensions(), answer(|d, _| d.list())),
         Row::method("harnix.diagnostics", Access::device().with_extensions(), answer(|d, _| d.report())),
+        // Everything a bug report needs, as one JSON, secrets as references and paths as hashes.
+        Row::method("harnix.diagnostics.bundle", Access::device().consequential(), Arc::new(Bundle(behind.diagnostics.clone()))),
         // Each extension's log: what this process logged as one extension's. Lines can say more
         // than a person meant a package to read, so it is for an extension granted to look into
         // the process; a device reads it through `observability.extensions.log`.

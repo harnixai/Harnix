@@ -120,6 +120,7 @@ pub(crate) async fn start_process(app: AppBuilder, cli: &Cli, basis: &Basis) -> 
             runtime_modules: profile.ui.runtime_modules,
             package_sections,
             unsandboxed: harnix_host::spawn::unsandboxed(&records),
+            profile: crate::kernel_rows::profile_value(profile),
         },
         admission::Identity { name: &name, version: &version },
     );

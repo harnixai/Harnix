@@ -2148,6 +2148,20 @@
     },
     {
       "access": {
+        "consequential": true,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "harnix.diagnostics.bundle",
+      "owner": "kernel:assembly"
+    },
+    {
+      "access": {
         "consequential": false,
         "device": true,
         "extensions": [
