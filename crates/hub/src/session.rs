@@ -26,6 +26,8 @@ pub(crate) struct QueueItem {
     /// The calls the send was made on behalf of, the sender's own included: what the turn it
     /// starts is on behalf of.
     pub chain: harnix_kernel::Chain,
+    /// Who the turn it starts is on behalf of, as its record says (`wire::TurnRecord::origin`).
+    pub origin: Option<String>,
 }
 
 impl QueueItem {
@@ -90,6 +92,10 @@ pub(crate) struct SessionState {
     /// The running turn's answer and tool calls, as its events went by: what settling reports as
     /// `outcome.text` and `outcome.tool_calls` (ipdrun-41).
     pub answer: Answer,
+    /// What the running turn came to so far, for its record.
+    pub tally: crate::tally::Tally,
+    /// The project the session works in, as the engine last said: what its turns' records name.
+    pub project_root: Option<String>,
 }
 
 /// What a turn said, which tools it called and which files they wrote, gathered from its events.
@@ -174,8 +180,11 @@ pub(crate) async fn route_event(
     if extension {
         state.replay.hold_to(crate::links::EXTENSION_BUFFER_FRAMES);
     }
+    if state.running_turn.is_some() && !turn_id.is_empty() {
+        state.tally.take(kind, crate::now_ms());
+    }
     match kind {
-        SessionEventKind::Compacted => state.compacted = true,
+        SessionEventKind::Compacted { .. } => state.compacted = true,
         // What was drawn past the point it went back to is gone, its frames with it; the frame
         // itself goes to whoever watches, and no one catches up on it.
         SessionEventKind::Rewound { messages } => {
@@ -313,8 +322,18 @@ impl Hub {
     ) -> Result<Option<u64>, RpcError> {
         let session_id = key.1.as_str();
         let subscribed = {
-            let guard = self.inner.lock().await;
-            guard.sessions.get(key).is_some_and(|s| s.subscribed)
+            let mut guard = self.inner.lock().await;
+            let root = info.project_root().and_then(Value::as_str).map(str::to_string);
+            match guard.sessions.get_mut(key) {
+                Some(state) => {
+                    state.project_root = root;
+                    state.subscribed
+                }
+                None => {
+                    guard.sessions.entry(key.clone()).or_default().project_root = root;
+                    false
+                }
+            }
         };
         if subscribed {
             return Ok(None);

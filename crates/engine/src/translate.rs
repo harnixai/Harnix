@@ -13,7 +13,7 @@ use std::sync::Arc;
 use harnix_contract::wire::{ModelChoice, RemovedTurn, RewindParams, RewindResult, RewindScope, RewindTo, RewoundConversation, RewoundFiles};
 use harnix_contract::wire::{HookRow, HookSource, SessionHooks, SessionSkills, ShadowedSkill, SkillDirRow, SkillRow, SkillTier, SkillUserTier};
 use harnix_contract::RpcError;
-use harnix_engine_link::events::{Completion, DaemonEventKind, EngineEvent, FileWrite, Fragment, Joins, Prompt, SessionEventKind, Waiting};
+use harnix_engine_link::events::{Completion, DaemonEventKind, EngineEvent, FileWrite, Fragment, Joins, Prompt, SessionEventKind, TaskEnd, Waiting};
 use harnix_engine_link::ops::{codes, Answer, EngineOps, Entry, HistoryPage, Message, PermissionModeChoice, Said, SessionCreated, SessionInfo, SessionSetup, Subscribed, Tasks, TurnInput};
 use harnix_engine_api::{Delivery, ToolError, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
@@ -103,7 +103,12 @@ const TASK_STARTED: &str = "task_started";
 const TASK_FINISHED: &str = "task_finished";
 const TASK_UPDATED: &str = "task_updated";
 const COMPACT: &str = "compact";
+const STEP_START: &str = "step_start";
+const STEP_END: &str = "step_end";
+const PROVIDER_SWITCHED: &str = "provider_switched";
 const TURN_COMPLETE: &str = "turn_complete";
+/// A turn ended in an error: told only to the subscribers that did not start it.
+const TURN_ERROR: &str = "error";
 /// A host rewound the session (daemon protocol §6.3): `seq` is how many messages it has now.
 const REWOUND: &str = "rewound";
 const SUBSCRIPTION_DROPPED: &str = "subscription_dropped";
@@ -842,6 +847,7 @@ fn session_event(mut params: Value) -> Option<EngineEvent> {
                         .and_then(|t| t.pointer("/detail/agent_session_id"))
                         .and_then(Value::as_str)
                         .map(str::to_string),
+                    ended: (kind_name == TASK_FINISHED).then(|| task_end(task.unwrap_or(&Value::Null))),
                 },
                 None => SessionEventKind::Other,
             }
@@ -856,7 +862,31 @@ fn session_event(mut params: Value) -> Option<EngineEvent> {
         // A trim swaps old tool results for a placeholder and keeps every message: the
         // transcript is not shorter for it.
         COMPACT if event.get("trim").and_then(Value::as_bool) == Some(true) => SessionEventKind::Other,
-        COMPACT => SessionEventKind::Compacted,
+        COMPACT => SessionEventKind::Compacted {
+            tokens_before: event.get("tokens_before").and_then(Value::as_u64),
+            tokens_after: event.get("tokens_after").and_then(Value::as_u64),
+        },
+        STEP_START => match event.get("step").and_then(Value::as_u64) {
+            Some(step) => SessionEventKind::StepStarted { step },
+            None => SessionEventKind::Other,
+        },
+        STEP_END => match event.get("step").and_then(Value::as_u64) {
+            Some(step) => {
+                let served = |k: &str| event.get("served").and_then(|s| s.get(k)).and_then(Value::as_str).map(str::to_string);
+                SessionEventKind::StepEnded {
+                    step,
+                    usage: event.get("usage").cloned().unwrap_or(Value::Null),
+                    provider: served("provider"),
+                    model: served("model"),
+                }
+            }
+            None => SessionEventKind::Other,
+        },
+        PROVIDER_SWITCHED => {
+            let named = |k: &str| event.get(k).and_then(Value::as_str).map(str::to_string);
+            SessionEventKind::ProviderSwitched { from: named("from"), to: named("to"), task: named("task") }
+        }
+        TURN_ERROR => SessionEventKind::TurnFailed { kind: field("code") },
         REWOUND => SessionEventKind::Rewound { messages: event.get("seq").and_then(Value::as_u64).unwrap_or(0) },
         TURN_COMPLETE => SessionEventKind::TurnComplete(completion(&event)),
         _ => SessionEventKind::Other,
@@ -954,12 +984,30 @@ fn prompt(value: Value) -> Prompt {
 
 fn completion(event: &Value) -> Completion {
     let present = |k: &str| event.get(k).filter(|v| !v.is_null()).cloned();
+    let count = |k: &str| event.get(k).and_then(Value::as_u64);
     Completion::new(
         event.get("stop_reason").cloned().unwrap_or(Value::Null),
         event.get("usage").cloned().unwrap_or(Value::Null),
     )
+    .with_usage_breakdown(present("usage_breakdown"))
+    .with_counts(count("api_calls"), count("tool_calls"))
+    .with_context_tokens(event.pointer("/context/tokens").and_then(Value::as_u64))
     .with_structured_output(present("structured_output"))
     .with_message(present("message"))
+}
+
+/// How a finished task came out, off its row (`session.tasks`' shape).
+fn task_end(task: &Value) -> TaskEnd {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
+    let ms = |k: &str| task.get(k).and_then(Value::as_u64);
+    let ran = match (ms("started_ms"), ms("ended_ms")) {
+        (Some(start), Some(end)) => Some(end.saturating_sub(start)),
+        _ => None,
+    };
+    TaskEnd::new(text(task.get("kind")).unwrap_or_default(), text(task.get("status")).unwrap_or_default())
+        .usage(task.get("usage").cloned().unwrap_or(Value::Null), ran)
+        .started_by(text(task.pointer("/detail/tool_use_id")))
+        .served(text(task.pointer("/detail/provider")), text(task.pointer("/detail/model")))
 }
 
 /// The text of one transcript message, whether its content is a string or blocks.
@@ -1062,7 +1110,7 @@ pub(crate) fn stir(frame: &Value) -> Option<(String, Stir)> {
         SESSION_EVENT => {
             let session = params.get("session_id").and_then(Value::as_str)?.to_string();
             let stir = match params.pointer("/event/kind").and_then(Value::as_str) {
-                Some(TURN_COMPLETE | "error") => Stir::TurnEnded,
+                Some(TURN_COMPLETE | TURN_ERROR) => Stir::TurnEnded,
                 _ => Stir::Other,
             };
             Some((session, stir))
@@ -1399,16 +1447,16 @@ mod tests {
         assert_eq!(args, SessionEventKind::Fragment(Fragment::new(Joins::ToolArgs("c".into()), "partial_json", "{")));
         assert_eq!(
             kind_of(json!({"kind": "task_finished", "task": {"task_id": "k"}})),
-            SessionEventKind::Task { task_id: "k".into(), started: false, session: None, live: false }
+            SessionEventKind::Task { task_id: "k".into(), started: false, session: None, live: false, ended: Some(TaskEnd::default()) }
         );
         assert_eq!(
             kind_of(json!({"kind": "task_started", "task": {"task_id": "k", "detail": {"agent_session_id": "sub"}}})),
-            SessionEventKind::Task { task_id: "k".into(), started: true, session: Some("sub".into()), live: false }
+            SessionEventKind::Task { task_id: "k".into(), started: true, session: Some("sub".into()), live: false, ended: None }
         );
         let member = json!({"kind": "task_started", "task": {"task_id": "member-1", "status": "idle"}});
         assert_eq!(
             kind_of(member),
-            SessionEventKind::Task { task_id: "member-1".into(), started: true, session: None, live: false }
+            SessionEventKind::Task { task_id: "member-1".into(), started: true, session: None, live: false, ended: None }
         );
         let running = json!({"kind": "task_started", "task": {"task_id": "k", "status": "running"}});
         assert!(matches!(kind_of(running), SessionEventKind::Task { live: true, .. }));
@@ -1417,8 +1465,55 @@ mod tests {
         assert_eq!(kind_of(updated("idle")), SessionEventKind::TaskChanged { task_id: "k".into(), live: false });
         assert_eq!(kind_of(json!({"kind": "task_updated"})), SessionEventKind::Other);
         assert_eq!(kind_of(json!({"kind": "compact", "strategy": "MicroCompact", "trim": true})), SessionEventKind::Other);
-        assert_eq!(kind_of(json!({"kind": "compact", "strategy": "Summary"})), SessionEventKind::Compacted);
+        assert_eq!(
+            kind_of(json!({"kind": "compact", "strategy": "Summary", "tokens_before": 9000, "tokens_after": 2000})),
+            SessionEventKind::Compacted { tokens_before: Some(9000), tokens_after: Some(2000) }
+        );
         assert_eq!(kind_of(json!({"kind": "assistant_message"})), SessionEventKind::Other);
+    }
+
+    /// What a turn's record is made of, read off the frames that carry it.
+    #[test]
+    fn a_steps_tasks_and_ends_points_are_read_off_their_frames() {
+        assert_eq!(kind_of(json!({"kind": "step_start", "step": 1})), SessionEventKind::StepStarted { step: 1 });
+        let usage = json!({"input_tokens": 10, "output_tokens": 2});
+        assert_eq!(
+            kind_of(json!({"kind": "step_end", "step": 1, "stop_reason": "tool_use", "tool_calls": 1, "usage": usage, "seq": 4,
+                "served": {"provider": "deepseek", "model": "flash"}})),
+            SessionEventKind::StepEnded { step: 1, usage: usage.clone(), provider: Some("deepseek".into()), model: Some("flash".into()) }
+        );
+        assert_eq!(
+            kind_of(json!({"kind": "step_end", "step": 0, "usage": usage})),
+            SessionEventKind::StepEnded { step: 0, usage: usage.clone(), provider: None, model: None }
+        );
+        assert_eq!(
+            kind_of(json!({"kind": "provider_switched", "from": "a", "to": "b", "reason": [], "task": "main"})),
+            SessionEventKind::ProviderSwitched { from: Some("a".into()), to: Some("b".into()), task: Some("main".into()) }
+        );
+        assert_eq!(
+            kind_of(json!({"kind": "error", "code": "rate_limited", "message": "rate_limited: slow down", "retryable": true})),
+            SessionEventKind::TurnFailed { kind: "rate_limited".into() }
+        );
+        let finished = json!({"kind": "task_finished", "task": {"task_id": "k", "kind": "agent", "status": "done",
+            "started_ms": 1000, "ended_ms": 4500, "usage": usage,
+            "detail": {"agent_session_id": "sub", "tool_use_id": "tu1", "provider": "deepseek", "model": "flash", "description": "secret"}}});
+        let SessionEventKind::Task { ended: Some(end), session, .. } = kind_of(finished) else { panic!() };
+        assert_eq!(session.as_deref(), Some("sub"));
+        assert_eq!(
+            end,
+            TaskEnd::new("agent", "done")
+                .usage(usage.clone(), Some(3500))
+                .started_by(Some("tu1".into()))
+                .served(Some("deepseek".into()), Some("flash".into()))
+        );
+        let complete = json!({"kind": "turn_complete", "stop_reason": "end_turn", "api_calls": 2, "tool_calls": 1, "seq": 14,
+            "usage": usage, "usage_breakdown": {"own": usage, "side": {}, "delegates": {}},
+            "context": {"tokens": 120000, "compact_threshold": 150000, "window": 200000}, "persisted": true});
+        let SessionEventKind::TurnComplete(c) = kind_of(complete) else { panic!() };
+        assert_eq!((c.api_calls, c.tool_calls, c.context_tokens), (Some(2), Some(1), Some(120000)));
+        assert_eq!(c.usage_breakdown, Some(json!({"own": usage, "side": {}, "delegates": {}})));
+        let SessionEventKind::TurnComplete(bare) = kind_of(json!({"kind": "turn_complete", "stop_reason": "end_turn"})) else { panic!() };
+        assert_eq!((bare.usage_breakdown, bare.api_calls, bare.context_tokens), (None, None, None));
     }
 
     fn kind_of(event: Value) -> SessionEventKind {

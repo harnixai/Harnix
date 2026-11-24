@@ -167,6 +167,8 @@ fn contract(cfg: &Config) -> Generated {
         RewindResult,
         // The hub's frames.
         EventFrame, ToolCallOutcome, TurnOutcome, TurnSettled, QueueFrame, SessionResync, TopicFrame, TopicEnded,
+        // What a turn and a task came to: an observer of sessions' records.
+        StepRecord, ToolRecord, CompactRecord, ProviderSwitch, TurnErrorRecord, TurnRecord, TaskRecord, SessionRecord,
         // Feedback on an answer.
         Rating, FeedbackCategory, Feedback, FeedbackFiled, FeedbackNotice,
         // Answering a session's asks.
@@ -181,7 +183,7 @@ fn contract(cfg: &Config) -> Generated {
     Generated {
         path: "core/src/protocol/generated/contract.ts",
         text: joined(
-            header("import type { Decision, EngineEvent, Goal, PromptEvent, Scene, SessionInfo, SessionRow, Usage } from \"../engine.ts\";\n"),
+            header("import type { Decision, EngineEvent, Goal, PromptEvent, Scene, SessionInfo, SessionRow, TurnUsageBreakdown, Usage } from \"../engine.ts\";\n"),
             parts,
         ),
     }

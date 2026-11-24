@@ -58,12 +58,24 @@ pub enum SessionEventKind {
     /// One of the session's tasks started (or finished): work that outlives the turn. `session`
     /// is the sub-agent's own session, when the task runs one: a session the engine made, whose
     /// parent this session is. `live`: it counts as running work now (a standing member between
-    /// two messages is idle, and does not).
-    Task { task_id: String, started: bool, session: Option<String>, live: bool },
+    /// two messages is idle, and does not). `ended`: how a finished one came out.
+    Task { task_id: String, started: bool, session: Option<String>, live: bool, ended: Option<TaskEnd> },
     /// A task that had started changed: it is running or waiting now, or idle, as `live` says.
     TaskChanged { task_id: String, live: bool },
-    /// The turn compacted the transcript, which is shorter for it.
-    Compacted,
+    /// One model call of the turn is being made; the same `step` again is that call resent, and
+    /// what it streamed before is void.
+    StepStarted { step: u64 },
+    /// One model call of the turn ended: what it used, and the provider and model that served it
+    /// when the call was routed.
+    StepEnded { step: u64, usage: Value, provider: Option<String>, model: Option<String> },
+    /// A model call went to a different provider than the session's call before it: `task` is
+    /// the kind of call.
+    ProviderSwitched { from: Option<String>, to: Option<String>, task: Option<String> },
+    /// The turn compacted the transcript, which is shorter for it: its size before and after, as
+    /// the engine estimated it.
+    Compacted { tokens_before: Option<u64>, tokens_after: Option<u64> },
+    /// The turn ended in an error, as told to a watcher that did not start it: the error's kind.
+    TurnFailed { kind: String },
     /// A host rewound the session: the conversation is `messages` long now, and what was drawn
     /// past it is gone. Not a turn's.
     Rewound { messages: u64 },
@@ -128,7 +140,17 @@ pub use harnix_contract::wire::Waiting;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Completion {
     pub stop_reason: Value,
+    /// Every model call of the turn, its sub-agents' and side calls' among them.
     pub usage: Value,
+    /// `usage` split three ways — the turn's own calls, its side calls, its sub-agents' — when the
+    /// engine splits it.
+    pub usage_breakdown: Option<Value>,
+    /// How many model calls the turn made, and how many tools it called.
+    pub api_calls: Option<u64>,
+    pub tool_calls: Option<u64>,
+    /// The size of the context its last call sent, by the provider's count; none when it made no
+    /// call.
+    pub context_tokens: Option<u64>,
     /// What the turn returned, for a scene that asks for structured output.
     pub structured_output: Option<Value>,
     /// Why it stopped, in words, when it says.
@@ -137,7 +159,23 @@ pub struct Completion {
 
 impl Completion {
     pub fn new(stop_reason: Value, usage: Value) -> Self {
-        Self { stop_reason, usage, structured_output: None, message: None }
+        Self { stop_reason, usage, ..Self::default() }
+    }
+
+    pub fn with_usage_breakdown(mut self, breakdown: Option<Value>) -> Self {
+        self.usage_breakdown = breakdown;
+        self
+    }
+
+    pub fn with_counts(mut self, api_calls: Option<u64>, tool_calls: Option<u64>) -> Self {
+        self.api_calls = api_calls;
+        self.tool_calls = tool_calls;
+        self
+    }
+
+    pub fn with_context_tokens(mut self, tokens: Option<u64>) -> Self {
+        self.context_tokens = tokens;
+        self
     }
 
     pub fn with_structured_output(mut self, output: Option<Value>) -> Self {
@@ -147,6 +185,48 @@ impl Completion {
 
     pub fn with_message(mut self, message: Option<Value>) -> Self {
         self.message = message;
+        self
+    }
+}
+
+/// How a task came out, as its `finished` event said: its kind and status, what its own model
+/// calls used, how long it ran by the engine's clock, and what it was started from.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TaskEnd {
+    /// The engine's word for what the task is (a sub-agent, a shell command, ...).
+    pub kind: String,
+    /// The engine's word for how it ended.
+    pub status: String,
+    /// What its own model calls used; `Null` for a task that makes none.
+    pub usage: Value,
+    pub ms: Option<u64>,
+    /// The tool call that started it, when one did.
+    pub tool_use_id: Option<String>,
+    /// Where a sub-agent's calls went, when the engine says.
+    pub provider: Option<String>,
+    pub model: Option<String>,
+}
+
+impl TaskEnd {
+    pub fn new(kind: impl Into<String>, status: impl Into<String>) -> Self {
+        Self { kind: kind.into(), status: status.into(), ..Self::default() }
+    }
+
+    pub fn usage(mut self, usage: Value, ms: Option<u64>) -> Self {
+        self.usage = usage;
+        self.ms = ms;
+        self
+    }
+
+    pub fn started_by(mut self, tool_use_id: Option<String>) -> Self {
+        self.tool_use_id = tool_use_id;
+        self
+    }
+
+    pub fn served(mut self, provider: Option<String>, model: Option<String>) -> Self {
+        self.provider = provider;
+        self.model = model;
         self
     }
 }

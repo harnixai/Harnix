@@ -49,6 +49,7 @@ mod scenes;
 mod session;
 mod skills;
 mod spaces;
+mod tally;
 mod topics;
 mod turns;
 mod views;
@@ -184,7 +185,14 @@ pub struct Hub {
     context_requests: StdMutex<HashMap<SessionKey, Arc<Mutex<()>>>>,
     /// The engine's methods that pass through, as the hub was handed them.
     engine_rows: &'static [PassthroughRow],
+    /// Each turn's record as it settles and each task's as it finishes, to whoever observes them
+    /// ([`Hub::records`]).
+    records: tokio::sync::broadcast::Sender<Arc<harnix_contract::wire::SessionRecord>>,
 }
+
+/// How many records an observer of sessions may fall behind by before the oldest it has not read
+/// are dropped, and it is told how many.
+pub const RECORDS_CAPACITY: usize = 1024;
 
 pub struct HubConfig {
     /// Where the instances are. The hub is to observe it — every link it builds is handed over —
@@ -237,9 +245,22 @@ impl Hub {
                 turns: config.turns.clone(),
                 prompting: Mutex::new(()),
                 context_requests: StdMutex::new(HashMap::new()),
+                records: tokio::sync::broadcast::channel(RECORDS_CAPACITY).0,
             }
         });
         hub
+    }
+
+    /// Every record from now on: each turn's as it settles (before its `harnix.turn_settled` frame
+    /// is sent) and each task's as it finishes. A receiver that falls [`RECORDS_CAPACITY`] behind
+    /// loses the oldest, and is told how many.
+    pub fn records(&self) -> tokio::sync::broadcast::Receiver<Arc<harnix_contract::wire::SessionRecord>> {
+        self.records.subscribe()
+    }
+
+    /// A record, to whoever observes them; nobody may.
+    pub(crate) fn record(&self, record: harnix_contract::wire::SessionRecord) {
+        let _ = self.records.send(Arc::new(record));
     }
 
     /// The hub, as an `Arc`, from a callback handed `&self`. Always there: whoever calls it

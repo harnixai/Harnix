@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use harnix_contract::sync::lock;
 use harnix_contract::wire::{self, QueueFrame, TurnOutcome, TurnSettled};
 use harnix_contract::{Frame, RpcError};
 use harnix_engine_link::events::Completion;
@@ -60,6 +61,17 @@ fn sent_on_behalf_of(cx: &harnix_kernel::CallContext) -> harnix_kernel::Chain {
     }
 }
 
+/// Who a send is on behalf of, as the record of the turn it starts says: the outermost extension of
+/// the calls it was made in, else the person or the process that sent it.
+fn origin_of(cx: &harnix_kernel::CallContext, chain: &harnix_kernel::Chain) -> String {
+    match (chain.links().first(), &cx.subject) {
+        (Some(link), _) => format!("ext:{}", link.ext()),
+        (None, harnix_contract::Subject::Device { .. }) => "device".into(),
+        (None, harnix_contract::Subject::Extension { id }) => format!("ext:{id}"),
+        (None, _) => "kernel".into(),
+    }
+}
+
 impl Hub {
     pub(crate) async fn send(
         self: &Arc<Self>,
@@ -85,11 +97,13 @@ impl Hub {
         for reference in params.get("references").and_then(Value::as_array).into_iter().flatten() {
             attachments.push(self.reference(reference).await?);
         }
+        let chain = sent_on_behalf_of(cx);
         let item = QueueItem {
             item_id: new_id("q"),
             message,
             attachments: json!(attachments),
-            chain: sent_on_behalf_of(cx),
+            origin: Some(origin_of(cx, &chain)),
+            chain,
         };
         // Sending implies watching. A client that skipped `harnix.session.attach` would
         // otherwise get neither the turn's events nor its settlement — frames
@@ -231,6 +245,8 @@ impl Hub {
                     if let Some(state) = guard.sessions.get_mut(&key) {
                         if state.running_turn.as_deref() == Some(turn_id.as_str()) {
                             state.external = true;
+                            // What it does while the link is away goes unheard.
+                            state.tally.partial = true;
                         }
                     }
                     break;
@@ -268,6 +284,7 @@ impl Hub {
             state.external = false;
             state.last_complete = None;
             state.answer = Default::default();
+            state.tally = crate::tally::Tally::new(item.origin.clone());
             state.history_total_before_turn = total;
             state.compactions_before_turn = compactions;
             state.compacted = false;
@@ -306,7 +323,12 @@ impl Hub {
         let (instance, session_id) = (&key.0, key.1.as_str());
         let total_after = self.history_total(key).await;
         let compactions_after = self.compactions(key).await;
-        let (watchers, next, complete, wrote) = {
+        let mut place = crate::tally::Place {
+            space: self.space_of(key),
+            scene_layer: lock(&self.spaces).layer_of(key).map(str::to_string),
+            project_root: None,
+        };
+        let (watchers, next, complete, wrote, record) = {
             let mut guard = self.inner.lock().await;
             let state = guard.sessions.entry(key.clone()).or_default();
             if state.running_turn.as_deref() != Some(turn_id) {
@@ -316,6 +338,18 @@ impl Hub {
             }
             state.running_turn = None;
             self.turns.settle(instance, session_id);
+            let mut tally = std::mem::take(&mut state.tally);
+            // A turn of a session the hub is not subscribed to was heard of, not heard.
+            tally.partial |= !state.subscribed;
+            place.project_root = state.project_root.clone();
+            let record = tally.finish(
+                (instance, session_id, turn_id),
+                place,
+                state.turn_started_ms,
+                crate::now_ms(),
+                state.last_complete.as_ref(),
+                &outcome,
+            );
             state.turn_started_ms = None;
             state.external = false;
             state.pending_prompts.clear();
@@ -331,7 +365,7 @@ impl Hub {
             state.compacted = false;
             let mut answer = std::mem::take(&mut state.answer);
             let wrote = std::mem::take(&mut answer.wrote);
-            (state.watchers(), state.queue.pop_front(), state.last_complete.take().map(|c| (c, answer)), wrote)
+            (state.watchers(), state.queue.pop_front(), state.last_complete.take().map(|c| (c, answer)), wrote, record)
         };
         // What the turn wrote goes into the session's log before the turn is told settled: a
         // watcher that reads the log on settling finds it there.
@@ -357,6 +391,8 @@ impl Hub {
             error: outcome.as_ref().err().cloned(),
             outcome: complete.map(|(complete, answer)| outcome_of(&complete, &answer)),
         };
+        // Observers have the turn's record before any watcher hears it settled.
+        self.record(wire::SessionRecord::Turn(record));
         self.fan_out(
             &watchers,
             Frame::session(session_id, notification("harnix.turn_settled", wire::params(&params))),
@@ -578,6 +614,7 @@ fn outcome_of(complete: &Completion, answer: &crate::session::Answer) -> TurnOut
     TurnOutcome {
         stop_reason: complete.stop_reason.clone(),
         usage: complete.usage.clone(),
+        usage_breakdown: complete.usage_breakdown.clone(),
         text: answer.text.clone(),
         tool_calls: answer.tool_calls.clone(),
         text_truncated: answer.truncated,
@@ -614,6 +651,7 @@ mod outcome_tests {
     #[test]
     fn the_outcome_is_the_points_of_the_completion() {
         let complete = Completion::new(json!("stopped_by_hook"), json!({"input_tokens": 10, "output_tokens": 3}))
+            .with_usage_breakdown(Some(json!({"own": {"input_tokens": 10}, "side": {}, "delegates": {}})))
             .with_structured_output(Some(json!({"ok": true})))
             .with_message(Some(json!("the hook said no")));
         assert_eq!(
@@ -621,6 +659,7 @@ mod outcome_tests {
             json!({
                 "stop_reason": "stopped_by_hook",
                 "usage": {"input_tokens": 10, "output_tokens": 3},
+                "usage_breakdown": {"own": {"input_tokens": 10}, "side": {}, "delegates": {}},
                 "structured_output": {"ok": true},
                 "message": "the hook said no",
                 "text": "",
@@ -629,6 +668,7 @@ mod outcome_tests {
         );
         let plain = wire::params(&outcome_of(&Completion::new(json!("end_turn"), json!({})), &Default::default()));
         assert!(plain.get("structured_output").is_none() && plain.get("message").is_none());
+        assert!(plain.get("usage_breakdown").is_none());
     }
 
     fn text(t: &str) -> SessionEventKind {
