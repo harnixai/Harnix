@@ -1944,6 +1944,8 @@ dir = "flows"        # 相对插件根目录；下面是通常的流程包布局
 | `dropSessions(api)` | 后端上每个实例、每个 space 的会话都停下、删掉。给共用一个后端的测试。从不抛错 |
 | `alive(pid)` / `gone(pid, within?)` | 进程还在不在；等它在 `within`（缺省 3 s）内退出 |
 | `STRICT_ROOT`、`LaunchOptions.fixedScratch` | 请求要和录下的逐字节一样时（`--replay-strict`），后端在固定的目录里跑：提示词里有项目、记忆、草稿的路径。`fixedScratch` 先清空这个目录；`record-fixture.mjs` 在 `<STRICT_ROOT>/<录像>` 里录 |
+| `record(name, { message, scene?, backend?, play?, into? })` | 对真模型录一份录像（要 `.env`）：后端在 `<STRICT_ROOT>/<name>` 里起，所有权限提问一律允许，轮结束后停掉后端、把录像拷到 `RECORDINGS/<name>`，子 Agent 的会话并进同一份；`backend(base)` 换二进制、profile、预置设置，`play(api)` 换成自己的玩法（先装包、自己回答提问、等后台任务）。答 `{ dir, sessions, text, toolUses }` |
+| `recordingsCheck(dir?)` | 录像文件自身的形状：每个目录有读得出的 `calls.jsonl`、第一行是 `recording` 头、每行是 JSON；答问题列表，空即无问题。哪些名字被用例回放归 `tests/recordings.mjs` 查 |
 | `test`、`expect` | Playwright Test，带 `api` 夹具 |
 | `inconclusive(reason)` | 环境不满足时标成「没结论」而不是通过 |
 | `--carrier` | 选扩展包的载体（`wasm` / `process`），对扩展包的套件跑两遍；见 [测试](testing.md) |

@@ -6,6 +6,7 @@ export { ROOT, RECORDINGS, SCRATCH_ROOT, STRICT_ROOT, type ModelMode, carrier, h
 export { type Backend, type LaunchOptions, alive, binary, freePort, gone, makeProject, scratchDir, startHarnix } from "./launcher.ts";
 export { type Answerer, type Frame, type TestClient, Inconclusive, assert, connect, coverage, dropSessions, finish, inconclusive, runTurn } from "./api.ts";
 export { type TestFixtures, type WorkerFixtures, expect, launchFor, test, topology } from "./fixtures.ts";
+export { type RecordOptions, type Recorded, mergeRecordings, record, recordingsCheck } from "./record.ts";
 export { type Suite, type SuiteContext, type SuiteMeta, defineSuite } from "./suite.ts";
 
 /** The old harness's name for `startHarnix`, so migrated suites read as they did. */

@@ -299,6 +299,7 @@ Playwright 会把这些用例的位置记成 `suite.ts`（`test()` 在那里调�
 node tests/live/record-fixture.mjs <名字>                            # 需要 .env；api/recorded.ts 里的一份，照它写的录
 node tests/live/record-fixture.mjs <名字> "<提示词>"                 # 需要 .env；harnix 场景
 node tests/live/record-fixture.mjs --scene code <名字> "<提示词>"    # 别的场景
+node tests/live/record-fixture.mjs --check                              # 已有的录像文件形状对不对（不要 .env）
 ```
 
 用套件自己的 `startHarnix` 与 `connect` 起后端（同一个二进制、`HARNIX_BIN`、同样的参数与目录布局），在
@@ -307,6 +308,9 @@ node tests/live/record-fixture.mjs --scene code <名字> "<提示词>"    # 别�
 并进同一份。用例建会话时带 `options: { recorder: { name: "<名字>" } }`，回放模式下的后端就取这一份；不在回放模式时
 这个名字被忽略，调的是真模型。录完在 `api/recorded.ts` 的 `RECORDED` 里加一行（名字、那句提示词，以及场景、后端这些
 和缺省不一样的），在 `recordings/README.md` 的表里加一行。`RECORDED` 里已有的，`record-fixture.mjs <名字>` 照它写的重录。
+
+`record-fixture.mjs` 只是命令行的薄壳：录像本身是 `@harnix/testkit` 的 `record(name, { message, scene?, backend?, play? })`（[harnix-ext.md](harnix-ext.md) §24），
+应用要录自己的录像也调它；`api/recorded.ts` 管的是每一条怎么起后端（`backend`）、怎么玩（`play`）。`--check` 即 `recordingsCheck()`。
 
 `node tests/recordings.mjs`（`offline` 层）查两件事：用例回放的每个名字（`recorder: { name }`、`join(RECORDINGS, …)`、
 参数名是 `fixture`/`recording` 的辅助函数收到的字面量、`harnix-testapp` 给流程会话起的 `flow-…`）都是一个录像目录；
