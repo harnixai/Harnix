@@ -24,18 +24,23 @@ const PACKAGES = join(ROOT, "tests", "fixtures", "packages");
 
 test.describe.configure({ mode: "serial" });
 
-/** Upload a fixture package and have the engine install it. */
 /** A package's file as the page fetches it: its own token on the address (an `import()` takes no header). */
 function served(backend: Backend, file: string): Promise<Response> {
   return fetch(new URL(`ext/plugins/ui/demo-rows-v2/${file}?token=${backend.token}`, backend.url));
 }
 
+/**
+ * Upload a fixture package, have the engine install it, and switch it on: the engine keeps a new
+ * package disabled until the host has read the disclosure and enables it (agix
+ * docs/plugin_packages.md, `plugins.enable_on_install`).
+ */
 export async function install(api: TestClient, backend: Backend, name: string): Promise<void> {
   const zip = readFileSync(join(PACKAGES, `${name}.zip`));
   const grant = await api.call("plugins.upload", { name: `${name}.zip` });
   const uploaded = await fetch(`${backend.url.replace(/\/$/, "")}${grant.url}`, { method: "POST", body: zip });
   expect(uploaded.ok, `upload of ${name}`).toBe(true);
   await api.call("plugins.install", { path: grant.path, name, version: "1.0.0", checksum: createHash("sha256").update(zip).digest("hex") });
+  await api.call("plugins.enable", { name });
 }
 
 test.describe("runtime modules on", () => {

@@ -28,6 +28,8 @@ test.beforeAll(async () => {
       const grant = await api.call("plugins.upload", { name: `${name}.zip` });
       await fetch(`${backend.url.replace(/\/$/, "")}${grant.url}`, { method: "POST", body: zip });
       await api.call("plugins.install", { path: grant.path, name, version: "1.0.0", checksum: createHash("sha256").update(zip).digest("hex") });
+      // Installed disabled, as the engine keeps a new package until the host enables it.
+      await api.call("plugins.enable", { name });
     }
   } finally {
     api.close();
