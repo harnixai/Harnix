@@ -962,6 +962,7 @@ pub struct RunQuery {
     pub ended_before: Option<u64>,
     /// Runs being deleted, instead of the others: a list leaves them out unless this says so —
     /// for a host taking up a deletion that did not finish.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub deleting: bool,
     /// The newest `limit` runs.
     pub limit: Option<usize>,

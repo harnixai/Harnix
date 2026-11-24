@@ -81,6 +81,12 @@
 | grabix-03 | [#57](https://github.com/harnixai/Harnix/issues/57) | space 不能在标题栏放自己的操作（`headerActions`） |
 | grabix-04 | [#58](https://github.com/harnixai/Harnix/issues/58) | 同一主题退订后立刻再订阅，服务端可能后执行退订，订阅从此丢失 |
 
+## Codix（Conix）
+
+| 编号 | GitHub | 标题 |
+|---|---|---|
+| codix-05 | [#70](https://github.com/harnixai/Harnix/issues/70) | 已结束的运行可以删除或归档（记录、过程目录、worktree 与分支） |
+
 ## XOps
 
 | 编号 | GitHub | 标题 |

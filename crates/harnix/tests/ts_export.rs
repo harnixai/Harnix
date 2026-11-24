@@ -242,7 +242,7 @@ fn flow(cfg: &Config) -> Generated {
                 // The parts of a pack: permissions, policies, gates, hooks.
                 PartKind, Effect, Permission, Granted, PolicyDef, GateKind, GateDef, HookKind, HookDef, Pinned,
                 // The run record, its summary and view, its history.
-                Actor, RunStatus, StationStatus, TaskStatus, Lease, AskRec, Usage, TaskRec, PauseRec, CheckStatus,
+                Actor, RunStatus, StationStatus, TaskStatus, Lease, AskRec, Usage, TaskRec, PauseRec, DeleteRec, CheckStatus,
                 CheckRec, ConfirmRec, ForcedRec, StationRec, ParentRef, Workspace, Trigger, WorktreeEnd, WorktreeOutcome,
                 WorktreeRec, BoundSession, RunRecord, Phase,
                 History, RunSummary, RunQuery, RunView,

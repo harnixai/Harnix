@@ -284,6 +284,29 @@ impl SessionHost for HarnixSessionHost {
         Ok(status.get("trust").and_then(Value::as_str) == Some("trusted"))
     }
 
+    /// Delete the run's sessions (`harnix.session.delete`): its main one, those shared by key and
+    /// its tasks' own. One gone already is fine; the others are tried each, and what failed said.
+    async fn run_deleted(&self, run: &str, sessions: &[SessionId]) -> Result<(), HostError> {
+        let cx = self.cx()?;
+        let mut failed = vec![];
+        for id in sessions {
+            let s = session_ref(id);
+            match cx.call("harnix.session.delete", json!({"instance": s.instance, "session_id": s.session_id})).await {
+                Ok(_) => {}
+                Err(e) => match host_error(e) {
+                    HostError::Gone(_) => {}
+                    other => failed.push(format!("{id}: {other}")),
+                },
+            }
+        }
+        lock(&self.opened).retain(|_, spec| spec.run != run);
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(HostError::Other(format!("sessions not deleted: {}", failed.join("; "))))
+        }
+    }
+
     /// Stop the instances the extension made for `run` under its own names: a spawned daemon per
     /// run would otherwise outlive it, and a template's `max` run out.
     async fn run_over(&self, run: &str) {

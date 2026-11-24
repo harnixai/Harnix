@@ -586,7 +586,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "list",
-        "runs, newest first: {flow?, status?, subject?, parent?, project?, limit?}; project: the runs of that project (its tasks)",
+        "runs, newest first: {flow?, status?, subject?, parent?, project?, ended_before?, deleting?, limit?}; project: the runs of that project (its tasks); ended_before: ended (finished or cancelled) before this epoch-ms instant; deleting: only the runs whose deletion did not finish, instead of the others",
         |sh, _, _, q: RunQuery| async move { to_value(engine(&sh)?.list(q).await.map_err(rpc_error)?) },
     );
     method_for(
@@ -1028,6 +1028,20 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
             let value = change(&sh, Some(&p.run), r).await?;
             accepted(&cx, accepting, "cancel").await;
             Ok(value)
+        },
+    );
+    method(
+        m,
+        sh,
+        packs,
+        "run.delete",
+        "delete a run that is over, and every run under it, children first — refused while any of them is still going: its record and history, its sessions, its process directory, a run of no project's own directory, its worktree and branch unless they hold uncommitted changes or commits not merged into the project's HEAD; output directories are kept: {run} → {runs: [{run, deleted, removed, kept, failed}]}, each item {what, path?, branch?, why?}; a run with something in failed stays marked as being deleted, and deleting it again goes on",
+        |sh, _, cx, p: RunIn| async move {
+            if is_dry(&p.run) {
+                return Err(RpcError::invalid_params("a dry run is not kept: there is nothing to delete"));
+            }
+            let deleted = sh.runner()?.delete_run(&p.run, device(&cx)).await.map_err(rpc_error)?;
+            to_value(deleted)
         },
     );
     method(

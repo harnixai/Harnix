@@ -49,6 +49,7 @@
       "flow.resume",
       "flow.retry",
       "flow.rework",
+      "flow.run.delete",
       "flow.runOf",
       "flow.save",
       "flow.schema",

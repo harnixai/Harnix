@@ -466,6 +466,11 @@ asking?: AskRec | null, };
  */
 export type PauseRec = { by: Actor, at: number, };
 
+/**
+ * Who asked for a run to be deleted, and when.
+ */
+export type DeleteRec = { by: Actor, at: number, };
+
 export type CheckStatus = "pass" | "fail" | "wait";
 
 /**
@@ -660,7 +665,12 @@ shown_in?: string | null,
  * Its worktree of the project, for a run that works in one (`workspace: worktree`): made at
  * start, and what became of it once the run was over. A child run holds its parent's.
  */
-worktree?: WorktreeRec | null, };
+worktree?: WorktreeRec | null, 
+/**
+ * Set once someone asked for the run to be deleted (`Engine::mark_deleted`): what it left is
+ * being taken away, and nothing else is done with it; the record goes last.
+ */
+deleting?: DeleteRec | null, };
 
 /**
  * What a run is doing now, for people (xops-03 §3): `running` (work in hand), `waiting` (on a
@@ -714,7 +724,12 @@ shown_in?: string | null,
 /**
  * Its worktree, branch and what became of them (`RunRecord::worktree`).
  */
-worktree?: WorktreeRec | null, };
+worktree?: WorktreeRec | null, 
+/**
+ * Being deleted (`RunRecord::deleting`): what it left is being taken away. A list leaves it
+ * out unless asked ([`RunQuery::deleting`]).
+ */
+deleting?: boolean, };
 
 /**
  * Which runs to list. Every field set must match.
@@ -724,6 +739,16 @@ export type RunQuery = { flow?: string, status?: RunStatus, subject?: string, pa
  * Runs of this project (`project_root`, as the run was given it; a trailing `/` aside).
  */
 project?: string, 
+/**
+ * Runs that ended before this instant (epoch ms): finished or cancelled earlier. A run that
+ * has not ended does not match.
+ */
+ended_before?: number, 
+/**
+ * Runs being deleted, instead of the others: a list leaves them out unless this says so —
+ * for a host taking up a deletion that did not finish.
+ */
+deleting?: boolean, 
 /**
  * The newest `limit` runs.
  */

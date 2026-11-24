@@ -1633,6 +1633,20 @@
         "scope": "open"
       },
       "kind": "method",
+      "name": "flow.run.delete",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
       "name": "flow.runOf",
       "owner": "ext:flow"
     },
