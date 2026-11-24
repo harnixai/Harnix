@@ -349,6 +349,10 @@ export async function startHarnix(options: LaunchOptions = {}): Promise<Backend>
     env: {
       ...process.env,
       HOME: home,
+      // The state said to be moved, where it is anyway: a moved state keeps the providers' keys in
+      // a file in it. Left as `~/.<product>`, on macOS they would go to the login keychain, which
+      // a scratch home does not have, and \`security\` waits there for somebody to make one.
+      HARNIX_STATE_DIR: state,
       ...(options.fixedScratch ? { SHELL: "/bin/zsh" } : {}),
       ...(ceiling ? { GIT_CEILING_DIRECTORIES: ceiling } : {}),
       ...options.env,
