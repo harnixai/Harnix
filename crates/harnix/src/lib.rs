@@ -76,6 +76,9 @@ pub mod first_party {
     #[cfg(feature = "schedule")]
     pub use harnix_ext_schedule::Schedules;
 
+    #[cfg(feature = "devtools")]
+    pub use harnix_ext_devtools::Devtools;
+
     #[cfg(any(feature = "wasm", feature = "proc"))]
     pub use harnix_ext_packages::Packages;
 
@@ -119,6 +122,18 @@ pub mod first_party {
     /// deleting one (`docs/harnix-app.md` §9).
     #[cfg(feature = "schedule")]
     pub const SCHEDULE_GRANTS: [harnix_ext::Capability; 2] = harnix_ext_schedule::GRANTS;
+
+    /// What the devtools extension is granted: a session's tasks read, the plugins' functions
+    /// called, the hub's records of turns fed.
+    #[cfg(feature = "devtools")]
+    pub const DEVTOOLS_GRANTS: [harnix_ext::Capability; 3] = harnix_ext_devtools::GRANTS;
+
+    /// The developer tools, for [`AppBuilder::devtools`](crate::AppBuilder::devtools): registered
+    /// only when the profile says `[dev] devtools = true`, and not otherwise there at all.
+    #[cfg(feature = "devtools")]
+    pub fn devtools() -> ExtensionSet {
+        ExtensionSet::new().with(Devtools::new(), DEVTOOLS_GRANTS)
+    }
 
     /// Every first-party extension, in the order they register: the flow extension is the
     /// product's to configure and add ([`standard_with_flow`]).

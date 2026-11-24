@@ -34,6 +34,7 @@ harnix-engine-api = { path = "harnix/crates/engine-api" }
 harnix-engine-link = { path = "harnix/crates/engine-link" }
 harnix-ext       = { path = "harnix/crates/ext/api" }
 harnix-ext-devices = { path = "harnix/crates/ext/devices" }
+harnix-ext-devtools = { path = "harnix/crates/ext/devtools" }
 harnix-ext-flow    = { path = "harnix/crates/ext/flow" }
 harnix-flow        = { path = "harnix/crates/flow" }
 harnix-ext-harnix-app = { path = "harnix/crates/ext/harnix-app" }

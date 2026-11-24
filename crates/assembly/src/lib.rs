@@ -56,6 +56,7 @@ impl App {
             name: "harnix".into(),
             version: HARNIX_VERSION.into(),
             entries: Vec::new(),
+            dev_entries: Vec::new(),
             credentials: None,
             args: None,
             child_entries: Vec::new(),
@@ -138,7 +139,8 @@ pub mod testing {
     /// the method-table snapshot pins.
     pub fn describe(app: crate::AppBuilder) -> anyhow::Result<Value> {
         let dir = tempfile_dir()?;
-        // Under a profile that writes nothing: the product's own defaults stand.
+        // Under a profile that writes nothing: the product's own defaults stand, and its developer
+        // tools are not registered.
         let mut profile = crate::profile::Profile::default();
         profile.shell.model_switch = Some(app.model_switch);
         let (table, grants, _) = crate::run::register_only(app.entries, &profile, &dir)?;
@@ -229,6 +231,9 @@ pub struct AppBuilder {
     pub(crate) version: String,
     /// The product's extensions, in order, each with what it is granted.
     pub(crate) entries: Vec<Entry>,
+    /// The product's developer tools: registered after `entries`, and only when the profile says
+    /// `[dev] devtools = true`.
+    pub(crate) dev_entries: Vec<Entry>,
     pub(crate) credentials: Option<Arc<dyn Credentials>>,
     pub(crate) args: Option<Vec<OsString>>,
     pub(crate) child_entries: Vec<(String, ChildEntry)>,
@@ -293,6 +298,17 @@ impl AppBuilder {
     pub fn extensions(mut self, set: ExtensionSet) -> Self {
         for (e, granted) in set.into_parts() {
             self.entries.push(Entry { ext: e, granted });
+        }
+        self
+    }
+
+    /// The product's developer tools, each granted what the set says: linked into its build, and
+    /// registered — after every other extension, in this order — only when the profile says
+    /// `[dev] devtools = true`. Without that line they are not there at all: no methods, no space,
+    /// nothing in the route table. `harnix::first_party::devtools()` is Harnix's.
+    pub fn devtools(mut self, set: ExtensionSet) -> Self {
+        for (e, granted) in set.into_parts() {
+            self.dev_entries.push(Entry { ext: e, granted });
         }
         self
     }

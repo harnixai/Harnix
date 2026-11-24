@@ -4,7 +4,7 @@
 //!
 //! A change here is a change of what a client may call: `HARNIX_UPDATE_SNAPSHOTS=1` writes the
 //! new table, and the commit says why.
-#![cfg(all(feature = "flow", feature = "schedule", feature = "wasm"))]
+#![cfg(all(feature = "flow", feature = "schedule", feature = "wasm", feature = "devtools"))]
 
 use std::path::{Path, PathBuf};
 
@@ -15,12 +15,15 @@ fn snapshot_path() -> PathBuf {
 }
 
 /// What this binary assembles in its default build: Harnix's extensions, the flow module, the
-/// schedules and `packages`, each granted what `main` grants it, and the composer's model switch.
+/// schedules and `packages`, each granted what `main` grants it, the composer's model switch, and
+/// the developer tools.
 fn the_harnix_app() -> harnix::AppBuilder {
     let set = harnix::first_party::standard_with_flow(harnix::first_party::Flow::builder().build())
         .with(harnix::first_party::Schedules::new(), harnix::first_party::SCHEDULE_GRANTS)
         .with(harnix::first_party::packages(), harnix::first_party::PACKAGES_GRANTS);
-    harnix::App::builder().extensions(set).model_switch(true)
+    // The developer tools are linked and, under a profile that writes nothing, not registered: no
+    // row of theirs is in the table.
+    harnix::App::builder().extensions(set).model_switch(true).devtools(harnix::first_party::devtools())
 }
 
 #[test]

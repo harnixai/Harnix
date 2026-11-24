@@ -22,6 +22,7 @@ members = [
     "crates/engine-link",
     "crates/ext/api",
     "crates/ext/devices",
+    "crates/ext/devtools",
     "crates/ext/flow",
     "crates/flow",
     "crates/ext/harnix-app",
@@ -103,6 +104,7 @@ harnix-engine-api = { path = "crates/engine-api" }
 harnix-engine-link = { path = "crates/engine-link" }
 harnix-ext       = { path = "crates/ext/api" }
 harnix-ext-devices = { path = "crates/ext/devices" }
+harnix-ext-devtools = { path = "crates/ext/devtools" }
 harnix-ext-flow    = { path = "crates/ext/flow" }
 harnix-flow        = { path = "crates/flow" }
 harnix-ext-harnix-app = { path = "crates/ext/harnix-app" }

@@ -24,6 +24,9 @@ flow = ["first-party", "dep:harnix-ext-flow"]
 # `harnix::first_party::Schedules`: schedules Harnix runs — turns, new sessions, tasks at set times.
 # Off unless asked for: the Harnix app asks.
 schedule = ["first-party", "dep:harnix-ext-schedule"]
+# `harnix::first_party::devtools()`: the developer tools, for `AppBuilder::devtools`, which registers
+# them only under a profile that says `[dev] devtools = true`. Off unless asked for: the Harnix app asks.
+devtools = ["first-party", "dep:harnix-ext-devtools"]
 first-party = [
     "dep:harnix-ext-harnix-app",
     "dep:harnix-ext-observability",
@@ -71,6 +74,7 @@ harnix-ext-settings      = { workspace = true, optional = true }
 harnix-ext-plugins       = { workspace = true, optional = true }
 harnix-ext-devices       = { workspace = true, optional = true }
 harnix-ext-metrics       = { workspace = true, optional = true }
+harnix-ext-devtools      = { workspace = true, optional = true }
 # Packages (`wasm`): the host component, and the carrier that runs them in this process.
 harnix-ext-packages      = { workspace = true, optional = true }
 harnix-carrier-inproc      = { workspace = true, optional = true }

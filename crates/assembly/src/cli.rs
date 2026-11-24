@@ -385,6 +385,7 @@ pub(crate) fn dev_profile(
         ("shell", to(&profile.shell)),
         ("ui", to(&profile.ui)),
         ("extensions", to(&profile.extensions)),
+        ("dev", to(&profile.dev)),
         ("ext", json!(profile.ext)),
     ];
     let mut out = Map::new();
@@ -563,6 +564,7 @@ mod dev_tests {
         assert_eq!(bare["sections"]["engine"]["value"]["scenes"], serde_json::json!(["code"]));
         assert_eq!(bare["profile"], serde_json::Value::Null);
         assert_eq!(s["brand"]["from"], "default");
+        assert_eq!((s["dev"]["from"].as_str(), s["dev"]["value"]["devtools"].as_bool()), (Some("default"), Some(false)));
         // Secrets are not printed; where one is kept is.
         assert_eq!(s["ext"]["from"], "file");
         assert_eq!(s["ext"]["value"]["acme"]["api_key"], "<redacted>");

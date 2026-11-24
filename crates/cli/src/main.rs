@@ -17,6 +17,9 @@
 //! Schedules (`harnix::first_party::Schedules`) are kept in their extension's data directory and run
 //! while this process does: turns in sessions, new sessions, tasks of a flow in a project.
 //!
+//! The developer tools (`harnix::first_party::devtools()`) are linked, and registered only when the
+//! profile says `[dev] devtools = true`.
+//!
 //! With no profile named, a session starts in the `harnix` scene and `code` is served beside it
 //! ([`default_engine`]), so the new-session dialog offers both. The composer changes a session's
 //! model unless the profile says `[shell] model_switch = false`.
@@ -67,7 +70,11 @@ pub fn default_engine() -> harnix::engine::EngineProfile {
 }
 
 fn main() -> anyhow::Result<()> {
-    harnix::App::builder().extensions(extensions()).default_engine(default_engine()).model_switch(true).run()
+    let app = harnix::App::builder().extensions(extensions()).default_engine(default_engine()).model_switch(true);
+    // Registered only under a profile that says `[dev] devtools = true`.
+    #[cfg(feature = "devtools")]
+    let app = app.devtools(harnix::first_party::devtools());
+    app.run()
 }
 
 #[cfg(all(test, feature = "flow"))]

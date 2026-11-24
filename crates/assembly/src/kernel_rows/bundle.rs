@@ -119,6 +119,7 @@ pub(crate) fn profile_value(profile: &crate::profile::Profile) -> Value {
         "shell": to(&profile.shell),
         "ui": to(&profile.ui),
         "extensions": to(&profile.extensions),
+        "dev": to(&profile.dev),
         "ext": profile.ext,
     }))
 }

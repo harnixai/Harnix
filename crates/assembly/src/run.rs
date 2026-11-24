@@ -73,8 +73,14 @@ pub(crate) struct Started {
 
 /// Steps 2 to 5: register, migrate, the instances, the hub and admission, start.
 pub(crate) async fn start_process(app: AppBuilder, cli: &Cli, basis: &Basis) -> anyhow::Result<Started> {
-    let AppBuilder { name, version, entries, credentials, .. } = app;
+    let AppBuilder { name, version, mut entries, dev_entries, credentials, .. } = app;
     let profile = &basis.profile;
+    if profile.dev.devtools {
+        if dev_entries.is_empty() {
+            tracing::warn!("the profile says [dev] devtools = true, and this build links no developer tools");
+        }
+        entries.extend(dev_entries);
+    }
 
     // ── 2. Register ─────────────────────────────────────────────────────
     let register::Registered { mut records, mut table, behind, held, grants, dynamic, package_sections } =

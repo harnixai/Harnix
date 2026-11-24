@@ -2,7 +2,7 @@
 //!
 //! The assembly reads the whole file and hands each section to its owner: `[engine]`,
 //! `[[instances]]` and `[[instance_templates]]` to the instance layer; `[transport]`, `[brand]`,
-//! `[shell]`, `[ui]` and `[extensions]` are read here; `[ext.<id>]` is the extension
+//! `[shell]`, `[ui]`, `[extensions]` and `[dev]` are read here; `[ext.<id>]` is the extension
 //! `<id>`'s, read as its own configuration type. A section nobody owns, and a key its owner does
 //! not read, stop the start, naming it: a profile that quietly does not mean what it says is the
 //! failure this file exists to avoid. Nothing can rewrite it while the process runs.
@@ -26,7 +26,7 @@ enum Owner {
 }
 
 /// The sections the assembly reads itself, on its own and the transport's behalf.
-const ASSEMBLY_SECTIONS: &[&str] = &["transport", "brand", "shell", "ui", "extensions"];
+const ASSEMBLY_SECTIONS: &[&str] = &["transport", "brand", "shell", "ui", "extensions", "dev"];
 
 /// The extensions' sections, `[ext.<id>]`.
 const EXT: &str = "ext";
@@ -53,6 +53,7 @@ pub(crate) struct Profile {
     pub shell: ShellProfile,
     pub ui: UiProfile,
     pub extensions: ExtensionsProfile,
+    pub dev: DevProfile,
     /// `[ext.<id>]`, as written: each handed to the extension `<id>`, which reads it as its own
     /// configuration. One no extension here owns stops the start when the extensions are known.
     pub ext: BTreeMap<String, Value>,
@@ -73,6 +74,7 @@ impl Profile {
                     "brand" => profile.brand = read(&section, value)?,
                     "shell" => profile.shell = read(&section, value)?,
                     "ui" => profile.ui = read(&section, value)?,
+                    "dev" => profile.dev = read(&section, value)?,
                     _ => profile.extensions = read(&section, value)?,
                 },
                 Some(Owner::Extensions) => {
@@ -132,6 +134,16 @@ pub(crate) struct ExtensionsProfile {
     /// The space a call that claims none is checked as, in place of the one an extension
     /// declared the default: one an enabled extension declares.
     pub default_space: Option<String>,
+}
+
+/// `[dev]`: what only a profile for developing the product turns on. A release profile does not
+/// write it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct DevProfile {
+    /// Register the developer tools the product linked (`AppBuilder::devtools`). Off, they are not
+    /// registered at all: no methods, no space.
+    pub devtools: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -387,5 +399,14 @@ mod tests {
         assert_eq!(profile.extensions.off, ["flow"]);
         assert_eq!(profile.extensions.default_space.as_deref(), Some("home"));
         assert!(Profile::parse("[extensions]\nof = []\n").is_err());
+    }
+
+    #[test]
+    fn the_developer_tools_are_off_unless_a_dev_profile_says() {
+        assert!(!Profile::parse("").unwrap().dev.devtools);
+        assert!(Profile::parse("[dev]\ndevtools = true\n").unwrap().dev.devtools);
+        assert!(!Profile::parse("[dev]\n").unwrap().dev.devtools);
+        let err = Profile::parse("[dev]\ndevtool = true\n").unwrap_err();
+        assert!(err.to_string().contains("devtool"), "{err}");
     }
 }

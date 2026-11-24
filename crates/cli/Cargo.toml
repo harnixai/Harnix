@@ -19,7 +19,7 @@ anyhow      = { workspace = true }
 
 [features]
 # The Harnix app as it ships: its own extensions, flows, schedules, and packages in this process.
-default = ["wasm", "flow", "schedule", "proc"]
+default = ["wasm", "flow", "schedule", "proc", "devtools"]
 # Packages, run in this process's WebAssembly (mode 2).
 wasm = ["harnix/wasm"]
 # Extension processes: the `ext-proc` subcommand this binary is re-executed as (mode 3).
@@ -27,6 +27,8 @@ proc = ["harnix/proc"]
 flow = ["harnix/flow"]
 # Schedules: turns, new sessions and tasks at set times (`docs/harnix-app.md` §9).
 schedule = ["harnix/schedule"]
+# The developer tools, registered only under a profile that says `[dev] devtools = true`.
+devtools = ["harnix/devtools"]
 
 [dev-dependencies]
 # `harnix::testing::describe`: the route table this binary serves, pinned by `tests/method_table.rs`.
