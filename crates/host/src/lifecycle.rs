@@ -217,9 +217,10 @@ pub async fn migrate(records: &mut [Record], table: &mut RouteTable) {
 pub fn main_contribution(records: &[Record]) -> EngineContribution {
     let mut all = EngineContribution::new();
     for record in records.iter().filter(|r| r.is_enabled()) {
-        let Some(d) = &record.descriptor else { continue };
+        let (Some(id), Some(d)) = (&record.id, &record.descriptor) else { continue };
         for c in [d.engine(), d.engine_everywhere()].into_iter().flatten() {
-            crate::contribution::merge(&mut all, &crate::contribution::gated(c, record.enabled.clone(), record.changed.clone()));
+            let c = crate::contribution::gated(c, id.as_str(), record.enabled.clone(), record.changed.clone());
+            crate::contribution::merge(&mut all, &c);
         }
     }
     all
@@ -229,8 +230,8 @@ pub fn main_contribution(records: &[Record]) -> EngineContribution {
 pub fn everywhere(records: &[Record]) -> Vec<Arc<dyn ToolProvider>> {
     let mut providers = Vec::new();
     for record in records.iter().filter(|r| r.is_enabled()) {
-        let Some(c) = record.descriptor.as_ref().and_then(|d| d.engine_everywhere()) else { continue };
-        let c = crate::contribution::gated(c, record.enabled.clone(), record.changed.clone());
+        let (Some(id), Some(c)) = (&record.id, record.descriptor.as_ref().and_then(|d| d.engine_everywhere())) else { continue };
+        let c = crate::contribution::gated(c, id.as_str(), record.enabled.clone(), record.changed.clone());
         providers.extend(c.providers().iter().cloned());
     }
     providers

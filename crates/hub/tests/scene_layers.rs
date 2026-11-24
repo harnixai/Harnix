@@ -216,7 +216,7 @@ fn layers() -> SceneLayers {
     SceneLayers::new(&[
         SceneLayer::new("probe", SceneBase::builtin("harnix"))
             .name("{base} probe")
-            .prompt(PromptText::plain(LAYER_TEXT))
+            .prompt(PromptText::plain(LAYER_TEXT).with_source("harnix:probe"))
             .tool(tool)
             .auto_name(false),
         SceneLayer::new("strict", SceneBase::builtin("harnix")).requires_project(true),
@@ -262,6 +262,8 @@ async fn a_session_in_a_layer_is_set_up_from_it_and_says_so() {
     let rig = Rig::new().await;
     let created = rig.call("harnix.session.create", json!({"scene": "probe"})).await.unwrap();
     assert_eq!((&created["scene"], &created["scene_layer"]), (&json!("harnix"), &json!("probe")));
+    let layer_part = json!([{"source": "harnix:probe", "chars": LAYER_TEXT.chars().count()}]);
+    assert_eq!(created["prompt_parts"], layer_part);
     let (_, setup) = rig.last_setup();
     let scene = setup.scene.expect("set up from the layer");
     assert_eq!((scene.id.as_str(), scene.base.as_str(), scene.auto_name), ("probe", "harnix", Some(false)));
@@ -273,15 +275,17 @@ async fn a_session_in_a_layer_is_set_up_from_it_and_says_so() {
     // One of the engine's own scenes is set up from nothing.
     let plain = rig.call("harnix.session.create", json!({"scene": "harnix"})).await.unwrap();
     assert!(plain.get("scene_layer").is_none(), "{plain}");
+    assert!(plain.get("prompt_parts").is_none(), "{plain}");
     assert!(rig.last_setup().1.scene.is_none());
 
     // Wherever the session is described.
     let got = rig.call("engine.session.get", json!({"session_id": "s1"})).await.unwrap();
-    assert_eq!(got["scene_layer"], "probe");
+    assert_eq!((&got["scene_layer"], &got["prompt_parts"]), (&json!("probe"), &layer_part));
     let listed = rig.call("engine.session.list", json!({})).await.unwrap();
-    assert_eq!(listed["sessions"][0]["scene_layer"], "probe");
+    assert_eq!((&listed["sessions"][0]["scene_layer"], &listed["sessions"][0]["prompt_parts"]), (&json!("probe"), &layer_part));
     let forked = rig.call("harnix.session.fork", json!({"session_id": "s1"})).await.unwrap();
     assert_eq!(forked["scene_layer"], "probe", "a fork is in its parent's layer");
+    assert_eq!(forked["prompt_parts"], layer_part);
 }
 
 #[tokio::test]
@@ -303,6 +307,8 @@ async fn the_callers_prompt_goes_behind_the_layers() {
     assert_eq!(prompted(0), (Some(Some(format!("{LAYER_TEXT}\n\nmine"))), None));
     let got = rig.call("engine.session.get", json!({"session_id": "s1"})).await.unwrap();
     assert_eq!(got["prompt_append"], "mine");
+    // The parts in the order the engine was sent them: the layer's, then the caller's.
+    assert_eq!(got["prompt_parts"], json!([{"source": "harnix:probe", "chars": LAYER_TEXT.chars().count()}, {"source": "session", "chars": 4}]));
 
     // Only the override: the text is left as it is.
     rig.call("harnix.session.setPrompt", json!({"session_id": "s1", "override": "all of it"})).await.unwrap();

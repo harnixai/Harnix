@@ -24,13 +24,16 @@ pub(crate) fn merge(into: &mut EngineContribution, from: &EngineContribution) {
     }
 }
 
-/// The same contribution, with its providers, gates and hooks doing nothing while `enabled` is
-/// false: an extension that fails after its instance was built cannot take its scenes back out of
-/// the engine, but it stops reaching sessions built after.
-pub(crate) fn gated(c: &EngineContribution, enabled: Arc<AtomicBool>, changed: ToolsChanged) -> EngineContribution {
+/// The same contribution of the extension `ext`, with its providers, gates and hooks doing nothing
+/// while `enabled` is false: an extension that fails after its instance was built cannot take its
+/// scenes back out of the engine, but it stops reaching sessions built after. Every prompt block
+/// of its scene layers says it comes from `harnix:<ext>`, whatever the extension wrote: who gave
+/// a block is the host's to say.
+pub(crate) fn gated(c: &EngineContribution, ext: &str, enabled: Arc<AtomicBool>, changed: ToolsChanged) -> EngineContribution {
     let mut out = EngineContribution::new();
+    let source = format!("harnix:{ext}");
     for layer in c.scenes() {
-        out.scene(layer.clone());
+        out.scene(layer.clone().prompts_from(&source));
     }
     for inner in c.providers() {
         out.provider(Arc::new(Gated { inner: inner.clone(), enabled: enabled.clone(), changed: changed.clone() }));
@@ -93,7 +96,7 @@ impl PromptGate for Gated<dyn PromptGate> {
 
 #[cfg(test)]
 mod tests {
-    use harnix_engine_api::{Delivery, HookDecision, SceneBase, SceneLayer, ToolCallFacts};
+    use harnix_engine_api::{Delivery, HookDecision, PromptText, SceneBase, SceneLayer, ToolCallFacts};
 
     use super::*;
 
@@ -136,7 +139,7 @@ mod tests {
         let enabled = Arc::new(AtomicBool::new(true));
         let changed = ToolsChanged::new();
         let mut heard = changed.watch();
-        let c = gated(&c, enabled.clone(), changed.clone());
+        let c = gated(&c, "one", enabled.clone(), changed.clone());
         let message = PromptFacts::new("s", "t", "hi", Delivery::Turn);
         assert_eq!(c.providers()[0].hooks().len(), 1);
         assert_eq!(c.prompt_gates()[0].inspect(&message).await, PromptDecision::Block("no".into()));
@@ -147,6 +150,20 @@ mod tests {
         assert!(heard.changed().await);
         assert_eq!(c.prompt_gates()[0].inspect(&message).await, PromptDecision::Proceed);
         assert_eq!(c.providers()[0].name(), "one");
+    }
+
+    /// Each of an extension's prompt blocks says the extension gave it, over what the extension said.
+    #[test]
+    fn a_layers_prompt_blocks_are_stamped_with_their_extension() {
+        let mut c = EngineContribution::new();
+        c.scene(
+            SceneLayer::new("a", SceneBase::builtin("harnix"))
+                .prompt(PromptText::plain("one"))
+                .prompt(PromptText::plain("two").with_source("someone-else")),
+        );
+        let c = gated(&c, "acme", Arc::new(AtomicBool::new(true)), ToolsChanged::new());
+        let sources: Vec<Option<&str>> = c.scenes()[0].parts().prompts.iter().map(PromptText::source).collect();
+        assert_eq!(sources, [Some("harnix:acme"), Some("harnix:acme")]);
     }
 
     #[test]

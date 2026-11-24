@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use harnix_contract::sync::lock;
 use harnix_contract::RpcError;
+use harnix_engine_link::ExpandedScene;
 use serde_json::{json, Value};
 
 use crate::Hub;
@@ -43,6 +44,28 @@ impl Say {
         }
     }
 }
+
+/// One part of what the engine is sent after its prompt, as a session's description lists it
+/// (`prompt_parts`): who it comes from — the source a layer's block was given (`harnix:<extension>`
+/// for an extension's), `session` for the caller's own text — and its length in characters
+/// (Unicode scalar values), so a reader can cut the engine's one block back into its parts.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct PromptPart {
+    pub(crate) source: Option<String>,
+    pub(crate) chars: usize,
+}
+
+/// The parts of what [`joined`] sends, in the order sent: the layer's blocks, base-most first,
+/// then the caller's own text. The engine gets them as one text, each two apart by a blank line.
+pub(crate) fn parts(layer: Option<&ExpandedScene>, own: Option<&str>) -> Vec<PromptPart> {
+    let part = |source: Option<&str>, text: &str| PromptPart { source: source.map(str::to_string), chars: text.chars().count() };
+    let mut out: Vec<PromptPart> = layer.into_iter().flat_map(|l| l.prompt_blocks()).map(|b| part(b.source(), b.text())).collect();
+    out.extend(own.filter(|t| !t.trim().is_empty()).map(|t| part(Some(SESSION), t)));
+    out
+}
+
+/// The source the caller's own text is listed by.
+const SESSION: &str = "session";
 
 /// The layer's text and the caller's, one after the other; `None` when neither has any.
 fn joined(layer: Option<&str>, own: Option<&str>) -> Option<String> {
@@ -107,5 +130,34 @@ mod tests {
         assert_eq!(Say::read(&json!({"append": null}), "append").unwrap(), Say::Clear);
         assert_eq!(Say::read(&json!({}), "append").unwrap(), Say::Keep);
         assert!(Say::read(&json!({"append": 1}), "append").is_err());
+    }
+
+    /// The parts are what is joined, in the order joined, and their lengths cut the joined text
+    /// back into them.
+    #[test]
+    fn the_parts_are_what_the_engine_is_sent_in_its_order() {
+        use harnix_engine_api::{PromptText, SceneBase, SceneLayer};
+        let layers = harnix_engine_link::SceneLayers::new(&[
+            SceneLayer::new("a", SceneBase::builtin("code")).prompt(PromptText::plain("第一")).prompts_from("harnix:flow"),
+            SceneLayer::new("b", SceneBase::named("a")).prompt(PromptText::plain(" ")).prompt(PromptText::plain("second")),
+        ])
+        .unwrap();
+        let layer = layers.get("b").unwrap();
+        let sent = joined(layer.prompt_append().as_deref(), Some("mine")).unwrap();
+        let listed = parts(Some(layer), Some("mine"));
+        let sources: Vec<Option<&str>> = listed.iter().map(|p| p.source.as_deref()).collect();
+        assert_eq!(sources, [Some("harnix:flow"), None, Some("session")]);
+        let mut rest: Vec<char> = sent.chars().collect();
+        let mut texts = Vec::new();
+        for (i, p) in listed.iter().enumerate() {
+            texts.push(rest.drain(..p.chars).collect::<String>());
+            if i + 1 < listed.len() {
+                assert_eq!(rest.drain(..2).collect::<String>(), "\n\n");
+            }
+        }
+        assert!(rest.is_empty());
+        assert_eq!(texts, ["第一", "second", "mine"]);
+        assert_eq!(parts(None, Some("  ")), []);
+        assert_eq!(json!(parts(None, Some("x"))), json!([{"source": "session", "chars": 1}]));
     }
 }

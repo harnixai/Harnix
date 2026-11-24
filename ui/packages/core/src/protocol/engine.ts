@@ -52,7 +52,7 @@ export interface EngineSession {
 export type SessionRow = EngineSession & HubSessionRow;
 
 /**
- * `engine.session.get` 的结果（attach 原样带回，中枢折进 `scene_layer`、`prompt_append`，以及中枢听到的权限模式
+ * `engine.session.get` 的结果（attach 原样带回，中枢折进 `scene_layer`、`prompt_append`、`prompt_parts`，以及中枢听到的权限模式
  * `permission_mode`：之后跟着 `permission_mode_changed` 帧变）。
  */
 export interface SessionInfo extends EngineSession, Pick<HubSessionRow, "scene_layer" | "prompt_append" | "permission_mode"> {
@@ -63,6 +63,17 @@ export interface SessionInfo extends EngineSession, Pick<HubSessionRow, "scene_l
   context?: ContextUsage;
   /** 下一次模型调用带的推理强度与思考开关；`*_source` 是 `session`（会话自己的）或 `settings`。 */
   reasoning?: SessionReasoning;
+  /**
+   * 中枢折进来的：发给引擎追加在提示词后的那一段由哪几部分组成，次序即发送的次序（场景层的各块在前，
+   * 最后是 `session`：调用方自己的文本）；各部分之间隔一个空行，`chars` 按 Unicode 标量计。没有任何部分时没有这个键。
+   */
+  prompt_parts?: PromptPart[];
+}
+
+/** 追加段的一部分：`source` 是 `harnix:<扩展 id>`（扩展的场景层）、`session`，或场景层自己给的名字；没说是谁的为 `null`。 */
+export interface PromptPart {
+  source: string | null;
+  chars: number;
 }
 
 /** 引擎答会话时带的 `reasoning`：`effort` 为 `null` 是不发、交给端点；`thinking` 是 `auto` / `off` / `on` 或 `{on_budget}`。 */

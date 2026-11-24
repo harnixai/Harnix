@@ -172,7 +172,7 @@ impl Hub {
             (After::Entries, _) => crate::record::changes::drop_rewound(&mut answer),
             (After::OneSession, _) => {
                 if let Some(sid) = answer.get("session_id").and_then(Value::as_str).map(str::to_string) {
-                    lock(&self.spaces).decorate(&(instance.clone(), sid), &mut answer);
+                    lock(&self.spaces).decorate(&(instance.clone(), sid), &layers, &mut answer);
                 }
             }
             _ => {}
@@ -189,7 +189,7 @@ impl Hub {
             let spaces = lock(&self.spaces);
             for row in rows {
                 if let Some(sid) = row.get("session_id").and_then(Value::as_str).map(str::to_string) {
-                    spaces.decorate(&(instance.clone(), sid), row);
+                    spaces.decorate(&(instance.clone(), sid), &layers, row);
                 }
             }
         }
@@ -288,7 +288,8 @@ impl Hub {
             .and_then(Value::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| self.space_of(&key));
-        let forked = self.engine(&key.0)?.ops().fork(without_instance(params)).await?;
+        let linked = self.engine(&key.0)?;
+        let forked = linked.ops().fork(without_instance(params)).await?;
         let mut value = forked.value;
         if let Some(sid) = &forked.session_id {
             let new = (key.0.clone(), sid.clone());
@@ -298,7 +299,7 @@ impl Hub {
             // text are the fork's too.
             let mut spaces = lock(&self.spaces);
             spaces.copy_session(&key, &new);
-            spaces.decorate(&new, &mut value);
+            spaces.decorate(&new, &linked.link.scene_layers(), &mut value);
         }
         self.refresh("harnix.instances.sessions", json!({"instance": key.0}));
         Ok(value)

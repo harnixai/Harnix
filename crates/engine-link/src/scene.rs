@@ -39,8 +39,14 @@ impl ExpandedScene {
     /// What it adds at the end of the system prompt, its blocks one after another; `None` when it
     /// adds nothing.
     pub fn prompt_append(&self) -> Option<String> {
-        let blocks: Vec<&str> = self.prompts.iter().map(PromptText::text).filter(|t| !t.trim().is_empty()).collect();
+        let blocks: Vec<&str> = self.prompt_blocks().map(PromptText::text).collect();
         (!blocks.is_empty()).then(|| blocks.join("\n\n"))
+    }
+
+    /// The blocks [`ExpandedScene::prompt_append`] joins, in its order, each with the source it
+    /// was given: the base-most layer's first. A blank block is not sent and is not here.
+    pub fn prompt_blocks(&self) -> impl Iterator<Item = &PromptText> {
+        self.prompts.iter().filter(|p| !p.text().trim().is_empty())
     }
 }
 
@@ -265,6 +271,32 @@ mod tests {
         assert_eq!((author.attended, author.auto_name, author.requires_project), (Some(true), Some(false), Some(false)));
         assert!(layers.tool("a").is_some_and(|t| same(t, &a)));
         assert_eq!(layers.ids().collect::<Vec<_>>(), ["author", "flow-code"]);
+    }
+
+    /// Each block keeps the source it was given through the layers over it, base-most first; a
+    /// blank one is neither sent nor listed.
+    #[test]
+    fn a_blocks_source_is_kept_across_layers() {
+        let flow = SceneLayer::new("flow", SceneBase::builtin("code"))
+            .prompt(PromptText::plain("flow"))
+            .prompt(PromptText::plain("  "))
+            .prompts_from("harnix:flow");
+        let review = SceneLayer::new("review", SceneBase::named("flow"))
+            .prompt(PromptText::plain("one").with_source("mine"))
+            .prompt(PromptText::plain("two"))
+            .prompts_from("harnix:review");
+        let bare = SceneLayer::new("bare", SceneBase::named("review")).prompt(PromptText::plain("three"));
+        let layers = SceneLayers::new(&[flow, review, bare]).unwrap();
+        let blocks = |id: &str| -> Vec<(String, Option<String>)> {
+            layers.get(id).unwrap().prompt_blocks().map(|p| (p.text().to_string(), p.source().map(str::to_string))).collect()
+        };
+        let sourced = |text: &str, source: Option<&str>| (text.to_string(), source.map(str::to_string));
+        assert_eq!(blocks("flow"), [sourced("flow", Some("harnix:flow"))]);
+        assert_eq!(
+            blocks("bare"),
+            [sourced("flow", Some("harnix:flow")), sourced("one", Some("harnix:review")), sourced("two", Some("harnix:review")), sourced("three", None)]
+        );
+        assert_eq!(layers.get("bare").unwrap().prompt_append().as_deref(), Some("flow\n\none\n\ntwo\n\nthree"));
     }
 
     #[test]
