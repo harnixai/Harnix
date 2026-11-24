@@ -1804,6 +1804,19 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | `.space(id)` | 流程会话所在的 space，缺省 `flow` |
 | `.recording(…)` / `.main_recording(…)` / `.conversation_recording(…)` | 回放时工作项的会话、主会话、流程会话用哪份录像（只在 `--replay-dir` 下有意义） |
 
+**Agix 插件带的流程包。** 插件在自己的 `plugin.toml` 里写引擎不读的 `x-` 段：
+
+```toml
+[x-harnix-flows]
+dir = "flows"        # 相对插件根目录；下面是通常的流程包布局（flows/、skills/、rules/、policies/ …，同 DirPacks 读的）
+```
+
+流程扩展启动时问引擎 `engine.plugin.list`（不需要另外的授权），对每个启用的插件从它的 `root` 读这一段，用
+`DirPacks::with_plugin(插件名, root/dir)` 挂上；扩展自己的 Agix 插件（`source: "host"`）在同一个列表里，一并覆盖。
+`dir` 是绝对路径或经 `..` 出了插件根目录的，拒绝并记一行日志。引擎在安装、卸载、启用、停用时不发通知，所以重新读取发生在
+启动时、每次流程方法被调用时（5 秒内不重复问）和后台每 30 秒一次；插件停用或卸载后下一次读取就把它的流程摘掉
+（已在跑的运行照库的规则钉着定义继续）。这些流程的来源是 `Origin::Plugin`，流程空间里显示「插件：<名>」。
+
 运行在哪干活（引用 `${workspace}`）：带 `project_root` 的运行是项目任务，在项目里干活，`workspace: worktree` 的在项目之外的 worktree（扩展数据目录下 `worktrees/<运行>`，分支 `harnix/flow/<运行>`；扩展把这些作为 `ProjectLayout` 交给库，见库的[嵌入指南](../crates/flow/docs/embed.zh-CN.md) §2）；
 交付物在它的输出目录（`${output_dir}`），过程在 `<项目>/.harnix/runs/<运行>/`（流程指南「执行与运行」一节）。不带项目的运行，主会话的 scene 需要项目时，
 扩展给它建工作目录（扩展数据目录下 `workspaces/<run>`），不往里写任何东西。`start` 的 `shown_in` 让扩展把主会话展示到那个 space（`cx.sessions().expose`，可对话，§17.6）：项目 space 的「新任务」传它列会话的 space，

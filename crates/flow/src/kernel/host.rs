@@ -240,6 +240,9 @@ pub trait Packs: Send + Sync {
     fn project(&self, _root: &str) -> Option<std::sync::Arc<dyn Packs>> {
         None
     }
+    /// The plugins' packs (name, directory) as the host knows them now, replacing what was
+    /// mounted. Packs that have no plugin layer ignore it.
+    fn set_plugins(&self, _plugins: Vec<(String, std::path::PathBuf)>) {}
     /// The flows these packs have but do not offer, and why: a project's own while it is not
     /// trusted (named by their files alone, unread), or one whose file is not a definition of
     /// that name — each hides a flow of the same name below it; or a plugin's that another

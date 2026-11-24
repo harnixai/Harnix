@@ -314,7 +314,14 @@ fn method_for<C, P, F, Fut>(
     m.method(name)
         .access(access)
         .describe(describe)
-        .handler(move |cx: Call, p: P| f(sh.clone(), packs.clone(), cx, p));
+        .handler(move |cx: Call, p: P| {
+            let (sh, packs) = (sh.clone(), packs.clone());
+            async move {
+                // Plugins come and go while this runs: what a method reads is what is installed now.
+                sh.refresh_plugins().await;
+                f(sh, packs, cx, p).await
+            }
+        });
 }
 
 /// The scheduler, which starts a project's task when its schedule says (`docs/harnix-app.md`

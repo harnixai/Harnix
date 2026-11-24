@@ -225,7 +225,7 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
   胜出；输了的流程记在 `withheld_flows` 里（`Withheld::Shadowed`，一个名字一条；这个名字照常提供、照常能启动，列表里也只有胜出的
   那一行），流程和件的明细在 `DirPacks::shadowed()`（`Shadowing { kind, name, plugin, by }`）。同一个插件名再挂一次，换掉它的目录。
   插件停用或卸载（目录没了，或宿主不带它重建流程包）之后，它的流程不再提供；已经在跑的运行照常跑完——定义、策略、门禁启动时就钉在
-  运行记录里；skill 和规则在派活时才读（进站时只钉摘要），插件带走的那份在之后的任务消息里就没有了。Harnix 自己这一版不挂插件。
+  运行记录里；skill 和规则在派活时才读（进站时只钉摘要），插件带走的那份在之后的任务消息里就没有了。Harnix 自己挂：流程扩展读每个启用的 Agix 插件 `plugin.toml` 里的 `[x-harnix-flows] dir = "…"`（相对插件根目录，出了根目录的拒绝），对每个插件 `with_plugin`，插件装卸后在下一次读取时重建（`Packs::set_plugins` 换掉整组）。
 - **钩子**：运行的每个事件告诉流程包（和项目的）里想要它的钩子，经 `HookTransport` `POST` 出去，头是 `<前缀>-Event`、`-Delivery`、
   `-Timestamp`，有 `secret_env` 时还有 `-Signature`（`<timestamp>.<body>` 的 HMAC-SHA256）；`Runner::hook_status()` 列出每个钩子和
   它最近一次投递。
@@ -357,6 +357,12 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 - **`ProjectLayout::runs`**（`with_runs_dir`，缺省 `RUNS_DIR`）：过程目录在数据目录里的相对路径；`runs_dir`、过程目录、站目录、
   worktree 运行和没有项目的运行都按它。用结构体字面量建 `ProjectLayout` 的宿主补上这个字段（文档里的建法是 `new` 加 `with_*`）。
 - `<dir>/.gitignore`：仓库已忽略过程目录就不写；写的是实际的相对路径；不跟随符号链接。`worktrees_root` 可以在项目里。
+
+之后的开发版又加了（只做加法，`FLOW_API_VERSION` 仍是 1）：
+
+- **插件层可以在运行中换**：`DirPacks::set_plugins(列表)` 整个替换插件层（插件装上、停用、卸载之后重建它，不必重建整个 packs），
+  `DirPacks::plugin_list()` 读回现在挂着的；`Packs::set_plugins`（缺省什么都不做）让包着它的 `CatalogPacks` 也转得过去。
+  `with_plugin` 照旧。
 
 迁移：从 `harnix-ext-flow` 用过来的宿主，`harnix_ext_flow::X` 仍然可用（它转出了整个库）；直接依赖本库的写 `harnix_flow::X`。
 这些改动之前写下的运行状态不再读：`show_in_space` 和光秃秃的会话 id 没有了，没有 `FORMAT` 的存储目录会被拒——清掉，或自己迁。

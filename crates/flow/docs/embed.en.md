@@ -306,7 +306,7 @@ session. `opened_with` is the host's own JSON; the kernel only keeps it.
   again without it) takes its flows off offer; runs already started finish as they would — their
   definition, policies and gates are pinned in the run record at start; skills and rules are read
   when a task is sent (only their digests are pinned on station entry), so one the plugin took with
-  it is missing from later tasks' messages. Harnix itself mounts no plugin in this release.
+  it is missing from later tasks' messages. Harnix itself mounts them: its flow extension reads `[x-harnix-flows] dir = "…"` from each enabled Agix plugin's `plugin.toml` (relative to the plugin root; one that leaves the root is refused) and calls `with_plugin` for each; installs and removals show up on the next read, which replaces the whole set (`Packs::set_plugins`).
 - **Hooks**: each event of a run goes to the hooks of the pack (and of the project's) that want it,
   as `POST`s through the `HookTransport` with the headers `<prefix>-Event`, `-Delivery`,
   `-Timestamp` and, with `secret_env`, `-Signature` (HMAC-SHA256 of `<timestamp>.<body>`);
@@ -485,6 +485,13 @@ Added in Harnix 0.4.7, after it was first released (Harnix 0.4.6):
 - `<dir>/.gitignore`: nothing written when the repository ignores the runs directory already; the
   line is its actual relative path; links are not followed. `worktrees_root` may be inside the
   project.
+
+Added since, additions only (`FLOW_API_VERSION` stays 1):
+
+- **The plugin layer can change while running**: `DirPacks::set_plugins(list)` replaces it whole (rebuild
+  it after a plugin is installed, disabled or removed, without rebuilding the packs), and
+  `DirPacks::plugin_list()` reads back what is mounted; `Packs::set_plugins` (a no-op by default)
+  lets a `CatalogPacks` wrapping it pass it on. `with_plugin` is as it was.
 
 Migration: a host that used the kernel from `harnix-ext-flow` keeps `harnix_ext_flow::X` (it
 re-exports the whole library); one that depends on the library directly writes `harnix_flow::X`.

@@ -33,6 +33,7 @@
 mod author;
 mod host;
 mod methods;
+mod plugin_packs;
 mod publish;
 mod scenes;
 mod state;
@@ -636,7 +637,10 @@ impl Extension for Flow {
             }
         }
         publish::publish_all(&self.sh).await;
+        self.sh.refresh_plugins().await;
         publish::publish_defs(&self.sh).await;
+        // Nothing says when plugins are installed or removed, so their packs are looked for again now and then.
+        tokio::spawn(plugin_packs::follow(self.sh.clone()));
         publish::publish_dry(&self.sh, None).await;
         // What the runner changes goes out on the topics; its events to the handle's subscribers.
         tokio::spawn(publish::follow(self.sh.clone(), runner.changes()));

@@ -448,6 +448,9 @@ impl CatalogPacks {
 }
 
 impl Packs for CatalogPacks {
+    fn set_plugins(&self, plugins: Vec<(String, std::path::PathBuf)>) {
+        self.inner().set_plugins(plugins);
+    }
     fn flows(&self) -> Vec<String> {
         self.inner().flows()
     }
