@@ -853,11 +853,13 @@ impl Engine {
                 let used = m.rec.usage().budgeted();
                 if used >= b && m.rec.budget_paused_at.is_none() && m.rec.is_active() && !m.rec.is_paused() {
                     let at = m.fx.now;
-                    m.rec.paused = Some(super::run::PauseRec { by: Actor::flow("budget"), at });
+                    // The budget pauses it, not whoever's tokens were counted: the history says so as the record does.
+                    let by = Actor::flow("budget");
+                    m.rec.paused = Some(super::run::PauseRec { by: by.clone(), at });
                     m.rec.budget_paused_at = Some(at);
                     let data = json!({"reason": "budget", "used": used, "budget": b});
                     m.emit("run.paused", None, None, data.clone());
-                    m.log("pause", None, None, data);
+                    m.log_by(by, "pause", None, None, data);
                 }
             }
             if over.is_some() {
@@ -1247,6 +1249,39 @@ impl Engine {
         by: Actor,
         from: &Correlation,
     ) -> Result<Outcome> {
+        self.fail_attempt(run, station, task, token, error, by, from, true).await
+    }
+
+    /// [`Engine::fail_from`] with no attempt after this one, whatever the station's retries say:
+    /// for an attempt that ran into what no other gets past — its session stopped at its token
+    /// budget, which an engine may do before the tokens counted reach it (Agix sends no call it
+    /// cannot pay for).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn fail_for_good_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        error: &str,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
+        self.fail_attempt(run, station, task, token, error, by, from, false).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn fail_attempt(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        error: &str,
+        by: Actor,
+        from: &Correlation,
+        may_retry: bool,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
             t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
@@ -1265,7 +1300,11 @@ impl Engine {
                 &by,
                 Some(rec),
             )?;
-            t.m(run).task_failed(station, task, error.to_string());
+            if may_retry {
+                t.m(run).task_failed(station, task, error.to_string());
+            } else {
+                t.m(run).task_failed_for_good(station, task, error.to_string());
+            }
             t.settle().await?;
             Ok(json!({"run": run}))
         })

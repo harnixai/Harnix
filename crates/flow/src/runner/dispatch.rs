@@ -309,6 +309,12 @@ pub(crate) async fn fail_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, erro
     settle(rn, &key.run, "fail", r).await;
 }
 
+/// [`fail_from`] with no attempt after this one, whatever the station's retries say.
+pub(crate) async fn fail_for_good_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
+    let r = rn.engine().fail_for_good_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
+    settle(rn, &key.run, "fail", r).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

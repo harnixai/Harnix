@@ -3,13 +3,16 @@
  * budget can be (one token), so the first turn that is counted reaches them.
  *
  * - On a station: its own session is opened with the budget as the engine's `session.token_budget`;
- *   the turn the engine stops there fails the attempt, saying the budget is used up, and the task is
- *   not tried again however many retries the station allows.
- * - On the flow: the run is paused once, by the flow itself with the reason `budget`; resumed, it goes
+ *   the turn the engine stops there fails the task, saying the budget is used up, and it is not tried
+ *   again however many retries the station allows. A budget of one token cannot pay for a model call,
+ *   so the engine calls none: its turn ends `budget_exceeded` at once, nothing spent (Agix's
+ *   `session.token_budget`, agix/docs/README.zh-CN.md).
+ * - On the flow: the run is paused once, by the flow itself with the reason `budget`, when the turn
+ *   that reaches it ends (what that turn handed in has moved the run on already); resumed, it goes
  *   on and is not paused for it again.
  *
- * The station replays `flow-analyze` (one `flow_submit`, then a line of text), so what is counted
- * is that recording's usage.
+ * The run's station replays `flow-analyze` (one `flow_submit`, then a line of text), so what is
+ * counted is that recording's usage.
  */
 
 import { type Backend, type TestClient, connect, expect, sleep, test } from "@harnix/testkit";
@@ -77,8 +80,9 @@ test("a task over its station's token budget fails saying so and is not tried ag
     await sleep(3_000);
     const later = (await api.call("flow.get", { run })).record;
     expect(later.stations.analyze.tasks[0]).toMatchObject({ status: "failed", attempt: 1 });
-    // What it spent is counted on the task; the run is not paused (it has no budget of its own).
-    expect(later.stations.analyze.tasks[0].usage.input_tokens).toBeGreaterThan(0);
+    // Its one turn is counted on the task, with nothing spent: the engine called no model. The run
+    // is not paused (it has no budget of its own).
+    expect(later.stations.analyze.tasks[0].usage).toMatchObject({ turns: 1, input_tokens: 0, output_tokens: 0 });
     expect(later.paused).toBeUndefined();
     await api.call("flow.cancel", { run, reason: "seen" }).catch(() => {});
   } finally {
@@ -93,8 +97,9 @@ test("a run over its flow's token budget is paused once, by the flow, with the r
     const paused = await until(run, (v) => !!v.record.paused && station(v, "analyze")?.status === "passed", "the run is paused after analyze");
     expect(paused.record.paused.by).toMatchObject({ kind: "flow", id: "budget" });
     expect(paused.record.budget_paused_at).toEqual(expect.any(Number));
-    // What was in hand finished; nothing new was started.
-    expect(station(paused, "sign").status).toBe("pending");
+    // The pause comes when the turn's tokens are counted, as it ends; `flow_submit` handed in
+    // during it, so `sign` was entered already, and the pause does not take that back.
+    expect(station(paused, "sign").status).toBe("working");
     const summary = (await api.call("flow.list", { flow: "budget-run" })).find((s: any) => s.id === run);
     expect(summary.phase.state).toBe("paused");
     const first = (await api.call("flow.history", { run })).filter((h: any) => h.op === "pause");
@@ -103,7 +108,7 @@ test("a run over its flow's token budget is paused once, by the flow, with the r
     expect(first[0].detail.used).toBeGreaterThanOrEqual(1);
 
     await api.call("flow.resume", { run });
-    const going = await until(run, (v) => station(v, "sign")?.status === "working", "sign is reached once resumed");
+    const going = await until(run, (v) => !v.record.paused && station(v, "sign")?.status === "working", "the run is resumed at sign");
     expect(going.record.paused).toBeUndefined();
     expect(going.record.budget_paused_at).toBe(paused.record.budget_paused_at);
     await api.call("flow.confirm", { run, station: "sign", pass: true });

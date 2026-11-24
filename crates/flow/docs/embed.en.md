@@ -182,8 +182,10 @@ as `Frame::Asked`), `output_schema` (with `Delivery::StructuredOutput`), `delive
 its own: its station's budget, the same for every attempt, for an engine that holds a session to a
 limit — Harnix gives it to Agix as `session.token_budget`; the kernel holds the task to it across
 attempts either way). It is `#[non_exhaustive]`: fields are added, never removed. A turn the
-engine stopped at a budget is best reported as `TurnEnd::Error { retryable: false, .. }` with its
-usage: the attempt fails at once, its tokens counted.
+engine stopped at a budget is best reported as `TurnEnd::Error { retryable: false, kind:
+TurnEnd::BUDGET_EXCEEDED, .. }` with its usage: the task fails with no attempt after it, its tokens
+counted — however few were, since an engine may stop before calling a model at all (Agix sends no
+call the budget cannot pay for).
 
 `Frame` is what the host reports of a session: `TurnStarted { turn, text }`, `ToolCall`,
 `ToolResult`, `Asked { turn, ask, call, tool, paths, agent }`, `AgentStarted`, `AgentEnded`,
@@ -577,7 +579,10 @@ added while the number was still 1 (after Harnix 0.4.7):
   station's fails for good, a run over its flow's is paused once (`PauseRec { by: flow:budget }`,
   `run.paused` with `{reason: "budget", used, budget}`), `RunRecord::budget_paused_at`;
   `OpenSpec::token_budget`, and `AgentSpec::token_budget` set to what the task has left. A host
-  that builds `RunRecord` as a struct literal adds the field.
+  that builds `RunRecord` as a struct literal adds the field. A turn the engine stopped at the
+  session's budget is an error of kind `TurnEnd::BUDGET_EXCEEDED`, which fails the task for good
+  (`Engine::fail_for_good_from`) whatever its tokens counted; `Turn::Spent` plays one in a
+  `ScriptedHost`.
 - **The history names what an entry came from**: `History::turn` (the turn of the session serving
   the task, the main session's for a task worked there), `History::agent_task` and
   `History::agent_session` (the sub-agent the host started for the task), all optional and left

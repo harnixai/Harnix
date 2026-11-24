@@ -407,6 +407,13 @@ pub enum TurnEnd {
     Error { retryable: bool, kind: String, message: String },
 }
 
+impl TurnEnd {
+    /// The `kind` of an error for a turn the engine stopped at the session's token budget: the
+    /// task fails with no attempt after it, however few of its tokens were counted (an engine may
+    /// stop before calling a model at all).
+    pub const BUDGET_EXCEEDED: &'static str = "budget_exceeded";
+}
+
 /// The runner's answer to a permission question.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

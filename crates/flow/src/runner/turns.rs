@@ -20,7 +20,7 @@ use std::time::Duration;
 use futures::{Stream, StreamExt};
 use serde_json::Value;
 
-use super::dispatch::{apply, dispatcher, fail, fail_from, renew, renew_every, settle, settle_quiet};
+use super::dispatch::{apply, dispatcher, fail, fail_for_good_from, fail_from, renew, renew_every, settle, settle_quiet};
 use super::host::{Frame, SessionHost, SessionId, TurnEnd};
 use super::session::{standing, Standing};
 use super::state::{Binding, TaskKey};
@@ -165,9 +165,15 @@ where
                     }
                     // A turn that failed and would fail again: the attempt is over now, not
                     // after two more turns like it.
-                    if let TurnEnd::Error { retryable: false, message, .. } = &s.end {
+                    // One stopped at the session's token budget: no attempt gets past that.
+                    if let TurnEnd::Error { retryable: false, kind, message } = &s.end {
                         if standing(rn, key, token).await == Standing::Claimed {
-                            fail_from(rn, key, token, &format!("the session's turn failed: {message}"), &from).await;
+                            let why = format!("the session's turn failed: {message}");
+                            if kind == TurnEnd::BUDGET_EXCEEDED {
+                                fail_for_good_from(rn, key, token, &why, &from).await;
+                            } else {
+                                fail_from(rn, key, token, &why, &from).await;
+                            }
                         }
                         return false;
                     }
@@ -414,6 +420,11 @@ mod tests {
         {id: a, executor: {kind: session, scene: harnix}, skill: do, output: {type: object}, exit: [{kind: output}, {kind: gate, gate: zero}]},\
         {id: b, exit: [{kind: confirm}]}]}";
 
+    /// The first, tried up to three times and held to a token budget.
+    const RETRIED: &str = "{name: retried, stations: [\
+        {id: a, executor: {kind: session, scene: harnix}, skill: do, retry: {max: 2}, token_budget: 1, output: {type: object, required: [n]}, exit: [{kind: output}]},\
+        {id: b, exit: [{kind: confirm}]}]}";
+
     fn packs() -> MemPacks {
         MemPacks::new()
             .scene("harnix")
@@ -422,6 +433,7 @@ mod tests {
             .gate_def("{name: zero, kind: tool, tool: count, args: {run: '${run}'}, assert: [{path: total, eq: 0}]}")
             .flow(FLOW)
             .flow(COUNTED)
+            .flow(RETRIED)
     }
 
     /// `count`: what is left to fix, outside the run — what a session's work changes.
@@ -665,6 +677,25 @@ mod tests {
         t.carry(turns(Delivery::StructuredOutput)).await;
         assert_eq!(t.sent(), ["Do the task.", NUDGE_STRUCTURED]);
         assert_eq!(t.station().await, StationStatus::Passed);
+    }
+
+    /// A turn the engine stopped at the session's token budget fails the task with no attempt
+    /// after it, though none of its tokens were counted (the engine called no model); another
+    /// failure for good leaves the attempts the station allows.
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_stopped_at_its_budget_fails_the_task_with_no_attempt_after_it() {
+        let message = "this session's token budget of 1 is used up";
+        let mut t = start("retried", vec![Turn::Spent { message: message.into() }]).await;
+        t.carry(turns(Delivery::StructuredOutput)).await;
+        let task = t.task().await;
+        assert_eq!((task.status, task.attempt), (TaskStatus::Failed, 1));
+        assert_eq!(task.error.as_deref(), Some(format!("the session's turn failed: {message}").as_str()));
+        assert_eq!(t.station().await, StationStatus::Unmet);
+
+        let mut t = start("retried", vec![Turn::Errors { retryable: false, message: "no credentials for acme".into() }]).await;
+        t.carry(turns(Delivery::StructuredOutput)).await;
+        let task = t.task().await;
+        assert_eq!((task.status, task.attempt), (TaskStatus::Claimed, 2), "tried again");
     }
 
     /// The runner restarted: the work is rebuilt from the store under the same claim. A turn

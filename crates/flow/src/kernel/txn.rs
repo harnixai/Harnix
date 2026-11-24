@@ -536,6 +536,13 @@ impl<'a> M<'a> {
     }
 
     pub fn log(&mut self, op: &str, station: Option<&str>, task: Option<&str>, detail: Value) {
+        let by = self.by.clone();
+        self.log_by(by, op, station, task, detail);
+    }
+
+    /// [`M::log`], for a step taken by someone other than whoever the transaction is for:
+    /// the flow's budget pausing a run as a turn's tokens are counted, say.
+    pub fn log_by(&mut self, by: Actor, op: &str, station: Option<&str>, task: Option<&str>, detail: Value) {
         self.rec.seq += 1;
         let (mut turn, mut agent_task, mut agent_session) = (None, None, None);
         if let Some(k) = self.fx.keyed.as_ref().filter(|k| k.run == self.rec.id) {
@@ -550,7 +557,7 @@ impl<'a> M<'a> {
             run: self.rec.id.clone(),
             seq: self.rec.seq,
             at: self.fx.now,
-            by: self.by.clone(),
+            by,
             op: op.to_string(),
             station: station.map(String::from),
             task: task.map(String::from),

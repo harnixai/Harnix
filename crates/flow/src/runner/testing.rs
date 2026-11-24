@@ -53,6 +53,11 @@ pub enum Turn {
         #[serde(default)]
         message: String,
     },
+    /// The engine stops the turn at the session's token budget, having called no model.
+    Spent {
+        #[serde(default)]
+        message: String,
+    },
 }
 
 /// What one start of a sub-agent makes it do.
@@ -367,6 +372,13 @@ impl State {
                 let kind = if retryable { "rate_limited" } else { "no_credentials" };
                 let end = TurnEnd::Error { retryable, kind: kind.into(), message };
                 self.emit(id, Frame::TurnSettled { turn: t.into(), end, output: None, usage: None });
+            }
+            Turn::Spent { message } => {
+                if let Some(s) = self.sessions.get_mut(id) {
+                    s.running = None;
+                }
+                let end = TurnEnd::Error { retryable: false, kind: TurnEnd::BUDGET_EXCEEDED.into(), message };
+                self.emit(id, Frame::TurnSettled { turn: t.into(), end, output: None, usage: Some(Usage::default()) });
             }
         }
     }

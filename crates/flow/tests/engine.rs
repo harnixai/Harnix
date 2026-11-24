@@ -1488,6 +1488,8 @@ async fn a_run_over_its_flows_budget_is_paused_once() {
     let rec = h.eng.record(&run).await.unwrap();
     assert_eq!(rec.paused.as_ref().map(|p| p.by.clone()), Some(Actor::flow("budget")));
     assert_eq!(rec.budget_paused_at, Some(T0));
+    let pause = h.eng.history(&run).await.unwrap().into_iter().find(|e| e.op == "pause").expect("in the history");
+    assert_eq!(pause.by, Actor::flow("budget"), "the history names the budget as the record does");
     assert_eq!(task(&h, &run, "a", "a").await.status, TaskStatus::Claimed, "what is in hand goes on");
 
     h.eng.resume(&run, me()).await.unwrap();

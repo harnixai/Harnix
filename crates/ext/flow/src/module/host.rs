@@ -117,8 +117,8 @@ const ENGINE_SESSION_NOT_FOUND: i32 = -32000;
 const ENGINE_SESSION_EXISTS: i32 = -32025;
 const ENGINE_TASK_LIMIT: i32 = -32019;
 
-/// How the engine says a turn stopped at a token budget (`stop_reason`), and the kind of error the
-/// runner is told it is.
+/// How the engine says a turn stopped at a token budget (`stop_reason`); the runner is told it as
+/// an error of kind [`TurnEnd::BUDGET_EXCEEDED`].
 const BUDGET_EXCEEDED: &str = "budget_exceeded";
 
 /// A hub error in the host's words: a session that is not there is `Gone`; the hub or the
@@ -675,7 +675,7 @@ fn turn_end(params: &Value) -> TurnEnd {
         Some("interrupted") => TurnEnd::Interrupted,
         Some(BUDGET_EXCEEDED) => TurnEnd::Error {
             retryable: false,
-            kind: BUDGET_EXCEEDED.into(),
+            kind: TurnEnd::BUDGET_EXCEEDED.into(),
             message: params
                 .pointer("/outcome/message")
                 .and_then(Value::as_str)

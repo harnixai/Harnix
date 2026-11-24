@@ -145,7 +145,8 @@ Feature：
 送来）、`output_schema`（`Delivery::StructuredOutput` 时）、`delivery`、`shown_in`、`recording`、`tools`（要注册的流程工具，§4），以及
 `token_budget`（任务自己的会话：这一站的预算，每次尝试都一样，给能按会话设上限的引擎——Harnix 把它交给 Agix 的 `session.token_budget`；
 无论如何内核都按它把所有尝试合计起来管住这个任务）。它是 `#[non_exhaustive]`：只加字段，不删。引擎在预算处截住的一轮，最好报成带用量的
-`TurnEnd::Error { retryable: false, .. }`：这次尝试立刻失败，花的 token 照记。
+`TurnEnd::Error { retryable: false, kind: TurnEnd::BUDGET_EXCEEDED, .. }`：这个任务失败、不再重试，花的 token 照记——记下的再少也一样，
+引擎可能一次模型都没调就截住（Agix 付不起的调用不发）。
 
 `Frame` 是宿主报告的会话动静：`TurnStarted { turn, text }`、`ToolCall`、`ToolResult`、`Asked { turn, ask, call, tool, paths, agent }`、
 `AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: TurnEnd, output, usage }`、`AgentTask(AgentTask)`、
@@ -407,7 +408,9 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 - **token 预算**：`FlowDef`、`Station` 的 `token_budget`（至多 `MAX_TOKEN_BUDGET`，在根下新增；`DEFINITION_FORMAT` 不变），由
   `Engine::account` 管：手上的任务用到这一站的预算就失败、不再重试，运行用到流程的预算就暂停一次（`PauseRec { by: flow:budget }`，
   `run.paused` 带 `{reason: "budget", used, budget}`），`RunRecord::budget_paused_at`；`OpenSpec::token_budget`，以及设成任务还剩多少的
-  `AgentSpec::token_budget`。用结构体字面量构造 `RunRecord` 的宿主要补上这个字段。
+  `AgentSpec::token_budget`。用结构体字面量构造 `RunRecord` 的宿主要补上这个字段。引擎在会话预算处截住的一轮是 kind 为
+  `TurnEnd::BUDGET_EXCEEDED` 的错误，不论记下多少 token，任务都失败、不再重试（`Engine::fail_for_good_from`）；`ScriptedHost` 里用
+  `Turn::Spent` 演这样一轮。
 - **历史记下一条从哪来**：`History::turn`（服务这个任务的会话的那一轮，在主会话里做的任务就是主会话的）、`History::agent_task` 与
   `History::agent_session`（宿主为这个任务起的子 Agent），都可选，不知道就不写（`RUN_FORMAT` 不变）；`Correlation`（新，在根上），
   以及写下它们的 `Engine::submit_from`、`fail_from`、`attach_session_from`、`account_from`，原来的方法什么都不写。轮次写在这一步所属运行的
