@@ -1,14 +1,13 @@
 # 界面贡献点
 
-Harnix 的界面由十二个具名的贡献点拼起来（贡献点 v3 在 0.4.2 的八个之上加了 `session.action`，v4 加了 `sidebar.tab` 与 `shortcut`，
-同一版里又加了 `conversation.view`），外加第一方扩展自己定义、
+Harnix 的界面由十二个具名的贡献点拼起来（贡献点 API 现在是 4：v3 在 0.4.2 的八个之上加了 `session.action`，v4 加了 `sidebar.tab`、`shortcut` 与 `conversation.view`），外加第一方扩展自己定义、
 别的 UI 包往里注册的点（如 `harnix-app.project.items`、`observability.usage.section`，见第二张表，不算进十二个）。
 
-**这首先不是给第三方代码用的扩展面。** 扩展 agent 是 Agix 的事——脚本、manifest、能力门控、沙箱、披露，全在那边；
-Agix 插件的 `[[x-harnix-ui]]` 段是几个预编译的 ES 模块，Harnix 把它们发给浏览器，与页面同级（见[概念与架构](concept_and_architecture.md)，产品可以用
-`[ui] runtime_modules = false` 整个关掉）。扩展包的界面也落在这些点上，但商店的包不直接注册：它的面与行内点由外壳照清单替它注册
-（见文末）。这些点存在的理由是别的：让界面不是一堆 switch。工具行、流块、详情面板、
-侧栏分组、命令、设置节，每一样都是一次具名注册，外壳问注册表而不是自己认识每一种情况。
+**这是一个扩展的前端部分（C）的契约。** 一个扩展至多有三个部分（Agent、后端、前端，见[术语](glossary.md)）；工作台里能看到的那一部分就落在这些点上：
+原生扩展写编进外壳的 UI 包，直接往点上注册；扩展包的面与行内点由外壳照清单替它注册（见文末，商店的包不直接注册）；受信发布者的包与 Agix 插件的 `[[x-harnix-ui]]`
+带来的预编译 ES 模块与页面同级，直接注册（后者产品可以用 `[ext.plugins] ui_modules = false` 整个关掉，见[概念与架构](concept_and_architecture.md)）。
+Agent 部分（脚本、manifest、能力门控、沙箱、披露）是 Agix 的事，不在这里；它也调不到这些点：方向只有 Harnix → Agix。
+这些点同时让界面不是一堆 switch：工具行、流块、详情面板、侧栏分组、命令、设置节，每一样都是一次具名注册，外壳问注册表而不是自己认识每一种情况。
 换一整套界面因此是换一批注册，不是改一堆分支。
 
 ## 这张表怎么读

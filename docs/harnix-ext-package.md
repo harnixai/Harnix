@@ -61,6 +61,19 @@ printf '[ext.packages]\ndev = true\n' > dev.toml
 而不是原生扩展的「出身」。它出现在 `harnix.extensions` 与诊断里，和原生扩展列在一起（载体 `wasm` 或 `process`）。
 管包的是原生扩展 `packages`（宿主组件）：装、升、卸、同意、启停、清数据，把每个启用的包登记成扩展。
 
+### 一个包的三个部分
+
+一个扩展是一个身份（同意记录、审计记在它名下），一个包带至多三个部分，任意组合；只有 `agent/` 的包就是一个只有 A 部分的扩展。
+
+| 部分 | 包里的 | 清单 | 本文 | 载体 |
+|---|---|---|---|---|
+| **B 后端部分** | WASM 组件：方法、主题、定时器、订阅，给 Agent 的工具，事件钩子；`call-function` 调自己的 A 部分 | `[[component]]`、`[[tool]]`、`[backend]`、`[[method]]`、`[[topic]]`、`[[space]]`、`[events]`（§3.3–§3.5） | §4 | **只有 B 有载体**：同进程（`harnix-carrier-inproc`）或自己的进程（`harnix-carrier-proc`、`harnix-pkg-proc`） |
+| **A Agent 部分** | `agent/`：一个 Agix 插件（提示词与场景、skill、agent 类型、脚本与钩子、`[[command]]`、`[[function]]`、`[[mcp]]`、`x-harnix-*`） | `[agent]`（§3.7） | §5 | 随载体：装进产品实例（模式 2）或包自己的 Agix（模式 3） |
+| **C 前端部分** | `ui/`：iframe 面与声明式行内点；受信发布者另有进页面的模块 | `[interface]`、`[[surface]]`、`[inline]`、`[[ui]]`（§3.6） | §6 | 浏览器，与载体无关 |
+
+B 给 Agent 工具与事件钩子，**不碰提示词**（那是 A 的）。方向只有 Harnix → Agix：Agix 插件调不到 Harnix，也调不到包（没有宿主 JS 库，没有回调）；B 用 `call-function` 调 A 的函数。
+原生一侧的同一套部分见 [原生扩展](harnix-ext.md) 开头与 §6；三种模式里各部分在哪见 [应用开发](app-development.md) §0。
+
 ### 两种载体的差异
 
 **包对载体中立——除了下面这几条。** 同一个 `.hxext` 两种载体都装。
@@ -297,13 +310,13 @@ api_version = 4                  # 等于贡献点 API（CONTRIB_API_VERSION）
 
 ```toml
 [agent]
-install_into = ["main"]        # agent/ 装进哪些实例：system，或安装时已经存在的实例的 id；缺省 ["main"]
+install_into = ["main"]        # agent/ 装进哪些实例：`main`，或安装时已经存在的实例的 id；缺省 ["main"]
                                # 模式 3 里 agent/ 装进它自己的引擎：这里列的实例照样在安装时核对，此外不起作用
 ```
 
 `install_into` 在安装时核对，**两种载体都是**，同一句拒绝；模式 2 里它决定 agent 包装在哪，模式 3 里装完就没有别的作用（它的工具到所有进程内实例，与这个字段无关）。
 
-## 4. 后端：WIT `harnix:ext@3.1.0`
+## 4. 后端部分（B）：WIT `harnix:ext@3.1.0`
 
 组件对着 `crates/pkg-vm/wit/ext.wit` 写（`harnix-pack new` 拷一份到 `component/wit/ext.wit`）。两个 world，各有一个带 `events` 的版本：
 
@@ -421,7 +434,7 @@ export!(Ext);
 （组件模型的类型在链接时按结构检查，记录加一个字段就是另一个类型，老组件全链接不上）。要长的形状一律是 JSON 字符串
 （`params-json`、`caller-json`、`config-json`、`payload-json`），那里只加字段、不认识的字段忽略。别的变化是新的 `harnix_api`。
 
-## 5. Agent 部分
+## 5. Agent 部分（A）
 
 下面是模式 2 的样子：Agix 插件装进产品的实例。模式 3 里它装在包自己的进程里，产品的实例用它的工具时，调用经扩展线到它的进程（§1 的差异表）。
 
@@ -440,6 +453,9 @@ export!(Ext);
   不进模型的工具表。Agent 部分对包**没有**通道：它的代码调不到包，只有这一个方向（Harnix → Agix）。模型也要用的逻辑另声明 `[[command]]`。
   包给 Agent 的东西分三份：A = Agent 部分（提示词、skill、命令、函数……，Agix 的插件），B = 后端（WASM：给 Agent 的工具、事件钩子，**不碰提示词**），
   C = 前端（界面）。
+- **`agent/` 里还能有什么**：`[[command]]`（`RunExt`，模型与人都能用）、`[[mcp]]`（外部系统）、脚本与钩子（`tool.around`、`prompt.block`……），
+  以及宿主的段 `x-harnix-*`（`[[x-harnix-ui]]`、`[x-harnix-flows]`：Harnix 读，引擎不管）。用哪种机制见 [原生扩展](harnix-ext.md) §6.4；工具调用上几个钩子的先后见 §6.5。
+- **范围。** 模式 2 里 `agent/` 作用于它装进的实例的每个会话；收窄到包自己的 space 要等 harnixai/Agix#100（skill 已经按 space 给）。
 - **工具名**：会话里叫 `ext__<id>__<tool>`，只把 id 里的 `.` 换成 `_`，`-` 与工具名照原样（引擎的工具名收字母、数字、`_` 与 `-`，且以字母开头），
   例如 `ext__acme_notes__search`、`ext__acme_my-notes__do-it`；全名至多 64 个字符。id 里没有 `_`，所以两个包的名字碰不到一起，装包时照样查：
   一个包的工具名映射后撞了包内或已装包的，装不上；一个提供者的包工具合起来超过 64 个，也装不上。清单里 `[[tool]] name` 的字符规则不变。
@@ -456,7 +472,7 @@ export!(Ext);
   所以会话里叫同一个名字，`/project`、进度与事件钩子都有，权限照常（每次调用先问人）。daemon 没有回头调本进程 HTTP 端点的路径，也就没有给它发的凭据。
   attach 的 daemon 是别人的，什么都不登记。
 
-## 6. 界面
+## 6. 前端部分（C）：界面
 
 ### 6.1 怎么跑：进页面，还是进 iframe
 
@@ -574,7 +590,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 
 ### 6.6 `[[ui]]`：进页面的模块
 
-受信发布者的界面可以是进页面的 ES 模块，写法同 Agix 插件的 `[[x-harnix-ui]]`（贡献点 API 3，从页面的 import map 拿 React，见 [原生扩展](harnix-ext.md)）。
+受信发布者的界面可以是进页面的 ES 模块，写法同 Agix 插件的 `[[x-harnix-ui]]`（贡献点 API 4，从页面的 import map 拿 React，见 [原生扩展](harnix-ext.md)）。
 它们和编译期的界面同权限，所以只对 `trusted` 生效；商店与未签名的包里的 `[[ui]]` 不跑，它们的面跑。showcase 两样都带：受信时跑模块，
 否则跑面。
 

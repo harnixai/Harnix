@@ -13,6 +13,19 @@
 > 示例就是真实的签名：`crates/testapp`、`examples/hello-app` 是能编译、有测试的完整例子，`templates/app`、
 > `templates/desktop` 是起步用的模板。用词照 [术语](glossary.md)。为什么是这个形状见 [概念与架构](concept_and_architecture.md)。
 
+### 一个扩展的三个部分
+
+一个扩展是**一个身份**（授予、审计记在它名下），带至多**三个部分**，任意组合。第一部分的章节按部分排：
+
+| 部分 | 是什么 | 本文 | 扩展包里对应 | 接口清单 |
+|---|---|---|---|---|
+| **B 后端部分** | 业务逻辑、数据、与 Harnix 和 Agix 的互通：`Extension` + `Registrar`（原生）或 WASM 组件 | §5（会话 §7 是它的主要对象） | [扩展包](harnix-ext-package.md) §4 | §17、§18、§21 |
+| **A Agent 部分** | 一个 Agix 插件：提示词与场景、skill、agent 类型、脚本与钩子、`[[command]]`、`[[function]]`、`[[mcp]]`、`x-harnix-*`；原生扩展另有 Rust 一层 | §6（选型表 §6.4、钩子次序 §6.5） | 同上 §5 | §17.3 |
+| **C 前端部分** | 工作台的贡献点：编进外壳的 UI 包（原生）、进页面的模块、iframe 面与行内点（扩展包） | §8 | 同上 §6 | §22 |
+
+载体（原生、WASM 同进程、WASM 进程）只在 B 里有；三种模式只改变 B 在哪跑（[应用开发](app-development.md) §0 的「三个部分 × 三种模式」）。
+方向只有一个：Harnix 调 Agix。**Agix 插件从不调 Harnix**：没有宿主 JS 库，没有回调；A 要读宿主状态，就写原生的 Rust 一层；要宿主的数据进 A，由 B 经 `engine.*` 把它交过去。
+
 ---
 
 ## 1. Harnix 是什么
@@ -154,7 +167,10 @@ Cargo 这边要知道三件事：
    `spaces/<x>/ui/src/index.tsx` 由模板的 `scripts/build.sh` 自动接进构建（§8.2）。
 6. 在 profile 里写上 `[brand]`；不要某个第一方扩展就不列它，或者 `[extensions] off = ["observability"]`。
 
-## 5. 后端：写一个扩展
+## 5. 后端部分（B）：写一个扩展
+
+> B 是扩展的业务逻辑与数据，以及它与 Harnix、Agix 的互通。它给 Agent 的是工具与事件钩子（§6.1、§6.5），**不碰提示词**——提示词是 A 的（§6）。
+> 载体只在这里：原生（本章）、WASM（[扩展包](harnix-ext-package.md) §4）。
 
 ### 5.1 最小的扩展
 
@@ -303,9 +319,20 @@ Harnix 只管什么时候迁、失败了怎么办，不管用什么迁。数据�
   `state/<product_id>/` 是引擎留给产品的，Harnix 这一版不用。沙箱里的命令在这里只写得了引擎的 `state/scratchpad/`、`state/memory/`，
   扩展的子目录由扩展自己（宿主进程）写。引擎的 worktree 不在这里，在仓库根的 `.wkts/`。
 
-## 6. Agent 侧
+## 6. Agent 部分（A）
 
-### 6.1 给 `main` 加原生工具和场景
+A 是扩展交给 Agent 的东西：改提示词、加 skill 与 agent 类型、给模型与人用的命令、挂在工具调用与提示组装上的钩子。分两层：
+
+| 层 | 是什么 | 在哪写 | 能读宿主状态吗 |
+|---|---|---|---|
+| **Rust 一层** | Harnix 形状的「Agix Rust 插件」：`SceneLayer`、`Tool`/`ToolProvider`/`ToolHook`、`PromptGate`；在本进程执行 | 只有原生扩展，§6.1 | 能 |
+| **包一层** | 一个 Agix 插件包：QuickJS 脚本与钩子、skill、agent 类型、`[[command]]`、`[[function]]`、`[[mcp]]`、宿主的 `x-harnix-*` 段 | 原生扩展用 `EngineContribution::agent_package` 带一个，作为宿主自带插件；`.hxext` 的 `agent/`；单独装的 Agix 插件就是只有 A 部分的扩展。§6.3 | 不能 |
+
+- **方向只有 Harnix → Agix。** Agix 插件里的脚本、命令、函数调不到 Harnix：没有宿主 JS 库，没有回调。A 要读宿主状态（会话、设置、扩展自己的数据）只能用 Rust 一层；B 要驱动 A，用 `engine.plugin.call` 调它的 `[[function]]`（§6.3）。
+- **范围。** 一个 A 部分现在作用于它所在实例的每个会话；收窄到扩展自己的 space 要等 harnixai/Agix#100。skill 已经按 space 给（[扩展包](harnix-ext-package.md) §5）。
+- 选哪种机制见 §6.4，工具调用上几个钩子的先后见 §6.5。§6.2（实例）说的是给 space 一台实例，A 的两层都装在实例里。
+
+### 6.1 Rust 一层：给 `main` 加原生工具和场景
 
 扩展的 `register` 里 `r.engine()` 拿到一个 `EngineContribution`，里面放要给 `main` 实例的东西。类型都是 Harnix 自己的词，从 `harnix::engine` 取，
 **没有 Agix 的类型**，不用另加依赖：
@@ -446,14 +473,61 @@ attach 的 daemon 握手时比对协议版本，不一致就 `down`，原因里�
 全部 `engine.*` 直通）只对它的 space、跨 space 的调用与内核开放，其余答 `SPACE_MISMATCH`，在唤醒之前判。不归任何 space 的实例
 （`main`、profile 的实例、扩展经 `instances().create` 建的）照旧谁都能点名。原生扩展用归 space 的实例，要经 `cx.sessions().in_space(space)` 声称那个 space（§7.1）。
 
-### 6.3 Agix 插件（运行期包）
+### 6.3 包一层：Agix 插件（运行期包）
 
-Agent 侧的第三方扩展可以是一个 Agix 插件，装到实例里（QuickJS 脚本、skill、agent 类型），能力与披露都在引擎那边；管理它的是第一方扩展 `plugins`。
-Harnix 只读包里的 `[[x-harnix-ui]]` 段：贡献点 API 2 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和
-`@harnix/react`（§22.6，范例 `tests/fixtures/packages/demo-rows-v2/`）。Agix 插件**不能**新增 space，也不能往别的
-space 加页签；`[ext.plugins] ui_modules = false` 一条都不加载。
+Agent 部分的第三方扩展可以是一个 Agix 插件，装到实例里，能力与披露都在引擎那边；管理它的是第一方扩展 `plugins`。一个插件可以带：
+
+| 内容 | 写在 `plugin.toml` 的 | 谁用 |
+|---|---|---|
+| 提示词、场景 | `[scene]`、`prompt.block` 等脚本点 | 模型 |
+| skill、agent 类型 | `skills/`、`[[agent]]` | 模型 |
+| 脚本与钩子 | `[[script]]`：`tool.around`、`prompt.block`、`tool.result`…… | 引擎在每次调用与每轮上调 |
+| 命令 | `[[command]]`（工具 `RunExt`，输入框里的 `/名字`） | 模型或人 |
+| 宿主可调的函数 | `[[function]]` | 宿主按名字调（`engine.plugin.call`，能力 `engine.functions`；扩展包用 `call-function`），不进模型的工具表 |
+| MCP 服务器 | `[[mcp]]` | 模型 |
+| 宿主的段 | `x-harnix-*`：`[[x-harnix-ui]]`（界面模块）、`[x-harnix-flows]`（流程包，§23） | Harnix 读，引擎不关心 |
+
+写法与限额以 Agix 的 `plugin_packages.md`、`runext.md` 为准，这里不重复。
+
+- **进实例的两条路。** 用户经 `plugins.*` 装（来源是引擎的）；原生扩展随二进制带一个：
+  `r.engine().agent_package(AgentPackage::new("名字").file("plugin.toml", ..).file(..))`。宿主把文件写到实例数据根下的 `host-plugins/<名>/`，引擎起来时当宿主的插件装上
+  （`EmbedConfig.plugins`；spawn 的 daemon 经 `--plugin`），列出时 `source: "host"`，不能经协议卸、停；改它要等实例下次启动。
+- **Agix 插件不调 Harnix。** 要用宿主的数据，由 B 经 `engine.plugin.call` 调它的函数（带或不带会话；算宿主的批准：会话要问的视同允许，deny 与 plan 照拦）。
+- **范围。** 作用于该实例的每个会话；收窄到扩展自己的 space 等 harnixai/Agix#100。
+- **界面模块。** Harnix 只读包里的 `[[x-harnix-ui]]` 段：贡献点 API 4 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和
+  `@harnix/react`（§22.6，范例 `tests/fixtures/packages/demo-rows-v2/`）。Agix 插件**不能**新增 space，也不能往别的
+  space 加页签；`[ext.plugins] ui_modules = false` 一条都不加载。
 
 要的是后端逻辑、自己的方法与 space、隔离的界面，那是扩展包，见 [扩展包](harnix-ext-package.md)。
+
+### 6.4 选型表：Agent 侧该用哪种机制
+
+| 要做的事 | 用 | 说明 |
+|---|---|---|
+| 改模型看到的提示词 | `[scene]` / `prompt.block`（包一层）；原生：`SceneLayer`（Rust 一层） | 提示词只在 A；B（WASM 工具、事件）不碰它 |
+| 有结构的进度，由人或模型来推进 | `[[command]]` + `RunExt` | 命令里管编号、状态、推进，模型只照它说的做 |
+| 宿主按名字调一段逻辑 | `[[function]]`：宿主 `engine.plugin.call`（能力 `engine.functions`）；扩展包的后端 `call-function` | 不进模型的工具表；模型也要用的另写 `[[command]]` |
+| 有状态、要 `net` 或 `secret` 的工具 | WASM `[[tool]]`（B，[扩展包](harnix-ext-package.md) §3.3） | QuickJS 没有 I/O，也够不到包的虚拟机 |
+| 外部系统、别的语言、要常驻进程 | `[[mcp]]` | 披露与能力在引擎那边 |
+| 单槽的策略（一个 `PromptGate`、一份场景层），且要读宿主状态 | 原生扩展的 Rust 一层（`SceneLayer`、`PromptGate`、`ToolHook`） | 只有原生；扩展包没有 |
+| 守卫、改写工具结果、限时 | `[[script]]` 的 `tool.around`、`tool.result` | 要拦在工具之前且读宿主状态，用 `ToolHook` |
+
+### 6.5 钩子次序：一次工具调用上，谁先看到
+
+同一次工具调用上有几处能拦或加话。先后（子 Agent 的调用、skill 里的 `` !`cmd` `` 也走同一条）：
+
+| 次序 | 钩子 | 在哪 | 能做什么 | 依据 |
+|---|---|---|---|---|
+| 1 | 设置层的 `hooks`（`PreToolUse`；command / prompt / http / agent） | 引擎，Agix 的设置 | 拦、加话、改写入参 | `agix/docs/hooks.md`「宿主连接的 hook」：设置里的 hook 先跑，宿主看到的是它改写之后的入参 |
+| 2 | 原生 `ToolHook` 与 WASM 的 `events`（`tool.before`） | 宿主，经 `daemon.setHooks` 登记的一条宿主 hook | 放行、拦、加话；不改入参、不替人批准 | `crates/engine/src/host_hooks.rs`：按提供者的次序逐个问，第一个拦的定，加的话合在一起 |
+| 3 | 输入校验、权限检查 | 引擎 | 询问、放行、拒绝 | `PreToolUse` 在权限检查之前，所以 `bypassPermissions` 下也拦得住 |
+| 4 | Agix `[[script]]` 的 `tool.around`（QuickJS 在外，Rust 插件的中间件在内） | 引擎 | 拒绝、替它作答、限时 | `agix/docs/extension_points.md`「叠加顺序」 |
+| 5 | 工具本身，之后 `PostToolUse` | | | `agix/docs/ARCHITECTURE.md`：`PreToolUse` → 输入校验 → 权限 → 中间件 → 工具 |
+
+- 第 2 行里，WASM 的 `events` 是载体的一个 `ToolProvider` 的钩子，原生 `ToolHook` 是各扩展提供者的钩子，两者在同一个槽里。**它们之间的先后由提供者的装配顺序定；`packages` 在装配里的位置不由库代码定，这里不给固定先后**，要依赖先后就别让两者管同一件事。
+- 一个钩子失败：原生的 panic 与 WASM 的失败都当放行（`on_error: allow`）。
+- 第 4 行的 `tool.around` 在权限之后：被权限或第 1、2 行拦下的调用到不了它。
+- 宿主函数调用（`PluginCall`）也走这条管线，`tool.around` 看到 `via: "host"`；`PromptGate` 在另一条路上（人的话进一轮之前，§6.1）。
 
 ## 7. 会话
 
@@ -554,7 +628,9 @@ harnix.session.feedback {instance?, session_id, space?, turn_id, call_id?, ratin
 标准装配里谁都没有这项能力。要收集反馈（汇总、送到自己的服务）的应用，自己写一个扩展、在装配里授予它 `feedback.read`，并在它的披露里说清楚送到哪里；
 送不送、送什么由应用定。主题只是通知，漏了的以会话日志为准（`engine.session.entries {namespaces: ["harnix.feedback"]}`）。
 
-## 8. 前端
+## 8. 前端部分（C）
+
+> C 是扩展在工作台里的样子，落在[贡献点](contribution_points.md)上：原生扩展写编进外壳的 UI 包（本章）；扩展包写 iframe 面、声明式行内点，受信发布者另可带进页面的模块（[扩展包](harnix-ext-package.md) §6）。接口见 §22。
 
 ### 8.1 包
 
@@ -579,7 +655,7 @@ harnix.session.feedback {instance?, session_id, space?, turn_id, call_id?, ratin
 | 右栏 | `details.tabs`：数组，或随选中项变的函数 | 只有详情页 |
 
 不随 space 变的只有外壳的固定部分：顶部的标识、新建对话、搜索，底部的头像（设置入口，外圈表示连接）。
-Harnix 自带的 space——会话、项目、系统（后端有流程扩展时流程在它里面）——都是用例，你的产品用
+Harnix 自带的 space——首页、会话、项目（链了流程扩展时还有流程 space）——都是用例，你的产品用
 列哪些扩展决定留哪些；Harnix 本身做薄，产品面都是你的 space。
 
 ```tsx

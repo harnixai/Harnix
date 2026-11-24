@@ -69,7 +69,7 @@
 - 「载体」要说清是哪一种：**实例载体**是一台引擎怎么跑，**扩展载体**是一个扩展怎么跑（§4）。
 - 「子 Agent」是一种**后台任务**，不是实例，也不是顶层会话。
 - 「任务」「后台任务」「工作项」是三回事：项目里按流程跑的叫**任务**（项目任务，§7），引擎的是**后台任务**，流程一站里的执行单位是**工作项**（§7）。代码里三者都叫 task。
-- 「Agent」单独出现时指「space 的 Agent 部分」（§4）或泛指模型侧行为，不指实例。
+- 「Agent」单独出现时指「扩展的 Agent 部分」（§4）或泛指模型侧行为，不指实例。
 
 ## 3. 中枢与通道
 
@@ -99,8 +99,9 @@
 
 | 术语 | 代码 | 意思 |
 |---|---|---|
-| **扩展** | `Extension`、`ExtensionDescriptor` | 往一个 Harnix 产品里登记方法、主题、space、界面、工具的东西。**一个描述，三种载体**；只有一个概念，区别只在载体 |
-| **扩展载体** | — | 一个扩展怎么跑：**原生** · **WASM 同进程**（模式 2）· **WASM 进程**（模式 3） |
+| **扩展** | `Extension`、`ExtensionDescriptor` | 往一个 Harnix 产品里登记方法、主题、space、界面、工具的东西。**一个身份**（授予、审计都记在它名下），**至多三个部分**（Agent、后端、前端，任意组合，见下「部分」）。**一个描述，三种载体**；载体只管后端部分怎么跑 |
+| **部分**（扩展的） | — | 一个扩展的三个组成，任意组合：**Agent 部分**（A：一个 Agix 插件，提示词、skill、agent 类型、脚本与钩子、`[[command]]`、`[[function]]`、`[[mcp]]`，原生扩展另有 Rust 一层）· **后端部分**（B：业务逻辑、数据、与 Harnix 和 Agix 的互通，原生或 WASM）· **前端部分**（C：工作台的贡献点：编进外壳的 UI 包、进页面的模块、iframe 面与声明式行内点）。载体只在后端部分里有。方向只有一个：Harnix 调 Agix，**Agix 插件从不调 Harnix**。见 [原生扩展](harnix-ext.md)、[扩展包](harnix-ext-package.md) |
+| **扩展载体** | — | 一个扩展的后端部分怎么跑：**原生** · **WASM 同进程**（模式 2）· **WASM 进程**（模式 3）。只有后端部分有载体 |
 | **原生扩展** | `impl Extension` | Rust 写、编进二进制的扩展，产品在 `main.rs` 里列出并授予能力。信任来自出身 |
 | **WASM 扩展** | — | 一个装上的扩展包所成的扩展，跑在同进程（模式 2）或它自己的进程（模式 3）。能力来自同意记录 |
 | **第一方扩展** | `harnix-ext-<id>`、`harnix::first_party` | Harnix 自己带的原生扩展：`harnix-app`、`settings`、`plugins`、`observability`、`devices`、`flow`、`schedule`。**是出处，不是特权**：它们的权力就是被授予的那几项能力 |
@@ -108,7 +109,7 @@
 | **`packages`** | `harnix-ext-packages` | 管扩展包的宿主组件：安装记录、商店、披露与同意、升级与回滚、启停、卸载，按名字选载体，把每个启用的包登记成扩展 |
 | **扩展宿主** | `harnix-host` | 骨架里登记、迁移、启动、停用扩展，查授予，把描述装进路由表、中枢、传输层与界面板的那部分 |
 | **模式 1 / 2 / 3** | 模式 2：feature `wasm`；模式 3：feature `proc` + `[ext.packages] carrier = "process"` | 在 Harnix 上做应用的三种模式，产品都是 Rust 写的：**模式 1** 纯 Rust 应用，不装扩展包；**模式 2** Rust 加同进程的扩展，扩展包在产品进程里、每个包一台 WASM 虚拟机，**是缺省**；**模式 3** Rust 加每个扩展一个进程，每个扩展包一个关在操作系统沙箱里的扩展进程，给安全要求高的场景，**不是缺省**。见 [应用开发](app-development.md) |
-| **扩展包** | `.hxext` | WASM 扩展的分发单位：清单 `harnix-ext.toml`、预编译的 `.cwasm`、`agent/`（一个 Agix 插件）、`ui/`、`SIGNATURES`。对载体中立：同一个包在模式 2、3 里都能装 |
+| **扩展包** | `.hxext` | 一个扩展的分发单位（三个部分都可以带）：清单 `harnix-ext.toml`、预编译的 `.cwasm`（后端部分）、`agent/`（Agent 部分：一个 Agix 插件）、`ui/`（前端部分）、`SIGNATURES`。对载体中立：同一个包在模式 2、3 里都能装；只有 `agent/` 的包就是一个只有 Agent 部分的扩展 |
 | **清单** | `harnix-ext.toml` | 扩展包是什么、要什么能力、能调什么、有哪些方法、主题、space、工具（`[[tool]]`）、面与行内点。严格读，未知的节与字段按名拒；也是装前给人看的披露 |
 | **扩展进程** | `<产品> ext-proc` | 模式 3 里一个扩展包的进程：产品二进制以子命令重新执行自己。它自己的 Agix 与 WASM 在里面是完整的，宿主只路由；关在沙箱里 |
 | **沙箱** | `[ext.packages] sandbox` | 扩展进程所在的操作系统沙箱（macOS `sandbox-exec`、Linux Landlock），由产品在 exec 之前套上：只看得见自己的运行目录与包。**不挡网络**。是唯一的边界：沙箱开着时 Agix 自己的命令沙箱在里面关掉 |
@@ -120,7 +121,8 @@
 | **信任等级** | `store` / `trusted` / `unsigned` | 扩展包由签名定的出身：商店副署、受信发布者签全、未签名（只在开发模式） |
 | **休眠** | `hibernating`，`[backend] resident = "on-demand"` | `on-demand` 的扩展包闲置、没有东西拿着它时卸下后端（模式 3 连进程一起停），下一次要它做事时再起。不是故障 |
 | **置于一旁** | `faulted` | 扩展包的后端或进程反复崩溃，不再拉起；行留在表里，答 `EXTENSION_UNAVAILABLE`。停用再启用会重来 |
-| **Agix 插件** | `plugin.toml`，`plugins` 扩展 | Agix 的包：QuickJS 脚本、skill、agent 类型、manifest，装进实例、由引擎判能力与披露。可以带 `[[x-harnix-ui]]` 段（Harnix 读）。扩展包的 `agent/` 就是一个 |
+| **Agix 插件** | `plugin.toml`，`plugins` 扩展 | Agix 的包：QuickJS 脚本与钩子（`tool.around`、`prompt.block`……）、skill、agent 类型、`[[command]]`（`RunExt`）、`[[function]]`（宿主按名字调）、`[[mcp]]`、manifest，装进实例、由引擎判能力与披露。可以带宿主的段 `x-harnix-*`：`[[x-harnix-ui]]`、`[x-harnix-flows]`（Harnix 读，引擎不管）。它**不能调 Harnix**。扩展的 Agent 部分就是一个；单独装的 Agix 插件是只有 Agent 部分的扩展 |
+| **宿主自带插件** | `EngineContribution::agent_package`、`host-plugins/<名>/` | 原生扩展随二进制带的一个 Agix 插件（文件）：宿主写到实例数据根下，引擎起来时当作宿主的插件装上，随扩展启停。现在作用于该实例的每个会话，按 space 收窄要等 harnixai/Agix#100 |
 | **界面模块** | Agix 插件的 `[[x-harnix-ui]]`；扩展的 `ui.modules` | 给浏览器加载的预编译 ES 模块，从页面的 import map 拿 React。与页面同级；扩展包只有 `trusted` 发布者才能带 |
 | **UI 包** | `@harnix/<扩展 id>` | 编译进外壳产物的一个原生扩展的界面，导出 `extension` 与 `register(r, host)`；外壳按 `hello` 只激活启用了的扩展的包 |
 | **外壳核心** | `@harnix/shell` | 每个产品都要的那部分界面：外框、space 切换、对话区、会话菜单、设置面板的框、扩展包界面的运行时。不认识任何第一方 UI 包 |
@@ -134,7 +136,6 @@
 | **跨 space 的 space** | `SpaceDecl::cross_space()` | 声称它的设备调用可以观看、操作任何 space 的会话。**防误的标志，不是能力**；只有原生扩展能声明，第一方里没有，留给应用自己的调试面 |
 | **不收会话的 space** | `SpaceDecl::no_sessions()`、`harnix.spaces.list` 行的 `no_sessions` | 一个存在、能被声称、但不持有会话的后端 space：在它里面建、导入、挪进会话都答 `SPACE_MISMATCH`。首页 `home` 就是 |
 | **展示**（会话的） | `harnix.session.expose`、`cx.sessions().expose`、行的 `exposed_to` / `exposed_from` | 建会话的扩展让它在另一个 space 里也能打开：只看（`view`）或还能说（`interact`）。归属、实例不变，关闭、删除等仍只能从它自己的 space 做。项目里的任务就是这样进项目 space 的 |
-| **部分** | — | 一个 space 的三个组成：**前端部分**（UI 包，或扩展包的面）、**后端部分**（一个扩展）、**Agent 部分**（引擎贡献或 Agix 插件）。任意组合 |
 | **条目** | entry | space 左栏里用户新建的东西，例如项目 space 的项目（工作区）、Helm 的关注组。存在拥有它的扩展的数据里 |
 | **前台 space** | — | 当前显示的 space。中区、输入框、右栏只操作它自己的会话 |
 | **space 的缺省实例** | `SpaceDecl::instance(..)` | space 里新建会话缺省落在哪台实例：`main`、一台固定实例、或 `template:<id>` |
@@ -154,7 +155,7 @@
 | **上下文**（页签） | `observability.context` | 会话下一次调用将要带的东西：系统块与来源、工具、消息、实测与估算的 token，生效的技能、钩子、MCP 服务器，被项目信任扣下的项 |
 | **令牌覆盖** | `r.tokens` | 扩展改主题已有令牌的值；不能新增令牌名 |
 | **语言包** | `r.strings` | 扩展带的文案；key 以它的 owner 开头 |
-| **引擎贡献** | `EngineContribution`，`Registrar::engine()` / `engine_everywhere()` | 原生扩展交给进程内实例的东西：场景层、原生工具（`Tool`、`ToolProvider`）、`PromptGate`。扩展包没有 |
+| **引擎贡献** | `EngineContribution`，`Registrar::engine()` / `engine_everywhere()` | 原生扩展交给进程内实例的东西：场景层、原生工具（`Tool`、`ToolProvider`）、工具钩子（`ToolHook`）、`PromptGate`，以及上面的宿主自带插件。是 Agent 部分的 Rust 一层（「Harnix 形状的 Agix Rust 插件」，要读宿主状态时用）；扩展包没有 Rust 一层，只有 `agent/` |
 | **扩展的 HTTP 路由** | `Registrar::route`、`static_dir`，`/ext/<id>/` | 原生扩展自己的 HTTP 路由与静态文件。同源、同一个准入，但不享受 Harnix 通道的保证 |
 | **扩展条目** | extension entry | 扩展往会话时间线写的、只给人看的条目，由 `flow.block` 画出来；命名空间是写它的扩展的 id |
 | **反馈** | `harnix.session.feedback`，条目 `harnix.feedback` / `rating` | 人对一轮回答的赞或踩，可带类别和备注。中枢记成会话日志里的条目，只给人看，同一轮后来的盖过先前的；不往任何地方送，持 `feedback.read` 的扩展才收得到 |
@@ -166,7 +167,7 @@
 - 「第一方」只说出处。第一方扩展能做的，任何被授予同样能力、声明同样 space 的扩展都能做。
 - 「宿主组件」也是扩展，经同一个登记口、同一套授予进来；它们多拿的只有 `harnix-host-api` 那几样，凭的是 `extensions.manage`。
 - 「Harnix app」是一个第一方扩展；它和 Harnix 自己发布的二进制 `harnix` 不是一回事，和装配（`harnix-assembly`）也不是一回事。
-- space 的三个组成叫「部分」，Agix 插件里的界面段叫「界面模块」，编进外壳的扩展界面叫「UI 包」。
+- 扩展的三个组成叫「部分」（Agent 部分、后端部分、前端部分），不再说 space 的部分；Agix 插件里的界面段叫「界面模块」，编进外壳的扩展界面叫「UI 包」。
 - 「功能模块」是 LIVE 覆盖表的一行（`tests/live/features.mjs`），不是代码里的东西。
 - 产品的形状只按**模式 1 / 2 / 3** 说，不另起「某某版」这类产品版本的名字。桌面壳（`templates/desktop`）只是装界面的窗口，和浏览器里是同一个产品，不是一种模式。
 
@@ -234,8 +235,8 @@
 | **过程目录** | `<项目>/.harnix/runs/<运行>/` | 软件用的中间过程与状态：`task.json`、钉住的 `flow.yaml`、各站的输出与命令门禁的上下文和日志。`<项目>/.harnix/.gitignore` 把它挡在版本库外（`.harnix/` 与引擎共用，引擎的条目由引擎自己加）。只是投影，权威的是数据目录里的账本 |
 | **站** | `Station` | 流程里的判定单位：出口条件、返工、确认、强制通过都按站算 |
 | **工作项** | `TaskRec`，`tasks` | 流程里一站的执行单位：一站 0..N 个，每个交一份结构化输出。界面与文档里说「工作项」，代码、协议、事件名（`task.asking`）里仍是 task |
-| **执行者** | `Executor` | 做一个工作项的那一方：`session`（会话）· `agent`（主会话下的子 Agent，xops-03）· `program`（应用代码）· `external`（人或外部 Agent 来认领）· `subflow`（子运行） |
-| **主会话** / **主 Agent** | `RunRecord::main_session`，会话键 `@main` | 每个运行一个，运行建好就开（xops-03）：没写 `scene` 的会话站、子 Agent 站都在它里面一轮一轮地做；落点与模型写在流程级 `main:`。写了 `scene` 的会话站是**独立会话** |
+| **执行者** | `Executor` | 做一个工作项的那一方：`session`（会话）· `agent`（主会话下的子 Agent）· `program`（应用代码）· `external`（人或外部 Agent 来认领）· `subflow`（子运行） |
+| **主会话** / **主 Agent** | `RunRecord::main_session`，会话键 `@main` | 每个运行一个，运行建好就开：没写 `scene` 的会话站、子 Agent 站都在它里面一轮一轮地做；落点与模型写在流程级 `main:`。写了 `scene` 的会话站是**独立会话** |
 | **会话键** | `RunRecord.session_keys`：键 → `BoundSession {id, opened_with}` | 同一个键的工作项进同一个会话（`@main` 是主会话）；记下会话和开它时的设置（场景、模型、推理强度、落点），开法不一样的工作项不进那个会话 |
 | **子 Agent 站** | `kind: agent` | 主 Agent 用 Agix 的 `Agent` 工具把工作项交给子 Agent（`agent_type`、`model` 可选），拿到结果用 `flow_submit` 交；`description` 是工作项的标签 `flow:<run>/<station>/<task>` |
 | **运行状态** | `Phase` | 读者看到的：`running` · `waiting`（`reason`：approval / confirm / held / unmet / failed / external / children / work）· `pausing` · `paused` · `finished` · `cancelled`。由 `RunStatus` 与「此刻有没有活在手上」推出 |
@@ -244,19 +245,19 @@
 | **流程会话** / **通用会话** | `flow.session {flow?}` | 每条流程一个 `flow-author` 对话，它的当前流程就是这条、改不了；里面的编写与运行操作直接执行，不审批；不属于哪条流程的是通用会话（新建流程、问帮助），在里面新建的流程把它认作自己的会话 |
 | **纯关卡** | — | 没有工作项的站，进站就判出口 |
 | **出口条件** | `ExitCond` | 出站要满足的结构化条件：`output` · `gate` · `confirm` · `children` |
-| **门禁** | `GateDef`，`gates/<名>.yaml` | 流程包里有名字的确定性检查，`{kind: gate, gate: <名>}` 引用它（xops-04）：`tool`（调应用的只读工具、对结果断言，判站时当场判）· `command`（在运行工作目录跑命令，退出码 0 为过；应用 `command_gates(true)` 才有）· `host`（应用自己的检查 `Gates`，按名字）。运行建立时连同定义一起钉住 |
-| **规则** | `rules/<名>.md` | 有名字的散文：整个流程里应当怎样（xops-04）。流程级、站级 `rules` 引用，放进会话工作项的消息里（skill 之前），进站时固定摘要；**从不拦** |
-| **策略** | `PolicyDef`，`policies/<名>.yaml` | 有名字的一组权限，流程级、站级 `policies` 引用（xops-04）；运行建立时钉住 |
+| **门禁** | `GateDef`，`gates/<名>.yaml` | 流程包里有名字的确定性检查，`{kind: gate, gate: <名>}` 引用它：`tool`（调应用的只读工具、对结果断言，判站时当场判）· `command`（在运行工作目录跑命令，退出码 0 为过；应用 `command_gates(true)` 才有）· `host`（应用自己的检查 `Gates`，按名字）。运行建立时连同定义一起钉住 |
+| **规则** | `rules/<名>.md` | 有名字的散文：整个流程里应当怎样。流程级、站级 `rules` 引用，放进会话工作项的消息里（skill 之前），进站时固定摘要；**从不拦** |
+| **策略** | `PolicyDef`，`policies/<名>.yaml` | 有名字的一组权限，流程级、站级 `policies` 引用；运行建立时钉住 |
 | **权限** | `Permission`、`Granted` | 一条 `allow` / `ask` / `deny`：`tools`（名字或 `ns__*`）＋可选 `paths` / `commands` / `args` 范围、`message`。一个工作项的权限 = 流程级策略 → 流程级权限 → 站级策略 → 站级权限，派工时解析引用、定下来 |
 | **判定** | `judge_under` | 一次工具调用：命中的权限里 `deny` > `ask` > `allow`；都没命中时不受限的工具放行，受限工具和项目之外的路径按流程的执行语义（`guard`）。流程会话（主会话、独立会话）对受限工具与权限提到的工具都 `ask`，由 `flow` 扩展按这一轮所属工作项的权限答；作者写的 `ask` 留给人（工作项 `asking`，运行 `waiting: approval`），人不答引擎到时（引擎设置的 `permissions.prompt_timeout_secs`，缺省 300 秒）当拒绝 |
 | **执行语义** | `guard`：`auto` · `strict` | 流程顶层的一项，定没有权限说话时怎么判。`auto`（缺省）不审批：受限工具在项目（或 worktree）里放行，项目之外的路径拒绝、理由给会话看，不卡住；带 `paths` 的 `allow` 能放开外面的地方。`strict`：受限工具拒绝，项目之外的路径转给人。两种下作者写的 `ask`、`confirm`、`hold` 都等人。没有项目的运行，「项目」是它自己的工作目录 |
-| **钩子** | `HookDef`，`hooks/<名>.yaml` | 把运行的事件告诉外面（xops-04）：`on`、`flows` 过滤，`kind: webhook`（现在只此一种）、`action` 是 URL、`secret_env` 可签名。**不写在流程里**，放进包里就生效；失败重试三次，从不卡住流程 |
+| **钩子** | `HookDef`，`hooks/<名>.yaml` | 把运行的事件告诉外面：`on`、`flows` 过滤，`kind: webhook`（现在只此一种）、`action` 是 URL、`secret_env` 可签名。**不写在流程里**，放进包里就生效；失败重试三次，从不卡住流程 |
 | **返工** | rework | 退回上游某站：它和它的全部下游过期、重来 |
 | **强制通过** | force | 有人在条件不满足时放行一站，带理由、留痕 |
 | **租约** | lease | 认领一个工作项的期限与 token；过期可再认领，旧 token 交不进来 |
 | **流程包** | pack，`PartKind` | 流程定义 + 件（skill、规则、策略、门禁、钩子），由应用实现的 `Packs` 给 |
 | **协议层** | — | `flow` 扩展在站的 skill 正文前注入的一段：交什么、怎么交、受哪些权限与门禁，再接这一站的规则 |
-| **落点** | placement，`Placement` | 站的会话建在哪：space、实例或模板实例（`instance` / `template` + `params`），用哪个模型（`model` / `provider`）、多大推理强度（`effort`）（xops-02） |
+| **落点** | placement，`Placement` | 站的会话建在哪：space、实例或模板实例（`instance` / `template` + `params`），用哪个模型（`model` / `provider`）、多大推理强度（`effort`） |
 | **交付方式** | `Delivery` | 会话怎么交输出：结构化输出（`structured_output`，缺省：契约作为会话的 `output_schema`，模型调 `StructuredOutput`）或 `flow_submit`（`flow-*` 包装 scene） |
 | **受限工具** | `guarded_tools` | 没有权限说话时由执行语义定的工具（缺省引擎的 shell、文件编辑、notebook、解释器）：`auto` 在项目里放行，`strict` 拒绝；流程会话对它们都 `ask`，由 `flow` 扩展判 |
 | **来源** | `Origin` | 流程包里一条流程从哪来：`builtin`（随应用）· `override`（可写层里覆盖内置的那份）· `user`（只在可写层）· `project`（项目自带，`<项目>/.harnix/flows/`，只对这个项目的任务生效，项目受信才读） |

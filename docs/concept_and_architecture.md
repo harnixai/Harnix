@@ -122,9 +122,15 @@ Harnix 的骨架是四件事：**传输、路由与准入、中枢、装配**。
 经和原生扩展同一个登记口登记。在内核里一个扩展包就是一个扩展：同一种描述、同一张路由表、同一套授予与审计，诊断里它和原生扩展列在一起
 （信任 `Consent`、载体 `wasm` 或 `process`）。原生扩展能做的是全集，扩展包是它的一个子集，子集之外的每一样都写明了理由（§4.5）。
 
+**一个扩展，一个身份，至多三个部分。** 授予与审计记在扩展名下；扩展自己由至多三个部分组成，任意组合：**A Agent 部分**（一个 Agix 插件：提示词与场景、skill、agent 类型、脚本与钩子、`[[command]]`、`[[function]]`、`[[mcp]]`、宿主的 `x-harnix-*` 段；
+原生扩展另有 Rust 一层，要读宿主状态时用）、**B 后端部分**（业务逻辑、数据、与 Harnix 和 Agix 的互通，原生或 WASM）、**C 前端部分**（工作台的贡献点，§5.6）。
+上面的**载体只在 B 里有**；三种模式（§4.1）只改变 B 在哪跑，以及模式 3 里包自己的 Agix 在哪跑。B 给 Agent 工具与事件钩子，不碰提示词，提示词是 A 的。
+**A 到 B 没有回头路：Harnix 调 Agix，Agix 插件从不调 Harnix**——没有宿主 JS 库，没有回调；A 要读宿主状态就写原生的 Rust 一层，B 要驱动 A 就调它的 `[[function]]`（`engine.plugin.call`，能力 `engine.functions`）。
+各部分的写法见 [原生扩展](harnix-ext.md)、[扩展包](harnix-ext-package.md)，三种模式下各部分在哪见 [应用开发](app-development.md) §0。
+
 **扩展不是 Agix 插件。** Agix 插件（QuickJS 脚本、skill、agent 类型）是引擎的包：包格式、取包、校验、能力声明、披露、沙箱、生命周期，整件事都在引擎那边；
 它跑在实例里，够不到 Harnix 的方法面。Harnix 只经第一方扩展 `plugins` 把文件送过去、读它引擎不关心的那一段 `[[x-harnix-ui]]`（§4.7）。
-扩展包的 Agent 部分就是一个 Agix 插件，由载体装进实例。
+扩展的 Agent 部分就是一个 Agix 插件：原生扩展用 `EngineContribution::agent_package` 带一个（宿主自带插件，引擎起来时装上），扩展包的 `agent/` 由载体装进实例；单独装的 Agix 插件是只有 Agent 部分的扩展。
 
 #### 2.2.1 只在 WASM 沙箱里执行包里的代码，QuickJS 按签名信任
 

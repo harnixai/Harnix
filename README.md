@@ -78,6 +78,9 @@ conversations, on the first free port from 4080 — nothing to set; delete the d
   methods, topics, spaces, routes, tools, interface, instance templates — and gets a context, not
   the hub's internals; its privileges are capabilities the product grants where it adds it. One that
   fails to migrate or start is disabled alone, with the reason on the diagnostics page.
+  An extension is one identity (grants, audit) with up to three parts: an Agent part (an Agix plugin;
+  natives also have a Rust tier), a backend part (native or WebAssembly; only this part has a carrier)
+  and a frontend part (the workbench's contribution points). Harnix calls Agix, never the reverse.
 - **Packages run sandboxed.** An extension package is a signed `.hxext` — a WebAssembly backend and
   tools, an Agix plugin for the agent side, an interface in isolated frames — that asks for each
   capability in its manifest and gets what a person consents to. In mode 2 (the default) it runs in

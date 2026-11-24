@@ -17,6 +17,21 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
 管扩展包的 `packages` 也是。Harnix 自己发布的二进制 `harnix` 是全部第一方扩展加 `packages` 与两个载体，profile 不写载体时跑的是模式 2——
 它本身就是一个模式 2 的应用。
 
+### 三个部分 × 三种模式
+
+一个扩展是一个身份（授予、审计），带至多三个部分，任意组合：**A Agent 部分**（一个 Agix 插件，原生扩展另有 Rust 一层）、**B 后端部分**（业务逻辑、数据、与 Harnix 和 Agix 的互通）、
+**C 前端部分**（工作台的贡献点）。三种模式只改变 B 在哪跑，以及在模式 3 里包自己的 Agix 在哪跑；A 与 C 的写法在三种模式里一样。
+方向只有一个：Harnix 调 Agix，Agix 插件从不调 Harnix（没有宿主 JS 库、没有回调）。部分的定义见 [术语](glossary.md)，各部分的写法见 [原生扩展](harnix-ext.md)（A §6、B §5、C §8）与 [扩展包](harnix-ext-package.md)（B §4、A §5、C §6）。
+
+| 部分 | 模式 1：纯 Rust | 模式 2：同进程（缺省） | 模式 3：每个扩展一个进程 |
+|---|---|---|---|
+| **A Agent** | 原生扩展的 Rust 一层：`SceneLayer`、`Tool`/`ToolProvider`、`ToolHook`、`PromptGate`（要读宿主状态时用），在产品的引擎里；`EngineContribution::agent_package` 带一个 Agix 插件（宿主自带插件），也在产品的引擎里 | 同模式 1；扩展包的 `agent/` 装进 `install_into` 列出的产品实例，与产品的其它会话共用那个实例的 Agix，现在作用于该实例的每个会话（按 space 收窄等 harnixai/Agix#100） | 原生扩展同模式 1；扩展包的 `agent/` 装进**它自己进程里的 Agix**，只看得到自己 space 的会话；产品的 Rust 一层（`PromptGate`、工具钩子、场景层）不进它的引擎 |
+| **B 后端** | 原生 `Extension` + `Registrar`，在产品进程里；没有扩展包，没有载体 | 同模式 1，再加 WASM 组件（WIT `harnix:ext@3.1.0`）：载体 `harnix-carrier-inproc`，每个包一台虚拟机，在产品进程里 | 同模式 1，再加同一个 WASM 组件：载体 `harnix-carrier-proc`（产品侧）+ `harnix-pkg-proc`（扩展进程的入口），在沙箱里的 `ext-proc`；产品只路由 |
+| **C 前端** | 编进外壳的 UI 包 | 同模式 1，再加扩展包的 iframe 面与声明式行内点；受信发布者另可带进页面的 ES 模块 | 同模式 2，前端完全一样；它的会话内容外壳按不受信内容画 |
+| 谁能写 | 产品方 | 同模式 1，加扩展包作者（第三方也可以） | 同模式 2，同一个包 |
+
+B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 经 `call-function` 调自己 A 部分的 `[[function]]`，经 `[events]` 听自己 space 的轮次。
+
 ## 1. 三种模式
 
 | | 模式 1：纯 Rust 应用 | 模式 2：Rust + 同进程的扩展（缺省） | 模式 3：Rust + 每个扩展一个进程（选用） |
@@ -35,6 +50,8 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
 所以在内核里，扩展包就是一个扩展，只是信任是「同意」、能做的是原生的一个子集（[概念与架构](concept_and_architecture.md) §4.5）。
 
 ## 2. 模式 2 与模式 3
+
+三个部分在各模式里的样子见 §0 的「三个部分 × 三种模式」。
 
 - **基本二选一，但不写死在代码里。** 两个载体可以同时链进来（`harnix` 二进制就是），`packages` 按 `[ext.packages] carrier` 的名字取载体（两个都链又没写，取 `wasm`）；
   骨架与宿主组件的代码里没有按 feature 的分支。这一版里一个产品的全部扩展包都跟产品选的那一个载体走；按扩展包选载体的位置已经留在安装记录里。
@@ -130,6 +147,8 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
 
 ### 9.1 模式 2：同进程
 
+这一节是 §0 表里 B 与 A 两行的细节。
+
 - **虚拟机**：每个扩展包一台 WASM 虚拟机，只在主进程里，共用一个引擎。
 - **扩展包的 Agent**：Agix 插件装进 `install_into` 列出的产品实例。子 Agent 与产品的其它会话共用那个实例的 Agix，只靠上下文隔离；
   它的会话受产品的引擎策略约束。
@@ -144,6 +163,8 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
   工具调用跑在自己的调用 Store 里，不唤醒后端，除非它 `host.call` 后端。
 
 ### 9.2 模式 3：结构
+
+这一节是 §0 表里 B 与 A 两行的细节：B 在 `ext-proc`，包的 A 在它自己的 Agix 里。
 
 ```
 前端（外壳 + 扩展包的 iframe） ──Harnix 协议──▶ 产品进程（路由、中枢、准入、监护、同意）
