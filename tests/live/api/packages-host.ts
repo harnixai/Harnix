@@ -23,7 +23,7 @@ import { crc32, inflateRawSync } from "node:zlib";
 
 import { type Backend, type LaunchOptions, type ModelMode, type TestClient, ROOT, binary, carrier, expect, launchFor, sleep, startHarnix } from "@harnix/testkit";
 
-import { provideModels } from "./models";
+import { provideModels } from "./models.ts";
 
 export const TARGET = join(ROOT, "target", "packages");
 export const SHOWCASE = join(ROOT, "examples", "packages", "showcase");
