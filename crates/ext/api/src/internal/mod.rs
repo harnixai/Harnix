@@ -70,9 +70,16 @@ pub(crate) fn extension_span(id: &ExtId) -> tracing::Span {
 }
 
 /// The span around one call of an extension's method: [`extension_span`] with the call's id
-/// (`call`), what a line it logs is keyed by.
+/// (`call`) and the turn it was made for (`session`, `turn`), what a line it logs is keyed by.
 fn method_span(id: &ExtId, cx: &CallContext) -> tracing::Span {
-    tracing::info_span!(harnix_kernel::EXTENSION_SPAN, extension = %id, call = %cx.call_id)
+    let turn = cx.turn.as_ref();
+    tracing::info_span!(
+        harnix_kernel::EXTENSION_SPAN,
+        extension = %id,
+        call = %cx.call_id,
+        session = turn.map(|t| t.session_id.as_str()),
+        turn = turn.map(|t| t.turn_id.as_str()),
+    )
 }
 
 #[async_trait::async_trait]
@@ -158,7 +165,7 @@ impl Ports {
     }
 
     pub(crate) async fn call_root(&self, subject: Subject, method: &str, params: Value) -> Rpc<Value> {
-        self.seat.dispatch.call(CallContext::root(subject, None), method, params).await
+        self.seat.dispatch.call(root_call(subject), method, params).await
     }
 
     pub(crate) fn holds(&self, ext: &ExtId, cap: &Capability) -> bool {
@@ -280,6 +287,13 @@ impl Ports {
     }
 }
 
+/// A call an extension starts as itself, answering none: made for the turn the task works for,
+/// when the host runs it in one (a call of the extension's tool, `harnix_kernel::in_turn`). A task
+/// the extension spawns itself works for none.
+fn root_call(subject: Subject) -> CallContext {
+    CallContext::root(subject, None).for_turn(harnix_kernel::current_turn())
+}
+
 /// Forgetting a client when what holds it is dropped — which may be where there is no runtime
 /// left, and then there is no hub left to tell either.
 fn forget(clients: Arc<dyn harnix_kernel::ClientRegistry>, client: harnix_kernel::ClientId) -> Box<dyn FnOnce() + Send> {
@@ -330,5 +344,28 @@ impl FrameSink for TopicSink {
 
     fn wants(&self, channel: Channel) -> bool {
         channel == Channel::HostEvents
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use harnix_kernel::{in_turn, TurnRef};
+
+    use super::*;
+
+    /// A call an extension starts from its tool's task is for the tool's turn; one from a task it
+    /// spawned, or outside any, is for none.
+    #[tokio::test]
+    async fn a_root_call_is_for_the_turn_its_task_works_for() {
+        let subject = || Subject::extension(ExtId::native("acme").unwrap());
+        assert_eq!(root_call(subject()).turn, None);
+        let turn = TurnRef::new("main", "s", "t1");
+        let (inside, spawned) = in_turn(Some(turn.clone()), async move {
+            let spawned = tokio::spawn(async move { root_call(subject()).turn }).await.unwrap();
+            (root_call(subject()).turn, spawned)
+        })
+        .await;
+        assert_eq!(inside, Some(turn));
+        assert_eq!(spawned, None);
     }
 }

@@ -44,7 +44,7 @@ use harnix_authz::Change;
 use harnix_contract::sync::lock;
 use harnix_contract::{Channel, Frame, FrameSink, RpcError, SpaceDecl, Subject};
 use harnix_hub::Hub;
-use harnix_contract::s1::{PackageCarrier, Trust};
+use harnix_contract::s1::{CallMeta, PackageCarrier, Trust};
 use harnix_host_api::TopicSink;
 use harnix_kernel::GrantTable;
 use harnix_kernel::{CallContext, Chain, ClientId, Dispatch, Owner};
@@ -445,21 +445,19 @@ impl PackageTable {
         self.live().values().map(|l| l.summary.clone()).collect()
     }
 
-    /// A call as the package `id`, which `by` registered, with the extensions waiting on it, by
-    /// `deadline` at the latest.
-    pub async fn call_chained(
-        &self,
-        by: &str,
-        id: &str,
-        method: &str,
-        params: Value,
-        chain: Chain,
-        deadline: Option<harnix_kernel::Deadline>,
-    ) -> Result<Value, RpcError> {
+    /// A call as the package `id`, which `by` registered, with what `meta` says of it. Of that,
+    /// the extensions waiting on it are kept, each with the call it is held on — what a host
+    /// refuses re-entry by while that call is running — its deadline, as a bound this call is
+    /// held to at the latest, and the turn it is for, as it is. Its id and its parent are this
+    /// process's to issue.
+    pub async fn call_chained(&self, by: &str, id: &str, method: &str, params: Value, meta: CallMeta) -> Result<Value, RpcError> {
         // Whether it may is the table's; whether `by` speaks for it is this.
         self.registered_by(by, id)?;
+        let deadline = meta.deadline().map(harnix_kernel::Deadline);
+        let turn = meta.turn().cloned();
+        let chain = Chain::from(meta.into_links());
         // On no connection: the package cannot stand in for one.
-        let cx = CallContext::root(subject_of(id), None).chained(chain).by(deadline);
+        let cx = CallContext::root(subject_of(id), None).chained(chain).by(deadline).for_turn(turn);
         self.router.call(cx, method, params).await
     }
 
@@ -647,7 +645,7 @@ mod tests {
         }
 
         async fn call_as(&self, by: &str, id: &str, method: &str, params: Value) -> Result<Value, RpcError> {
-            self.call_chained(by, id, method, params, Chain::default(), None).await
+            self.call_chained(by, id, method, params, CallMeta::default()).await
         }
     }
 
@@ -960,8 +958,8 @@ mod tests {
         let todo = Spec::new("acme.todo").method_handler("list", Access::extensions(), Arc::new(Chained));
         w.table.register("host", todo).await.unwrap();
         w.table.register("host", fake("acme.notes").calls(["acme.todo.list"])).await.unwrap();
-        let waiting = Chain::from(vec![harnix_kernel::ChainLink::new("acme.notes", "1")]);
-        let answer = w.table.call_chained("host", "acme.notes", "acme.todo.list", json!({}), waiting, None).await.unwrap();
+        let waiting = CallMeta::default().chain([harnix_kernel::ChainLink::new("acme.notes", "1")]);
+        let answer = w.table.call_chained("host", "acme.notes", "acme.todo.list", json!({}), waiting).await.unwrap();
         assert_eq!(answer, json!(["acme.notes"]));
         // A call nobody waits on carries none.
         assert_eq!(w.table.call_as("host", "acme.notes", "acme.todo.list", json!({})).await.unwrap(), json!([]));

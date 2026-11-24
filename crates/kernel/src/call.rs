@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use harnix_contract::s1::CallMeta;
+pub use harnix_contract::s1::TurnRef;
 pub use harnix_contract::ChainLink;
 use harnix_contract::{ExtId, RpcError, Subject};
 use serde_json::Value;
@@ -102,6 +103,8 @@ pub struct CallContext {
     pub chain: Chain,
     pub cancel: CancellationToken,
     pub deadline: Option<Deadline>,
+    /// The session's turn the call was made for: inherited by every call made while handling it.
+    pub turn: Option<TurnRef>,
 }
 
 impl CallContext {
@@ -116,11 +119,12 @@ impl CallContext {
             chain: Chain::default(),
             cancel: CancellationToken::new(),
             deadline: None,
+            turn: None,
         }
     }
 
     /// A call the extension `by` makes, as itself, while handling this one: a new id with this
-    /// one as its parent, cancelled with it, by the same deadline. When `by` answers one call at
+    /// one as its parent, cancelled with it, by the same deadline, for the same turn. When `by` answers one call at
     /// a time (`serialized`), it is waiting on the new call, held in this one, and the chain says
     /// so. No connection: an extension cannot stand in for one.
     pub fn child(&self, by: &ExtId, serialized: bool) -> Self {
@@ -138,7 +142,14 @@ impl CallContext {
             chain,
             cancel: self.cancel.child_token(),
             deadline: self.deadline,
+            turn: self.turn.clone(),
         }
+    }
+
+    /// The same call, made for `turn` (or for none).
+    pub fn for_turn(mut self, turn: Option<TurnRef>) -> Self {
+        self.turn = turn;
+        self
     }
 
     /// The same call, with the extensions already waiting on it.
@@ -157,12 +168,31 @@ impl CallContext {
     }
 
     /// What the call says about itself to another process, or to a host component: its id, its
-    /// parent, the extensions waiting on it and its deadline.
+    /// parent, the extensions waiting on it, its deadline and its turn.
     pub fn meta(&self) -> CallMeta {
         let meta = CallMeta::new(self.call_id.to_string()).chain(self.chain.links().iter().cloned());
         let meta = meta.with_parent(self.parent.map(|p| p.to_string()));
-        meta.with_deadline(self.deadline.map(|d| d.0))
+        meta.with_deadline(self.deadline.map(|d| d.0)).with_turn(self.turn.clone())
     }
+}
+
+tokio::task_local! {
+    /// The turn the code running in this task works for: set by the host around a call of an
+    /// extension's tool, read where an extension starts a call of its own
+    /// ([`current_turn`]). Only the task the tool's call runs in: a task the extension spawns
+    /// itself does not have it unless it is run in [`in_turn`] again.
+    static CURRENT_TURN: Option<TurnRef>;
+}
+
+/// Run `work` for `turn`: a call it starts as a root is made for that turn.
+pub async fn in_turn<F: std::future::Future>(turn: Option<TurnRef>, work: F) -> F::Output {
+    CURRENT_TURN.scope(turn, work).await
+}
+
+/// The turn the running task works for ([`in_turn`]); `None` outside one, or in a task spawned
+/// from it.
+pub fn current_turn() -> Option<TurnRef> {
+    CURRENT_TURN.try_with(Clone::clone).ok().flatten()
 }
 
 /// What answers one row.
@@ -201,5 +231,31 @@ mod tests {
 
         root.cancel.cancel();
         assert!(child.cancel.is_cancelled(), "cancelled with its parent");
+    }
+
+    #[test]
+    fn a_child_is_for_its_parents_turn() {
+        let turn = TurnRef::new("main", "s", "t1");
+        let root = CallContext::root(Subject::Device { id: "d".into() }, None);
+        assert_eq!(root.turn, None);
+        let root = root.for_turn(Some(turn.clone()));
+        let ext = ExtId::native("system").unwrap();
+        let grandchild = root.child(&ext, true).child(&ext, false);
+        assert_eq!(grandchild.turn.as_ref(), Some(&turn));
+        assert_eq!(grandchild.meta().turn(), Some(&turn), "and says so to another process");
+    }
+
+    #[tokio::test]
+    async fn the_current_turn_is_the_tasks_it_was_set_in() {
+        let turn = TurnRef::new("main", "s", "t1");
+        assert_eq!(current_turn(), None);
+        let (inside, spawned) = in_turn(Some(turn.clone()), async {
+            let spawned = tokio::spawn(async { current_turn() }).await.unwrap();
+            (current_turn(), spawned)
+        })
+        .await;
+        assert_eq!(inside, Some(turn));
+        assert_eq!(spawned, None, "a task spawned from it does not have it");
+        assert_eq!(current_turn(), None);
     }
 }

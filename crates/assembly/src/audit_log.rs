@@ -73,11 +73,7 @@ impl AuditSink for TimelineAudit {
         let Some(session) = entry.session.as_deref() else {
             return;
         };
-        let payload = serde_json::json!({
-            "subject": entry.subject,
-            "method": entry.method,
-            "reason": entry.reason,
-        });
+        let payload = payload(entry);
         let (hub, session, event) = (self.hub.clone(), session.to_string(), entry.decision);
         self.handle.spawn(async move {
             if let Err(e) = hub.append_entry_to(harnix_hub::MAIN, &session, NS, event, payload).await {
@@ -85,6 +81,20 @@ impl AuditSink for TimelineAudit {
             }
         });
     }
+}
+
+/// What an entry's line in the timeline says: who, what and why, and the turn the call was made
+/// for when it was made for one.
+fn payload(entry: &AuditEntry) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "subject": entry.subject,
+        "method": entry.method,
+        "reason": entry.reason,
+    });
+    if let Some(turn) = &entry.turn {
+        payload["turn"] = turn.clone().into();
+    }
+    payload
 }
 
 #[cfg(test)]
@@ -102,6 +112,7 @@ mod tests {
             call_id: None,
             parent: None,
             via: None,
+            turn: None,
             consequential,
         }
     }
@@ -114,5 +125,14 @@ mod tests {
         assert!(kept(&entry("refuse", false)));
         assert!(kept(&entry("allow", true)));
         assert!(!kept(&entry("allow", false)));
+    }
+
+    /// A line says the turn its call was made for, and nothing of one when it was made for none.
+    #[test]
+    fn a_line_says_the_turn_of_its_call() {
+        let mut e = entry("refuse", false);
+        assert!(payload(&e).get("turn").is_none());
+        e.turn = Some("t1".into());
+        assert_eq!(payload(&e)["turn"], "t1");
     }
 }

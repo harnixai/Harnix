@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use harnix_contract::s1::{ChainLink, SessionRef};
+use harnix_contract::s1::{ChainLink, SessionRef, TurnRef};
 use serde_json::Value;
 
 /// A tool a session can call.
@@ -328,6 +328,12 @@ impl ToolCx {
     /// older engine, or a call made while the root session was idle (a delegate still running).
     pub fn turn_id(&self) -> Option<&str> {
         self.turn.as_deref()
+    }
+
+    /// The turn the call is part of, whole: the instance, the [root session](Self::root_session_id)
+    /// and the [turn's id](Self::turn_id) — what a call made on its behalf is keyed by.
+    pub fn turn(&self) -> Option<TurnRef> {
+        Some(TurnRef::new(self.instance.as_str(), self.root_session_id(), self.turn.as_deref()?))
     }
 
     /// Fired when the call should stop: its turn was interrupted, or the engine dropped it.

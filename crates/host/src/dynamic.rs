@@ -21,7 +21,7 @@ use harnix_host_api::{
     ExtensionSummary, HostApi, RegisteredExtension, TopicSink, Withdrawn,
 };
 use harnix_kernel::seat::Seated;
-use harnix_kernel::{CallContext, Chain, Handler, Rpc};
+use harnix_kernel::{CallContext, Handler, Rpc};
 use harnix_router::names::{full_name, valid_package_id};
 use harnix_router::{Row, Router};
 use serde_json::{json, Value};
@@ -424,13 +424,7 @@ impl RegisteredExtension for Registered {
     }
 
     async fn call(&self, meta: CallMeta, method: &str, params: Value) -> Rpc<Value> {
-        // Of what the call says about itself, the extensions waiting on it are kept, each with the
-        // call it is held on — what a host refuses re-entry by while that call is running — and
-        // its deadline, as a bound this call is held to at the latest. Its id and its parent are
-        // this process's to issue.
-        let deadline = meta.deadline().map(harnix_kernel::Deadline);
-        let chain = Chain::from(meta.into_links());
-        self.host.packages.call_chained(self.by.as_str(), self.id.as_str(), method, params, chain, deadline).await
+        self.host.packages.call_chained(self.by.as_str(), self.id.as_str(), method, params, meta).await
     }
 
     async fn publish(&self, topic: &str, params: Value, value: Value) -> Rpc<()> {

@@ -66,8 +66,8 @@ pub use topics::{TopicStream, TopicValue, Topics};
 /// the contract's words, which are this interface's.
 pub use harnix_contract::s1::{
     caps, codes, Access, CallMeta, Capability, CapabilitySpec, ChainLink, DefaultInstance, ExtId, IdError,
-    InstanceTrust, PackageCarrier, RowScope, RpcError, SessionRef, SpaceDecl, Subject, Trust, CONTRIB_API_VERSION,
-    MAIN_INSTANCE,
+    InstanceTrust, PackageCarrier, RowScope, RpcError, SessionRef, SpaceDecl, Subject, Trust, TurnRef,
+    CONTRIB_API_VERSION, MAIN_INSTANCE,
 };
 /// The largest frame a connection carries: what an answer has to fit in.
 pub use harnix_contract::s1::MAX_FRAME_BYTES;

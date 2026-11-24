@@ -2,8 +2,8 @@
 //! ([`Subject`]), under which id ([`ExtId`]), with which privileges ([`Capability`], and the
 //! kernel's catalogue in [`caps`]), trusted how far ([`Trust`]), and how far a row is open to it
 //! ([`Access`], [`RowScope`]); whose engine an instance runs ([`InstanceTrust`]); a call's context
-//! as it crosses a process ([`CallMeta`]); a session's name ([`SessionRef`]) and the chain a turn
-//! runs on behalf of ([`ChainLink`]); a space as an extension declares it ([`SpaceDecl`]); what a
+//! as it crosses a process ([`CallMeta`]); a session's name ([`SessionRef`]), one of its turns
+//! ([`TurnRef`]) and the chain a turn runs on behalf of ([`ChainLink`]); a space as an extension declares it ([`SpaceDecl`]); what a
 //! failed call answers ([`RpcError`], [`codes`]). The extension interface names the contract's
 //! types through this module alone (`crates/harnix/tests/layering.rs`).
 //!
@@ -28,7 +28,7 @@ pub use error::{codes, RpcError};
 pub use id::{ExtId, IdError, RESERVED};
 pub use instance::InstanceTrust;
 pub use meta::CallMeta;
-pub use session::{ChainLink, SessionRef};
+pub use session::{ChainLink, SessionRef, TurnRef};
 pub use space::{DefaultInstance, SpaceDecl};
 pub use subject::Subject;
 pub use trust::{PackageCarrier, Trust};

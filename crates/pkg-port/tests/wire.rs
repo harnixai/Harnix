@@ -702,6 +702,11 @@ async fn the_product_re_signs_what_the_process_says_about_a_call() {
     assert!(deadline > before && deadline <= now_ms() + 2_000, "{deadline} is not within the cap");
     assert_eq!(product.counts().dropped_parents, 1);
 
+    // The turn it says the call is for is kept as it is: neither end issues one.
+    let turn = json!({"instance": "main", "session_id": "s", "turn_id": "t1"});
+    process.send(request(6, "proc.x", json!({"call_id": "y", "turn": turn}), Value::Null)).await;
+    assert_eq!(process.recv().await["result"]["meta"]["turn"], turn);
+
     // A parent the product is waiting on is kept, as the product's own id for it, and the chain
     // is the parent's with the process holding it on that call — by the number the process knows
     // that call by.

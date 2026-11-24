@@ -115,7 +115,8 @@ impl PromptGate for Gated<dyn PromptGate> {
     }
 }
 
-/// One of an extension's tools, each call run in [`tool_span`].
+/// One of an extension's tools, each call run in [`tool_span`] and for its turn
+/// (`harnix_kernel::in_turn`): a call the tool starts as the extension is made for that turn.
 struct Spanned {
     ext: Arc<str>,
     inner: Arc<dyn Tool>,
@@ -133,7 +134,8 @@ impl Tool for Spanned {
 
     async fn call(&self, cx: ToolCx, input: Value) -> Result<ToolOutput, ToolError> {
         let span = tool_span(&self.ext, &cx);
-        self.inner.call(cx, input).instrument(span).await
+        let turn = cx.turn();
+        harnix_kernel::in_turn(turn, self.inner.call(cx, input)).instrument(span).await
     }
 }
 
@@ -231,7 +233,8 @@ mod tests {
         }
         async fn call(&self, _: ToolCx, _: Value) -> Result<ToolOutput, ToolError> {
             tracing::info!("echoing");
-            Ok(ToolOutput::text("echo"))
+            let turn = harnix_kernel::current_turn().map(|t| format!("{}/{}/{}", t.instance, t.session_id, t.turn_id));
+            Ok(ToolOutput::text(turn.unwrap_or_default()))
         }
     }
 
@@ -303,8 +306,9 @@ mod tests {
         assert_eq!(tool.spec().name(), "echo");
         let seen = Seen::default();
         let _default = tracing::subscriber::set_default(seen.clone());
-        let cx = ToolCx::new("delegate", "u1").with_root("root").with_turn("t1");
-        tool.call(cx, Value::Null).await.unwrap();
+        let cx = ToolCx::new("delegate", "u1").with_instance("main").with_root("root").with_turn("t1");
+        let out = tool.call(cx, Value::Null).await.unwrap();
+        assert_eq!(out, ToolOutput::text("main/root/t1"), "a call it starts is for the root session's turn");
         let (spans, events) = seen.0.lock().unwrap().clone();
         let fields = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
         assert_eq!(
@@ -318,7 +322,8 @@ mod tests {
         // A call the engine named no turn for leaves `turn` out.
         let seen = Seen::default();
         let _default = tracing::subscriber::set_default(seen.clone());
-        tool.call(ToolCx::new("s", "u2"), Value::Null).await.unwrap();
+        let out = tool.call(ToolCx::new("s", "u2"), Value::Null).await.unwrap();
+        assert_eq!(out, ToolOutput::text(""), "and for none when the engine named none");
         let spans = seen.0.lock().unwrap().0.clone();
         assert_eq!(spans[0].1, fields(&[("extension", "acme"), ("session", "s"), ("tool_use", "u2")]));
     }

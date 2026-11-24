@@ -316,8 +316,9 @@ impl Tool for PackageTool {
             project: (!cx.project().as_os_str().is_empty()).then(|| cx.project().to_path_buf()),
             progress: true,
         };
-        // On behalf of the session's turn: what the tool calls carries the turn's chain.
-        let meta = CallMeta::default().chain(cx.chain().iter().cloned());
+        // On behalf of the session's turn: what the tool calls carries the turn's chain, and the
+        // turn itself when the engine said which.
+        let meta = CallMeta::default().chain(cx.chain().iter().cloned()).with_turn(cx.turn());
         let reply = cancellable(&control, &call_id, cx.cancel(), control.call_tool(meta, call)).await;
         self.local.unlisten(&call_id);
         match reply {

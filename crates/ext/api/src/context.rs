@@ -293,7 +293,9 @@ impl ExtensionContext {
 
     /// Call any method it may reach, as itself: the admission point a device goes through, and
     /// the same audit. A call made while answering one is [`Call::call`](crate::Call::call),
-    /// which says so.
+    /// which says so. Made from one of the extension's tools, it is for the turn that called the
+    /// tool ([`CallMeta::turn`](crate::CallMeta::turn)), as audited; made from a task the
+    /// extension spawned itself, it is for no turn.
     pub async fn call(&self, method: &str, params: Value) -> Rpc<Value> {
         self.shared.ports.call_root(self.subject(), method, params).await
     }

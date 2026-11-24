@@ -6,13 +6,18 @@
 //! from that parent, and tightens a deadline it is given. An extension's host takes the product's
 //! word, and checks the chain against the calls it knows are live: a link names an extension and
 //! the call it is held on, by the id that extension's host was given for it.
+//!
+//! The turn a call is made for is carried as it is, and inherited by every call made while
+//! handling it: what an audit entry or a log line is keyed by. A frame from an older end has none.
 
 use serde::{Deserialize, Serialize};
 
+use super::TurnRef;
 use crate::ChainLink;
 
-/// A call's id, the call it was made while handling, the extensions waiting on it, and when it
-/// stops being worth answering (milliseconds since the epoch, by the wall clock).
+/// A call's id, the call it was made while handling, the extensions waiting on it, when it stops
+/// being worth answering (milliseconds since the epoch, by the wall clock), and the session's turn
+/// it was made for.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallMeta {
@@ -23,6 +28,8 @@ pub struct CallMeta {
     chain: Vec<ChainLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deadline_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turn: Option<TurnRef>,
 }
 
 impl CallMeta {
@@ -63,8 +70,14 @@ impl CallMeta {
         self
     }
 
+    /// The same metadata for this turn, or none.
+    pub fn with_turn(mut self, turn: Option<TurnRef>) -> Self {
+        self.turn = turn;
+        self
+    }
+
     /// The metadata of a call made while handling this one, by `ext`: a new id (empty, for
-    /// whoever sends it to issue), this one as its parent, the same deadline, and the chain with
+    /// whoever sends it to issue), this one as its parent, the same deadline and turn, and the chain with
     /// `ext` held on this call when `ext` answers one call at a time (`serialized`).
     pub fn child(&self, ext: &str, serialized: bool) -> Self {
         let mut chain = self.chain.clone();
@@ -76,6 +89,7 @@ impl CallMeta {
             parent: Some(self.call_id.clone()),
             chain,
             deadline_ms: self.deadline_ms,
+            turn: self.turn.clone(),
         }
     }
 
@@ -108,6 +122,11 @@ impl CallMeta {
     pub fn deadline(&self) -> Option<u64> {
         self.deadline_ms
     }
+
+    /// The session's turn the call was made for, when it was made for one.
+    pub fn turn(&self) -> Option<&TurnRef> {
+        self.turn.as_ref()
+    }
 }
 
 #[cfg(test)]
@@ -124,5 +143,20 @@ mod tests {
         assert!(child.expired(99) && !child.expired(98));
         let wire = serde_json::to_value(CallMeta::new("1")).unwrap();
         assert_eq!(wire, serde_json::json!({"call_id": "1"}), "what is empty is left out");
+    }
+
+    #[test]
+    fn a_turn_is_carried_inherited_and_optional_on_the_wire() {
+        let turn = TurnRef::new("main", "s", "t1");
+        let meta = CallMeta::new("7").with_turn(Some(turn.clone()));
+        assert_eq!(meta.child("acme.b", false).turn(), Some(&turn), "a call made while handling it is for the same turn");
+        let wire = serde_json::to_value(&meta).unwrap();
+        assert_eq!(wire, serde_json::json!({"call_id": "7", "turn": {"instance": "main", "session_id": "s", "turn_id": "t1"}}));
+        assert_eq!(serde_json::from_value::<CallMeta>(wire).unwrap(), meta, "round trip");
+        // An older end's frame says no turn, and reads as it did.
+        let old = serde_json::json!({"call_id": "3", "parent": "2", "chain": [{"ext": "acme.a", "call": "2"}], "deadline_ms": 9});
+        let read = serde_json::from_value::<CallMeta>(old.clone()).unwrap();
+        assert_eq!((read.turn(), read.parent_id(), read.deadline()), (None, Some("2"), Some(9)));
+        assert_eq!(serde_json::to_value(&read).unwrap(), old);
     }
 }

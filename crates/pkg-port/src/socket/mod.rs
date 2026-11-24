@@ -500,10 +500,12 @@ impl Inner {
         let params = if BARE.contains(&method) {
             args
         } else {
+            // The turn goes out as it is: neither end issues it.
             let on_wire = CallMeta::new(id.to_string())
                 .with_parent(parent)
                 .chain(meta.links().iter().cloned())
-                .with_deadline(meta.deadline());
+                .with_deadline(meta.deadline())
+                .with_turn(meta.turn().cloned());
             json!({"meta": on_wire, "args": args})
         };
         let bytes = line(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
@@ -684,12 +686,16 @@ impl Inner {
         state.remote_of.insert(local.clone(), remote_id.clone());
         drop(state);
 
+        // The turn the other end says the call is for, as it says it; or its parent's, when it
+        // says none — an older end's frame.
+        let turn = remote.turn().or(parent.as_ref().and_then(|(_, p)| p.turn())).cloned();
         let call = Inbound {
             method,
             meta: CallMeta::new(local)
                 .with_parent(parent.map(|(_, p)| p.call_id().to_string()))
                 .chain(chain)
-                .with_deadline(deadline),
+                .with_deadline(deadline)
+                .with_turn(turn),
             cancel: cancel.clone(),
         };
         let inner = self.clone();
