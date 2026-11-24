@@ -706,6 +706,7 @@ const en: Record<string, string> = {
   "obs.diff.block": "System block {label} ({chars} chars)",
   "obs.diff.changed": "System block {label}: {from} → {to} chars",
   "obs.diff.tool": "Tool {name}",
+  "obs.diff.cache": "Cache invalidated from block {block} {source} (this call: cache read {read}, cache write {write})",
   "obs.contextNote": "What the next call (with no new input) will carry.",
   "obs.tokens": "{count} tokens",
   "obs.follow": "Follow output",

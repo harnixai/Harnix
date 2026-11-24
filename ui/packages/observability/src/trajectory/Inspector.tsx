@@ -4,11 +4,11 @@ import { useEffect, useState } from "react";
 import { Disclosure, clip, useT, Glyph, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, locateInConversation, messageText, sessionParams, usageText, type Observed, type TraceCall } from "../shared.tsx";
-import { failed } from "./model.ts";
+import { cacheBreak, failed } from "./model.ts";
 
 interface CallDetailData {
   input: {
-    system: { source?: string | null; origin?: unknown; text?: string }[];
+    system: { source?: string | null; origin?: unknown; text?: string; cache_control?: unknown }[];
     tools: { name: string; description?: string; input_schema?: unknown }[];
     messages: { role: string; content: unknown }[];
     model: string;
@@ -173,6 +173,11 @@ export function CallDetail({
 export function CallDiff({ before, after }: { before: CallDetailData; after: CallDetailData }) {
   const tr = useT();
   const lines: { sign: "+" | "-" | "~"; text: string }[] = [];
+  const broke = cacheBreak(before.input.system, after.input.system);
+  if (broke) {
+    const usage = (after.output.usage ?? {}) as { cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+    lines.push({ sign: "~", text: tr("obs.diff.cache", { block: broke.block, source: broke.source, read: usage.cache_read_input_tokens ?? 0, write: usage.cache_creation_input_tokens ?? 0 }) });
+  }
   const blocks = (d: CallDetailData) => new Map(d.input.system.map((b, i) => [b.source ?? `#${i + 1}`, b.text ?? ""]));
   const was = blocks(before);
   const is = blocks(after);

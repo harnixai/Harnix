@@ -351,3 +351,43 @@ export function zoomed(shown: [number, number], whole: [number, number], at: num
 export function placeOf(t: number, [from, to]: [number, number]): number {
   return Math.min(Math.max((t - from) / Math.max(to - from, 1), 0), 1);
 }
+
+/* ── the cache ────────────────────────────────────────────────────────── */
+
+/** A system block as far as the cache is concerned: where it came from, its words, and whether it carries a cache marker. */
+export interface CacheBlock {
+  source?: string | null;
+  text?: string;
+  cache_control?: unknown;
+}
+
+/** Where a call's cached prefix stops matching the call before. */
+export interface CacheBreak {
+  /** The first system block that differs, from 1. */
+  block: number;
+  /** Its source, or `#N` when the recording names none. */
+  source: string;
+}
+
+/**
+ * Where the cache is invalidated between two calls' system blocks: compared by position, the first
+ * block that differs (or is added or taken away), when a block from there on carries a cache marker
+ * (a marker before it still holds). Null when the blocks match, or no marker sits at or after the change.
+ */
+export function cacheBreak(before: readonly CacheBlock[], after: readonly CacheBlock[]): CacheBreak | null {
+  const length = Math.max(before.length, after.length);
+  let at = -1;
+  for (let i = 0; i < length; i += 1) {
+    const a = before[i];
+    const b = after[i];
+    if (!a || !b || (a.text ?? "") !== (b.text ?? "") || (a.source ?? null) !== (b.source ?? null)) {
+      at = i;
+      break;
+    }
+  }
+  if (at < 0) return null;
+  const marked = [...before.slice(at), ...after.slice(at)].some((block) => block.cache_control != null);
+  if (!marked) return null;
+  const named = after[at] ?? before[at]!;
+  return { block: at + 1, source: named.source ?? `#${at + 1}` };
+}

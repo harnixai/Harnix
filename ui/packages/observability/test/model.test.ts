@@ -9,6 +9,7 @@ import type { CallSummary, OutlineTurn } from "@harnix/core";
 
 import {
   UNFOLDED,
+  cacheBreak,
   feedbackByTurn,
   foldLevel,
   groupTurns,
@@ -163,5 +164,26 @@ describe("the overview", () => {
     expect(zoomed([9000, 10_000], whole, 1, 2)).toEqual([8000, 10_000]);
     const [from, to] = zoomed([5000, 5020], whole, 0.5, 0.1);
     expect(to - from).toBe(10);
+  });
+});
+
+describe("cacheBreak", () => {
+  const block = (source: string, text: string, marked = false) => ({ source, text, ...(marked ? { cache_control: { type: "ephemeral" } } : {}) });
+
+  it("names the first block that differs when a marker sits at or after it", () => {
+    const before = [block("base", "a"), block("harnix:x", "b"), block("session", "c", true)];
+    const after = [block("base", "a"), block("harnix:x", "B"), block("session", "c", true)];
+    expect(cacheBreak(before, after)).toEqual({ block: 2, source: "harnix:x" });
+  });
+
+  it("is null when the blocks match, or no marker follows the change", () => {
+    const same = [block("base", "a", true)];
+    expect(cacheBreak(same, same)).toBeNull();
+    expect(cacheBreak([block("base", "a", true), block("s", "x")], [block("base", "a", true), block("s", "y")])).toBeNull();
+  });
+
+  it("counts an added or removed block as a change, and names a block without a source by its place", () => {
+    expect(cacheBreak([block("base", "a", true)], [block("base", "a", true), { text: "n", cache_control: {} }])).toEqual({ block: 2, source: "#2" });
+    expect(cacheBreak([block("base", "a"), block("s", "b", true)], [block("base", "a")])).toEqual({ block: 2, source: "s" });
   });
 });

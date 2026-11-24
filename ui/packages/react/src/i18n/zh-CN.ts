@@ -704,6 +704,7 @@ const zhCN: Record<string, string> = {
   "obs.diff.block": "系统块 {label}（{chars} 字符）",
   "obs.diff.changed": "系统块 {label}：{from} → {to} 字符",
   "obs.diff.tool": "工具 {name}",
+  "obs.diff.cache": "缓存从第 {block} 块 {source} 起失效（本次调用：缓存读 {read}，缓存写 {write}）",
   "obs.contextNote": "下一次调用（不带新输入）将要带的上下文。",
   "obs.tokens": "{count} tokens",
   "obs.follow": "跟随输出",
