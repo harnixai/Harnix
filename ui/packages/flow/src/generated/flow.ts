@@ -207,8 +207,9 @@ agent_type?: string | null,
  */
 model?: string | null, 
 /**
- * The provider it is served by first (the `Agent` tool's `provider`): one of the main
- * session's `model.order`; the main session's own when absent.
+ * The provider it is served by first; the main session's own when absent. Started by the
+ * host, any provider the engine defines for the main session's project and scene;
+ * through the `Agent` tool, one of the main session's `model.order`.
  */
 provider?: string | null, 
 /**
