@@ -8,7 +8,7 @@ import { cacheBreak, failed } from "./model.ts";
 
 interface CallDetailData {
   input: {
-    system: { source?: string | null; origin?: unknown; text?: string; cache_control?: unknown }[];
+    system: { source?: string | null; origin?: unknown; text?: string; cache?: unknown }[];
     tools: { name: string; description?: string; input_schema?: unknown }[];
     messages: { role: string; content: unknown }[];
     model: string;

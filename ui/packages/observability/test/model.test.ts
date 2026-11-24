@@ -168,7 +168,7 @@ describe("the overview", () => {
 });
 
 describe("cacheBreak", () => {
-  const block = (source: string, text: string, marked = false) => ({ source, text, ...(marked ? { cache_control: { type: "ephemeral" } } : {}) });
+  const block = (source: string, text: string, marked = false) => ({ source, text, ...(marked ? { cache: "ephemeral" } : {}) });
 
   it("names the first block that differs when a marker sits at or after it", () => {
     const before = [block("base", "a"), block("harnix:x", "b"), block("session", "c", true)];
@@ -183,7 +183,7 @@ describe("cacheBreak", () => {
   });
 
   it("counts an added or removed block as a change, and names a block without a source by its place", () => {
-    expect(cacheBreak([block("base", "a", true)], [block("base", "a", true), { text: "n", cache_control: {} }])).toEqual({ block: 2, source: "#2" });
+    expect(cacheBreak([block("base", "a", true)], [block("base", "a", true), { text: "n", cache: "ephemeral" }])).toEqual({ block: 2, source: "#2" });
     expect(cacheBreak([block("base", "a"), block("s", "b", true)], [block("base", "a")])).toEqual({ block: 2, source: "s" });
   });
 });

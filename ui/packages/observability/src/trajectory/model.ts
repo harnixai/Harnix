@@ -358,7 +358,7 @@ export function placeOf(t: number, [from, to]: [number, number]): number {
 export interface CacheBlock {
   source?: string | null;
   text?: string;
-  cache_control?: unknown;
+  cache?: unknown;
 }
 
 /** Where a call's cached prefix stops matching the call before. */
@@ -386,7 +386,7 @@ export function cacheBreak(before: readonly CacheBlock[], after: readonly CacheB
     }
   }
   if (at < 0) return null;
-  const marked = [...before.slice(at), ...after.slice(at)].some((block) => block.cache_control != null);
+  const marked = [...before.slice(at), ...after.slice(at)].some((block) => block.cache != null);
   if (!marked) return null;
   const named = after[at] ?? before[at]!;
   return { block: at + 1, source: named.source ?? `#${at + 1}` };
