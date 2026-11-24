@@ -17,9 +17,13 @@
  *   context (`observability.messages.edit`, `.drop`).
  * - Two blocks of the home page (`harnix-app.home.panels`), where the product has the Harnix app:
  *   the process at a glance (`observability.process`, the instances and their Agents, what waits),
- *   and the usage summary (`UsageSummaryTab`: every session's figures over the last 30 days by
- *   project, day and model, `observability.usage.daily`, with the sections other packages add to
- *   `observability.usage.section`).
+ *   and the usage summary (`UsageSummaryTab`: the last 30 days by project, day and model — what was
+ *   actually used, from the usage ledger (`metrics.usage`, `metrics.tools`) where the product has
+ *   the `metrics` extension, with tables by provider and scene and the slowest tools; otherwise
+ *   every session's figures from the recordings, `observability.usage.daily` — with the sections
+ *   other packages add to `observability.usage.section`).
+ * - The ledger's settings section (`settings.section` `metrics`), where the product has it:
+ *   recording on or off, how many days it keeps, clearing it.
  * - A block of the settings' diagnostics (`settings.section` `within: "diagnostics"`): each
  *   extension's log (`observability.extensions.log`), filtered, followed live, copied.
  *
@@ -36,6 +40,7 @@ import { ContextTab } from "./context.tsx";
 import { registerEnvelope } from "./envelope.tsx";
 import { EXTLOG, ExtensionLogView } from "./extlog.tsx";
 import { GlobalStats, HOME_PANELS, type HomeContext } from "./home.tsx";
+import { LEDGER_SECTION, LedgerSettings, hasLedger } from "./ledger.tsx";
 import { registerMessageActions } from "./messages.tsx";
 import { OUTPUT_KIND, OutputTab, openToolOutput, outputTitle } from "./output.tsx";
 import { TRAJECTORY_VIEW, type Observed } from "./shared.tsx";
@@ -51,6 +56,7 @@ export { OUTPUT_KIND, outputAddress, parseOutputAddress, stripAnsi, taskLabel } 
 export { TRAJECTORY_VIEW };
 export { GlobalStats, agentActive, type ProcessFigures } from "./home.tsx";
 export { EXTLOG, ExtensionLogView, lineText, merged } from "./extlog.tsx";
+export { METRICS, hasLedger, fromLedger, slowTools, type LedgerUsage, type LedgerTool } from "./ledger.tsx";
 
 /** The backend extension this package is the interface of. */
 export const extension = "observability";
@@ -128,6 +134,10 @@ export function register(r: Registry, host: HostApi): void {
   );
   // Each extension's log, in the settings' diagnostics.
   r.register("settings.section", { id: EXTLOG, within: "diagnostics", label: () => t("obs.extlog"), render: () => <ExtensionLogView host={host} /> }, extension);
+  // The usage ledger's own section, where the product has the ledger.
+  if (hasLedger(host)) {
+    r.register("settings.section", { id: LEDGER_SECTION, label: () => t("ledger.title"), render: () => <LedgerSettings host={host} /> }, extension);
+  }
   r.register(
     "session.action",
     {
