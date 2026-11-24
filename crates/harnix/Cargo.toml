@@ -15,6 +15,9 @@ path = "src/lib.rs"
 
 [features]
 default = ["first-party"]
+# The engine's OTLP export (`harnix-assembly/otel`, which forwards it): what `telemetry.otlp_endpoint` needs to do
+# anything. Off unless asked for.
+otel = ["harnix-assembly/otel"]
 # `harnix::first_party`: Harnix's own extensions, each granted what Harnix grants it.
 # `harnix::first_party::flow`: the flow extension. Off unless asked for: the Harnix app asks.
 flow = ["first-party", "dep:harnix-ext-flow"]

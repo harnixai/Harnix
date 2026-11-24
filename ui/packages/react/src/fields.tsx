@@ -230,6 +230,8 @@ export interface FieldFormProps<D extends FieldDoc> {
   /** The models an endpoint serves, offered beside the configured ones by a field that offers
    *  model names (`suggestions`). */
   listModels?: ModelLister;
+  /** Fields drawn disabled, by key, with the text key of why (the build lacks what they need). */
+  unavailable?: Record<string, string>;
 }
 
 /**
@@ -289,7 +291,7 @@ function RefreshModels({ testId, fetched }: { testId: string; fetched: ReturnTyp
 type Problem = { key: string; vars?: Record<string, unknown> } | { text: string };
 
 /** The rows for a store's fields, written through it. */
-export function FieldForm<D extends FieldDoc>({ store, section, tier, tierName, header, title, onSaved, onFailed, listModels }: FieldFormProps<D>) {
+export function FieldForm<D extends FieldDoc>({ store, section, tier, tierName, header, title, onSaved, onFailed, listModels, unavailable }: FieldFormProps<D>) {
   const t = useT();
   const version = useSettingsVersion();
   // The store a caller made this render; read through a ref so a new one does not read again.
@@ -422,6 +424,7 @@ export function FieldForm<D extends FieldDoc>({ store, section, tier, tierName, 
             tierName={tierName}
             draft={drafts && field.key in drafts ? { value: drafts[field.key] } : null}
             moved={moved.includes(field.key)}
+            unavailable={unavailable?.[field.key]}
             problem={problems[field.key]}
             confirming={confirming?.key === field.key ? confirming : null}
             commit={(value, confirmed) => commit(field, value, confirmed)}
@@ -458,6 +461,7 @@ function FieldRow({
   tierName,
   draft,
   moved,
+  unavailable,
   problem,
   confirming,
   commit,
@@ -469,6 +473,8 @@ function FieldRow({
   tierName?: (tier: string) => string;
   draft: { value: unknown } | null;
   moved: boolean;
+  /** The text key of why the field cannot be changed in this build. */
+  unavailable?: string;
   problem?: Problem;
   confirming: { value: unknown } | null;
   commit: (value: unknown, confirmed?: boolean) => void;
@@ -478,7 +484,7 @@ function FieldRow({
   const tiered = field.tiers !== undefined && tier !== undefined;
   const own = tiered ? field.tiers![tier!] : undefined;
   const inherited = own === null || own === undefined;
-  const writable = !tiered || !field.writable || field.writable.includes(tier!);
+  const writable = unavailable === undefined && (!tiered || !field.writable || field.writable.includes(tier!));
   // An additive field edits this tier's own rows; the others' apply beside them.
   const additive = tiered && field.additive === true;
   const value = draft ? draft.value : additive ? (own ?? []) : field.effective;
@@ -492,7 +498,8 @@ function FieldRow({
     else notes.push(inherited ? t("settings.inherited") : t("settings.setHere"));
     if (field.source) notes.push(t("settings.sourceTier", { tier: name(field.source) }));
     if (field.withheld) notes.push(t("settings.withheld"));
-    if (!writable) notes.push(t("settings.notWritableHere", { tiers: (field.writable ?? []).map(name).join(", ") }));
+    if (unavailable !== undefined) notes.push(t(unavailable));
+    else if (!writable) notes.push(t("settings.notWritableHere", { tiers: (field.writable ?? []).map(name).join(", ") }));
   }
   if (draft) notes.push(t("settings.draft", { value: shown(t, field, field.effective) }));
   if (moved) notes.push(t("settings.changedElsewhere"));

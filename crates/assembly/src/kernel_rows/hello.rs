@@ -65,6 +65,7 @@ impl Hello {
                 data_root: facts.root_label(),
                 has_credentials: default.is_some_and(|d| d.credential_present),
                 providers: providers.clone(),
+                features: harnix_engine::FEATURES.iter().map(|f| f.to_string()).collect(),
                 status: status.unwrap_or(json!({})),
             },
             instances: self.instances.identities(),

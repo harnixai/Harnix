@@ -170,6 +170,10 @@ scene: string | null, data_root: string, has_credentials: boolean,
  */
 providers: EngineProviders | null, 
 /**
+ * The optional engine features this build was compiled with (`"otel"`: OTLP export).
+ */
+features: Array<string>, 
+/**
  * `engine.daemon.status`'s answer, as the engine gave it.
  */
 status: unknown, };

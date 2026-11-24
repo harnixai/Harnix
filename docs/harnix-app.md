@@ -648,8 +648,9 @@ provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）�
 **设置文件**：「引擎」「隐私」「高级」节列出各层 `settings.json` 的路径并带「复制路径」。没有新增在系统里定位文件的特权接口，
 由人用自己的编辑器或文件管理器打开。
 
-**隐私**：遥测是引擎对自己做了什么的记录，每个会话一个 JSONL，有项目的会话写在项目的 `.harnix/state/telemetry/` 下（随 `state/` 不进仓库），没有项目的写在引擎数据目录的 `telemetry/` 下，不含提示词、消息文本和工具的输入输出
-（`agix/docs/telemetry.md`）。字段 `telemetry.enabled` 与 `telemetry.otlp_endpoint`（OTLP 端点，只有带导出支持的引擎才用）只写全局层，项目没有发言权。
+**隐私**：遥测是引擎对自己做了什么的记录，每个会话一个 JSONL，有项目的会话写在项目的 `.agix/state/telemetry/` 下（随 `state/` 不进仓库），没有项目的写在引擎数据目录的 `state/telemetry/` 下，不含提示词、消息文本和工具的输入输出
+（`agix/docs/telemetry.md`）。字段 `telemetry.enabled` 与 `telemetry.otlp_endpoint`（OTLP 端点，只有带 `otel` feature 编译的应用才用，`harnix.hello` 的 `engine.features` 列出它；没有时设置页把该字段画成禁用并写明原因）只写全局层，项目没有发言权。
+Harnix 不读这些文件；它自己的指标账本是另一件事。
 引擎自己的缺省是开；**Harnix 的缺省是关**：实例建起来（非 attach 的承载方式，主实例 `main` 也在内）时，`harnix-instance` 在该实例全局层的 `settings.json`
 里缺 `telemetry.enabled` 就写 `false`（`harnix_engine::tiers`），已有值（开或关）不动，其余内容不动。
 人在设置页里「清除」这一项后，下次启动会再写一次 `false`。

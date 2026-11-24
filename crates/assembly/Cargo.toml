@@ -32,6 +32,10 @@ toml        = { workspace = true }
 uuid        = { workspace = true }
 libc        = { workspace = true }
 
+[features]
+# The engine's OTLP export, forwarded from `harnix/otel`.
+otel = ["harnix-engine/otel"]
+
 [dev-dependencies]
 tempfile    = { workspace = true }
 # The first-party extensions, linked or not: what not linking one changes (`tests/grants.rs`).

@@ -45,6 +45,13 @@ pub use translate::REQUIRED_CAPABILITIES;
 /// is up. A running engine says it itself, in `daemon.ping`.
 pub const AGIX_VERSION: &str = env!("HARNIX_AGIX_VERSION");
 
+/// The optional engine features this build was compiled with, for `hello.engine.features`: a client
+/// that needs one (the settings page's OTLP endpoint) looks for it there.
+pub const FEATURES: &[&str] = &[
+    #[cfg(feature = "otel")]
+    "otel",
+];
+
 /// The protocol that Agix's daemon speaks: what a daemon this links to must speak too, and what
 /// `hello.engine_protocol` reports.
 pub const AGIX_PROTOCOL: u64 = parse_u64(env!("HARNIX_AGIX_PROTOCOL"));

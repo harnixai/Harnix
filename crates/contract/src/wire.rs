@@ -64,6 +64,8 @@ pub struct HelloEngine {
     pub has_credentials: bool,
     /// What a session can be switched to; null when the engine could not say.
     pub providers: Option<EngineProviders>,
+    /// The optional engine features this build was compiled with (`"otel"`: OTLP export).
+    pub features: Vec<String>,
     /// `engine.daemon.status`'s answer, as the engine gave it.
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub status: Value,

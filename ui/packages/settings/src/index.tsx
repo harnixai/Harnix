@@ -239,8 +239,11 @@ function EngineSettings({ host, section, title = "settings.engineDefaults", only
   const [chosen, setSelected] = useState(tier);
   const selected = only ?? chosen;
   const name = (id: string) => t(`settings.tier.${id}`, { scene: request.scene });
+  // The export endpoint does nothing in a build without the engine's `otel` feature.
+  const unavailable = hello && !(hello.engine?.features ?? []).includes("otel") ? { "telemetry.otlp_endpoint": "settings.unavailable.telemetry.otlp_endpoint" } : undefined;
   return (
     <FieldForm<Described>
+      unavailable={unavailable}
       title={t(title)}
       store={engineStore(host, request, selected)}
       section={section}
