@@ -86,10 +86,11 @@ const VIRTUAL = "virtual:harnix-modules";
 
 /**
  * Harnix's own UI packages, in the order they register: the settings sections in the order the
- * panel lists them, then the spaces, each before what fills its points; the schedules last, as
- * they fill the flows' points too.
+ * panel lists them, then the spaces, each before what fills its points; the schedules after them,
+ * as they fill the flows' points too; the developer tools last, active only where a dev profile
+ * registers their extension.
  */
-const FIRST_PARTY = ["settings", "plugins", "devices", "packages", "harnix-app", "observability", "flow", "schedule"];
+const FIRST_PARTY = ["settings", "plugins", "devices", "packages", "harnix-app", "observability", "flow", "schedule", "devtools"];
 
 const list = (value: string) =>
   value

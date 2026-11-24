@@ -25,8 +25,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const packages = join(root, "ui", "packages");
 
 // The first-party UI packages: a space or a part of one, each its own package.
-const FIRST_PARTY = ["flow", "harnix-app", "settings", "plugins", "devices", "packages", "observability", "schedule"];
-const SPACE_IDS = ["sessions", "projects", "flow", "harnix-app"];
+const FIRST_PARTY = ["flow", "harnix-app", "settings", "plugins", "devices", "packages", "observability", "schedule", "devtools"];
+const SPACE_IDS = ["sessions", "projects", "flow", "harnix-app", "devtools"];
 const PRIVATE = ["__client", "__chain", "app.client", "onNotify", "FRAME_HUB"];
 // Spelled as a literal in a package's source, a tool name is a second copy of the engine's. A
 // literal after a colon is a dictionary's value or a display table's (`Edit: "Update"`), a word

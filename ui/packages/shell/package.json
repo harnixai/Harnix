@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@harnix/devices": "workspace:*",
+    "@harnix/devtools": "workspace:*",
     "@harnix/flow": "workspace:*",
     "@harnix/harnix-app": "workspace:*",
     "@harnix/observability": "workspace:*",
