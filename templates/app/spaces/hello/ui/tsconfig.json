@@ -1,0 +1,7 @@
+{
+  "extends": "../../../harnix/tsconfig.base.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": ["src"]
+}

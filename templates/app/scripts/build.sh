@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 node harnix/scripts/sync-app-deps.mjs . --check
 node harnix/scripts/check-pins.mjs . "$@"
 # The interface, with every space's interface entry compiled in
-# (`spaces/<x>/ui/src/index.tsx`, in name order), into `target/ui`, which the
-# binary then embeds. It will not build without one.
+# (`spaces/<x>/ui/src/index.tsx`, in name order; the template starts with
+# `spaces/hello`), into `target/ui`, which the binary then embeds.
 app="$PWD"
 modules="$(ls "$app"/spaces/*/ui/src/index.tsx 2>/dev/null | paste -sd, - || true)"
 pnpm --dir harnix install --frozen-lockfile

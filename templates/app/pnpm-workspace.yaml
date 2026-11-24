@@ -1,0 +1,5 @@
+# The application's own pnpm workspace: its spaces' interface packages (and its tests, when it has
+# some). Harnix's front end is installed and built in `harnix/` (scripts/build.sh); a space reaches
+# @harnix/react with `link:`, and the shell's build gives it the one copy of React.
+packages:
+  - spaces/*/ui
