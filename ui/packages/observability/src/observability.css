@@ -932,3 +932,111 @@
   font: inherit;
   line-height: 1.5;
 }
+
+/* ── this turn ─────────────────────────────────────────────────────────── */
+
+.hx-traj .traj-turnchart {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-l2);
+  border-radius: 6px;
+}
+
+.hx-traj .traj-turnchart-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.hx-traj .traj-turnchart-plot {
+  overflow-x: auto;
+}
+
+.hx-traj .traj-turnchart svg .base {
+  stroke: var(--border-l2);
+}
+
+.hx-traj .traj-turnchart svg .hit {
+  fill: transparent;
+}
+
+.hx-traj .traj-turnchart svg .pt {
+  cursor: pointer;
+  outline: none;
+}
+
+.hx-traj .traj-turnchart svg .pt:hover .hit,
+.hx-traj .traj-turnchart svg .pt:focus-visible .hit,
+.hx-traj .traj-turnchart svg .pt.on .hit {
+  fill: var(--accent-soft);
+}
+
+.hx-traj .traj-turnchart svg .pt.on .seg {
+  stroke: var(--label-primary);
+  stroke-width: 1.5;
+}
+
+.hx-traj .traj-turnchart .seg.write {
+  opacity: 0.65;
+}
+
+.hx-traj .traj-turnchart .seg.read,
+.hx-traj .traj-legend .read::before {
+  opacity: 0.3;
+}
+
+.hx-traj .traj-turnchart .own .seg,
+.hx-traj .traj-legend .own::before {
+  fill: var(--state-info);
+  background: var(--state-info);
+}
+
+.hx-traj .traj-turnchart .agent .seg,
+.hx-traj .traj-legend .agent::before {
+  fill: var(--accent);
+  background: var(--accent);
+}
+
+.hx-traj .traj-turnchart .side .seg,
+.hx-traj .traj-legend .side::before {
+  fill: var(--label-tertiary);
+  background: var(--label-tertiary);
+}
+
+.hx-traj .traj-legend .read::before {
+  background: var(--label-secondary);
+}
+
+.hx-traj .traj-legend .write::before {
+  background: var(--label-secondary);
+  opacity: 0.65;
+}
+
+.hx-traj .traj-turnchart svg .mk.compact {
+  fill: var(--state-warn);
+}
+
+.hx-traj .traj-turnchart svg .mk.switch {
+  fill: var(--accent);
+}
+
+.hx-traj .traj-turnchart svg .mk.cache {
+  fill: var(--state-error);
+}
+
+.hx-traj .traj-legend .mk.compact::before {
+  background: var(--state-warn);
+  transform: rotate(45deg) scale(0.8);
+}
+
+.hx-traj .traj-legend .mk.switch::before {
+  background: var(--accent);
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.hx-traj .traj-legend .mk.cache::before {
+  background: var(--state-error);
+  border-radius: 50%;
+}

@@ -10,12 +10,15 @@ import type { CallSummary, OutlineTurn } from "@harnix/core";
 import {
   UNFOLDED,
   cacheBreak,
+  callCacheBreak,
   feedbackByTurn,
   foldLevel,
   groupTurns,
   overviewOf,
   rowsOf,
   toggleFold,
+  turnOfCall,
+  turnTimeline,
   window as windowOf,
   zoomed,
 } from "../src/trajectory/model";
@@ -185,5 +188,63 @@ describe("cacheBreak", () => {
   it("counts an added or removed block as a change, and names a block without a source by its place", () => {
     expect(cacheBreak([block("base", "a", true)], [block("base", "a", true), { text: "n", cache: "ephemeral" }])).toEqual({ block: 2, source: "#2" });
     expect(cacheBreak([block("base", "a"), block("s", "b", true)], [block("base", "a")])).toEqual({ block: 2, source: "s" });
+  });
+});
+
+describe("a turn's timeline", () => {
+  const sys = (...digests: string[]) => digests.map((d, i) => ({ source: `b${i}`, chars: 10, digest: d }));
+  const usage = (input: number, read = 0, write = 0) => ({ input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write, output_tokens: 1 });
+  const groupOf = (calls: CallSummary[]) => groupTurns([turn("t1", 0, "go")], calls)[0]!;
+
+  it("lists every call in recording order, kinded and with its input split by cache", () => {
+    const g = groupOf([
+      c(0, { usage: usage(5, 100, 20) }),
+      c(1, { purpose: "memory", turn_id: null, turn: 0, usage: usage(7) }),
+      c(2, { session_id: "sub", parent_session_id: "s1", usage: usage(3, 4, 0) }),
+      c(3, { usage: usage(1, 2, 3) }),
+    ]);
+    const t = turnTimeline(g)!;
+    expect(t.points.map((p) => [p.call.index, p.x, p.kind, p.fresh, p.read, p.write, p.total])).toEqual([
+      [0, 0, "own", 5, 100, 20, 125],
+      [1, 1, "side", 7, 0, 0, 7],
+      [2, 2, "agent", 3, 4, 0, 7],
+      [3, 3, "own", 1, 2, 3, 6],
+    ]);
+    expect(t.max).toBe(125);
+    expect(turnTimeline(groupOf([]))).toBeNull();
+  });
+
+  it("marks a compaction, a provider switch against the session's call before, and a cache break between own calls", () => {
+    const g = groupOf([
+      c(0, { usage: usage(1, 50, 0), input: { system: sys("a", "b"), tools: 0, messages: 1 } } as never),
+      c(1, { turn_id: null, turn: 0, purpose: "compact", usage: usage(9) }),
+      c(2, { provider: "openai", usage: usage(1, 0, 60), input: { system: sys("a", "X"), tools: 0, messages: 3 } } as never),
+      c(3, { session_id: "sub", parent_session_id: "s1", provider: "deepseek" }),
+      c(4, { provider: "openai", usage: usage(1, 60, 0), input: { system: sys("a", "X"), tools: 0, messages: 4 } } as never),
+    ]);
+    const t = turnTimeline(g)!;
+    expect(t.markers.map((m) => [m.kind, m.x, m.from ?? m.block ?? null])).toEqual([
+      ["compact", 1, null],
+      ["switch", 2, "anthropic"],
+      ["cache", 2, "b1"],
+    ]);
+  });
+
+  it("calls the cache broken only when the blocks differ and the later call wrote to the cache", () => {
+    const a = c(0, { input: { system: sys("a", "b"), tools: 0, messages: 1 } } as never);
+    const same = c(1, { usage: usage(1, 0, 5), input: { system: sys("a", "b"), tools: 0, messages: 2 } } as never);
+    const changedNoWrite = c(2, { usage: usage(1, 90, 0), input: { system: sys("a", "z"), tools: 0, messages: 2 } } as never);
+    const changed = c(3, { usage: usage(1, 0, 5), input: { system: sys("a", "z"), tools: 0, messages: 2 } } as never);
+    expect(callCacheBreak(a, same)).toBeNull();
+    expect(callCacheBreak(a, changedNoWrite)).toBeNull();
+    expect(callCacheBreak(a, changed)).toEqual({ block: 2, source: "b1" });
+  });
+
+  it("finds the turn a call is in", () => {
+    const groups = groupTurns([turn("t1", 0, "a"), turn("t2", 1, "b")], [c(0), c(1, { turn_id: "t2", turn: 1 }), c(2, { turn_id: "t2", turn: 1, session_id: "sub", parent_session_id: "s1" })]);
+    expect(turnOfCall(groups, 2)?.key).toBe("t2");
+    expect(turnOfCall(groups, 0)?.key).toBe("t1");
+    expect(turnOfCall(groups, 9)).toBeNull();
+    expect(turnOfCall(groups, null)).toBeNull();
   });
 });
