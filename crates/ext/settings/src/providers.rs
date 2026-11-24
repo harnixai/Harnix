@@ -85,7 +85,10 @@ pub(crate) fn split_key(config: &Value) -> Rpc<(Value, Option<KeyChange>)> {
     Ok((Value::Object(rest), change))
 }
 
-/// The patch as the engine takes it: only provider keys, blank as `null` (`[]` for `models`).
+/// The patch as the engine takes it: only provider keys, a blank one given up. The engine merges a
+/// patch key by key and reads the result back as its provider entry, where `models`, `tiers`,
+/// `quota` and `vendor` are not optional: a blank `models` is `[]`, a blank `tiers` or `quota` each
+/// of its fields `null`, and a blank `vendor` is left as it was; the rest are `null`.
 pub(crate) fn engine_config(config: &Value) -> Rpc<Value> {
     let Some(patch) = config.as_object() else {
         return Err(RpcError::invalid_params("config must be an object"));
@@ -98,6 +101,9 @@ pub(crate) fn engine_config(config: &Value) -> Rpc<Value> {
         let blank = value.is_null() || value.as_str().is_some_and(|s| s.trim().is_empty());
         let value = match (blank, key.as_str()) {
             (true, "models") => json!([]),
+            (true, "tiers") => Value::Object(TIER_KEYS.iter().map(|k| (k.to_string(), Value::Null)).collect()),
+            (true, "quota") => Value::Object(QUOTA_KEYS.iter().map(|k| (k.to_string(), Value::Null)).collect()),
+            (true, "vendor") => continue,
             (true, _) => Value::Null,
             (false, "vendor") => one_of(key, value, VENDORS)?,
             (false, "api") => one_of(key, value, APIS)?,
@@ -597,7 +603,15 @@ mod tests {
     #[test]
     fn blank_goes_to_the_engine_as_unset() {
         let config = engine_config(&json!({"api": "anthropic", "base_url": "  ", "api_key_env": null, "models": null, "vendor": "deepseek", "tiers": null, "quota": ""})).unwrap();
-        assert_eq!(config, json!({"api": "anthropic", "base_url": null, "api_key_env": null, "models": [], "vendor": "deepseek", "tiers": null, "quota": null}));
+        assert_eq!(
+            config,
+            json!({
+                "api": "anthropic", "base_url": null, "api_key_env": null, "models": [], "vendor": "deepseek",
+                "tiers": {"strong": null, "balanced": null, "fast": null},
+                "quota": {"day": null, "week": null, "month": null},
+            })
+        );
+        assert_eq!(engine_config(&json!({"vendor": ""})).unwrap(), json!({}), "a blank vendor is left as it was");
         // A key left out is not in the patch, which is how an edit keeps what is there.
         assert!(config.get("api_key").is_none());
     }
