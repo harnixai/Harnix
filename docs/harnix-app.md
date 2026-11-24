@@ -160,9 +160,9 @@ Harnix 自己发布的二进制 `harnix`（`crates/cli`）链进全部第一方�
   "trust_source": "default",                // default | user | host（从这里信任的）| null
   "matched": null,                          // 信任它的那条 project_trust.trusted
   "default": "untrusted",
-  "requires_trust": ["hooks_config", "mcp_servers.github"],   // 引擎说要信任才生效的键，信不信都列
-  "items": [ { "key": "hooks_config", "category": "hooks", "name": null },
-             { "key": "mcp_servers.github", "category": "mcp", "name": "github" } ],
+  "requires_trust": ["hooks", "mcp.servers.github"],   // 引擎说要信任才生效的键，信不信都列
+  "items": [ { "key": "hooks", "category": "hooks", "name": null },
+             { "key": "mcp.servers.github", "category": "mcp", "name": "github" } ],
   "categories": ["hooks", "mcp"],           // items 里有的类，按下面的顺序
   "withheld": [ … ] }                       // 现在被扣下的：untrusted 时就是 items，否则为空
 ```
@@ -668,7 +668,7 @@ Harnix 不读这些文件；它自己的指标账本是另一件事（下）。
 里缺 `telemetry.enabled` 就写 `false`（`harnix_engine::tiers`），已有值（开或关）不动，其余内容不动。
 人在设置页里「清除」这一项后，下次启动会再写一次 `false`。
 
-**高级**：压缩（`compaction`）、执行参数（`execution`）、hooks（`hooks_config`）、团队（`team`）、检查点（`checkpoints`）的当前值，
+**高级**：压缩（`compaction`）、轮次（`turn`）、子 Agent（`agents`）、hooks（`hooks`）、团队（`team`）、检查点（`checkpoints`）的当前值，
 按引擎实际使用的值显示，并说哪一层写了它；没有任何一层写的，说是引擎缺省。这些字段声明为 `json` 类型、没有可写的层，
 `settings.write` 在任何层都拒绝；要改就改文件。hooks 只显示每个事件有几条，不显示每条跑什么（hook 里可能带凭据）。
 Agent 循环内部的参数不做表单。

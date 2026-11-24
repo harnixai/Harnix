@@ -505,7 +505,7 @@ fn hooks_of(tiers: &[(HookSource, Option<Value>)], trust: Option<&str>) -> (Vec<
             continue;
         };
         let withheld = *source == HookSource::Project && project_held;
-        let Some(config) = settings.get("hooks_config").and_then(Value::as_object) else { continue };
+        let Some(config) = settings.get("hooks").and_then(Value::as_object) else { continue };
         for (event, entries) in config {
             if !withheld {
                 winner.insert(event.clone(), *source);
@@ -1977,7 +1977,7 @@ mod seen_tests {
             {"name": "clear", "description": "", "kind": "local", "source": "builtin"},
             {"name": "srv:ask", "description": "", "kind": "mcp-prompt", "source": "mcp"},
         ]});
-        let status = json!({"trust": "untrusted", "requires_trust": ["skills/deploy", "hooks_config"]});
+        let status = json!({"trust": "untrusted", "requires_trust": ["skills/deploy", "hooks"]});
         let plugins = json!({"plugins": [
             {"name": "off", "enabled": false, "root": "/off", "skills": ["board"]},
             {"name": "boards", "enabled": true, "root": "/plug/boards", "skills": ["board"]},
@@ -2013,7 +2013,7 @@ mod seen_tests {
     }
 
     fn tier(source: HookSource, hooks: Value) -> (HookSource, Option<Value>) {
-        (source, Some(json!({"hooks_config": hooks})))
+        (source, Some(json!({"hooks": hooks})))
     }
 
     #[test]

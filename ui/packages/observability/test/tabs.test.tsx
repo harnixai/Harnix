@@ -65,7 +65,7 @@ function full(method: string): unknown {
     case "settings.mcp.context":
       return { servers: [{ name: "github", tools: [{ name: "mcp__github__issues", tokens: 120, schema_bytes: 900 }], instructions: "Use issues.", status: { state: "connected", tool_count: 1, auth: { state: "none" } } }] };
     case "harnix-app.sessions.projectStatus":
-      return { project_root: "/p", trust: "untrusted", categories: ["hooks", "mcp"], withheld: [{ key: "hooks_config", category: "hooks", name: null }, { key: "mcp_servers.github", category: "mcp", name: "github" }] };
+      return { project_root: "/p", trust: "untrusted", categories: ["hooks", "mcp"], withheld: [{ key: "hooks", category: "hooks", name: null }, { key: "mcp.servers.github", category: "mcp", name: "github" }] };
     case "harnix-app.projects.trust":
       return { project_root: "/p", trust: "trusted", withheld: [] };
     default:

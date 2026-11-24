@@ -46,7 +46,7 @@ function fakeHost() {
       if (method === "harnix.sessions.list") return { sessions: SESSIONS };
       if (method === "harnix-app.workspaces.list") return { workspaces: WORKSPACES, prefs: {}, sessions: {} };
       if (method === "harnix-app.projects.status")
-        return { project_root: "/work/alpha", trust: "untrusted", items: [{ key: "mcp_servers.gh", category: "mcp", name: "gh" }], categories: ["mcp"], withheld: [{ key: "mcp_servers.gh", category: "mcp", name: "gh" }] };
+        return { project_root: "/work/alpha", trust: "untrusted", items: [{ key: "mcp.servers.gh", category: "mcp", name: "gh" }], categories: ["mcp"], withheld: [{ key: "mcp.servers.gh", category: "mcp", name: "gh" }] };
       if (method === "engine.session.entries")
         return {
           entries:
