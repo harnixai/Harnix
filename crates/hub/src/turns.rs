@@ -335,8 +335,8 @@ impl Hub {
         };
         // What the turn wrote goes into the session's log before the turn is told settled: a
         // watcher that reads the log on settling finds it there.
-        if let Some(payload) = crate::changes::payload(turn_id, &wrote) {
-            let entry = Entry::new(crate::changes::NS, crate::changes::EVENT, payload);
+        if let Some(payload) = crate::record::changes::payload(turn_id, &wrote) {
+            let entry = Entry::new(crate::record::changes::NS, crate::record::changes::EVENT, payload);
             let written = match self.engine(instance) {
                 Ok(linked) => linked.ops().append_entry(session_id, entry).await.map(|_| ()),
                 Err(e) => Err(e),

@@ -35,15 +35,13 @@
 //! speaks to `dyn FrameSink`, which is "a downstream that can take frames",
 //! and that is all it ever learns about the other side.
 
-mod changes;
 mod clients;
 mod effective;
 mod engine_rows;
-mod feedback;
 mod lifecycle;
 mod links;
-mod outline;
 mod prompt;
+mod record;
 mod replay;
 mod rewind;
 mod rows;
@@ -56,7 +54,7 @@ mod turns;
 mod views;
 
 pub use clients::ClientId;
-pub use outline::{preview, PROMPT_CHARS, REPLY_CHARS};
+pub use record::outline::{preview, PROMPT_CHARS, REPLY_CHARS};
 pub use links::{EXTENSION_BUFFER_FRAMES, FRAMES_BURST, FRAMES_PER_SECOND, FRAME_MAX_BYTES};
 pub use rows::{HubCell, HubRow, HUB_TOPICS};
 pub use replay::{MAX_BYTES as REPLAY_MAX_BYTES, MAX_FRAMES as REPLAY_MAX_FRAMES};
@@ -166,8 +164,8 @@ pub struct Hub {
     /// confirmed.
     answerers: StdMutex<VecDeque<((String, String), String)>>,
     /// The outlines of the sessions most recently asked about, to read each on from
-    /// (`outline.rs`).
-    outlines: StdMutex<VecDeque<(SessionKey, outline::Folded)>>,
+    /// (`record/outline.rs`).
+    outlines: StdMutex<VecDeque<(SessionKey, record::outline::Folded)>>,
     /// What each connected client said about itself (device, topology, user agent, since): who
     /// is connected, for the process's own view. A tap or another in-process client has none and
     /// is not listed.

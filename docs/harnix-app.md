@@ -8,7 +8,7 @@
 > 定时（§9），首页上别的包的区块（§10），流程 space（§11），设置里的诊断（§12）。用词照 [术语](glossary.md)；扩展接口见 [Harnix 扩展](harnix-ext.md)。
 >
 > 本文照代码写：后端在 `crates/ext/harnix-app/src/`（`lib.rs`、`workspaces.rs`、`files.rs`、`project.rs`、`export.rs`、`store.rs`），界面在
-> `ui/packages/harnix-app/src/`（`index.tsx`、`home.tsx`、`sessions.tsx`、`projects.tsx`、`items.ts`、`overview.tsx`、`inbox.tsx`、`sidebar.tsx`、`dialogs.tsx`、`store.ts`），一轮的改动由中枢记（`crates/hub/src/changes.rs`），外壳的菜单、层与新对话页在
+> `ui/packages/harnix-app/src/`（`index.tsx`、`home.tsx`、`sessions.tsx`、`projects.tsx`、`items.ts`、`overview.tsx`、`inbox.tsx`、`sidebar.tsx`、`dialogs.tsx`、`store.ts`），一轮的改动由中枢记（`crates/hub/src/record/changes.rs`），外壳的菜单、层与新对话页在
 > `ui/packages/shell/src/`（`Menu.tsx`、`Shell.tsx`、`dialogs.tsx`、`settings.tsx`；层与菜单的底子在 `ui/packages/react/src/layers.ts`），profile 在
 > `crates/assembly/src/profile.rs`，定时（§9）在 `crates/ext/schedule/src/`，观测在 `crates/ext/observability/` 与 `ui/packages/observability/`，
 > 流程的界面在 `ui/packages/flow/`。对不上时以代码为准。

@@ -1560,6 +1560,25 @@ mod rules {
         assert_knows_no_first_party(&[ASSEMBLY, HOST]);
     }
 
+    /// The extension interface (S1) reaches the kernel (S3) through one module: its seat in the
+    /// host, where the descriptor's methods answer as router rows and its context gets the
+    /// process's services. The kernel's traits are implemented for the interface's own types there
+    /// — Rust's orphan rule puts that impl in this crate or the kernel's — and nothing else of it
+    /// names the kernel, so the stable surface never shows a kernel type.
+    #[test]
+    fn s1_the_extension_interface_names_the_kernel_in_its_seat_alone() {
+        let mut offenders = Vec::new();
+        for (path, text) in sources(EXT) {
+            if path.components().any(|c| c.as_os_str() == "internal") {
+                continue;
+            }
+            if lex(&text, false).contains("harnix_kernel") {
+                offenders.push(rel(&path));
+            }
+        }
+        assert!(offenders.is_empty(), "only `src/internal/` names `harnix_kernel`:\n{}", offenders.join("\n"));
+    }
+
     /// Nor any of their methods: what a first-party row is — worth keeping in the timeline, say —
     /// its declarer says on the row (`Access::consequential`), and the skeleton reads the row.
     #[test]

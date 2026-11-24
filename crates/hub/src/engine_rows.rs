@@ -169,7 +169,7 @@ impl Hub {
         match (through.after, &layer) {
             (After::OneScene, Some(layer)) => answer = crate::scenes::one_described(layer, answer),
             (After::SceneList, _) => answer = crate::scenes::listed(&layers, answer),
-            (After::Entries, _) => crate::changes::drop_rewound(&mut answer),
+            (After::Entries, _) => crate::record::changes::drop_rewound(&mut answer),
             (After::OneSession, _) => {
                 if let Some(sid) = answer.get("session_id").and_then(Value::as_str).map(str::to_string) {
                     lock(&self.spaces).decorate(&(instance.clone(), sid), &mut answer);
