@@ -323,8 +323,11 @@ pub enum Executor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
     },
-    /// A sub-agent of the run's main session (xops-03 §2): the main Agent hands the task to an
-    /// Agix sub-agent (its `Agent` tool) and hands the result in with `flow_submit`.
+    /// A sub-agent of the run's main session (xops-03 §2). With a host that starts sub-agents
+    /// (`Engine::with_host_agents`) the runner starts it under the main session and it hands in
+    /// by structured output, the station's contract held by the engine; otherwise the main Agent
+    /// hands the task to an Agix sub-agent (its `Agent` tool) and hands the result in with
+    /// `flow_submit`.
     Agent {
         /// A type in Agix's agent catalog (its model, tools, skills); the default agent when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,8 +335,9 @@ pub enum Executor {
         /// The model the sub-agent talks to (the `Agent` tool's `model`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
-        /// The provider it is served by first (the `Agent` tool's `provider`): one of the main
-        /// session's `model.order`; the main session's own when absent.
+        /// The provider it is served by first; the main session's own when absent. Started by the
+        /// host, any provider the engine defines for the main session's project and scene;
+        /// through the `Agent` tool, one of the main session's `model.order`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider: Option<String>,
         /// One line for people about what the sub-agent does.
@@ -376,13 +380,21 @@ impl Executor {
         )
     }
 
-    /// A turn of the run's main session: a session task bound to `main`, or a sub-agent task.
+    /// A task of the run's main session: a session task bound to `main`, or a sub-agent task
+    /// (whose sub-agent the main session is the parent of, whoever starts it).
     pub fn in_main(&self) -> bool {
         match self {
             Self::Session { .. } => self.binding().is_some_and(|b| b.is_main()),
             Self::Agent { .. } => true,
             _ => false,
         }
+    }
+
+    /// A task carried out in a turn of the main session itself: a session task bound to `main`.
+    /// A sub-agent task is one too only when the main Agent hands it to a sub-agent (the host
+    /// starts none): the protocol layer tells that apart by how the task hands in.
+    pub fn turn_of_main(&self) -> bool {
+        matches!(self, Self::Session { .. }) && self.in_main()
     }
 
     /// A session task's binding as it applies: the one written, else `main` without a scene

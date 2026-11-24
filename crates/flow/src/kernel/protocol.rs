@@ -147,7 +147,9 @@ pub struct TaskContext<'a> {
     /// How the output is handed in.
     pub delivery: Delivery,
     /// The task's executor: a sub-agent task (`kind: agent`) and a task in the main session
-    /// are told so.
+    /// are told so. A sub-agent task that hands in by structured output is told to its
+    /// sub-agent, which the host started; one that hands in with `flow_submit` to the main
+    /// Agent, which hands it to a sub-agent of its own.
     pub executor: Option<&'a Executor>,
     /// How a call no permission speaks for is judged (the flow's `guard`).
     pub guard: Guard,
@@ -182,18 +184,29 @@ pub fn render(t: &TaskContext) -> String {
     if let Some(item) = t.item {
         s.push_str(&format!("- Your item:\n\n```json\n{}\n```\n", pretty(item)));
     }
-    if t.executor.is_some_and(Executor::in_main) {
+    // A sub-agent the host started is told the task itself; the main Agent hands one on when
+    // the host starts none.
+    let host_agent = matches!(t.executor, Some(Executor::Agent { .. })) && t.delivery == Delivery::StructuredOutput;
+    let main_turn = t.executor.is_some_and(|e| e.turn_of_main() || (e.in_main() && !host_agent));
+    if host_agent {
+        s.push_str(
+            "- You are a sub-agent of this run's main agent, started by the flow for this task alone: \
+             do the task yourself. What you hand in is the task's output; nobody reads the rest \
+             of your reply.\n",
+        );
+    }
+    if main_turn {
         s.push_str(
             "- You are this run's main agent: this message is one task of the run, and the other \
              messages of this session belong to other tasks of it.\n",
         );
     }
-    if let Some(Executor::Agent {
+    if let (Some(Executor::Agent {
         agent_type,
         model,
         provider,
         ..
-    }) = t.executor
+    }), false) = (t.executor, host_agent)
     {
         let mut how = vec![format!(
             "`description: \"{}\"`",
@@ -429,6 +442,23 @@ mod tests {
         assert!(t.contains("no `subagent_type`") && !t.contains("subagent_type: "), "{t}");
         assert!(t.contains("reply with the result only"), "{t}");
         assert!(!t.contains("provider"), "{t}");
+    }
+
+    #[test]
+    fn a_sub_agent_the_host_starts_is_told_the_task_itself() {
+        let def = FlowDef::parse(
+            "name: d\nstations: [{id: a, executor: {kind: agent, model: strong, provider: cc}, skill: s, output: {type: object}, exit: [{kind: output}]}]",
+        )
+        .unwrap();
+        let gates = BTreeMap::new();
+        let mut c = ctx(&def, &[], &gates, &[], Delivery::StructuredOutput);
+        c.executor = def.stations[0].executor.as_ref();
+        let t = render(&c);
+        assert!(t.contains("You are a sub-agent of this run's main agent"), "{t}");
+        assert!(t.contains("`StructuredOutput`"), "{t}");
+        for not in ["main agent: this message", "`Agent` tool", "flow_submit", "provider", "description:"] {
+            assert!(!t.contains(not), "{not}: {t}");
+        }
     }
 
     #[test]

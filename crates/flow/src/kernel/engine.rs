@@ -143,6 +143,8 @@ pub struct Engine {
     pub(crate) submit_scenes: std::collections::BTreeSet<String>,
     /// The scene a run's main session is opened on when its flow's `main` names none.
     pub(crate) main_scene: Option<String>,
+    /// The host starts a sub-agent task's sub-agent itself (`SessionHost::start_agent`).
+    pub(crate) host_agents: bool,
     /// Where runs' workspaces are (`${workspace}` is `<root>/<run>`); none: `${workspace}` is null.
     pub(crate) workspaces: Option<std::path::PathBuf>,
     /// Where the host keeps what the library writes for a project; none: no worktrees, no
@@ -208,6 +210,7 @@ impl Engine {
             guarded: vec![],
             submit_scenes: Default::default(),
             main_scene: None,
+            host_agents: false,
             workspaces: None,
             layout: None,
         }
@@ -267,6 +270,22 @@ impl Engine {
     {
         self.submit_scenes = scenes.into_iter().map(Into::into).collect();
         self
+    }
+
+    /// Whether the host starts a `kind: agent` task's sub-agent itself, under the run's main
+    /// session (`SessionHost::start_agent`, which the runner then needs the host to offer). On, a
+    /// sub-agent task's work item has no session key, hands in by structured output with the
+    /// station's contract as the output schema, and its protocol layer is the sub-agent's own;
+    /// off (the default), the main Agent is told to hand it to a sub-agent of its own and hand
+    /// the result in with `flow_submit`, in a turn of the main session.
+    pub fn with_host_agents(mut self, on: bool) -> Self {
+        self.host_agents = on;
+        self
+    }
+
+    /// Whether the host starts sub-agents ([`Engine::with_host_agents`]).
+    pub fn host_agents(&self) -> bool {
+        self.host_agents
     }
 
     /// The scene a run's main session is opened on when its flow's `main` names none.
