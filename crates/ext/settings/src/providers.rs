@@ -486,7 +486,7 @@ mod tests {
             assert_eq!(write["tier"], json!("global"));
             assert_eq!(write["config"]["tiers"], json!({"strong": "m", "balanced": null, "fast": null}));
         }
-        // The first provider is the default: the first of the order, written through `config.set`.
+        // The first provider is the default: the first of the order, written through `engine.config.set`.
         let order = engine.asked("engine.config.set");
         assert_eq!(order, [json!({"tier": "global", "scene": "code", "changes": {"model.order": ["a"]}})]);
         assert_eq!(answer["written"], json!("/g/settings.json"));

@@ -71,7 +71,7 @@ pub trait SettingsFiles: Send + Sync {
 /// `engine.config.write`: `cx.service::<ProviderKeyStore>()`. A key is never in an engine's
 /// settings: the product keeps them, and every engine it runs asks it for one its provider's
 /// variable does not give. The engine reads a key when it builds the provider's client, so a key
-/// written here reaches it on its next `config.reload`.
+/// written here reaches it on its next `engine.config.reload`.
 pub struct ProviderKeyStore;
 
 impl ProviderKeyStore {
