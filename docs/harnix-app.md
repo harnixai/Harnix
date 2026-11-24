@@ -923,8 +923,14 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 选中站的 `StationPanel`（确认、放行、退回、强制通过……按站给）、`RunStations`（每站的状态、耗时、token、输出一行、门禁结果）、
 `OutputDirLine`（输出目录：复制路径、打开文件页签）、`RunSessionsList`（子 Agent 与后台任务）。流程 space 的二级栏是 `RunDetail`，从这里取件。
 
+**子 Agent 站**：`kind: agent` 的工作项由 `flow` 扩展自己起子 Agent（`engine.session.startAgent`，父会话是运行的主会话，
+`tag` 为 `flow:<运行>/<站>/<任务>@<认领>`，`notify_parent: false`），不占主会话的一轮：同一站的几个工作项并排跑，一个运行同时至多 4 个，
+引擎那边满了（`TASK_LIMIT`）就稍后再起。子 Agent 用 `StructuredOutput` 照站的契约交付，没有 `flow_submit`；它的权限询问在主会话上问
+（消息以 `[sub-agent <侧链会话>]` 开头），流程照这个任务的权限答；它调的 `flow_state`、`flow_propose` 算这个任务的。它自己的用量记到这个站上，
+主会话各轮的用量里没有它。进程重启后按 `tag` 在 `engine.session.tasks` 里找回它；找不到就在同一次认领下重起一次。
+
 **删除已结束的运行**：`flow.run.delete {run}`（设备可调，试运行不收）连同它下面的子运行一起删，先子后父；其中有还在跑的就拒绝，消息写明是哪个、在什么阶段。
-删的是记录与历史、它的会话（主会话、任务会话、按键共用的，`harnix.session.delete`）、过程目录、没有项目的运行自己的目录、worktree 与分支；
+删的是记录与历史、它的会话（主会话、任务会话、按键共用的，`harnix.session.delete`；子 Agent 的侧链会话随主会话一起删）、过程目录、没有项目的运行自己的目录、worktree 与分支；
 worktree 有没提交的改动、分支上有没合进项目 `HEAD` 的提交就留下，输出目录（交付物）从来不删。答 `{runs: [{run, deleted, removed, kept, failed}]}`，
 每项 `{what, path?, branch?, why?}`；`failed` 里有东西的运行保持「删除中」（`flow.list` 不列，`{deleting: true}` 只列它们），再删一次接着做。
 `flow.list {ended_before}` 列结束早于某个时刻（毫秒）的运行。界面上还没有删除的入口。

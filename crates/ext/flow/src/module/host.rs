@@ -7,6 +7,12 @@
 //! where the start said, and names it. Watching one is a hub tap, its frames put into the runner's
 //! words: a turn's start, its tool calls and results, its permission questions (the only ones the
 //! runner answers), its sub-agents, and how it ended.
+//!
+//! A run's sub-agent tasks are the host's to start (`engine.session.startAgent` under the run's main
+//! session, tagged `flow:…`): what becomes of each comes on the main session's frames as the
+//! engine's `task_*` frames, put as `AgentTask`; its permission questions, which the engine asks on
+//! the parent marked `[sub-agent <its session>]`, as `AgentAsked`. Its calls of the flow's tools are
+//! its own session's, which the runner binds to the task.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -21,7 +27,10 @@ use super::state::{session_name, session_ref, Shared};
 use crate::kernel::host::Placement;
 use crate::kernel::protocol::ask_rules;
 use crate::kernel::run::Usage;
-use crate::runner::{Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId, SessionInfo, TurnEnd, Watch};
+use crate::runner::{
+    sub_agent_of_prompt, AgentError, AgentSpec, AgentStarted, AgentStatus, AgentTask, Decision, Frame, HostError, Note, OpenSpec,
+    Opened, SessionHost, SessionId, SessionInfo, TurnEnd, Watch,
+};
 
 /// The permission mode a task's session asks for: the most permissive one that still goes
 /// through the session's permission rules without a classifier. The engine only ever tightens
@@ -35,11 +44,21 @@ pub(crate) struct HarnixSessionHost {
     /// What each key was opened with, while this process runs: a second open of a key with
     /// another spec is refused here; across restarts the engine compares the options.
     opened: Mutex<HashMap<String, OpenSpec>>,
+    /// The sub-agents started for flow tasks, by their own session, as the watches hear of them.
+    agents: FlowAgents,
 }
+
+/// The sessions (`<instance>/<session_id>`) of the sub-agents started for flow tasks that are not
+/// over yet, shared by the host and every watch's translator: a question one of them asks on its
+/// parent, and its progress there, are its task's rather than the parent's turn's.
+pub(crate) type FlowAgents = Arc<Mutex<HashSet<String>>>;
+
+/// What the tag of a sub-agent started for a flow task begins with (`flow:<run>/<station>/<task>@…`).
+const FLOW_TAG: &str = "flow:";
 
 impl HarnixSessionHost {
     pub(crate) fn new(sh: Arc<Shared>) -> Arc<Self> {
-        Arc::new(Self { sh, opened: Mutex::new(HashMap::new()) })
+        Arc::new(Self { sh, opened: Mutex::new(HashMap::new()), agents: FlowAgents::default() })
     }
 
     fn cx(&self) -> Result<&harnix_ext::ExtensionContext, HostError> {
@@ -92,10 +111,11 @@ impl HarnixSessionHost {
     }
 }
 
-/// The engine's own codes the hub passes through as they are: no such session, and a session
-/// asked for by an id it has, under other options.
+/// The engine's own codes the hub passes through as they are: no such session, a session asked
+/// for by an id it has, under other options, and as many sub-agents under a session as it runs.
 const ENGINE_SESSION_NOT_FOUND: i32 = -32000;
 const ENGINE_SESSION_EXISTS: i32 = -32025;
+const ENGINE_TASK_LIMIT: i32 = -32019;
 
 /// A hub error in the host's words: a session that is not there is `Gone`; the hub or the
 /// engine being away `Unavailable`; a refusal `Refused` — a key's session id that the engine
@@ -109,6 +129,77 @@ fn host_error(e: RpcError) -> HostError {
         codes::REFUSED | codes::INVALID_PARAMS | codes::CONFLICT | ENGINE_SESSION_EXISTS => HostError::Refused(e.message),
         _ => HostError::Other(e.message),
     }
+}
+
+/// Why a sub-agent was not started: the engine at its limit of sub-agents under the session is
+/// busy (the runner asks again later), anything else the host's error.
+fn start_error(e: RpcError) -> AgentError {
+    if e.code == ENGINE_TASK_LIMIT {
+        AgentError::Busy(e.message)
+    } else {
+        AgentError::Host(host_error(e))
+    }
+}
+
+/// `engine.session.startAgent`'s params for `spec`, under its parent `parent`: the parent hears of
+/// its end by its frames, not by a notification in its next turn.
+pub(crate) fn start_params(spec: &AgentSpec, parent: &harnix_ext::SessionRef) -> Value {
+    let mut p = json!({
+        "instance": parent.instance, "session_id": parent.session_id, "prompt": spec.prompt,
+        "notify_parent": false, "tag": spec.tag,
+    });
+    let o = p.as_object_mut().expect("an object");
+    if !spec.description.is_empty() {
+        o.insert("description".into(), json!(spec.description));
+    }
+    for (k, v) in [("subagent_type", &spec.agent_type), ("model", &spec.model), ("provider", &spec.provider)] {
+        if let Some(v) = v {
+            o.insert(k.into(), json!(v));
+        }
+    }
+    if let Some(schema) = &spec.output_schema {
+        o.insert("output_schema".into(), schema.clone());
+    }
+    if !spec.disallowed_tools.is_empty() {
+        o.insert("disallowed_tools".into(), json!(spec.disallowed_tools));
+    }
+    // The engine takes no budget for a sub-agent yet: the kernel holds the task to the station's.
+    p
+}
+
+/// One of the engine's tasks (`session.tasks`, `task_*` frames) as the runner knows a sub-agent,
+/// its session named on `instance`; `None` for a task that is no sub-agent started for a flow task.
+pub(crate) fn agent_task_of(task: &Value, instance: &str) -> Option<AgentTask> {
+    if task.get("kind").and_then(Value::as_str) != Some("agent") {
+        return None;
+    }
+    let tag = task.pointer("/detail/tag").and_then(Value::as_str).filter(|t| t.starts_with(FLOW_TAG))?;
+    let id = task.get("task_id").and_then(Value::as_str)?;
+    let status = match task.get("status").and_then(Value::as_str) {
+        Some("waiting") => AgentStatus::Waiting,
+        Some("done") => AgentStatus::Done,
+        Some("failed") => AgentStatus::Failed,
+        Some("stopped") => AgentStatus::Stopped,
+        _ => AgentStatus::Running,
+    };
+    let mut t = AgentTask::new(id, status);
+    t.tag = Some(tag.to_string());
+    t.agent = task.pointer("/detail/agent_session_id").and_then(Value::as_str).map(|s| format!("{instance}/{s}"));
+    t.output = task.get("structured_output").filter(|v| !v.is_null()).cloned();
+    t.usage = task.get("usage").filter(|u| u.is_object()).map(Usage::of_turn);
+    t.error = task.get("error").and_then(Value::as_str).map(String::from);
+    Some(t)
+}
+
+/// The newest sub-agent tagged `tag` among `session.tasks`' answer.
+pub(crate) fn newest_tagged(tasks: &Value, tag: &str, instance: &str) -> Option<AgentTask> {
+    tasks
+        .get("tasks")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|t| t.pointer("/detail/tag").and_then(Value::as_str) == Some(tag))
+        .max_by_key(|t| t.get("started_ms").and_then(Value::as_u64).unwrap_or(0))
+        .and_then(|t| agent_task_of(t, instance))
 }
 
 /// The session id a key is opened under: a v5 UUID of the key, written as the engine writes its
@@ -222,7 +313,7 @@ impl SessionHost for HarnixSessionHost {
             .await
             .map(|v| info_of(&v))
             .unwrap_or_default();
-        Ok(Watch { frames: Box::pin(frames_of(tap, s.instance.clone())), info })
+        Ok(Watch { frames: Box::pin(frames_of(tap, Translator::new(s.instance.clone()).with_agents(self.agents.clone()))), info })
     }
 
     async fn send(&self, id: &SessionId, text: &str) -> Result<(), HostError> {
@@ -285,25 +376,90 @@ impl SessionHost for HarnixSessionHost {
     }
 
     /// Delete the run's sessions (`harnix.session.delete`): its main one, those shared by key and
-    /// its tasks' own. One gone already is fine; the others are tried each, and what failed said.
+    /// its tasks' own — the sub-agents' among them, which go with the session they were started
+    /// under. One gone already is fine; the others are tried each, and what failed said.
     async fn run_deleted(&self, run: &str, sessions: &[SessionId]) -> Result<(), HostError> {
         let cx = self.cx()?;
         let mut failed = vec![];
+        // The sub-agents' sessions that went with a session deleted.
+        let mut went = HashSet::new();
         for id in sessions {
             let s = session_ref(id);
             match cx.call("harnix.session.delete", json!({"instance": s.instance, "session_id": s.session_id})).await {
-                Ok(_) => {}
+                Ok(v) => went.extend(
+                    v.get("sidechain_ids")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(|c| format!("{}/{c}", s.instance)),
+                ),
                 Err(e) => match host_error(e) {
                     HostError::Gone(_) => {}
-                    other => failed.push(format!("{id}: {other}")),
+                    other => failed.push((id.clone(), other)),
                 },
             }
         }
+        let failed: Vec<String> =
+            failed.into_iter().filter(|(id, _)| !went.contains(id)).map(|(id, e)| format!("{id}: {e}")).collect();
         lock(&self.opened).retain(|_, spec| spec.run != run);
+        lock(&self.agents).retain(|a| !sessions.contains(a));
         if failed.is_empty() {
             Ok(())
         } else {
             Err(HostError::Other(format!("sessions not deleted: {}", failed.join("; "))))
+        }
+    }
+
+    fn starts_agents(&self) -> bool {
+        true
+    }
+
+    /// `engine.session.startAgent` under the run's main session; the engine at its limit of
+    /// sub-agents there is `Busy`.
+    async fn start_agent(&self, spec: AgentSpec) -> Result<AgentStarted, AgentError> {
+        let cx = self.cx()?;
+        let parent = session_ref(&spec.parent);
+        let v = cx.call("engine.session.startAgent", start_params(&spec, &parent)).await.map_err(start_error)?;
+        let (Some(task), Some(side)) =
+            (v.get("task_id").and_then(Value::as_str), v.get("agent_session_id").and_then(Value::as_str))
+        else {
+            return Err(AgentError::Host(HostError::Other(format!("the engine started a sub-agent and did not say which: {v}"))));
+        };
+        let agent = format!("{}/{side}", parent.instance);
+        lock(&self.agents).insert(agent.clone());
+        Ok(AgentStarted { task: task.to_string(), agent })
+    }
+
+    /// The newest sub-agent under `parent` tagged `tag`, from `engine.session.tasks` (which keeps
+    /// the last twenty that are over); none when the parent is gone or the engine no longer has it.
+    async fn agent_task(&self, parent: &SessionId, tag: &str) -> Result<Option<AgentTask>, HostError> {
+        let cx = self.cx()?;
+        let s = session_ref(parent);
+        let tasks = match cx.call("engine.session.tasks", json!({"instance": s.instance, "session_id": s.session_id})).await {
+            Ok(v) => v,
+            Err(e) => match host_error(e) {
+                HostError::Gone(_) => return Ok(None),
+                other => return Err(other),
+            },
+        };
+        let t = newest_tagged(&tasks, tag, &s.instance);
+        if let Some(a) = t.as_ref().filter(|t| !t.status.is_over()).and_then(|t| t.agent.clone()) {
+            lock(&self.agents).insert(a);
+        }
+        Ok(t)
+    }
+
+    /// `engine.session.stopTask`; a task over already, or a parent gone, is stopped.
+    async fn stop_agent(&self, parent: &SessionId, task: &str) -> Result<(), HostError> {
+        let cx = self.cx()?;
+        let s = session_ref(parent);
+        match cx.call("engine.session.stopTask", json!({"instance": s.instance, "session_id": s.session_id, "task_id": task})).await {
+            Ok(_) => Ok(()),
+            Err(e) => match host_error(e) {
+                HostError::Gone(_) => Ok(()),
+                other => Err(other),
+            },
         }
     }
 
@@ -330,8 +486,8 @@ fn info_of(v: &Value) -> SessionInfo {
 
 /// Every frame of a tap, in the runner's words; what was missed in a gap is caught up first, and
 /// the gap said.
-fn frames_of(tap: Tap, instance: String) -> impl futures::Stream<Item = Frame> + Send {
-    let start = (tap, std::collections::VecDeque::<Frame>::new(), Translator::new(instance));
+fn frames_of(tap: Tap, translator: Translator) -> impl futures::Stream<Item = Frame> + Send {
+    let start = (tap, std::collections::VecDeque::<Frame>::new(), translator);
     futures::stream::unfold(start, |(mut tap, mut queued, mut seen)| async move {
         loop {
             if let Some(f) = queued.pop_front() {
@@ -357,11 +513,38 @@ pub(crate) struct Translator {
     instance: String,
     /// The sub-agents seen started.
     agents: HashSet<String>,
+    /// The sub-agents started for flow tasks ([`FlowAgents`]).
+    flow_agents: FlowAgents,
 }
 
 impl Translator {
     pub(crate) fn new(instance: String) -> Self {
-        Self { instance, agents: HashSet::new() }
+        Self { instance, agents: HashSet::new(), flow_agents: FlowAgents::default() }
+    }
+
+    /// With the host's sub-agents started for flow tasks, which it adds to as it hears of them.
+    pub(crate) fn with_agents(mut self, agents: FlowAgents) -> Self {
+        self.flow_agents = agents;
+        self
+    }
+
+    fn is_flow_agent(&self, agent: &str) -> bool {
+        lock(&self.flow_agents).contains(agent)
+    }
+
+    /// A `task_*` frame of a sub-agent started for a flow task, as the runner hears of it; the
+    /// sub-agent known as the flow's while it is not over.
+    fn agent_task(&mut self, ev: &Value) -> Option<Frame> {
+        let t = agent_task_of(ev.get("task")?, &self.instance)?;
+        if let Some(a) = &t.agent {
+            let mut known = lock(&self.flow_agents);
+            if t.status.is_over() {
+                known.remove(a);
+            } else {
+                known.insert(a.clone());
+            }
+        }
+        Some(Frame::AgentTask(t))
     }
 
     /// The runner's frames for one hub frame: none for what the runner does not read.
@@ -379,6 +562,9 @@ impl Translator {
             }
             Some("harnix.event") => {
                 let Some(ev) = frame.pointer("/params/event") else { return vec![] };
+                if matches!(ev.get("kind").and_then(Value::as_str), Some("task_started" | "task_updated" | "task_finished")) {
+                    return self.agent_task(ev).into_iter().collect();
+                }
                 // A sub-agent's calls and questions come wrapped in its progress.
                 let (inner, agent) = match ev.get("kind").and_then(Value::as_str) {
                     Some("subagent_progress") => {
@@ -388,7 +574,9 @@ impl Translator {
                     _ => (ev, None),
                 };
                 let mut out = vec![];
-                if let Some(agent) = &agent {
+                // What becomes of a sub-agent started for a flow task comes as its task's frames.
+                let flow_agent = agent.as_deref().is_some_and(|a| self.is_flow_agent(a));
+                if let Some(agent) = agent.as_ref().filter(|_| !flow_agent) {
                     if self.agents.insert(agent.clone()) {
                         out.push(Frame::AgentStarted {
                             turn: turn.clone(),
@@ -426,24 +614,33 @@ impl Translator {
                     // MCP server's) is a person's.
                     Some("prompt") if inner.get("prompt_type").and_then(Value::as_str).is_none_or(|t| t == "permission") => {
                         if let Some(ask) = str_of("prompt_id") {
-                            out.push(Frame::Asked {
-                                turn,
-                                ask,
-                                call: str_of("tool_use_id"),
-                                tool: str_of("tool_name").unwrap_or_default(),
-                                paths: inner
-                                    .get("paths")
-                                    .and_then(Value::as_array)
-                                    .map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect())
-                                    .unwrap_or_default(),
-                                agent,
-                            });
+                            let call = str_of("tool_use_id");
+                            let tool = str_of("tool_name").unwrap_or_default();
+                            let paths = inner
+                                .get("paths")
+                                .and_then(Value::as_array)
+                                .map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect())
+                                .unwrap_or_default();
+                            // A sub-agent's question is asked on its parent, marked with its session:
+                            // one started for a flow task is its task's, not the parent's turn's.
+                            let marked = match &agent {
+                                Some(a) => Some(a.clone()),
+                                None => str_of("message")
+                                    .as_deref()
+                                    .and_then(sub_agent_of_prompt)
+                                    .map(|id| format!("{}/{id}", self.instance)),
+                            }
+                            .filter(|a| self.is_flow_agent(a));
+                            match marked {
+                                Some(a) => out.push(Frame::AgentAsked { task: None, agent: Some(a), ask, call, tool, paths }),
+                                None => out.push(Frame::Asked { turn, ask, call, tool, paths, agent }),
+                            }
                         }
                     }
-                    Some("turn_complete") if agent.is_some() => {
+                    Some("turn_complete") if agent.is_some() && !flow_agent => {
                         out.push(Frame::AgentEnded { turn, agent: agent.unwrap_or_default(), ok: true });
                     }
-                    Some("error") if agent.is_some() => {
+                    Some("error") if agent.is_some() && !flow_agent => {
                         out.push(Frame::AgentEnded { turn, agent: agent.unwrap_or_default(), ok: false });
                     }
                     _ => {}
@@ -553,6 +750,115 @@ mod tests {
         assert_eq!(end, &TurnEnd::Error { retryable: false, kind: "no_credentials".into(), message: "no_credentials: none for acme".into() });
         let Frame::TurnSettled { end, .. } = &t.translate(&settled(json!({"turn_id": "t4", "error": {"code": -32000, "message": "boom"}})))[0] else { panic!() };
         assert!(matches!(end, TurnEnd::Error { retryable: true, .. }), "an error that says nothing may pass");
+    }
+
+    /// A sub-agent for a flow task is started under the run's main session, tagged, held to the
+    /// station's contract, without `flow_submit`, and with no notification for the parent.
+    #[test]
+    fn a_sub_agent_is_started_as_the_engine_takes_one() {
+        let mut spec = AgentSpec::new("r-1", "main/parent", "flow:r-1/check/a@tok", "Do it.");
+        spec.description = "check/a of flow run r-1".into();
+        spec.agent_type = Some("reviewer".into());
+        spec.provider = Some("deepseek".into());
+        spec.output_schema = Some(json!({"type": "object"}));
+        spec.disallowed_tools = vec![crate::runner::TOOL_SUBMIT.into()];
+        spec.token_budget = Some(1000);
+        let p = start_params(&spec, &session_ref(&spec.parent));
+        assert_eq!(
+            p,
+            json!({
+                "instance": "main", "session_id": "parent", "prompt": "Do it.", "description": "check/a of flow run r-1",
+                "subagent_type": "reviewer", "provider": "deepseek", "output_schema": {"type": "object"},
+                "disallowed_tools": ["flow_submit"], "notify_parent": false, "tag": "flow:r-1/check/a@tok",
+            })
+        );
+        let bare = start_params(&AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go"), &session_ref("main/p"));
+        assert_eq!(bare, json!({"instance": "main", "session_id": "p", "prompt": "go", "notify_parent": false, "tag": "flow:r/s/t@x"}));
+        // The engine at its limit is busy, not a failure.
+        assert_eq!(start_error(RpcError::new(-32019, "6 running")), AgentError::Busy("6 running".into()));
+        assert_eq!(start_error(RpcError::new(-32000, "no parent")), AgentError::Host(HostError::Gone("no parent".into())));
+    }
+
+    /// The engine's tasks, as the runner knows a sub-agent: the newest under a tag, and only those
+    /// started for a flow task.
+    #[test]
+    fn a_sub_agent_is_found_again_by_its_tag() {
+        let tasks = json!({"active": true, "tasks": [
+            {"task_id": "k1", "kind": "agent", "status": "failed", "started_ms": 10, "error": "boom",
+             "detail": {"agent_session_id": "side-1", "tag": "flow:r/s/t@tok"}},
+            {"task_id": "k2", "kind": "agent", "status": "done", "started_ms": 20,
+             "usage": {"input_tokens": 5, "output_tokens": 2, "cache_creation_input_tokens": 1},
+             "structured_output": {"n": 1}, "detail": {"agent_session_id": "side-2", "tag": "flow:r/s/t@tok"}},
+            {"task_id": "k3", "kind": "agent", "status": "running", "started_ms": 30,
+             "detail": {"agent_session_id": "side-3", "tag": "flow:r/s/t@other"}},
+            {"task_id": "k4", "kind": "shell", "status": "running", "started_ms": 40, "detail": {"command": "ls"}},
+        ]});
+        let t = newest_tagged(&tasks, "flow:r/s/t@tok", "main").unwrap();
+        assert_eq!((t.task.as_str(), t.status, t.agent.as_deref()), ("k2", AgentStatus::Done, Some("main/side-2")));
+        assert_eq!(t.tag.as_deref(), Some("flow:r/s/t@tok"));
+        assert_eq!(t.output, Some(json!({"n": 1})));
+        let u = t.usage.unwrap();
+        assert_eq!((u.input_tokens, u.cache_creation_input_tokens, u.output_tokens), (5, 1, 2));
+        assert!(newest_tagged(&tasks, "flow:r/s/t@gone", "main").is_none());
+        let failed = agent_task_of(&tasks["tasks"][0], "main").unwrap();
+        assert_eq!((failed.status, failed.error.as_deref()), (AgentStatus::Failed, Some("boom")));
+        // Another's sub-agent, or no sub-agent at all, is not the flow's.
+        let theirs = json!({"task_id": "k", "kind": "agent", "status": "running", "detail": {"tag": "notes:x"}});
+        assert!(agent_task_of(&theirs, "main").is_none());
+        assert!(agent_task_of(&tasks["tasks"][3], "main").is_none());
+        let waiting = json!({"task_id": "k", "kind": "agent", "status": "waiting", "detail": {"tag": "flow:r/s/t@x"}});
+        assert_eq!(agent_task_of(&waiting, "main").unwrap().status, AgentStatus::Waiting);
+    }
+
+    /// The frames of a sub-agent started for a flow task, on its parent's tap: what becomes of it
+    /// as its task's, its questions (marked with its session) as its own, its calls under its name,
+    /// and no start or end of its own beside its task's.
+    #[test]
+    fn a_flow_sub_agents_frames_are_its_tasks() {
+        let agents = FlowAgents::default();
+        let mut t = Translator::new("main".into()).with_agents(agents.clone());
+        let ev = |turn: &str, event: Value| json!({"method": "harnix.event", "params": {"turn_id": turn, "seq": 1, "event": event}});
+        let task = |status: &str| json!({"task_id": "k1", "kind": "agent", "status": status, "started_ms": 1,
+            "detail": {"agent_session_id": "side", "tag": "flow:r/s/t@tok"}});
+        let mut started = AgentTask::new("k1", AgentStatus::Running);
+        started.tag = Some("flow:r/s/t@tok".into());
+        started.agent = Some("main/side".into());
+        assert_eq!(t.translate(&ev("", json!({"kind": "task_started", "task": task("running")}))), [Frame::AgentTask(started.clone())]);
+        assert!(lock(&agents).contains("main/side"));
+        // Its question, on the parent, with no turn.
+        let prompt = json!({"kind": "prompt", "prompt_type": "permission", "prompt_id": "p1", "tool_name": "Write",
+            "message": "[sub-agent side] Allow Write to /p/a.md?", "paths": ["/p/a.md"]});
+        assert_eq!(
+            t.translate(&ev("", prompt)),
+            [Frame::AgentAsked { task: None, agent: Some("main/side".into()), ask: "p1".into(), call: None, tool: "Write".into(), paths: vec!["/p/a.md".into()] }]
+        );
+        // Another sub-agent's (one the main Agent started) is the turn's, as before.
+        let theirs = json!({"kind": "prompt", "prompt_type": "permission", "prompt_id": "p2", "tool_name": "Bash", "message": "[sub-agent model-1] Allow Bash?"});
+        assert_eq!(
+            t.translate(&ev("t1", theirs)),
+            [Frame::Asked { turn: "t1".into(), ask: "p2".into(), call: None, tool: "Bash".into(), paths: vec![], agent: None }]
+        );
+        // Its progress: its calls under its name, no start or end of its own.
+        let sub = |event: Value| json!({"kind": "subagent_progress", "agent_session_id": "side", "task_id": "k1", "parent_tool_use_id": null, "event": event});
+        assert_eq!(
+            t.translate(&ev("", sub(json!({"kind": "tool_use", "id": "c1", "name": "Write", "input": {"file_path": "a.md"}})))),
+            [Frame::ToolCall { turn: "".into(), call: "c1".into(), tool: "Write".into(), input: json!({"file_path": "a.md"}), agent: Some("main/side".into()) }]
+        );
+        assert!(t.translate(&ev("", sub(json!({"kind": "turn_complete", "stop_reason": "end_turn"})))).is_empty());
+        // Waiting, then over: its output and usage, and it is no longer the flow's to know.
+        assert!(matches!(&t.translate(&ev("", json!({"kind": "task_updated", "task": task("waiting")})))[..], [Frame::AgentTask(a)] if a.status == AgentStatus::Waiting));
+        let mut done = task("done");
+        done["structured_output"] = json!({"ok": true});
+        done["usage"] = json!({"input_tokens": 3, "output_tokens": 2});
+        let [Frame::AgentTask(over)] = &t.translate(&ev("", json!({"kind": "task_finished", "task": done})))[..] else { panic!() };
+        assert_eq!((over.status, over.output.clone()), (AgentStatus::Done, Some(json!({"ok": true}))));
+        assert_eq!(over.usage.map(|u| (u.input_tokens, u.output_tokens)), Some((3, 2)));
+        assert!(!lock(&agents).contains("main/side"));
+        // Tasks that are not a flow task's sub-agent say nothing.
+        let shell = json!({"kind": "task_started", "task": {"task_id": "k9", "kind": "shell", "status": "running"}});
+        assert!(t.translate(&ev("", shell)).is_empty());
+        let theirs = json!({"kind": "task_started", "task": {"task_id": "k8", "kind": "agent", "status": "running", "detail": {"tag": "notes:1"}}});
+        assert!(t.translate(&ev("", theirs)).is_empty());
     }
 
     #[test]

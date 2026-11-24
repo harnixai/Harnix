@@ -628,6 +628,8 @@ impl Extension for Flow {
             .with_lease_ms(cfg.lease_ms)
             .with_guarded(cfg.guarded.clone())
             .with_submit_scenes(cfg.profiles.clone())
+            // A sub-agent task's sub-agent is the host's to start (`engine.session.startAgent`).
+            .with_host_agents(true)
             .with_workspaces(cx.data_dir().join("workspaces"))
             .with_layout(layout);
         if let Some(m) = &cfg.main_profile {

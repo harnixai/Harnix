@@ -1337,6 +1337,8 @@ fn def_info(engine: &Engine, packs: &dyn Packs, name: &str) -> Answer {
                 crate::Executor::Session { scene, .. } if !t.executor.in_main() => {
                     engine.delivery_of(scene)
                 }
+                // The sub-agent the host starts hands in by structured output.
+                crate::Executor::Agent { .. } if engine.host_agents() => crate::Delivery::StructuredOutput,
                 _ => crate::Delivery::FlowSubmit,
             };
             let text = protocol::render(&protocol::TaskContext {
