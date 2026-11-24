@@ -304,10 +304,10 @@ center = "hidden"                # hidden（缺省）| minimized | chat（中区
 tool = "search"
 title = "Search · {input.query}"
 
-[[x-harnix-ui]]                           # 进页面的 ES 模块，同 Agix 插件的 [[x-harnix-ui]]：只对受信发布者生效
+[[ui]]                           # 进页面的 ES 模块，同 Agix 插件的 [[x-harnix-ui]]：只对受信发布者生效
 point = "home.card"
 module = "notes.js"
-api_version = 4                  # 等于贡献点 API（CONTRIB_API_VERSION）
+api_version = 5                  # 等于贡献点 API（CONTRIB_API_VERSION）
 ```
 
 各节的意思在 §6。`[interface] calls` 里不能写外壳自己的家族（`packages.*`、`plugins.*`、`settings.*`、`devices.*`、`harnix.instances.*`、`system.*`、`harnix.bulk.*`、
@@ -601,7 +601,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 
 ### 6.6 `[[ui]]`：进页面的模块
 
-受信发布者的界面可以是进页面的 ES 模块，写法同 Agix 插件的 `[[x-harnix-ui]]`（贡献点 API 4，从页面的 import map 拿 React，见 [原生扩展](harnix-ext.md)）。
+受信发布者的界面可以是进页面的 ES 模块，写法同 Agix 插件的 `[[x-harnix-ui]]`（贡献点 API 5，从页面的 import map 拿 React，见 [原生扩展](harnix-ext.md)）。
 它们和编译期的界面同权限，所以只对 `trusted` 生效；商店与未签名的包里的 `[[ui]]` 不跑，它们的面跑。showcase 两样都带：受信时跑模块，
 否则跑面。
 
@@ -670,7 +670,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 
 ## 10. `harnix-pack` 工具
 
-作者与商店用的命令行（`cargo build --release -p harnix-pkg --features compile --bin harnix-pack`，带编译器）：
+作者与商店用的命令行（`cargo build --release -p harnix-pkg --features compile --bin harnix-pack`，带编译器；要 `dev` 子命令用 `--features dev`，它含 `compile`）：
 
 | 命令 | 做什么 |
 |---|---|
@@ -684,6 +684,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 | `index <商店目录> --key <商店钥> [--name <名字>] [--days <天数>]` | 商店用：从 `packages/*.hxext` 写出 `index.json`，签好，`--days` 天后过期（缺省 14） |
 | `sign-index <index.json> --key <商店钥> [--days <天数> \| --expires <时间>]` | 商店用：改过目录（撤一个版本、提高 `min_version`）之后重签；没改也要在过期前重签再发 |
 | `fingerprint` | 打印这个引擎的指纹 |
+| `dev <包目录> --url <地址> [--token-env <变量>] [--once]`（feature `dev`） | 开发循环：目录里的文件一变就编、打包，再 `packages.installFile {path, replace: true}` 换到在跑的 Harnix 上（要它开着 `[ext.packages] dev = true`），打印这个包在 `packages.list` 的行与最近的扩展日志；令牌从 `--token-env` 指的变量读（缺省 `HARNIX_TOKEN`）；`--once` 只跑一轮（§0） |
 
 工具链：`rustup target add wasm32-wasip2`；rustc 的 wasip2 链接器直接出组件，不需要别的工具。
 
@@ -729,7 +730,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | WIT 包 | `harnix:ext@3.1.0` | `crates/pkg-vm/wit/ext.wit` | 大版本等于 `harnix_api`；只增函数、事件时升次版本，老组件照样链接 |
 | 桥 | `harnix-ui-bridge@3` | `@harnix/ext-sdk/protocol` 的 `PROTOCOL` | 协议有不兼容的变化 |
 | SDK | `0.1.0` | `@harnix/ext-sdk` 的 `SDK_VERSION`，`hello` 时带给外壳 | |
-| 贡献点 API | `4` | `[[ui]]` 的 `api_version`；`harnix_contract::CONTRIB_API_VERSION` | 进页面的模块的契约变了 |
+| 贡献点 API | `5` | `[[ui]]` 的 `api_version`；`harnix_contract::CONTRIB_API_VERSION` | 进页面的模块的契约变了 |
 | 扩展线 | `1` | `harnix_pkg_port::EXT_WIRE_VERSION` | 模式 3 的产品与扩展进程之间那条线变了；两端是同一次构建，不应用自己碰 |
 | 签名 / 目录格式 | `harnix-ext-signatures@1` / `harnix-store-index@1` | `SIGNATURES` / `index.json` 的 `format` | |
 
@@ -789,7 +790,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | `[[inline.sidebar_group]]` | `space?`、`by`（`scene` / `field` / `method`）、`field?`、`method?`、`other?` | | `space` 是自己的 `[[space]]`（缺省包的 id），每个 space 一次；不能和那个 space 的 `space.sidebar` 并存 |
 | `[[inline.session_action]]` | `id`、`title`、`icon?`、`method`、`at`（`header` / `menu`）、`confirm?` | | `method` 是它给设备的方法；`id` 唯一，至多 8 个 |
 | `[[inline.shortcut]]` | `id`、`title`、`keys`（一个键，或 `{mac, other}`）、`scope?`，`method` 与 `surface` 恰好一个 | | 光秃秃的键、`Escape`、复制粘贴的键不收；`surface` 是它自己的 `modal:<id>` 或 `sidebar.tab:<id>`；至多 8 个 |
-| `[[ui]]` | `point`、`module`、`api_version` | | `module` 是 `ui/` 下的 `.js`；`api_version` 等于贡献点 API（4） |
+| `[[ui]]` | `point`、`module`、`api_version` | | `module` 是 `ui/` 下的 `.js`；`api_version` 等于贡献点 API（5） |
 | `[agent] install_into` | [string] | `["main"]` | `main`，或安装时已有的实例的 id；两种载体都在安装时核对，同一句拒绝 |
 
 ## 15. WIT

@@ -996,6 +996,9 @@ worktree 有没提交的改动、分支上有没合进项目 `HEAD` 的提交就
 
 `host.settings.open("packages.runtime")` 打开设置并停在诊断上。
 
+要看一个会话的原始帧、Agix 插件的函数、中枢的轮次记录，用开发工具的 space（`devtools`）：它只在开发用的 profile 写了 `[dev] devtools = true` 时有，
+见 [应用开发](app-development.md)。
+
 ### 12.1 扩展包运行状况
 
 产品链了 `packages`（管扩展包的宿主组件）才有。数据只有一个：主题 `packages.list`（值同方法 `packages.list`；载体报告状态变了才推，另有至多 10 秒一次的兜底，见 [扩展包](harnix-ext-package.md)）。
