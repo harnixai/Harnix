@@ -55,6 +55,7 @@ pub const SESSION_REWIND: &str = "session.rewind";
 pub const SESSION_CHECKPOINTS: &str = "session.checkpoints";
 pub const CONFIG_GET: &str = "config.get";
 pub const COMMANDS_LIST: &str = "commands.list";
+pub const CONFIG_GET_PROVIDER: &str = "config.getProvider";
 pub const PROJECT_STATUS: &str = "project.status";
 pub const PLUGIN_LIST: &str = "plugin.list";
 
@@ -333,6 +334,10 @@ impl EngineOps for AgixOps {
         let listed = self.call(SESSION_CHECKPOINTS, json!({"session_id": session})).await?;
         let turns = listed.get("turns").and_then(Value::as_array).into_iter().flatten();
         Ok(turns.filter_map(|t| t.get("turn_id").and_then(Value::as_str).map(str::to_string)).collect())
+    }
+
+    async fn models(&self) -> Answer<harnix_contract::wire::EngineProviders> {
+        Ok(model_choices(&self.call(CONFIG_GET_PROVIDER, json!({})).await?))
     }
 
     async fn session_skills(&self, session: &str) -> Answer<SessionSkills> {
@@ -621,19 +626,18 @@ fn set_up(mut params: Value, setup: &SessionSetup) -> Value {
             options.insert("auto_name".into(), json!(on));
         }
         if let Some(append) = scene.prompt_append() {
-            options.insert("prompt".into(), json!({"append": append}));
+            let settings = options.entry("settings").or_insert_with(|| json!({}));
+            if !settings.is_object() {
+                *settings = json!({});
+            }
+            settings["prompt"] = json!({"append": append});
         }
+        // Nobody answers a session that is unattended: its own tools run without an ask, by the
+        // allow the engine was started with over every settings file (`EngineConfig::
+        // unattended_tools`) — the engine withholds an allow a session is given.
         if !scene.tools.is_empty() {
             let decls: Vec<Value> = scene.tools.iter().map(|t| host_tool_decl(t.spec())).collect();
             options.insert("host_tools".into(), json!(decls));
-            // Nobody answers a session that is unattended: its own tools are let through without
-            // an ask, which would be refused. A deny rule the caller gave still wins.
-            if !attended {
-                let rules = options.entry("permission_rules").or_insert_with(|| json!([]));
-                if let Some(rules) = rules.as_array_mut() {
-                    rules.extend(scene.tools.iter().map(|t| json!({"source": "session", "behavior": "allow", "tool_name": t.spec().name()})));
-                }
-            }
         }
     }
     if !setup.skill_dirs.is_empty() {
@@ -666,6 +670,43 @@ fn permission_mode_choice(answer: &Value, asked: &str) -> Answer<PermissionModeC
     Ok(PermissionModeChoice::new(mode, text("requested").unwrap_or(asked), clamped))
 }
 
+/// `config.getProvider`'s answer, cut to what a client offers to switch a session to: each
+/// provider's models — its strongest tier first, the one a session gets — whether the engine has a
+/// key for it, and the provider the route starts at. No key, no address.
+fn model_choices(answer: &Value) -> harnix_contract::wire::EngineProviders {
+    use harnix_contract::wire::{EngineProviders, ProviderModels};
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
+    let providers = answer["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let id = text(p.get("id"))?;
+            let tiers = p.get("tiers");
+            let default_model = text(tiers.and_then(|t| t.get("strong")));
+            // An entry is a model's id, or an object with its id and what the engine knows of it;
+            // the tiers' models are offered too, the engine accepting any of them.
+            let mut models: Vec<String> = p["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.as_str().or_else(|| e.get("id")?.as_str()).map(str::to_string))
+                .collect();
+            for tier in ["strong", "balanced", "fast"] {
+                if let Some(m) = text(tiers.and_then(|t| t.get(tier))) {
+                    if !models.contains(&m) {
+                        models.push(m);
+                    }
+                }
+            }
+            let credential_present = p.get("credential_present").and_then(Value::as_bool).unwrap_or(false);
+            Some((id, ProviderModels { default_model, models, credential_present }))
+        })
+        .collect();
+    let default_provider = text(answer["order"].as_array().and_then(|o| o.first()));
+    EngineProviders { providers, default_provider }
+}
+
 /// `session.setModel`'s params: the session, and each key the choice says — `null` for effort or
 /// thinking gives the session's own back to the settings'.
 fn set_model_params(session: &str, choice: &ModelChoice) -> Value {
@@ -680,7 +721,7 @@ fn set_model_params(session: &str, choice: &ModelChoice) -> Value {
         params["effort"] = json!(effort);
     }
     if let Some(thinking) = &choice.thinking_mode {
-        params["thinking_mode"] = json!(thinking);
+        params["thinking"] = json!(thinking);
     }
     params
 }
@@ -1292,7 +1333,7 @@ mod tests {
     #[test]
     fn a_model_choice_names_only_what_it_changes() {
         let choice = ModelChoice { model: Some("m".into()), effort: Some(Some("high".into())), thinking_mode: Some(None), ..Default::default() };
-        assert_eq!(set_model_params("s", &choice), json!({"session_id": "s", "model": "m", "effort": "high", "thinking_mode": null}));
+        assert_eq!(set_model_params("s", &choice), json!({"session_id": "s", "model": "m", "effort": "high", "thinking": null}));
         let provider = ModelChoice { provider: Some("p".into()), ..Default::default() };
         assert_eq!(set_model_params("s", &provider), json!({"session_id": "s", "provider": "p"}));
     }
@@ -1528,21 +1569,42 @@ mod tests {
         assert_eq!(sent["scene"], "harnix");
         let options = &sent["options"];
         assert_eq!((&options["model"], &options["attended"], &options["auto_name"]), (&json!("m"), &json!(true), &json!(false)));
-        assert_eq!(options["prompt"], json!({"append": "one\n\ntwo"}));
+        assert_eq!(options["settings"]["prompt"], json!({"append": "one\n\ntwo"}));
         assert_eq!(options["host_tools"][0]["name"], "Probe");
-        assert!(options.get("permission_rules").is_none(), "an attended session asks");
         assert!(options.get("skill_dirs").is_none());
 
         let quiet = layer(SceneLayer::new("quiet", SceneBase::builtin("code")).tool(tool).interactive(false));
-        let rules = json!([{"source": "session", "behavior": "deny", "tool_name": "Probe"}]);
-        let sent = set_up(json!({"options": {"permission_rules": rules}}), &SessionSetup::new().scene(Some(quiet)));
+        // The caller's own session settings are kept beside what the layer adds; an unattended
+        // layer's tools are allowed by the engine's start, not by the session.
+        let caller = json!({"permissions": {"deny": ["Probe"]}});
+        let sent = set_up(json!({"options": {"settings": caller}}), &SessionSetup::new().scene(Some(quiet)));
         assert_eq!((&sent["scene"], &sent["options"]["attended"]), (&json!("code"), &json!(false)));
-        let rules = sent["options"]["permission_rules"].as_array().unwrap();
-        assert_eq!((rules[0]["behavior"].as_str(), rules[1]["behavior"].as_str()), (Some("deny"), Some("allow")), "the caller's first");
-        assert!(sent["options"].get("prompt").is_none() && sent["options"].get("auto_name").is_none());
+        assert_eq!(sent["options"]["settings"], json!({"permissions": {"deny": ["Probe"]}}));
+        assert!(sent["options"].get("auto_name").is_none());
 
         let plain = set_up(Value::Null, &SessionSetup::new().skill_dirs(vec![PathBuf::from("/s/a")]));
         assert_eq!(plain, json!({"options": {"attended": true, "skill_dirs": [{"path": "/s/a"}]}}));
+    }
+
+    #[test]
+    fn a_client_is_told_the_models_and_nothing_of_how_they_are_reached() {
+        let answer = json!({
+            "order": ["acme", "bare"],
+            "providers": [
+                {"id": "acme", "api": "openai_chat", "base_url": "https://acme.invalid/v1", "tiers": {"strong": "m-1", "fast": "m-0"}, "models": ["m-2", {"id": "m-3", "max_output": 8192}], "credential_present": true},
+                {"id": "bare", "api": "anthropic", "builtin": true},
+            ],
+        });
+        assert_eq!(
+            serde_json::to_value(model_choices(&answer)).unwrap(),
+            json!({
+                "default_provider": "acme",
+                "providers": {
+                    "acme": {"default_model": "m-1", "models": ["m-2", "m-3", "m-1", "m-0"], "credential_present": true},
+                    "bare": {"default_model": null, "models": [], "credential_present": false},
+                },
+            })
+        );
     }
 
     #[test]

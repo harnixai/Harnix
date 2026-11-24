@@ -120,12 +120,7 @@ impl HostSide {
 
     fn build(instance: &str, chains: Chains, contrib: &EngineContribution, hosts: bool) -> Result<Arc<Self>, String> {
         let layers = SceneLayers::new(contrib.scenes())?;
-        let unattended = layers
-            .ids()
-            .filter_map(|id| layers.get(id))
-            .filter(|l| l.attended == Some(false))
-            .flat_map(|l| l.tools.iter().map(|t| t.spec().name().to_string()))
-            .collect();
+        let unattended = unattended_tools(&layers).into_iter().collect();
         Ok(Arc::new(Self {
             instance: instance.into(),
             hosts,
@@ -507,4 +502,18 @@ mod tests {
         assert!(!engine_tool_name("1x") && !engine_tool_name("") && !engine_tool_name(&"a".repeat(65)));
         assert!(!engine_tool_name("mcp__github__x"));
     }
+}
+
+/// The tools of the unattended scene layers among `layers`, sorted, once each: nobody answers a
+/// session there, so the engine is told to let them run without an ask.
+pub fn unattended_tools(layers: &SceneLayers) -> Vec<String> {
+    let mut names: Vec<String> = layers
+        .ids()
+        .filter_map(|id| layers.get(id))
+        .filter(|l| l.attended == Some(false))
+        .flat_map(|l| l.tools.iter().map(|t| t.spec().name().to_string()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }

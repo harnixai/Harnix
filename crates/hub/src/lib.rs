@@ -346,6 +346,11 @@ impl Hub {
         })
     }
 
+    /// The models a session on `instance` can be switched to, as its engine says them.
+    pub async fn models(&self, instance: &str) -> Result<harnix_contract::wire::EngineProviders, RpcError> {
+        self.engine(instance)?.ops().models().await
+    }
+
     /// File an entry under `ns` and `event` in the log of `session` on `instance`, through its
     /// engine's link: for the assembly's own entries (the audit), which belong to no extension.
     pub async fn append_entry_to(

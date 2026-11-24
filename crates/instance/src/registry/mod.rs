@@ -447,7 +447,7 @@ impl InstanceRegistry {
         std::fs::create_dir_all(&spec.data_root)
             .map_err(|e| RpcError::new(codes::INTERNAL_ERROR, format!("{}: {e}", spec.data_root.display())))?;
         // Before its process first starts, and kept by every merge of providers after.
-        if let Err(e) = adopt::command_sandbox(&spec.data_root, spec.sandboxed) {
+        if let Err(e) = harnix_engine::tiers::command_sandbox(&spec.data_root, spec.sandboxed) {
             tracing::warn!(instance = %id, error = %e, "its engine's command sandbox was not set");
         }
         let facts = Facts { data_root: spec.data_root.clone(), ..Facts::default() };

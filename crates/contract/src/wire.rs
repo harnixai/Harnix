@@ -70,7 +70,7 @@ pub struct HelloEngine {
 }
 
 /// The engine's model providers as `hello` tells them: their models only, nothing of how each is
-/// reached.
+/// reached. `default_provider` is where a session goes when it names none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EngineProviders {
@@ -78,12 +78,15 @@ pub struct EngineProviders {
     pub default_provider: Option<String>,
 }
 
-/// One provider's default model and the others it allows.
+/// One provider's default model and the others it allows, and whether the engine has a key for
+/// it (never the key).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProviderModels {
     pub default_model: Option<String>,
     pub models: Vec<String>,
+    #[serde(default)]
+    pub credential_present: bool,
 }
 
 /// Whose engine an instance runs, as the wire says it: `product` is one the product started or

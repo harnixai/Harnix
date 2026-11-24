@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use harnix_contract::wire::{ModelChoice, RewindParams, RewindResult};
+use harnix_contract::wire::{EngineProviders, ModelChoice, RewindParams, RewindResult};
 use harnix_contract::wire::{SessionHooks, SessionSkills};
 use harnix_contract::RpcError;
 use serde_json::{json, Value};
@@ -120,6 +120,12 @@ pub trait EngineOps: Send + Sync {
 
     /// Any other engine method, under the name the hub's row gives it; the answer as it is.
     async fn passthrough(&self, method: &str, params: Value) -> Answer<Value>;
+
+    /// The models a session can be switched to, by provider, and which provider a session goes to
+    /// when it names none. An engine that cannot say answers so.
+    async fn models(&self) -> Answer<EngineProviders> {
+        Err(RpcError::not_found("this engine does not say which models it runs"))
+    }
 
     /// The skills a session sees, as the engine says them: each with its tier, its directory and
     /// its plugin package, the host directories the session lists, and its project's trust. Which

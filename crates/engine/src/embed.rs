@@ -13,7 +13,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Duration;
 
 use agix::embed::{EmbedConfig, EmbedError, Embedded};
 use harnix_contract::sync::lock;
@@ -26,6 +25,7 @@ use tokio::task::JoinHandle;
 
 use crate::daemon_link::{Connection, DaemonLink};
 use crate::host::HostSide;
+use crate::keys::ProviderKeys;
 
 /// What the engine answers a request a connection has no room for: an answer of the link's is
 /// sent again then.
@@ -44,10 +44,18 @@ pub struct EngineConfig {
     /// a session up from one.
     pub scenes: Vec<String>,
     pub model: String,
-    pub max_tokens: u32,
-    pub session_cap: usize,
-    pub session_idle_timeout_secs: u64,
-    pub permission_prompt_timeout_secs: u64,
+    /// Given, each is fixed over every settings file (the engine's `cli` layer); not, the
+    /// settings say.
+    pub max_tokens: Option<u32>,
+    pub session_cap: Option<usize>,
+    pub session_idle_timeout_secs: Option<u64>,
+    pub permission_prompt_timeout_secs: Option<u64>,
+    /// The tools of the instance's unattended scene layers: nobody answers a session there, so
+    /// they run without an ask. Allowed by exact name over every settings file, where a deny still
+    /// wins; a session cannot be given an allow of its own (the engine withholds it).
+    pub unattended_tools: Vec<String>,
+    /// Where the providers' keys are: what the engine asks for a key the environment does not have.
+    pub keys: Option<Arc<ProviderKeys>>,
     /// The engine's data root — settings tiers, transcripts, memory, skills.
     pub data_root: PathBuf,
     /// The project a session belongs to when it names none. `None` is this process's working
@@ -80,6 +88,8 @@ impl EngineConfig {
             session_cap: profile.session_cap,
             session_idle_timeout_secs: profile.session_idle_timeout_secs,
             permission_prompt_timeout_secs: profile.permission_prompt_timeout_secs,
+            unattended_tools: Vec::new(),
+            keys: None,
             data_root: data_root.to_path_buf(),
             cwd: None,
             socket: None,
@@ -115,15 +125,42 @@ impl EngineConfig {
             }
         }
         config.model = self.model.clone();
-        config.max_tokens = self.max_tokens;
-        config.session_cap = self.session_cap;
-        config.session_idle_timeout = Duration::from_secs(self.session_idle_timeout_secs);
-        config.permission_prompt_timeout = Some(Duration::from_secs(self.permission_prompt_timeout_secs));
+        config.settings = self.cli_settings();
+        config.credentials = self.keys.as_ref().map(ProviderKeys::source);
         // The data root is guarded by Harnix's own lock on it (the instance's), not the engine's.
         config.instance = None;
         config.socket = self.socket.clone();
         config.groups_file = self.groups_file.clone();
         config
+    }
+}
+
+impl EngineConfig {
+    /// What this engine is given over every settings file: only what the profile names, so the
+    /// settings page keeps the rest.
+    fn cli_settings(&self) -> Option<serde_json::Value> {
+        use serde_json::{json, Map, Value};
+        let mut settings = Map::new();
+        let mut put = |section: &str, key: &str, value: Value| {
+            let entry = settings.entry(section.to_string()).or_insert_with(|| json!({}));
+            entry[key] = value;
+        };
+        if let Some(n) = self.max_tokens {
+            put("model", "max_tokens", json!(n));
+        }
+        if let Some(n) = self.session_cap {
+            put("app", "session_cap", json!(n));
+        }
+        if let Some(n) = self.session_idle_timeout_secs {
+            put("app", "session_idle_timeout_secs", json!(n));
+        }
+        if let Some(n) = self.permission_prompt_timeout_secs {
+            put("permissions", "prompt_timeout_secs", json!(n));
+        }
+        if !self.unattended_tools.is_empty() {
+            put("permissions", "allow_exact", json!(self.unattended_tools));
+        }
+        (!settings.is_empty()).then_some(Value::Object(settings))
     }
 }
 
@@ -141,18 +178,14 @@ pub struct Engine {
     pub active_scenes: Vec<String>,
     /// The scene a session that names none is created in.
     pub scene: String,
-    /// The model name sessions get with nothing overriding it.
+    /// The model the engine's own provider runs, when the settings define none.
     pub model: String,
-    /// Whether an `ANTHROPIC_*` key was found at startup. False, with no provider configured,
-    /// means the UI should send the user to the settings page before a first turn.
-    pub has_credentials: bool,
 }
 
 impl Engine {
     /// Start the engine `config` describes.
     pub async fn start(config: EngineConfig) -> anyhow::Result<Engine> {
         let embed = config.embed();
-        let base = embed.scene.clone();
         let embedded = match Embedded::start(embed.clone()).await {
             Ok(embedded) => embedded,
             // Another engine in this process keeps the process's record, which takes this one's
@@ -166,36 +199,12 @@ impl Engine {
             Err(e) => anyhow::bail!("{e}"),
         };
 
-        // What the engine does not report, read the way it reads it: its global and scene tiers. A
-        // project's tier is that project's sessions', and the directory the process started in is
-        // no project of the person's; the data root stands in as the project, a directory that is
-        // never one.
-        let paths = agix::pool::StaticDaemonPaths::with_project(config.data_root.join("scenes").join(&base), config.data_root.clone())
-            .with_global(config.data_root.clone());
-        let loaded = agix::pool::load_daemon_config(&config.model, config.max_tokens, None, &base, &paths).settings;
-        let settings = &loaded.values;
-        // What a turn will actually use: with a provider router in play, `main` routes to that
-        // provider's model, and reporting the profile's instead would name a model no request
-        // ever reaches.
-        let model = settings
-            .default_provider
-            .as_ref()
-            .and_then(|id| settings.providers.get(id))
-            .and_then(|provider| provider.default_model.clone())
-            .unwrap_or_else(|| settings.model.model_name.clone());
-        // An empty variable is how a key is unset in a profile or a launcher: not a credential.
-        let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-        let has_credentials = set("ANTHROPIC_AUTH_TOKEN").or_else(|| set("ANTHROPIC_API_KEY")).is_some();
-        if !has_credentials && settings.providers.is_empty() {
-            tracing::warn!("no model credentials yet: add a provider from the settings page");
-        }
         Ok(Engine {
             embedded,
             data_root: config.data_root.clone(),
             active_scenes: active_scenes(&config.scene, &config.scenes),
             scene: config.scene.clone(),
-            model,
-            has_credentials,
+            model: config.model.clone(),
         })
     }
 
@@ -359,14 +368,15 @@ pub fn active_scenes(scene: &str, scenes: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use harnix_engine_link::{EngineEvent, EngineLink};
     use serde_json::json;
 
     fn config(dir: &Path) -> EngineConfig {
         let mut config = EngineConfig::from_profile(&EngineProfile::new(), dir);
         config.model = "test-model".into();
-        config.max_tokens = 1000;
-        config.session_cap = 4;
+        config.max_tokens = Some(1000);
+        config.session_cap = Some(4);
         config.cwd = Some(dir.to_path_buf());
         config
     }

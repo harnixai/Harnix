@@ -147,6 +147,10 @@ impl EngineOps for GatedOps {
         self.awake().await?;
         self.agix.permission_mode(session, from).await
     }
+    async fn models(&self) -> Answer<harnix_contract::wire::EngineProviders> {
+        self.awake().await?;
+        self.agix.models().await
+    }
     async fn session_skills(&self, session: &str) -> Answer<harnix_contract::wire::SessionSkills> {
         self.awake().await?;
         self.agix.session_skills(session).await

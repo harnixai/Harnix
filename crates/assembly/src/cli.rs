@@ -35,17 +35,26 @@ pub(crate) struct DaemonCommand {
     pub scenes: Vec<String>,
     #[arg(long, default_value_t = EngineProfile::default().model)]
     pub model: String,
-    #[arg(long, default_value_t = EngineProfile::default().max_tokens)]
-    pub max_tokens: u32,
-    #[arg(long, default_value_t = EngineProfile::default().session_cap)]
-    pub session_cap: usize,
+    /// Each of these four, given, is fixed over the engine's settings files; not given, the
+    /// settings say.
+    #[arg(long)]
+    pub max_tokens: Option<u32>,
+    #[arg(long)]
+    pub session_cap: Option<usize>,
     /// How long a session may sit idle before its runner is let go, in seconds (the profile's
     /// `session_idle_timeout_secs`; the flag keeps the name Agix's daemon gives it).
-    #[arg(long, default_value_t = EngineProfile::default().session_idle_timeout_secs)]
-    pub session_idle_timeout: u64,
+    #[arg(long)]
+    pub session_idle_timeout: Option<u64>,
     /// How long a permission ask waits for a person, in seconds (`permission_prompt_timeout_secs`).
-    #[arg(long, default_value_t = EngineProfile::default().permission_prompt_timeout_secs)]
-    pub permission_prompt_timeout: u64,
+    #[arg(long)]
+    pub permission_prompt_timeout: Option<u64>,
+    /// Where the providers' keys are: `file:<path>` or `keychain:<service>`, the spawning
+    /// product's store.
+    #[arg(long)]
+    pub keys: Option<String>,
+    /// A tool of an unattended scene layer, allowed without an ask (repeated).
+    #[arg(long = "allow-tool")]
+    pub allow_tools: Vec<String>,
     /// Exit when stdin closes: how a spawned daemon follows its parent out.
     #[arg(long)]
     pub exit_with_stdin: bool,
@@ -86,6 +95,8 @@ impl DaemonCommand {
                 engine.permission_prompt_timeout_secs = self.permission_prompt_timeout;
                 engine
             },
+            keys: self.keys.as_deref().map(harnix_engine::KeyPlace::from_arg).transpose().map_err(|e| anyhow::anyhow!("--keys {e}"))?,
+            unattended_tools: self.allow_tools.clone(),
             exit_with_stdin: self.exit_with_stdin,
             instance: self.instance.clone(),
             lock_wait: std::time::Duration::from_secs(self.lock_wait),

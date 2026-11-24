@@ -20,10 +20,13 @@ pub struct EngineProfile {
     /// Scenes activated on top of the default.
     pub scenes: Vec<String>,
     pub model: String,
-    pub max_tokens: u32,
-    pub session_cap: usize,
-    pub session_idle_timeout_secs: u64,
-    pub permission_prompt_timeout_secs: u64,
+    /// What the engine's settings say when these are not given: each, given, is fixed for the
+    /// engine's whole life and over every settings file (the engine's `cli` layer), so the settings
+    /// page cannot change it.
+    pub max_tokens: Option<u32>,
+    pub session_cap: Option<usize>,
+    pub session_idle_timeout_secs: Option<u64>,
+    pub permission_prompt_timeout_secs: Option<u64>,
 }
 
 impl Default for EngineProfile {
@@ -32,10 +35,10 @@ impl Default for EngineProfile {
             scene: "harnix".into(),
             scenes: Vec::new(),
             model: "claude-sonnet-4-6".into(),
-            max_tokens: 2000,
-            session_cap: 32,
-            session_idle_timeout_secs: 3600,
-            permission_prompt_timeout_secs: 300,
+            max_tokens: None,
+            session_cap: None,
+            session_idle_timeout_secs: None,
+            permission_prompt_timeout_secs: None,
         }
     }
 }
@@ -62,7 +65,15 @@ impl EngineProfile {
         self.model = model.to_string();
         self
     }
+
+    /// How long a permission ask waits for a person: the profile's, or the engine's default.
+    pub fn prompt_timeout_secs(&self) -> u64 {
+        self.permission_prompt_timeout_secs.unwrap_or(DEFAULT_PROMPT_TIMEOUT_SECS)
+    }
 }
+
+/// The engine's own default for how long a permission ask waits.
+pub const DEFAULT_PROMPT_TIMEOUT_SECS: u64 = 300;
 
 /// How a template's instances are carried.
 #[non_exhaustive]

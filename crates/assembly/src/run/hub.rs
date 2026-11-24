@@ -88,7 +88,7 @@ pub(super) async fn assemble(
         hub: hub.clone(),
         instances: registry.clone(),
         limits,
-        prompt_timeout_secs: profile.instances.engine.permission_prompt_timeout_secs,
+        prompt_timeout_secs: profile.instances.engine.prompt_timeout_secs(),
         shell: shell(profile, roots, brand_icon.is_some()),
         ui: ui.clone(),
     }));
