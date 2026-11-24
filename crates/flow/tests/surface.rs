@@ -406,6 +406,22 @@ const SESSION_HOST: &[(&str, &str)] = &[
     ("HostError::Refused", "(String)"),
     ("HostError::Unavailable", "(String)"),
     ("HostError::Other", "(String)"),
+    ("Commands", "#[async_trait]pubtraitCommands:Send+Sync"),
+    ("Commands::run", "asyncfnrun(&self,c:CommandRun)->CommandResult"),
+    ("CommandRun", "#[non_exhaustive]"),
+    ("CommandRun.run", "String"),
+    ("CommandRun.station", "String"),
+    ("CommandRun.gate", "String"),
+    ("CommandRun.command", "String"),
+    ("CommandRun.cwd", "PathBuf"),
+    ("CommandRun.env", "Vec<(String,String)>"),
+    ("CommandRun.timeout", "Duration"),
+    ("CommandRun.project_root", "Option<PathBuf>"),
+    ("CommandResult.exit", "Option<i32>"),
+    ("CommandResult.output", "String"),
+    ("CommandResult.timed_out", "bool"),
+    ("CommandResult.error", "Option<String>"),
+    ("CommandResult.note", "Option<String>"),
 ];
 
 /// What the runner offers a host (`src/runner/mod.rs`, `tools.rs`): the public methods of
@@ -467,6 +483,7 @@ const RUNNER: &[(&str, &str)] = &[
     ("RunnerConfig.project_profiles", "BTreeSet<String>"),
     ("RunnerConfig.guarded", "Vec<String>"),
     ("RunnerConfig.command_gates", "bool"),
+    ("RunnerConfig.commands", "Option<Arc<dynCommands>>"),
     ("RunnerConfig.lease_ms", "u64"),
     ("RunnerConfig.tick_ms", "u64"),
     ("RunnerConfig.hook_headers", "String"),
@@ -698,7 +715,10 @@ fn session_host() -> Vec<(String, String)> {
     let mut out = traits_in(RUNNER_HOST);
     out.extend(types_in(
         RUNNER_HOST,
-        &["SessionId", "OpenSpec", "ToolSpec", "Opened", "SessionInfo", "Watch", "Frame", "TurnEnd", "Decision", "Note", "HostError"],
+        &[
+            "SessionId", "OpenSpec", "ToolSpec", "Opened", "SessionInfo", "Watch", "Frame", "TurnEnd", "Decision", "Note", "HostError",
+            "CommandRun", "CommandResult",
+        ],
     ));
     out
 }

@@ -1,4 +1,5 @@
-//! Running a gate the kernel handed out: a `command` gate here, a `host` one by the host's checks.
+//! Running a gate the kernel handed out: a `command` gate by the host's commands, a `host` one by
+//! the host's checks.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,6 +8,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::dispatch::settle;
+use super::host::{CommandRun, Commands};
 use super::Runner;
 use crate::kernel::engine::Engine;
 use crate::kernel::host::{GateResult, Outcome};
@@ -25,7 +27,9 @@ pub(crate) async fn run_gate(rn: &Arc<Runner>, run: String, station: String, rou
         }
     };
     let result = match rec.parts.gates.get(&gate) {
-        Some(g) if g.kind == GateKind::Command => command_gate(rn.cfg.command_gates, engine, &rec, &station, g).await,
+        Some(g) if g.kind == GateKind::Command => {
+            command_gate(rn.cfg.command_gates, rn.cfg.commands.as_ref(), engine, &rec, &station, g).await
+        }
         Some(_) => match &rn.cfg.gates {
             Some(gs) => gs.run(&rec, &station, &gate).await,
             None => GateResult {
@@ -85,23 +89,31 @@ pub(crate) async fn offer_result(
     }
 }
 
-/// Run a `command` gate where the run works: `sh -c` in its `cwd` (references resolved; a relative
-/// one under the run's workspace), else the run's workspace; passes on exit status 0. Refused
-/// unless the host turned command gates on (`allowed`).
+/// Run a `command` gate where the run works, through the host's [`Commands`]: in its `cwd`
+/// (references resolved; a relative one under the run's workspace), else the run's workspace;
+/// passes on exit status 0. Refused unless the host turned command gates on (`allowed`), and
+/// failed when it runs no commands.
 ///
-/// The command sees none of this process's environment but the basics (`PATH`, `HOME`, the
-/// locale, `TMPDIR`…): no provider key, no hook secret. The run reaches it there, never in the
-/// command line — `FLOW_RUN`, `FLOW_STATION`, `FLOW_WORKSPACE` (the project, or the run's own
-/// directory), `FLOW_CONTEXT_FILE` (the reference context as JSON, `context.json` of the station in
-/// the run's process directory) and, when it is small, `FLOW_CONTEXT` itself. It runs in a process
-/// group of its own, killed whole when it runs out of time; the end of its output is the result,
-/// and what was read of it is kept beside the context as `gate-<gate>.log`.
-pub(crate) async fn command_gate(allowed: bool, engine: &Engine, rec: &RunRecord, station: &str, g: &crate::GateDef) -> GateResult {
-    use tokio::io::AsyncReadExt;
+/// The run reaches the command in its environment, never in the command line — `FLOW_RUN`,
+/// `FLOW_STATION`, `FLOW_WORKSPACE` (the project, or the run's own directory),
+/// `FLOW_CONTEXT_FILE` (the reference context as JSON, `context.json` of the station in the run's
+/// process directory) and, when it is small, `FLOW_CONTEXT` itself. The end of its output is the
+/// result, and what the host handed back of it is kept beside the context as `gate-<gate>.log`.
+pub(crate) async fn command_gate(
+    allowed: bool,
+    commands: Option<&Arc<dyn Commands>>,
+    engine: &Engine,
+    rec: &RunRecord,
+    station: &str,
+    g: &crate::GateDef,
+) -> GateResult {
     let fail = |detail: String| GateResult { pass: false, detail };
     if !allowed {
         return fail(format!("command gates are not turned on here: {} cannot run", g.name));
     }
+    let Some(commands) = commands else {
+        return fail(format!("the host runs no commands: {} cannot run", g.name));
+    };
     let Some(command) = g.command.clone().filter(|c| !c.trim().is_empty()) else {
         return fail(format!("gate {} has no command", g.name));
     };
@@ -131,98 +143,61 @@ pub(crate) async fn command_gate(allowed: bool, engine: &Engine, rec: &RunRecord
     if let Err(e) = written {
         return fail(format!("gate {}: {}: {e}", g.name, cwd.display()));
     }
-    let mut cmd = tokio::process::Command::new("sh");
-    cmd.arg("-c")
-        .arg(&command)
-        .current_dir(&cwd)
-        .env_clear()
-        .env("FLOW_RUN", &rec.id)
-        .env("FLOW_STATION", station)
-        .env("FLOW_WORKSPACE", &ws)
-        .env("FLOW_CONTEXT_FILE", &context_file)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    for k in GATE_ENV {
-        if let Some(v) = std::env::var_os(k) {
-            cmd.env(k, v);
-        }
-    }
+    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    let mut env = vec![
+        ("FLOW_RUN".to_string(), rec.id.clone()),
+        ("FLOW_STATION".to_string(), station.to_string()),
+        ("FLOW_WORKSPACE".to_string(), path(&ws)),
+        ("FLOW_CONTEXT_FILE".to_string(), path(&context_file)),
+    ];
     if context.len() <= GATE_CONTEXT_INLINE {
-        cmd.env("FLOW_CONTEXT", &context);
+        env.push(("FLOW_CONTEXT".to_string(), context));
     }
-    #[cfg(unix)]
-    cmd.process_group(0);
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return fail(format!("`{command}` did not start: {e}")),
+    let seconds = g.timeout_seconds();
+    let done = commands
+        .run(CommandRun {
+            run: rec.id.clone(),
+            station: station.to_string(),
+            gate: g.name.clone(),
+            command: command.clone(),
+            cwd,
+            env,
+            timeout: Duration::from_secs(seconds),
+            project_root: rec.project_root.as_deref().map(std::path::PathBuf::from),
+        })
+        .await;
+    // The host's note goes after what the runner says, on a line of its own.
+    let noted = |detail: String| match done.note.as_deref().filter(|n| !n.is_empty()) {
+        Some(note) if detail.is_empty() => note.to_string(),
+        Some(note) => format!("{detail}\n{note}"),
+        None => detail,
     };
-    let pid = child.id();
-    let tail = |r: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>| async move {
-        let mut kept: Vec<u8> = vec![];
-        let Some(mut r) = r else { return kept };
-        let mut buf = [0u8; 8192];
-        while let Ok(n) = r.read(&mut buf).await {
-            if n == 0 {
-                break;
-            }
-            kept.extend_from_slice(&buf[..n]);
-            if kept.len() > 2 * GATE_OUTPUT_READ {
-                kept.drain(..kept.len() - GATE_OUTPUT_READ);
-            }
-        }
-        kept
-    };
-    let out = tail(child.stdout.take().map(|o| Box::new(o) as _));
-    let err = tail(child.stderr.take().map(|o| Box::new(o) as _));
-    let waited = tokio::time::timeout(Duration::from_secs(g.timeout_seconds()), async {
-        let (o, e, status) = tokio::join!(out, err, child.wait());
-        (o, e, status)
-    })
-    .await;
-    let (o, e, status) = match waited {
-        Ok(v) => v,
-        Err(_) => {
-            // The whole group: a test runner's children too.
-            #[cfg(unix)]
-            if let Some(pid) = pid {
-                let _ = std::process::Command::new("kill").arg("-KILL").arg(format!("-{pid}")).status();
-            }
-            let _ = child.kill().await;
-            return fail(format!("`{command}` ran longer than {}s", g.timeout_seconds()));
-        }
-    };
-    let status = match status {
-        Ok(s) => s,
-        Err(e) => return fail(format!("`{command}` was lost: {e}")),
-    };
-    let mut text = String::from_utf8_lossy(&o).into_owned();
-    text.push_str(&String::from_utf8_lossy(&e));
+    if let Some(e) = &done.error {
+        return fail(noted(format!("`{command}` did not run: {e}")));
+    }
     let log = station_dir.join(format!("gate-{}.log", g.name));
-    if let Err(e) = std::fs::write(&log, &text) {
+    if let Err(e) = std::fs::write(&log, &done.output) {
         tracing::warn!(run = rec.id, gate = g.name, error = %e, "a gate's log not written");
     }
     let tail: String = {
-        let chars: Vec<char> = text.trim().chars().collect();
+        let chars: Vec<char> = done.output.trim().chars().collect();
         chars[chars.len().saturating_sub(GATE_OUTPUT_KEPT)..].iter().collect()
     };
-    match status.code() {
-        Some(0) => GateResult { pass: true, detail: tail },
-        code => fail(format!(
+    if done.timed_out {
+        return fail(noted(format!("`{command}` ran longer than {seconds}s")));
+    }
+    match done.exit {
+        Some(0) => GateResult { pass: true, detail: noted(tail) },
+        code => fail(noted(format!(
             "`{command}` exited with {}{}",
             code.map_or("a signal".to_string(), |c| c.to_string()),
             if tail.is_empty() { String::new() } else { format!(": {tail}") }
-        )),
+        ))),
     }
 }
 
-/// What a command gate's process keeps of this one's environment.
-const GATE_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM", "SHELL"];
 /// The largest context also given inline (`FLOW_CONTEXT`); a larger one only by its file.
 const GATE_CONTEXT_INLINE: usize = 32 * 1024;
-/// How much of each output stream is read and held at most.
-const GATE_OUTPUT_READ: usize = 64 * 1024;
 
 /// How much of a command gate's output its result keeps (the end of it).
 const GATE_OUTPUT_KEPT: usize = 2000;
@@ -232,7 +207,7 @@ mod tests {
     use super::*;
     use crate::kernel::host::{Gates, RunStore, StoreError, WorkItem};
     use crate::kernel::run::{Actor, CheckStatus, StationStatus};
-    use crate::runner::{RunnerConfig, ScriptedHost};
+    use crate::runner::{CommandResult, RunnerConfig, ScriptedHost};
     use crate::{CreateIn, Hooked, ManualClock, MemPacks, MemStore, ProjectLayout};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -325,71 +300,137 @@ mod tests {
         }
     }
 
-    fn command(cfg: &mut RunnerConfig) {
-        cfg.command_gates = true;
+    /// The host's commands, answering as told and keeping what they were asked to run.
+    struct Told {
+        asked: std::sync::Mutex<Vec<CommandRun>>,
+        answer: CommandResult,
     }
 
-    /// Where the run works, with the run in its environment and nothing of this process's but
-    /// the basics.
+    impl Told {
+        fn new(answer: CommandResult) -> Arc<Self> {
+            Arc::new(Self { asked: Default::default(), answer })
+        }
+        fn asked(&self) -> Vec<CommandRun> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Commands for Told {
+        async fn run(&self, c: CommandRun) -> CommandResult {
+            self.asked.lock().unwrap().push(c);
+            self.answer.clone()
+        }
+    }
+
+    fn exited(code: i32, output: &str) -> CommandResult {
+        CommandResult { exit: Some(code), output: output.into(), ..Default::default() }
+    }
+
+    /// Command gates on, run by `commands`.
+    fn by(commands: &Arc<Told>) -> impl FnOnce(&mut RunnerConfig) {
+        let commands: Arc<dyn Commands> = commands.clone();
+        move |cfg| {
+            cfg.command_gates = true;
+            cfg.commands = Some(commands);
+        }
+    }
+
+    /// The host is asked to run the command where the run works, with the run in its environment;
+    /// what it printed is the station's log and the end of it the detail.
     #[tokio::test]
     async fn a_command_gate_passes_on_status_0_where_the_run_works() {
-        std::env::set_var("HARNIX_FLOW_GATE_TEST_SECRET", "not for gates");
-        let g = Gated::new(
-            r#"{name: build, kind: command, command: 'test "$FLOW_STATION" = a && test -z "$HARNIX_FLOW_GATE_TEST_SECRET" && test -f "$FLOW_CONTEXT_FILE" && test "$(pwd -P)" = "$(cd "$FLOW_WORKSPACE" && pwd -P)" && echo built "$FLOW_RUN"'}"#,
-            Arc::new(MemStore::new()),
-            command,
-        )
-        .await;
+        let told = Told::new(exited(0, "built\n"));
+        let g = Gated::new("{name: build, kind: command, command: 'make build', timeout_seconds: 30}", Arc::new(MemStore::new()), by(&told)).await;
         g.run_it().await;
         let (station, check, detail) = g.judged().await;
         assert_eq!((station, check), (StationStatus::Passed, CheckStatus::Pass), "{detail}");
-        assert_eq!(detail, format!("built {}", g.run));
-        // The context it read and what it printed, in the station's process directory.
-        let dir = g._ws.path().join(&g.run).join(".harnix/runs").join(&g.run).join("stations/a");
+        assert_eq!(detail, "built");
+        let asked = told.asked();
+        assert_eq!(asked.len(), 1);
+        let c = &asked[0];
+        assert_eq!((c.run.as_str(), c.station.as_str(), c.gate.as_str(), c.command.as_str()), (g.run.as_str(), "a", "build", "make build"));
+        assert_eq!(c.timeout, Duration::from_secs(30));
+        let ws = g._ws.path().join(&g.run);
+        assert_eq!(c.cwd, ws, "the run's workspace");
+        let env: std::collections::BTreeMap<&str, &str> = c.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(env.keys().copied().collect::<Vec<_>>(), ["FLOW_CONTEXT", "FLOW_CONTEXT_FILE", "FLOW_RUN", "FLOW_STATION", "FLOW_WORKSPACE"]);
+        assert_eq!((env["FLOW_RUN"], env["FLOW_STATION"]), (g.run.as_str(), "a"));
+        assert_eq!(env["FLOW_WORKSPACE"], ws.to_string_lossy());
+        // The context it reads and what it printed, in the station's process directory.
+        let dir = ws.join(".harnix/runs").join(&g.run).join("stations/a");
+        assert_eq!(env["FLOW_CONTEXT_FILE"], dir.join("context.json").to_string_lossy());
         let context: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("context.json")).unwrap()).unwrap();
         assert_eq!(context["run"], g.run.as_str());
-        assert_eq!(std::fs::read_to_string(dir.join("gate-build.log")).unwrap().trim(), format!("built {}", g.run));
-        assert!(!g._ws.path().join(&g.run).join(".flow").exists());
+        assert_eq!(serde_json::from_str::<Value>(env["FLOW_CONTEXT"]).unwrap(), context);
+        assert_eq!(std::fs::read_to_string(dir.join("gate-build.log")).unwrap(), "built\n");
+        assert!(!ws.join(".flow").exists());
+    }
+
+    /// A relative `cwd` is under the run's workspace, and made.
+    #[tokio::test]
+    async fn a_command_gates_cwd_is_under_the_runs_workspace() {
+        let told = Told::new(exited(0, ""));
+        let g = Gated::new("{name: build, kind: command, command: 'true', cwd: sub/dir}", Arc::new(MemStore::new()), by(&told)).await;
+        g.run_it().await;
+        let cwd = told.asked()[0].cwd.clone();
+        assert_eq!(cwd, g._ws.path().join(&g.run).join("sub/dir"));
+        assert!(cwd.is_dir());
     }
 
     #[tokio::test]
     async fn a_command_gate_fails_on_any_other_status_with_the_end_of_its_output() {
-        let g = Gated::new(
-            "{name: build, kind: command, command: 'echo nope >&2; exit 3'}",
-            Arc::new(MemStore::new()),
-            command,
-        )
-        .await;
+        let told = Told::new(exited(3, "nope\n"));
+        let g = Gated::new("{name: build, kind: command, command: 'exit 3'}", Arc::new(MemStore::new()), by(&told)).await;
         g.run_it().await;
         let (station, check, detail) = g.judged().await;
         assert_eq!(check, CheckStatus::Fail);
         assert_ne!(station, StationStatus::Passed);
         assert!(detail.contains("exited with 3: nope"), "{detail}");
+        let signal = Told::new(CommandResult { exit: None, ..Default::default() });
+        let g = Gated::new("{name: build, kind: command, command: 'x'}", Arc::new(MemStore::new()), by(&signal)).await;
+        g.run_it().await;
+        assert!(g.judged().await.2.contains("exited with a signal"));
     }
 
     #[tokio::test]
     async fn a_command_gate_runs_only_where_command_gates_are_turned_on() {
-        let g = Gated::new("{name: build, kind: command, command: 'true'}", Arc::new(MemStore::new()), |_| {}).await;
+        let told = Told::new(exited(0, ""));
+        let commands: Arc<dyn Commands> = told.clone();
+        let g = Gated::new("{name: build, kind: command, command: 'true'}", Arc::new(MemStore::new()), |cfg| cfg.commands = Some(commands)).await;
         g.run_it().await;
         let (_, check, detail) = g.judged().await;
         assert_eq!(check, CheckStatus::Fail);
         assert!(detail.contains("command gates are not turned on here"), "{detail}");
+        assert!(told.asked().is_empty());
     }
 
     #[tokio::test]
-    async fn a_command_gate_that_runs_too_long_is_killed_and_fails() {
-        let g = Gated::new(
-            "{name: build, kind: command, command: 'sleep 30', timeout_seconds: 1}",
-            Arc::new(MemStore::new()),
-            command,
-        )
-        .await;
-        let started = std::time::Instant::now();
+    async fn a_command_gate_fails_where_the_host_runs_no_commands() {
+        let g = Gated::new("{name: build, kind: command, command: 'true'}", Arc::new(MemStore::new()), |cfg| cfg.command_gates = true).await;
         g.run_it().await;
-        assert!(started.elapsed() < Duration::from_secs(10));
         let (_, check, detail) = g.judged().await;
         assert_eq!(check, CheckStatus::Fail);
-        assert!(detail.contains("ran longer than 1s"), "{detail}");
+        assert!(detail.contains("the host runs no commands: build cannot run"), "{detail}");
+    }
+
+    #[tokio::test]
+    async fn a_command_that_ran_out_of_time_or_did_not_run_fails_with_the_hosts_note() {
+        let late = Told::new(CommandResult { timed_out: true, note: Some("ran here".into()), ..Default::default() });
+        let g = Gated::new("{name: build, kind: command, command: 'sleep 30', timeout_seconds: 1}", Arc::new(MemStore::new()), by(&late)).await;
+        g.run_it().await;
+        let (_, check, detail) = g.judged().await;
+        assert_eq!(check, CheckStatus::Fail);
+        assert_eq!(detail, "`sleep 30` ran longer than 1s\nran here");
+        let lost = Told::new(CommandResult { error: Some("refused".into()), ..Default::default() });
+        let g = Gated::new("{name: build, kind: command, command: 'x'}", Arc::new(MemStore::new()), by(&lost)).await;
+        g.run_it().await;
+        assert_eq!(g.judged().await.2, "`x` did not run: refused");
+        let noted = Told::new(CommandResult { exit: Some(0), note: Some("ran here".into()), ..Default::default() });
+        let g = Gated::new("{name: build, kind: command, command: 'true'}", Arc::new(MemStore::new()), by(&noted)).await;
+        g.run_it().await;
+        let (_, check, detail) = g.judged().await;
+        assert_eq!((check, detail.as_str()), (CheckStatus::Pass, "ran here"));
     }
 
     /// More conflicts than one operation retries: the result is offered again, not dropped.

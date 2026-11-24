@@ -177,6 +177,57 @@ async fn a_tool_gate_is_judged_on_the_spot_and_a_command_gate_is_handed_out() {
     assert_eq!(h.eng.dispatched_work(&rec, T0).len(), 1, "a command gate waiting is rebuilt after a restart");
 }
 
+/// The command a gate names runs where the host runs commands (here `sh -c` on this machine),
+/// with the run in its environment; the library runs none itself, so a host without commands
+/// fails the gate and says so.
+#[tokio::test]
+async fn a_command_gate_runs_through_the_hosts_commands() {
+    use harnix_flow::runner::{Commands, Runner, RunnerConfig, ScriptedHost};
+    use std::sync::Arc;
+    let ws = tempfile::tempdir().unwrap();
+    let packs = Arc::new(
+        packs()
+            .command_gates()
+            .gate_def(r#"{name: here, kind: command, command: 'test "$FLOW_STATION" = a && test -f "$FLOW_CONTEXT_FILE" && test -z "$HARNIX_FLOW_PARTS_SECRET" && echo ran "$FLOW_RUN"'}"#)
+            .flow("{name: cmd, stations: [{id: a, exit: [{kind: gate, gate: here}]}]}"),
+    );
+    std::env::set_var("HARNIX_FLOW_PARTS_SECRET", "not for gates");
+    for commands in [Some(Arc::new(LocalCommands) as Arc<dyn Commands>), None] {
+        let engine = Arc::new(
+            Engine::new(Arc::new(MemStore::new()), packs.clone())
+                .with_workspaces(ws.path())
+                .with_layout(ProjectLayout::new(".flow", ws.path().join("worktrees"), "flow")),
+        );
+        let ran = commands.is_some();
+        let cfg = RunnerConfig { command_gates: true, commands, guarded: vec![], ..Default::default() };
+        let rn = Runner::new(engine.clone(), ScriptedHost::new(), cfg);
+        rn.start().await;
+        let o = rn.start_run(CreateIn { flow: "cmd".into(), subject: "s".into(), ..Default::default() }, me()).await.unwrap();
+        let run = o.value["run"].as_str().unwrap().to_string();
+        rn.apply(o).await;
+        let check = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let rec = engine.record(&run).await.unwrap();
+                let c = rec.stations["a"].checks.iter().find(|c| c.kind == "gate").cloned().unwrap();
+                if c.status != CheckStatus::Wait {
+                    return c;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the gate is judged");
+        rn.stop(std::time::Duration::from_secs(5)).await;
+        if ran {
+            assert_eq!(check.status, CheckStatus::Pass, "{}", check.detail);
+            assert_eq!(check.detail, format!("ran {run}"));
+        } else {
+            assert_eq!(check.status, CheckStatus::Fail);
+            assert!(check.detail.contains("the host runs no commands"), "{}", check.detail);
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_gate_not_in_the_packs_is_a_problem() {
     let mut p = packs_with();

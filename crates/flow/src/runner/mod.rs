@@ -9,13 +9,14 @@
 //! questions in the runner's words.
 //!
 //! ```text
-//! host.rs      SessionHost and what goes over it: OpenSpec, Frame, TurnEnd, Decision, HostError
+//! host.rs      SessionHost and what goes over it: OpenSpec, Frame, TurnEnd, Decision, HostError;
+//!              Commands, which run a command gate's command
 //! state.rs     what the runner's tasks share: bindings, claims in hand, session locks, watches
 //! dispatch.rs  carrying out an Outcome: events, changes, hooks, and every work item handed on
 //! session.rs   a session task: opening (or finding) and binding its session, carrying the task
 //! turns.rs     a session task's turns: sending, judging, correcting, nudging, interrupting
 //! main.rs      the run's main session, watched: questions answered, usage counted, sub-agents noted
-//! gate.rs      a gate's work item; `command` gates
+//! gate.rs      a gate's work item; `command` gates around the host's commands
 //! hooks.rs     webhooks: queues, retries, signatures; the transport a host may replace
 //! project.rs   a run's output directory and process directory in its project; starting a run
 //! worktree.rs  a run in a worktree of its project: made at start, merged, kept or discarded after
@@ -66,7 +67,8 @@ use crate::kernel::run::{Actor, RunRecord, WorktreeEnd};
 use crate::packs::{MemPacks, ProjectPacks, ProjectTrust};
 
 pub use host::{
-    Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId, SessionInfo, ToolSpec, TurnEnd, Watch,
+    CommandResult, CommandRun, Commands, Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId,
+    SessionInfo, ToolSpec, TurnEnd, Watch,
 };
 pub use delete::{Deleted, DeletedRun, Item};
 pub use hooks::{HookTransport, QUEUE_KEPT};
@@ -111,8 +113,11 @@ pub struct RunnerConfig {
     pub project_profiles: BTreeSet<String>,
     /// The tools refused to a task unless a permission allows them ([`DEFAULT_GUARDED`]).
     pub guarded: Vec<String>,
-    /// Whether `command` gates may run: they run a command on this machine.
+    /// Whether `command` gates may run: they run a command where the host's [`Commands`] run it.
     pub command_gates: bool,
+    /// How a `command` gate's command runs; with none, a command gate fails (the library runs no
+    /// program itself).
+    pub commands: Option<Arc<dyn Commands>>,
     /// The lease the runner holds on the tasks it carries out (renewed while it works).
     pub lease_ms: u64,
     /// How often expired leases are looked for.
@@ -143,6 +148,7 @@ impl Default for RunnerConfig {
             project_profiles: BTreeSet::new(),
             guarded: DEFAULT_GUARDED.iter().map(|s| s.to_string()).collect(),
             command_gates: false,
+            commands: None,
             lease_ms: DEFAULT_LEASE_MS,
             tick_ms: 1000,
             hook_headers: "X-Flow".into(),

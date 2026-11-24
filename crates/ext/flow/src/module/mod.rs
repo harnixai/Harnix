@@ -5,6 +5,7 @@
 //! mod.rs       Flow, its builder, FlowHandle; the Extension impl (spaces, engine, start, stop)
 //! state.rs     what the extension's methods, scenes, topics and host share
 //! host.rs      HarnixSessionHost: the runner's sessions, through the hub
+//! commands.rs  how a command gate's command runs
 //! scenes.rs    the scene wrappers: flow-* (flow_state, flow_submit, flow_propose)
 //! author.rs    flow-author: the library's authoring tools in a scene, a conversation's focus
 //! methods.rs   flow.* — the device methods
@@ -31,6 +32,7 @@
 //! ```
 
 mod author;
+mod commands;
 mod host;
 mod methods;
 mod plugin_packs;
@@ -146,6 +148,7 @@ impl RunnerParts {
             project_profiles: sh.cfg.project_scenes.clone(),
             guarded: self.guarded.clone(),
             command_gates: self.command_gates,
+            commands: Some(Arc::new(commands::LocalCommands)),
             lease_ms: self.lease_ms,
             tick_ms: self.tick_ms,
             hook_headers: HOOK_HEADERS.into(),

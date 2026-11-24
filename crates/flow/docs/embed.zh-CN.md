@@ -111,7 +111,7 @@ Feature：
 
 `RunnerConfig` 是宿主提供给会话的和交进来的东西：`profiles`（定义里写的场景名，目录会列出来）、`submit_profiles`（其中用
 `flow_submit` 交付的）、`main_profile`、`project_profiles`（其会话需要项目的：没有项目的运行在自己的目录里做）、`guarded`
-（`DEFAULT_GUARDED`）、`command_gates`、`lease_ms`、`tick_ms`、`hook_headers`（投递头的前缀；Harnix 传 `X-Harnix`）、`recording`
+（`DEFAULT_GUARDED`）、`command_gates`、`commands`（命令门禁的命令怎么跑，见下）、`lease_ms`、`tick_ms`、`hook_headers`（投递头的前缀；Harnix 传 `X-Harnix`）、`recording`
 与 `main_recording`（回放的宿主用）、`programs`、`gates`、`hook_transport`，以及 `trust`（与流程包共用的 `Arc<ProjectTrust>`）。
 `CatalogPacks::new(&cfg, templates)` 把宿主的流程包包一层，加上派工器要往目录里添的东西（场景、守住的工具、命令门禁开没开、宿主
 自己的模板），并给每个项目一个视图（先 `set_layout`）。
@@ -159,6 +159,18 @@ Feature：
 
 `ScriptedHost`（`runner::testing`）是按脚本（`Turn::{Ends, Runs, Asks, Errors}`，按站、主会话、共享键）答话的 `SessionHost`：
 有了它，派工器不用模型就能把整个流程包从头跑到尾（`tests/runner.rs`、`examples/flowctl.rs`）。
+
+### 命令门禁的命令：`Commands`
+
+库不跑任何程序。`command` 门禁在宿主的 `Commands`（`runner::host`，`RunnerConfig.commands`）跑它的地方跑——本机，或引擎的
+沙箱；开了 `command_gates` 却没给 `Commands`，门禁失败（「the host runs no commands」）。命令以外的都是派工器的：解析门禁的
+`cwd`（相对的在运行的工作区下，不写就是工作区）并建好，写这一站的 `context.json`，交出
+`CommandRun { run, station, gate, command, cwd, env, timeout, project_root }`，`env` 里是运行——`FLOW_RUN`、`FLOW_STATION`、
+`FLOW_WORKSPACE`、`FLOW_CONTEXT_FILE`，小的时候还有 `FLOW_CONTEXT`。宿主答 `CommandResult { exit, output, timed_out, error, note }`；
+派工器把 `output` 存成 `gate-<gate>.log` 再判：退出码 0 通过，detail 是输出的末尾；别的退出码、超时、`error` 都失败；`note`
+是宿主加进 detail 的一行（命令在哪跑的）。在本机跑命令的宿主只给命令它环境里的基本项（`PATH`、`HOME`、语言区域……），每条命令
+一个自己的进程组，到时间整组杀掉：`tests/common/mod.rs` 和 `examples/flowctl.rs` 各带一个这样的 `LocalCommands`。Harnix 经它的
+引擎跑门禁的命令，在引擎的沙箱里、按引擎的权限（`docs/harnix-ext.md`）。
 
 ### 它在项目里写在哪：`ProjectLayout`
 

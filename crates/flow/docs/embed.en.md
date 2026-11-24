@@ -134,7 +134,8 @@ host's methods call.
 `RunnerConfig` is what the host offers sessions and hands in: `profiles` (the scene names
 definitions write, which the catalog offers), `submit_profiles` (those whose sessions hand in with
 `flow_submit`), `main_profile`, `project_profiles` (whose sessions need a project: a run of none
-works in a directory of its own), `guarded` (`DEFAULT_GUARDED`), `command_gates`, `lease_ms`,
+works in a directory of its own), `guarded` (`DEFAULT_GUARDED`), `command_gates`, `commands`
+(how a command gate's command runs, below), `lease_ms`,
 `tick_ms`, `hook_headers` (the prefix of a delivery's headers; Harnix: `X-Harnix`), `recording`
 and `main_recording` (hosts that replay), `programs`, `gates`, `hook_transport`, and `trust` (an
 `Arc<ProjectTrust>` shared with the packs). `CatalogPacks::new(&cfg, templates)` wraps the host's
@@ -200,6 +201,24 @@ failure; the lease lapses and the next start recovers) or `Other` (logged, as `U
 (`Turn::{Ends, Runs, Asks, Errors}`), by station, for the main session, or for a shared key: with
 it the runner drives a whole pack from start to finish with no model (`tests/runner.rs`,
 `examples/flowctl.rs`).
+
+### A command gate's command: `Commands`
+
+The library runs no program. A `command` gate runs where the host's `Commands` (`runner::host`,
+`RunnerConfig.commands`) runs it — on this machine, in an engine's sandbox — and with
+`command_gates` on but no `Commands` the gate fails ("the host runs no commands"). The runner does
+everything around the command: it resolves the gate's `cwd` (a relative one under the run's
+workspace; the workspace when absent) and makes it, writes the station's `context.json`, and hands
+over a `CommandRun { run, station, gate, command, cwd, env, timeout, project_root }` whose `env`
+carries the run — `FLOW_RUN`, `FLOW_STATION`, `FLOW_WORKSPACE`, `FLOW_CONTEXT_FILE` and, when small,
+`FLOW_CONTEXT`. The host answers a `CommandResult { exit, output, timed_out, error, note }`; the
+runner keeps `output` as `gate-<gate>.log` and judges it: exit status 0 passes with the end of the
+output as the detail, another status, a timeout or an `error` fails, and `note` is a line the host
+adds to the detail (where the command ran). A host that runs commands on its own machine gives
+them only the basics of its environment (`PATH`, `HOME`, the locale…), runs each in a process
+group of its own and kills the group when time is up: `tests/common/mod.rs` and
+`examples/flowctl.rs` each carry such a `LocalCommands`. Harnix runs a gate's command through its
+engine, in the engine's sandbox and under its permissions (`docs/harnix-ext.md`).
 
 ### Where it writes for a project: `ProjectLayout`
 

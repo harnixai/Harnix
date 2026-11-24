@@ -1,4 +1,5 @@
-//! What the runner asks of its host about sessions: [`SessionHost`].
+//! What the runner asks of its host: sessions ([`SessionHost`]) and a command gate's command
+//! ([`Commands`]).
 //!
 //! The runner knows runs, stations, tasks, profiles (the scene names definitions write), how a
 //! task hands in and what a permission question is; it does not know what a session is made of.
@@ -25,6 +26,7 @@
 
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::time::Duration;
 
 use futures::Stream;
 use serde::{Deserialize, Serialize};
@@ -296,6 +298,54 @@ pub trait SessionHost: Send + Sync {
     async fn run_deleted(&self, _run: &str, _sessions: &[SessionId]) -> Result<(), HostError> {
         Ok(())
     }
+}
+
+/// How a `command` gate's command runs: the host's to decide — on this machine, in an engine's
+/// sandbox, nowhere. The library runs no program itself. The runner does the rest around it: it
+/// resolves where the command runs and makes the directory, writes the station's `context.json`,
+/// puts the run in the environment, keeps the output as `gate-<gate>.log` and judges the result
+/// (exit status 0 passes).
+#[async_trait::async_trait]
+pub trait Commands: Send + Sync {
+    async fn run(&self, c: CommandRun) -> CommandResult;
+}
+
+/// A command gate's command, to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CommandRun {
+    pub run: String,
+    pub station: String,
+    pub gate: String,
+    /// The command line, for `sh -c` or the like. It holds no references: the run reaches it in
+    /// [`CommandRun::env`].
+    pub command: String,
+    /// Where it runs, made already: the gate's `cwd` resolved, else the run's workspace.
+    pub cwd: PathBuf,
+    /// What the run puts in its environment: `FLOW_RUN`, `FLOW_STATION`, `FLOW_WORKSPACE`,
+    /// `FLOW_CONTEXT_FILE` and, when the context is small, `FLOW_CONTEXT`. Of the host's own
+    /// environment the command needs only the basics (`PATH`, `HOME`, the locale…): no provider
+    /// key, no hook secret.
+    pub env: Vec<(String, String)>,
+    /// How long it may run; stopped after, with whatever it started.
+    pub timeout: Duration,
+    /// The run's project, when it has one.
+    pub project_root: Option<PathBuf>,
+}
+
+/// What became of a command.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandResult {
+    /// Its exit status; `None` when it did not exit of itself (a signal, stopped for its time).
+    pub exit: Option<i32>,
+    /// What it printed, its output then its errors; a host may keep only the end of a long one.
+    pub output: String,
+    /// It ran out of time and was stopped.
+    pub timed_out: bool,
+    /// Why it did not run, or was lost.
+    pub error: Option<String>,
+    /// A line the host adds to the gate's detail: where or how the command ran.
+    pub note: Option<String>,
 }
 
 #[cfg(test)]
