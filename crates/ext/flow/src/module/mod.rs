@@ -6,6 +6,7 @@
 //! state.rs     what the extension's methods, scenes, topics and host share
 //! host.rs      HarnixSessionHost: the runner's sessions, through the hub
 //! commands.rs  how a command gate's command runs
+//! hooks.rs     HarnixWebhooks: how a flow's webhooks go out
 //! scenes.rs    the scene wrappers: flow-* (flow_state, flow_submit, flow_propose)
 //! author.rs    flow-author: the library's authoring tools in a scene, a conversation's focus
 //! methods.rs   flow.* — the device methods
@@ -33,6 +34,7 @@
 
 mod author;
 mod commands;
+mod hooks;
 mod host;
 mod methods;
 mod plugin_packs;
@@ -52,12 +54,13 @@ use crate::dryrun::{Sandbox, SandboxConfig};
 use crate::kernel::engine::{Engine, DEFAULT_LEASE_MS};
 use crate::kernel::host::{Authorizer, Event, Gates, Outcome, Packs, Programs, RunStore, Tools, WorkItem};
 use crate::kernel::FlowError;
-use crate::runner::{CatalogPacks, EndError, MainRecordingFn, RecordingFn, Runner, RunnerConfig};
+use crate::runner::{CatalogPacks, EndError, HookTransport, MainRecordingFn, RecordingFn, Runner, RunnerConfig};
 use crate::store::FileStore;
 
 pub use crate::kernel::protocol::matches_any;
 pub use crate::runner::DEFAULT_GUARDED;
 pub use author::{AUTHOR_PROMPT, AUTHOR_SCENE, AUTHOR_TOOLS, NO_FOCUS};
+pub use hooks::HarnixWebhooks;
 pub use scenes::{TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
 pub use state::{session_name, session_ref};
 
@@ -135,6 +138,7 @@ struct RunnerParts {
     guarded: Vec<String>,
     recording: Option<RecordingFn>,
     main_recording: Option<MainRecordingFn>,
+    hook_transport: Arc<dyn HookTransport>,
     lease_ms: u64,
     tick_ms: u64,
 }
@@ -156,7 +160,7 @@ impl RunnerParts {
             main_recording: self.main_recording.clone(),
             programs: self.programs.clone(),
             gates: self.gates.clone(),
-            hook_transport: None,
+            hook_transport: Some(self.hook_transport.clone()),
             trust: sh.projects.clone(),
         }
     }
@@ -212,6 +216,7 @@ pub struct FlowBuilder {
     main_recording: Option<MainRecordingFn>,
     conversation_recording: Option<ConversationRecordingFn>,
     main_scene: Option<String>,
+    hook_transport: Option<Arc<dyn HookTransport>>,
     lease_ms: u64,
     tick_ms: u64,
 }
@@ -237,6 +242,7 @@ impl Default for FlowBuilder {
             main_recording: None,
             conversation_recording: None,
             main_scene: None,
+            hook_transport: None,
             lease_ms: DEFAULT_LEASE_MS,
             tick_ms: 1000,
         }
@@ -410,6 +416,15 @@ impl FlowBuilder {
         self
     }
 
+    /// How the hooks' webhooks go out: [`HarnixWebhooks`] by default (HTTP from this process, through
+    /// the environment's proxy, none for this machine). The application's own egress policy for
+    /// hooks — an allow list of hosts, a proxy, a queue of its own, or none at all — is a
+    /// transport given here.
+    pub fn hook_transport(mut self, transport: Arc<dyn HookTransport>) -> Self {
+        self.hook_transport = Some(transport);
+        self
+    }
+
     /// The lease the runner holds on the tasks it carries out (it renews it while working).
     pub fn lease_ms(mut self, ms: u64) -> Self {
         self.lease_ms = ms.max(1000);
@@ -453,6 +468,7 @@ impl FlowBuilder {
             guarded: self.guarded.clone(),
             recording: self.recording.clone(),
             main_recording: self.main_recording.clone(),
+            hook_transport: self.hook_transport.clone().unwrap_or_else(|| Arc::new(HarnixWebhooks::new())),
             lease_ms: self.lease_ms,
             tick_ms: self.tick_ms,
         };
@@ -753,6 +769,26 @@ mod tests {
         assert!(why.contains("Note*") && why.contains("ns__*"), "{why}");
         // The catalog carries what is guarded, for validation.
         assert_eq!(ok.packs.catalog().guarded, ["Bash", "mcp__db__*"]);
+    }
+
+    /// Hooks go out through the extension's own HTTP client unless the application gives a
+    /// transport of its own.
+    #[test]
+    fn the_hooks_transport_is_harnixs_unless_the_application_gives_one() {
+        struct Nowhere;
+        #[async_trait::async_trait]
+        impl HookTransport for Nowhere {
+            async fn post(&self, _: &str, _: &[(String, String)], _: Vec<u8>) -> Result<u16, String> {
+                Err("not here".into())
+            }
+        }
+        let transport = |flow: &Flow| lock(&flow.runner).as_ref().unwrap().config(&flow.sh).hook_transport.unwrap();
+        let mine: Arc<dyn HookTransport> = Arc::new(Nowhere);
+        let given = Flow::builder().hook_transport(mine.clone()).build();
+        assert!(Arc::ptr_eq(&transport(&given), &mine));
+        let default = Flow::builder().build();
+        assert!(!Arc::ptr_eq(&transport(&default), &mine));
+        assert_eq!(lock(&default.runner).as_ref().unwrap().config(&default.sh).hook_headers, HOOK_HEADERS);
     }
 
     #[test]

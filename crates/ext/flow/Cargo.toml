@@ -39,7 +39,7 @@ futures     = { workspace = true }
 # The extension interface, and the scenes and tools it gives the engine in Harnix's words.
 harnix-ext      = { workspace = true }
 anyhow          = { workspace = true }
-# Hooks' webhooks (xops-04 §5).
+# Hooks' webhooks: the flow library has no HTTP client, the extension posts them (`module/hooks.rs`).
 reqwest         = { workspace = true }
 ts-rs           = { workspace = true, optional = true }
 
