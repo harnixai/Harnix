@@ -799,6 +799,7 @@ fn every_harnix_dependency_resolves() {
         "ext/flow",
         "ext/harnix-app",
         "flow",
+        "ext/metrics",
         "ext/observability",
         "ext/packages",
         "ext/plugins",
@@ -896,6 +897,7 @@ mod rules {
             "harnix-ext-plugins",
             "harnix-ext-observability",
             "harnix-ext-devices",
+            "harnix-ext-metrics",
             "harnix-ext-flow",
             "harnix-ext-schedule",
         ];
@@ -909,6 +911,7 @@ mod rules {
             "harnix-ext-plugins",
             "harnix-ext-observability",
             "harnix-ext-devices",
+            "harnix-ext-metrics",
             "harnix-ext-flow",
             "harnix-ext-schedule",
         ];

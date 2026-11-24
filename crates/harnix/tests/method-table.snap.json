@@ -2906,6 +2906,76 @@
         "hub_owned": false,
         "refused": null,
         "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "metrics.clear",
+      "owner": "ext:metrics"
+    },
+    {
+      "access": {
+        "consequential": true,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "metrics.configure",
+      "owner": "ext:metrics"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "metrics.status",
+      "owner": "ext:metrics"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "metrics.tools",
+      "owner": "ext:metrics"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "metrics.usage",
+      "owner": "ext:metrics"
+    },
+    {
+      "access": {
+        "consequential": true,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
         "scope": "session"
       },
       "kind": "method",

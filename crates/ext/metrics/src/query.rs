@@ -1,0 +1,617 @@
+//! The figures read from the ledger: `metrics.usage` (totals, and rows grouped by what was asked)
+//! and `metrics.tools` (each tool's calls, failures and times).
+//!
+//! **What is counted.** A turn's usage is the engine's for the whole turn: its own calls, its side
+//! calls, its sub-agents' (a background one's up to the turn's end). A task a tool call of a turn
+//! started is in that turn's usage and is not counted again; a task no turn started (a sub-agent
+//! the host started itself) is counted on its own, as `tasks`.
+//!
+//! **By model or provider.** A turn's steps say which model and provider served each of its own
+//! calls; what the turn used past its steps (side calls, sub-agents) is put under no model. So
+//! grouped this way the rows still add up to the totals, and no row has a three-way split.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use crate::day;
+use crate::ledger::{Parts, Place, Row, Tokens, TurnRow};
+
+/// The most days a window may be.
+pub const MAX_DAYS: u32 = 366;
+const DEFAULT_DAYS: u32 = 30;
+/// The furthest an offset from UTC goes, in minutes.
+const MAX_OFFSET: i32 = 14 * 60;
+
+fn default_days() -> u32 {
+    DEFAULT_DAYS
+}
+
+/// What a row may be grouped by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dim {
+    Day,
+    Model,
+    Provider,
+    Scene,
+    Space,
+    Project,
+    Origin,
+}
+
+impl Dim {
+    fn name(self) -> &'static str {
+        match self {
+            Dim::Day => "day",
+            Dim::Model => "model",
+            Dim::Provider => "provider",
+            Dim::Scene => "scene",
+            Dim::Space => "space",
+            Dim::Project => "project",
+            Dim::Origin => "origin",
+        }
+    }
+
+    fn splits(self) -> bool {
+        matches!(self, Dim::Model | Dim::Provider)
+    }
+}
+
+/// Only what matches every one given.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Filter {
+    pub instance: Option<String>,
+    pub session_id: Option<String>,
+    pub space: Option<String>,
+    pub scene: Option<String>,
+    pub project: Option<String>,
+    pub origin: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+}
+
+impl Filter {
+    fn splits(&self) -> bool {
+        self.provider.is_some() || self.model.is_some()
+    }
+
+    fn passes(&self, atom: &Atom) -> bool {
+        let at = &atom.at;
+        let is = |want: &Option<String>, have: Option<&str>| want.as_deref().is_none_or(|w| have == Some(w));
+        is(&self.instance, Some(&at.instance))
+            && is(&self.session_id, Some(&at.session_id))
+            && is(&self.space, Some(&at.space))
+            && is(&self.scene, at.scene.as_deref())
+            && is(&self.project, at.project.as_deref())
+            && is(&self.origin, at.origin.as_deref())
+            && is(&self.provider, atom.provider.as_deref())
+            && is(&self.model, atom.model.as_deref())
+    }
+
+    fn passes_place(&self, at: &Place) -> bool {
+        let is = |want: &Option<String>, have: Option<&str>| want.as_deref().is_none_or(|w| have == Some(w));
+        is(&self.instance, Some(&at.instance))
+            && is(&self.session_id, Some(&at.session_id))
+            && is(&self.space, Some(&at.space))
+            && is(&self.scene, at.scene.as_deref())
+            && is(&self.project, at.project.as_deref())
+            && is(&self.origin, at.origin.as_deref())
+    }
+}
+
+/// `metrics.usage`'s params.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsageParams {
+    #[serde(default = "default_days")]
+    pub days: u32,
+    #[serde(default)]
+    pub tz_offset_min: i32,
+    #[serde(default)]
+    pub by: Vec<Dim>,
+    #[serde(default)]
+    pub filter: Filter,
+}
+
+/// `metrics.tools`'s params.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsParams {
+    #[serde(default = "default_days")]
+    pub days: u32,
+    #[serde(default)]
+    pub tz_offset_min: i32,
+    #[serde(default)]
+    pub filter: Filter,
+}
+
+/// The window's days and offset, checked.
+pub fn checked(days: u32, offset: i32) -> Result<(u32, i32), String> {
+    if !(1..=MAX_DAYS).contains(&days) {
+        return Err(format!("`days` is 1 to {MAX_DAYS}"));
+    }
+    if !(-MAX_OFFSET..=MAX_OFFSET).contains(&offset) {
+        return Err(format!("`tz_offset_min` is -{MAX_OFFSET} to {MAX_OFFSET}"));
+    }
+    Ok((days, offset))
+}
+
+/// One share of what was used, with where it belongs.
+struct Atom<'a> {
+    at: &'a Place,
+    day: i64,
+    turn: Option<&'a str>,
+    provider: Option<&'a str>,
+    model: Option<&'a str>,
+    tokens: Tokens,
+    api_calls: u64,
+    tool_calls: u64,
+    model_ms: u64,
+    errors: u64,
+    partial: u64,
+    /// The turn's three-way split, the whole of it (a turn's atom when the turn is not split).
+    parts: Option<Parts>,
+    /// Used by a task no turn started.
+    task: bool,
+}
+
+/// What a set of atoms came to.
+#[derive(Default)]
+struct Figures {
+    turns: BTreeSet<(String, String, String)>,
+    sessions: BTreeSet<(String, String)>,
+    tasks: u64,
+    tokens: Tokens,
+    api_calls: u64,
+    tool_calls: u64,
+    model_ms: u64,
+    errors: u64,
+    partial: u64,
+    own: Tokens,
+    side: Tokens,
+    delegates: Tokens,
+    /// Of turns the engine did not split.
+    unsplit: Tokens,
+    of_tasks: Tokens,
+    split: bool,
+}
+
+impl Figures {
+    fn add(&mut self, atom: &Atom<'_>) {
+        let session = (atom.at.instance.clone(), atom.at.session_id.clone());
+        if let Some(turn) = atom.turn {
+            self.turns.insert((session.0.clone(), session.1.clone(), turn.to_string()));
+        }
+        self.sessions.insert(session);
+        self.tokens.add(&atom.tokens);
+        self.api_calls += atom.api_calls;
+        self.tool_calls += atom.tool_calls;
+        self.model_ms += atom.model_ms;
+        self.errors += atom.errors;
+        self.partial += atom.partial;
+        if atom.task {
+            self.tasks += 1;
+            self.of_tasks.add(&atom.tokens);
+        } else if let Some(parts) = &atom.parts {
+            self.own.add(&parts.own);
+            self.side.add(&parts.side);
+            self.delegates.add(&parts.delegates);
+        } else if atom.turn.is_some() && !self.split {
+            self.unsplit.add(&atom.tokens);
+        }
+    }
+
+    fn json(&self) -> Map<String, Value> {
+        let mut out = Map::new();
+        out.insert("turns".into(), json!(self.turns.len()));
+        out.insert("sessions".into(), json!(self.sessions.len()));
+        out.insert("tasks".into(), json!(self.tasks));
+        out.insert("api_calls".into(), json!(self.api_calls));
+        out.insert("tool_calls".into(), json!(self.tool_calls));
+        out.insert("errors".into(), json!(self.errors));
+        out.insert("partial".into(), json!(self.partial));
+        out.insert("usage".into(), json!(self.tokens));
+        out.insert("total_tokens".into(), json!(self.tokens.total()));
+        out.insert("model_ms".into(), json!(self.model_ms));
+        if !self.split {
+            out.insert(
+                "breakdown".into(),
+                json!({"own": self.own, "side": self.side, "delegates": self.delegates, "unsplit": self.unsplit, "tasks": self.of_tasks}),
+            );
+        }
+        out
+    }
+}
+
+fn step_index(rows: &[Row]) -> HashMap<(&str, &str, &str), Vec<&crate::ledger::StepRow>> {
+    let mut steps: HashMap<(&str, &str, &str), Vec<&crate::ledger::StepRow>> = HashMap::new();
+    for row in rows {
+        if let Row::Step(step) = row {
+            steps.entry((&step.at.instance, &step.at.session_id, &step.turn_id)).or_default().push(step);
+        }
+    }
+    steps
+}
+
+/// The atoms of the rows: a turn whole, or — `split` — its steps and what it used past them; each
+/// task no turn started.
+fn atoms<'a>(rows: &'a [Row], offset: i32, split: bool) -> Vec<Atom<'a>> {
+    let steps = step_index(rows);
+    let mut atoms = Vec::new();
+    for row in rows {
+        match row {
+            Row::Turn(turn) => {
+                let own = steps.get(&(turn.at.instance.as_str(), turn.at.session_id.as_str(), turn.turn_id.as_str()));
+                turn_atoms(turn, own.map(Vec::as_slice).unwrap_or(&[]), offset, split, &mut atoms);
+            }
+            Row::Task(task) if !task.in_turn => atoms.push(Atom {
+                at: &task.at,
+                day: day::day_of(task.ts, offset),
+                turn: None,
+                provider: task.provider.as_deref(),
+                model: task.model.as_deref(),
+                tokens: task.usage,
+                api_calls: 0,
+                tool_calls: 0,
+                model_ms: 0,
+                errors: 0,
+                partial: 0,
+                parts: None,
+                task: true,
+            }),
+            _ => {}
+        }
+    }
+    atoms
+}
+
+fn turn_atoms<'a>(turn: &'a TurnRow, steps: &[&'a crate::ledger::StepRow], offset: i32, split: bool, atoms: &mut Vec<Atom<'a>>) {
+    let day = day::day_of(turn.ts, offset);
+    let base = |tokens: Tokens| Atom {
+        at: &turn.at,
+        day,
+        turn: Some(turn.turn_id.as_str()),
+        provider: None,
+        model: None,
+        tokens,
+        api_calls: 0,
+        tool_calls: 0,
+        model_ms: 0,
+        errors: 0,
+        partial: 0,
+        parts: None,
+        task: false,
+    };
+    let model_ms: u64 = steps.iter().filter_map(|s| s.ms).sum();
+    let api_calls = turn.api_calls.unwrap_or(steps.len() as u64);
+    let (errors, partial) = (u64::from(turn.error.is_some()), u64::from(turn.partial));
+    if !split {
+        atoms.push(Atom {
+            api_calls,
+            tool_calls: turn.tool_calls.unwrap_or(0),
+            model_ms,
+            errors,
+            partial,
+            parts: turn.breakdown,
+            ..base(turn.usage)
+        });
+        return;
+    }
+    let mut heard = Tokens::default();
+    let first = atoms.len();
+    for step in steps {
+        heard.add(&step.usage);
+        atoms.push(Atom {
+            provider: step.provider.as_deref(),
+            model: step.model.as_deref(),
+            api_calls: 1,
+            model_ms: step.ms.unwrap_or(0),
+            ..base(step.usage)
+        });
+    }
+    let rest = turn.usage.less(&heard);
+    let rest_calls = api_calls.saturating_sub(steps.len() as u64);
+    if !rest.is_zero() || rest_calls > 0 || atoms.len() == first {
+        atoms.push(Atom { api_calls: rest_calls, ..base(rest) });
+    }
+    // The turn's own counts go with its last share.
+    let last = atoms.last_mut().expect("a turn has a share");
+    last.tool_calls = turn.tool_calls.unwrap_or(0);
+    last.errors = errors;
+    last.partial = partial;
+}
+
+fn dim_value(atom: &Atom<'_>, dim: Dim) -> Value {
+    let text = |v: Option<&str>| v.map_or(Value::Null, |v| json!(v));
+    match dim {
+        Dim::Day => json!(day::date(atom.day)),
+        Dim::Model => text(atom.model),
+        Dim::Provider => text(atom.provider),
+        Dim::Scene => text(atom.at.scene.as_deref()),
+        Dim::Space => json!(atom.at.space),
+        Dim::Project => text(atom.at.project.as_deref()),
+        Dim::Origin => text(atom.at.origin.as_deref()),
+    }
+}
+
+/// `metrics.usage` over `rows`, the ledger's rows from the window's start on.
+pub fn usage(rows: &[Row], params: &UsageParams, since_ms: u64, days: &[String]) -> Value {
+    let offset = params.tz_offset_min;
+    let mut by: Vec<Dim> = params.by.clone();
+    by.dedup();
+    let in_window = |a: &Atom<'_>| params.filter.passes(a);
+
+    let totals_split = params.filter.splits();
+    let mut totals = Figures { split: totals_split, ..Figures::default() };
+    for atom in atoms(rows, offset, totals_split).iter().filter(|a| in_window(a)) {
+        totals.add(atom);
+    }
+
+    let split = totals_split || by.iter().any(|d| d.splits());
+    let mut groups: BTreeMap<Vec<String>, (Map<String, Value>, Figures)> = BTreeMap::new();
+    if !by.is_empty() {
+        for atom in atoms(rows, offset, split).iter().filter(|a| in_window(a)) {
+            let key: Map<String, Value> = by.iter().map(|d| (d.name().to_string(), dim_value(atom, *d))).collect();
+            let sort: Vec<String> = key.values().map(Value::to_string).collect();
+            groups.entry(sort).or_insert_with(|| (key, Figures { split, ..Figures::default() })).1.add(atom);
+        }
+    }
+
+    let dropped: u64 = rows.iter().filter_map(|r| if let Row::Dropped { n, .. } = r { Some(*n) } else { None }).sum();
+    let groups: Vec<Value> = groups
+        .into_values()
+        .map(|(key, figures)| {
+            let mut row = figures.json();
+            row.insert("key".into(), Value::Object(key));
+            Value::Object(row)
+        })
+        .collect();
+    json!({
+        "since_ms": since_ms,
+        "days": days,
+        "by": by,
+        "totals": Value::Object(totals.json()),
+        "groups": groups,
+        "dropped": dropped,
+    })
+}
+
+/// The value at the fraction `p` of sorted `values`, by nearest rank.
+fn percentile(sorted: &[u64], p: f64) -> Option<u64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    let rank = (p * sorted.len() as f64).ceil() as usize;
+    Some(sorted[rank.clamp(1, sorted.len()) - 1])
+}
+
+/// `metrics.tools` over `rows`: each tool's calls, failures and times, slowest (by p95) first.
+pub fn tools(rows: &[Row], params: &ToolsParams, since_ms: u64, days: &[String]) -> Value {
+    #[derive(Default)]
+    struct Tool {
+        calls: u64,
+        errors: u64,
+        unanswered: u64,
+        ms: Vec<u64>,
+    }
+    let mut by_name: BTreeMap<&str, Tool> = BTreeMap::new();
+    for row in rows {
+        let Row::Tool(call) = row else { continue };
+        if !params.filter.passes_place(&call.at) || params.filter.splits() {
+            continue;
+        }
+        let tool = by_name.entry(call.name.as_str()).or_default();
+        tool.calls += 1;
+        match call.is_error {
+            Some(true) => tool.errors += 1,
+            Some(false) => {}
+            None => tool.unanswered += 1,
+        }
+        tool.ms.extend(call.ms);
+    }
+    let mut out: Vec<(Option<u64>, Value)> = by_name
+        .into_iter()
+        .map(|(name, mut tool)| {
+            tool.ms.sort_unstable();
+            let (p50, p95) = (percentile(&tool.ms, 0.50), percentile(&tool.ms, 0.95));
+            let row = json!({
+                "name": name,
+                "calls": tool.calls,
+                "errors": tool.errors,
+                "unanswered": tool.unanswered,
+                "error_rate": tool.errors as f64 / tool.calls as f64,
+                "p50_ms": p50,
+                "p95_ms": p95,
+                "max_ms": tool.ms.last(),
+                "total_ms": tool.ms.iter().sum::<u64>(),
+            });
+            (p95, row)
+        })
+        .collect();
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    json!({
+        "since_ms": since_ms,
+        "days": days,
+        "tools": out.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use harnix_ext::{SessionRecord, StepRecord, TaskRecord, ToolRecord};
+    use serde_json::json;
+
+    use super::*;
+    use crate::ledger::tests::{turn, DAY};
+    use crate::ledger::{rows_of, Places};
+
+    fn params(by: &[Dim], filter: Filter) -> UsageParams {
+        UsageParams { days: 30, tz_offset_min: 0, by: by.to_vec(), filter }
+    }
+
+    fn step(n: u64, model: &str, provider: &str, input: u64, ms: u64) -> StepRecord {
+        let mut step = StepRecord::new(n);
+        step.usage = json!({"input_tokens": input});
+        step.model = Some(model.into());
+        step.provider = Some(provider.into());
+        step.ms = Some(ms);
+        step
+    }
+
+    /// Two turns of two sessions and projects, a sub-agent the host started, and one a tool call
+    /// started.
+    fn ledger() -> Vec<Row> {
+        let mut places = Places::default();
+        let mut rows = Vec::new();
+        let mut a = turn("s1", "t1", 10 * DAY + 3_600_000);
+        a.space = "flow".into();
+        a.project_root = Some("/p/one".into());
+        a.origin = Some("ext:flow".into());
+        a.scene_layer = Some("code".into());
+        a.usage = json!({"input_tokens": 100, "output_tokens": 10});
+        a.usage_breakdown = Some(json!({"own": {"input_tokens": 70, "output_tokens": 10}, "side": {"input_tokens": 10}, "delegates": {"input_tokens": 20}}));
+        a.api_calls = Some(3);
+        a.tool_calls = Some(1);
+        a.steps = vec![step(0, "m1", "anthropic", 40, 500), step(1, "m2", "deepseek", 30, 300)];
+        let mut tool = ToolRecord::new("u1", "Bash");
+        tool.ms = Some(1200);
+        tool.is_error = Some(true);
+        a.tools.push(tool);
+        rows.extend(rows_of(&SessionRecord::Turn(a), &mut places));
+
+        let mut b = turn("s2", "t2", 11 * DAY + 60_000);
+        b.project_root = Some("/p/two".into());
+        b.origin = Some("device".into());
+        b.usage = json!({"input_tokens": 50, "cache_read_input_tokens": 500});
+        let mut only = step(0, "m1", "anthropic", 50, 900);
+        only.usage["cache_read_input_tokens"] = json!(500);
+        b.steps = vec![only];
+        b.error = Some(harnix_ext::TurnErrorRecord::new(None, Some("overloaded".into())));
+        b.partial = true;
+        for (i, ms) in [10, 20, 30, 40].into_iter().enumerate() {
+            let mut tool = ToolRecord::new(format!("r{i}"), "Read");
+            tool.ms = Some(ms);
+            tool.is_error = Some(false);
+            b.tools.push(tool);
+        }
+        rows.extend(rows_of(&SessionRecord::Turn(b), &mut places));
+
+        let mut host = TaskRecord::new("main", "s1", "k1");
+        host.space = "flow".into();
+        host.usage = json!({"output_tokens": 7});
+        host.model = Some("m3".into());
+        host.ended_ms = 11 * DAY + 120_000;
+        rows.extend(rows_of(&SessionRecord::Task(host), &mut places));
+        let mut in_turn = TaskRecord::new("main", "s1", "k2");
+        in_turn.space = "flow".into();
+        in_turn.usage = json!({"output_tokens": 1000});
+        in_turn.tool_use_id = Some("u9".into());
+        in_turn.ended_ms = 11 * DAY + 130_000;
+        rows.extend(rows_of(&SessionRecord::Task(in_turn), &mut places));
+        rows.push(Row::Dropped { ts: 11 * DAY + 1, n: 4 });
+        rows
+    }
+
+    fn group<'a>(answer: &'a Value, key: Value) -> &'a Value {
+        answer["groups"].as_array().unwrap().iter().find(|g| g["key"] == key).unwrap_or_else(|| panic!("no {key} in {answer:#}"))
+    }
+
+    #[test]
+    fn totals_count_each_turn_once_and_a_task_only_when_no_turn_holds_it() {
+        let rows = ledger();
+        let answer = usage(&rows, &params(&[], Filter::default()), 0, &[]);
+        let totals = &answer["totals"];
+        // 110 + 550 of turns, 7 of the host's sub-agent; the tool call's task is in its turn.
+        assert_eq!(totals["total_tokens"], 667);
+        assert_eq!((totals["turns"].as_u64(), totals["sessions"].as_u64(), totals["tasks"].as_u64()), (Some(2), Some(2), Some(1)));
+        assert_eq!((totals["api_calls"].as_u64(), totals["tool_calls"].as_u64()), (Some(4), Some(1)));
+        assert_eq!((totals["errors"].as_u64(), totals["partial"].as_u64(), totals["model_ms"].as_u64()), (Some(1), Some(1), Some(1700)));
+        let b = &totals["breakdown"];
+        assert_eq!((b["own"]["input_tokens"].as_u64(), b["side"]["input_tokens"].as_u64(), b["delegates"]["input_tokens"].as_u64()), (Some(70), Some(10), Some(20)));
+        assert_eq!(b["unsplit"]["cache_read_input_tokens"], 500, "the turn the engine did not split");
+        assert_eq!(b["tasks"]["output_tokens"], 7);
+        assert_eq!(answer["dropped"], 4);
+        assert!(answer["groups"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn grouped_by_model_the_rows_add_up_to_the_totals() {
+        let rows = ledger();
+        let answer = usage(&rows, &params(&[Dim::Model], Filter::default()), 0, &[]);
+        assert_eq!(group(&answer, json!({"model": "m1"}))["total_tokens"], 40 + 550);
+        assert_eq!(group(&answer, json!({"model": "m2"}))["total_tokens"], 30);
+        assert_eq!(group(&answer, json!({"model": "m3"}))["tasks"], 1);
+        // What the first turn used past its steps (110 - 70): side calls and sub-agents.
+        let none = group(&answer, json!({"model": null}));
+        assert_eq!((none["total_tokens"].as_u64(), none["api_calls"].as_u64()), (Some(40), Some(1)));
+        assert!(none.get("breakdown").is_none(), "no three-way split by model");
+        let sum: u64 = answer["groups"].as_array().unwrap().iter().map(|g| g["total_tokens"].as_u64().unwrap()).sum();
+        assert_eq!(sum, answer["totals"]["total_tokens"].as_u64().unwrap());
+        // A turn is counted in each model's row it touched, once.
+        assert_eq!(group(&answer, json!({"model": "m1"}))["turns"], 2);
+
+        let answer = usage(&rows, &params(&[Dim::Provider, Dim::Space], Filter::default()), 0, &[]);
+        assert_eq!(group(&answer, json!({"provider": "anthropic", "space": "sessions"}))["total_tokens"], 550);
+        assert_eq!(group(&answer, json!({"provider": "deepseek", "space": "flow"}))["model_ms"], 300);
+    }
+
+    #[test]
+    fn grouped_by_where_it_ran_and_filtered() {
+        let rows = ledger();
+        let answer = usage(&rows, &params(&[Dim::Project, Dim::Origin, Dim::Scene], Filter::default()), 0, &[]);
+        let one = group(&answer, json!({"project": "/p/one", "origin": "ext:flow", "scene": "code"}));
+        // The host's sub-agent is put where its session's turns ran.
+        assert_eq!((one["total_tokens"].as_u64(), one["tasks"].as_u64()), (Some(117), Some(1)));
+        assert_eq!(one["breakdown"]["delegates"]["input_tokens"], 20);
+        assert_eq!(group(&answer, json!({"project": "/p/two", "origin": "device", "scene": null}))["total_tokens"], 550);
+
+        let flow = Filter { space: Some("flow".into()), ..Filter::default() };
+        let answer = usage(&rows, &params(&[Dim::Origin], flow), 0, &[]);
+        assert_eq!(answer["totals"]["total_tokens"], 117);
+        assert_eq!(answer["groups"].as_array().unwrap().len(), 1);
+
+        let m1 = Filter { model: Some("m1".into()), ..Filter::default() };
+        let answer = usage(&rows, &params(&[], m1), 0, &[]);
+        assert_eq!(answer["totals"]["total_tokens"], 590);
+        assert!(answer["totals"].get("breakdown").is_none());
+    }
+
+    #[test]
+    fn days_are_the_callers_days() {
+        let rows = ledger();
+        // The first turn settled at 01:00 UTC on day 10: still day 9 two hours west of UTC.
+        let west = UsageParams { tz_offset_min: -120, ..params(&[Dim::Day], Filter::default()) };
+        let answer = usage(&rows, &west, 0, &[]);
+        assert_eq!(group(&answer, json!({"day": day::date(9)}))["turns"], 1);
+        assert_eq!(group(&answer, json!({"day": day::date(10)}))["turns"], 1, "the second, at 00:01 on day 11 UTC");
+        let utc = usage(&rows, &params(&[Dim::Day], Filter::default()), 0, &[]);
+        assert_eq!(group(&utc, json!({"day": day::date(10)}))["total_tokens"], 110);
+        assert_eq!(group(&utc, json!({"day": day::date(11)}))["total_tokens"], 557);
+    }
+
+    #[test]
+    fn tools_say_their_calls_failures_and_times_slowest_first() {
+        let rows = ledger();
+        let answer = tools(&rows, &ToolsParams { days: 30, tz_offset_min: 0, filter: Filter::default() }, 0, &[]);
+        let listed = answer["tools"].as_array().unwrap();
+        assert_eq!(listed[0]["name"], "Bash");
+        assert_eq!((listed[0]["errors"].as_u64(), listed[0]["error_rate"].as_f64()), (Some(1), Some(1.0)));
+        let read = &listed[1];
+        assert_eq!((read["calls"].as_u64(), read["p50_ms"].as_u64(), read["p95_ms"].as_u64(), read["max_ms"].as_u64()), (Some(4), Some(20), Some(40), Some(40)));
+        assert_eq!(read["error_rate"], 0.0);
+        let only_two = Filter { project: Some("/p/two".into()), ..Filter::default() };
+        let answer = tools(&rows, &ToolsParams { days: 30, tz_offset_min: 0, filter: only_two }, 0, &[]);
+        assert_eq!(answer["tools"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_window_is_checked() {
+        assert!(checked(0, 0).is_err() && checked(367, 0).is_err() && checked(30, 900).is_err());
+        assert_eq!(checked(90, -480), Ok((90, -480)));
+        assert_eq!(percentile(&[], 0.5), None);
+        assert_eq!(percentile(&[5], 0.95), Some(5));
+    }
+}

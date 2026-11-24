@@ -25,6 +25,7 @@ members = [
     "crates/ext/flow",
     "crates/flow",
     "crates/ext/harnix-app",
+    "crates/ext/metrics",
     "crates/ext/observability",
     "crates/ext/packages",
     "crates/ext/plugins",
@@ -105,6 +106,7 @@ harnix-ext-devices = { path = "crates/ext/devices" }
 harnix-ext-flow    = { path = "crates/ext/flow" }
 harnix-flow        = { path = "crates/flow" }
 harnix-ext-harnix-app = { path = "crates/ext/harnix-app" }
+harnix-ext-metrics = { path = "crates/ext/metrics" }
 harnix-ext-observability = { path = "crates/ext/observability" }
 harnix-ext-packages = { path = "crates/ext/packages" }
 harnix-ext-plugins = { path = "crates/ext/plugins" }

@@ -1478,6 +1478,7 @@ dependencies = [
  "harnix-ext-devices",
  "harnix-ext-flow",
  "harnix-ext-harnix-app",
+ "harnix-ext-metrics",
  "harnix-ext-observability",
  "harnix-ext-packages",
  "harnix-ext-plugins",
@@ -1744,6 +1745,20 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "harnix-ext-metrics"
+version = "0.4.7-2026111901"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "harnix-ext",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -60,6 +60,7 @@ pub mod first_party {
 
     pub use harnix_ext_devices::Devices;
     pub use harnix_ext_harnix_app::HarnixApp;
+    pub use harnix_ext_metrics::Metrics;
     pub use harnix_ext_observability::Observability;
     pub use harnix_ext_plugins::Plugins;
     pub use harnix_ext_settings::Settings;
@@ -131,6 +132,8 @@ pub mod first_party {
             .with(Settings, [caps::ENGINE_CONFIG_READ, caps::ENGINE_CONFIG_WRITE, caps::ENGINE_MCP, caps::ENGINE_INSPECT])
             .with(Plugins::default(), [caps::ENGINE_PLUGINS])
             .with(Devices, [caps::DEVICES_MANAGE])
+            // The usage ledger: fed every turn's and task's record, kept on this machine.
+            .with(Metrics::new(), [caps::SESSIONS_OBSERVE])
     }
 }
 

@@ -30,6 +30,7 @@ first-party = [
     "dep:harnix-ext-settings",
     "dep:harnix-ext-plugins",
     "dep:harnix-ext-devices",
+    "dep:harnix-ext-metrics",
 ]
 # Packages in this process (mode 2): `harnix::first_party::packages()`, the component that installs
 # packages and registers each as an extension, on the WebAssembly carrier, whose engine it links.
@@ -69,6 +70,7 @@ harnix-ext-observability = { workspace = true, optional = true }
 harnix-ext-settings      = { workspace = true, optional = true }
 harnix-ext-plugins       = { workspace = true, optional = true }
 harnix-ext-devices       = { workspace = true, optional = true }
+harnix-ext-metrics       = { workspace = true, optional = true }
 # Packages (`wasm`): the host component, and the carrier that runs them in this process.
 harnix-ext-packages      = { workspace = true, optional = true }
 harnix-carrier-inproc      = { workspace = true, optional = true }
