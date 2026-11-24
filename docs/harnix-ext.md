@@ -495,7 +495,7 @@ Agent 部分的第三方扩展可以是一个 Agix 插件，装到实例里，�
   （`EmbedConfig.plugins`；spawn 的 daemon 经 `--plugin`），列出时 `source: "host"`，不能经协议卸、停；改它要等实例下次启动。
 - **Agix 插件不调 Harnix。** 要用宿主的数据，由 B 经 `engine.plugin.call` 调它的函数（带或不带会话；算宿主的批准：会话要问的视同允许，deny 与 plan 照拦）。
 - **范围。** 作用于该实例的每个会话；收窄到扩展自己的 space 等 harnixai/Agix#100。
-- **界面模块。** Harnix 只读包里的 `[[x-harnix-ui]]` 段：贡献点 API 4 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和
+- **界面模块。** Harnix 只读包里的 `[[x-harnix-ui]]` 段：贡献点 API 5 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和
   `@harnix/react`（§22.6，范例 `tests/fixtures/packages/demo-rows-v2/`）。Agix 插件**不能**新增 space，也不能往别的
   space 加页签；`[ext.plugins] ui_modules = false` 一条都不加载。
 
@@ -699,7 +699,7 @@ r.space(SpaceDecl::new("watchlist").instance("template:helm.research").scene("re
 
 构建：模板的 `scripts/build.sh` 把 `spaces/*/ui/src/index.tsx` 自动接进去；手工怎么构建、去重了哪些包见 §22.5。
 
-`space` 只是十二个内核贡献点之一：往工具行、对话流、右栏详情、右栏页签、左栏分组、命令菜单、设置、会话动作、快捷键、中区的视图里加东西的是另外十一个，
+`space` 只是十三个内核贡献点之一：往工具行、对话流、右栏详情、右栏页签、左栏分组、命令菜单、设置、会话动作、快捷键、中区的视图、跟着打开的会话跑的代码里加东西的是另外十二个，
 你的扩展还能自己定义点（`<你的 id>.<名>`）。每个点的形状见 §22.3 与 [贡献点](contribution_points.md)。
 
 ### 8.3 `useHost()`
@@ -919,7 +919,7 @@ test('关注组列表 @feature:watchlist @layer:api', async ({ api }) => {
 |---|---|---|---|
 | Harnix 版本 | `0.4.7-2026111901` | 各 crate 的 `Cargo.toml`；`harnix::HARNIX_VERSION` | 每次发布（`scripts/set-version.sh` 连这一格一起改，`tests/crate-metadata.mjs` 查它和 crate 一致） |
 | 扩展 API | `1` | `harnix::ext::EXT_API_VERSION` | 写进文档、`--version` 打印的数，不做编译期检查：兼容靠 crate 的版本，从 0.4.4 起扩展接口只做加法（公开的结构与枚举都是 `non_exhaustive` 或只有私有字段，一个 feature 只加函数与模块）；破坏性的变化升它，也升 crate 的大版本。`harnix::ext::http::axum` 与 `harnix::axum`（feature `axum`）、`harnix::testing`（feature `testing`）不在承诺内 |
-| 贡献点 API | `4` | `harnix::CONTRIB_API_VERSION`；`harnix.hello` 里也有 | 贡献点的契约变了。2：运行期包的界面模块是预编译的 ES 模块，从页面的 import map 拿 React；**React 的大版本是它的一部分**。3：宿主 API `HostApi`/`useHost()`、第九个内核点 `session.action`、扩展自己定义的点（`definePoint`）、`space` 分组、按 `hello.extensions` 激活。4：第十个内核点 `sidebar.tab`（右栏的页签类型）、宿主 API `host.sidebar`（导航控制器）、页签域 `useTabInfo()`；第十一个内核点 `shortcut`（有快捷键的命令，§22.8）；仍是 4、同一版里加的：第十二个内核点 `conversation.view`（中区里对话之外的视图，§22.10）、宿主 API `host.conversation`、`session.open(ref, { view })`；只做加法，照 3 写的模块照常 |
+| 贡献点 API | `5` | `harnix::CONTRIB_API_VERSION`；`harnix.hello` 里也有 | 贡献点的契约变了。2：运行期包的界面模块是预编译的 ES 模块，从页面的 import map 拿 React；**React 的大版本是它的一部分**。3：宿主 API `HostApi`/`useHost()`、第九个内核点 `session.action`、扩展自己定义的点（`definePoint`）、`space` 分组、按 `hello.extensions` 激活。4：第十个内核点 `sidebar.tab`（右栏的页签类型）、宿主 API `host.sidebar`（导航控制器）、页签域 `useTabInfo()`；第十一个内核点 `shortcut`（有快捷键的命令，§22.8）；仍是 4、同一版里加的：第十二个内核点 `conversation.view`（中区里对话之外的视图，§22.10）、宿主 API `host.conversation`、`session.open(ref, { view })`；5：第十三个内核点 `conversation.follower`（跟着打开的会话跑的代码，§22.3）；只做加法，照 3 写的模块照常 |
 | 协议 | `5` | `harnix_contract::PROTOCOL_VERSION` | 握手比对，不一致拒绝（`HANDSHAKE_REFUSED`）。5：名字规整（内核 `harnix.<区域>.<动词>`、引擎直通 `engine.*`、扩展在自己的 id 下），默认实例叫 `main`，新增错误码 `CANCELLED`、`DEADLINE_EXCEEDED`、`EXTENSION_UNAVAILABLE`。`harnix.event` 帧里的事件负载与 `engine.*` 的答是 Agix 的形状，不在加法承诺里，由 `hello.engine_protocol` 标明 |
 | 扩展包接口 | `3` | `harnix-ext.toml` 的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 扩展包的契约（WIT world 与清单）有破坏性变化。3：清单的 `[app]` 节改叫 `[extension]`，方法的 `subject` 值 `module` 改叫 `extension`，WIT 包的大版本等于 `harnix_api`（`harnix:ext@3.0.0`）。见 [扩展包](harnix-ext-package.md) |
 | 扩展线 | `1` | `harnix_pkg_port::EXT_WIRE_VERSION` | 产品与它自己的扩展进程之间那条线（`harnix-ext-wire`）的帧或方法改了形状。两端是同一次构建，扩展进程的 `proc.hello` 报的数不等就被拒绝；应用不直接用它 |
@@ -1507,9 +1507,9 @@ export function register(r: Registry, host: HostApi): Dispose | void
   不论定义者先后。模块里的 `registry` 没有 `definePoint`（包不定义点，服务端也拒）。
 - **接不上就自己来**：`r.register(point, c, owner, { orElse: () => … })`——点在全部注册结束时还没定义就调 `orElse`。
 
-### 22.3 十二个贡献点
+### 22.3 十三个贡献点
 
-内核贡献点 **12 个**，形状与每个点的字段见 [贡献点](contribution_points.md)（点的清单由代码生成）：
+内核贡献点 **13 个**，形状与每个点的字段见 [贡献点](contribution_points.md)（点的清单由代码生成）：
 
 | 点 | 什么 |
 |---|---|
@@ -1525,6 +1525,7 @@ export function register(r: Registry, host: HostApi): Dispose | void
 | `sidebar.tab` | 右栏的一种页签类型：按 `patterns` 认领 `harnix-resource://` 地址，或按 `kind` 打开的页；§22.7 |
 | `shortcut` | 一条有快捷键的命令：按平台的缺省键、生效的地方、动作；设置的「快捷键」列出它、可改键；§22.8 |
 | `conversation.view` | 中区里对话之外的另一种视图（轨迹……）：有会话打开、有注册方时顶上出现「对话 \| …」的切换；§22.10 |
+| `conversation.follower` | 跟着打开的会话跑的一段代码：`follow(handle) => () => void`，`handle = {instance, sessionId, insert(type, data), subscribe(fn), isLoading()}`；外壳在会话打开时调每一个、关闭或换掉时调它们返回的收尾；`insert` 往流里放一个 `custom` 块（由 `flow.block` 画），会话还在读历史时答 `false`。只给编进外壳的 UI 包与运行期模块，iframe 面不开放。观测包用它把请求信封读进流里 |
 
 `settings.section` 可以不给 `render`，只声明字段，外壳按声明画表单（类型对应控件、「恢复缺省」、有风险的值先确认、
 值在读取之后被别处改过时提示「保留我的修改并复核」）：
@@ -1555,7 +1556,7 @@ provider 的 `models` 每项是模型 id，或 `{id, max_output?, context_window
 
 扩展定义的点（第一方）：`harnix-app.project.items`、`harnix-app.project.panels`、
 `harnix-app.session.badge`（[Harnix app](harnix-app.md) §3.2）、`harnix-app.inbox`（同上 §3.3）、`harnix-app.home.panels`（同上 §10），`flow.task.badge`、`flow.start.action`（同上 §3.2、§9.1；`@harnix/flow` 定义，
-定时的界面往里放下一次时间与「定时运行这个流程…」），`observability.usage.section`（同上 §10.3），不算进「12 个」。
+定时的界面往里放下一次时间与「定时运行这个流程…」），`observability.usage.section`（同上 §10.3），不算进「13 个」。
 `space` 的分组（0.4.2 的 25 个平铺成员按画在哪分四组）：
 
 ```ts
@@ -1651,7 +1652,7 @@ import map 的 hash，§22.6）：没有 `eval`、远程 import、CDN、内联�
 [[x-harnix-ui]]
 point = "tool.row"
 module = "rows.js"     # 包的 ui/ 下
-api_version = 4
+api_version = 5
 ```
 
 - 模块是**预编译好的 ES 模块**，不带 React：`import { jsx } from "react/jsx-runtime"`、
@@ -1661,7 +1662,7 @@ api_version = 4
   `registry.strings(locale, d)`，`owner` 一律是包名。给包的 `registry` 没有 `definePoint`：包往别人定义的点里注册，不自己定义点。
 - import map 是页面里唯一的内联脚本，服务端出页面时按它的 `sha256` 写进 CSP；没有 `unsafe-inline`、
   `unsafe-eval`。
-- `api_version` 不等于贡献点 API（§16，现在 4；没写按 v1 算）：这一条报「这一条不生效」并写明原因，包的其余部分照常。
+- `api_version` 不等于贡献点 API（§16，现在 5；没写按 v1 算）：这一条报「这一条不生效」并写明原因，包的其余部分照常。
 - `[ext.plugins] ui_modules = false`：一条都不提供、不服务。
 - 运行期包仍然**不能**新增 space。范例：`tests/fixtures/packages/demo-rows-v2/`。
 

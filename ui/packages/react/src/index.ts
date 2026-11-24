@@ -115,6 +115,8 @@ export {
   type CommandContext,
   type Contributions,
   type ConversationView,
+  type ConversationFollower,
+  type FollowHandle,
   type DetailItem,
   type Point,
   type Refusal,

@@ -42,6 +42,16 @@ describe("registry", () => {
     expect(r.refusals()).toHaveLength(3);
   });
 
+  it("takes a conversation follower with a `follow`, refuses one without, and lists every follower", () => {
+    const r = new Registry();
+    const follow = () => () => undefined;
+    expect(r.register("conversation.follower", { id: "a", follow }, "pkg")).toBe(true);
+    expect(r.register("conversation.follower", { id: "b", follow }, "pkg")).toBe(true);
+    expect(r.register("conversation.follower", { id: "c" } as never, "pkg")).toBe(false);
+    expect(r.at("conversation.follower").map((f) => f.id)).toEqual(["a", "b"]);
+    expect(r.refusals().map((x) => x.reason)).toEqual(["missing follow"]);
+  });
+
   it("lets the later registration win the claim, for what it matches and nothing else", () => {
     const r = new Registry();
     r.register("tool.row", { id: "builtin.tool", match: () => true, render: () => "builtin" }, "builtin");

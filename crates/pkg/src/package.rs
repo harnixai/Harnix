@@ -475,7 +475,7 @@ world = "harnix:ext/tools-ext@3.0.0"
 [[ui]]
 point = "home.card"
 module = "card.js"
-api_version = 4
+api_version = 5
 "#;
 
     /// A zip of `entries` (name, bytes) at `dir/name.hxext`.

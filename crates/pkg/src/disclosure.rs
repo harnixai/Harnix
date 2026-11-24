@@ -201,7 +201,7 @@ publisher = "acme"
 {}
 "#,
             if ui {
-                "[[ui]]\npoint = \"home.card\"\nmodule = \"card.js\"\napi_version = 4\n"
+                "[[ui]]\npoint = \"home.card\"\nmodule = \"card.js\"\napi_version = 5\n"
             } else {
                 ""
             }

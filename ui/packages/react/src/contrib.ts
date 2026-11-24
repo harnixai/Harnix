@@ -1,7 +1,7 @@
 /**
  * 贡献点注册表（概念 §5.6）：界面上哪些地方可以由内建、UI 包或运行期包填，以及怎么填。
  *
- * v4 的十二个内核点：
+ * v5 的十三个内核点：
  *
  * | 点 | 形状 | 怎么用 |
  * |---|---|---|
@@ -17,6 +17,7 @@
  * | `sidebar.tab` | `id`、`kind`、`title(address?)`、`render()`，可选的 `patterns`、`priority`、`canOpen`、`guide`、`multiple`、`keepMounted`、`pinned`、`scope` | 右栏的页签类型（`sidebar.ts`）：资源地址按优先级档、模式长度、注册顺序认领；一个 `kind` 至多一份 extension 加一份 builtin，extension 生效 |
  * | `shortcut` | `id`、`title()`、`run(ctx)`，可选的 `keys`、`scope`、`enabled()` | 一条有快捷键的命令（`shortcuts.ts`）：设置里列出、可改键；一个键按下时焦点所在处的先于全局的，再按注册顺序；`id` 在全页唯一 |
  * | `conversation.view` | `id`、`title()`、`render(session)`，可选的 `match(session)`、`order` | 中间区里对话之外的一种视图：有会话打开、有注册方时顶上出现「对话 \| …」的切换，全部按 `order` 再按注册顺序；每个会话各记自己的选择 |
+ * | `conversation.follower` | `id`、`follow(handle) → () => void` | 跟着打开的会话跑：外壳在一个会话打开时调每一个（`handle`：`instance`、`sessionId`、`insert(type, data)`、`subscribe(fn)`、`isLoading()`），会话关闭或换掉时调它们返回的收尾；只给编进外壳的 UI 包与运行期模块，iframe 面没有 |
  *
  * 扩展还可以定义自己的点（`definePoint("<扩展 id>.<名>")`），别的包往里注册；注册进还没定义的点先挂着，全部注册完
  * （`settle`）还没人定义就丢掉并记进诊断，给了 `orElse` 的调它。一个扩展激活时注册的（`activate`）记在它名下，
@@ -53,6 +54,7 @@ export const POINTS = [
   "sidebar.tab",
   "shortcut",
   "conversation.view",
+  "conversation.follower",
 ] as const;
 export type Point = (typeof POINTS)[number];
 
@@ -72,6 +74,32 @@ export interface ConversationView {
   order?: number;
   /** The centre while it is chosen. */
   render(session: SessionRef): ReactNode;
+}
+
+/**
+ * What a follower is handed for one opened conversation: enough to read the session's recording
+ * and put a row of its own into the flow, and nothing of the controller beyond that.
+ */
+export interface FollowHandle {
+  instance: string;
+  sessionId: string;
+  /** A custom block of `type` into the flow (drawn by a `flow.block`); false while the session is still loading. */
+  insert(type: string, data: unknown): boolean;
+  /** The session's state changed (every event). Returns the unsubscribe. */
+  subscribe(fn: () => void): () => void;
+  /** Whether the session's history is still being read. */
+  isLoading(): boolean;
+}
+
+/**
+ * Something that follows the open conversation (a diagnostic that writes rows into the flow, say).
+ * The shell calls `follow` for every registration when a conversation opens and calls what it
+ * returned when the conversation closes or another opens. Only UI packages compiled into the shell
+ * and runtime modules may register one: a frame's surface cannot.
+ */
+export interface ConversationFollower {
+  id: string;
+  follow(handle: FollowHandle): () => void;
 }
 
 /** 右栏详情里打开的东西：一行工具调用、一次请求信封，或贡献自己的。 */
@@ -317,6 +345,7 @@ export interface Contributions {
   "sidebar.tab": SidebarTabType;
   shortcut: ShortcutCommand;
   "conversation.view": ConversationView;
+  "conversation.follower": ConversationFollower;
 }
 
 /** What a registration may give: a settings section may declare its fields in place of drawing itself. */
@@ -378,6 +407,7 @@ const SHAPE: { [P in Point]: string[] } = {
   "sidebar.tab": ["title", "render"],
   shortcut: ["title", "run"],
   "conversation.view": ["title", "render"],
+  "conversation.follower": ["follow"],
 };
 
 const ACTION_PLACES: readonly string[] = ["header", "menu", "tool", "arg", "message"];
@@ -469,7 +499,7 @@ interface Defined {
 }
 
 export class Registry {
-  /** Every registration, by point name: the kernel's twelve, and whatever else was named — a point an
+  /** Every registration, by point name: the kernel's thirteen, and whatever else was named — a point an
    *  extension defines, or one nobody has defined yet. */
   private readonly entries = new Map<string, Entry<Point>[]>(POINTS.map((p) => [p, []]));
   private readonly meta = new WeakMap<object, Meta>();
