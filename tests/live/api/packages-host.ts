@@ -74,7 +74,7 @@ export function showcasePackage(): { path: string; fingerprint: string } {
   const { pack } = appsTools();
   const hash = createHash("sha256");
   hashTree(hash, SHOWCASE);
-  hashTree(hash, join(ROOT, "crates", "wasm", "wit"));
+  hashTree(hash, join(ROOT, "crates", "pkg-vm", "wit"));
   hash.update(String(statSync(pack).mtimeMs));
   const dir = join(TARGET, "showcase", hash.digest("hex").slice(0, 16));
   const out = join(dir, "showcase.hxext");
