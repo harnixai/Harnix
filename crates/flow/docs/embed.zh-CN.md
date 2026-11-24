@@ -87,7 +87,10 @@ Feature：
 | `Clock` | 现在几点 | `SystemClock`、`FixedClock`、`ManualClock`（测试） |
 
 `Engine::new(store, packs)` 建引擎，`with_authorizer`、`with_tools`、`with_clock`、`with_lease_ms`、`with_retries`、
-`with_guarded`、`with_submit_scenes`、`with_main_scene`、`with_workspaces`、`with_layout` 配它。每个操作（`create`、`submit`、`confirm`、
+`with_guarded`、`with_submit_scenes`、`with_main_scene`、`with_host_agents`、`with_workspaces`、`with_layout` 配它。
+`with_host_agents(true)` 表示 `kind: agent` 工作项的子 Agent 由宿主自己起（`SessionHost::start_agent`，见下）：这种工作项不带
+会话键、用结构化输出交付、站的契约作 output schema，协议层是说给子 Agent 本身听的；关着（缺省）时照旧叫主 Agent 用它自己的
+`Agent` 工具交给子 Agent、拿结果用 `flow_submit` 交，在主会话的一轮里做。每个操作（`create`、`submit`、`confirm`、
 `tick`……）读、算、按 rev 提交，成功之后才交回一个 `Outcome { value, events, work, bookkeeping }`：
 
 - `events`：发生了什么（`EVENT_KINDS` 是全部的种类），宿主转给它的订阅者；
@@ -106,7 +109,8 @@ Feature：
 过程目录并告诉宿主（`changes()` → `Changed { runs, substantive }`，给要发主题的宿主），钩子得到通知，每个工作项起在派工器自己
 的任务上。`start_run(input, by)` 照派工器的做法启动一个运行（先问信任、建 worktree、占输出目录）；`delete_run(run, by)`
 删一个已结束的运行（§3）；`end_worktree`、`ensure_main`、`hook_status`、`agents_of`、`run_of_session`、`set_trust`、`hear`
-是宿主的方法会用到的其余几个。
+是宿主的方法会用到的其余几个。`set_agents_per_run(n)`（在 `start` 之前；缺省 `AGENTS_PER_RUN`，即 4）是派工器让宿主同时为一个
+运行起多少个子 Agent：其余的等位置，期间续租——比引擎在一个会话下同时跑的上限小，给主 Agent 自己起的子 Agent 留位置。
 
 `RunnerConfig` 是宿主提供给会话的和交进来的东西：`profiles`（定义里写的场景名，目录会列出来）、`submit_profiles`（其中用
 `flow_submit` 交付的）、`main_profile`、`project_profiles`（其会话需要项目的：没有项目的运行在自己的目录里做）、`guarded`
@@ -130,6 +134,10 @@ Feature：
 | `project_trusted(root)` | 项目是否受信（Harnix 问它的引擎） |
 | `run_over(run)` | 运行结束了：宿主专为它做的东西可以收回（缺省什么都不做） |
 | `run_deleted(run, sessions)` | 运行在删除：它的会话（主会话、按键共用的、任务自己的）和宿主专为它留的东西可以删；续删时会再问一次，会话已经没了不算错（缺省什么都不做） |
+| `starts_agents()` | 宿主自己起不起子 Agent；引擎 `with_host_agents(true)` 时必须起，否则每个子 Agent 工作项都失败并说明（缺省 `false`） |
+| `start_agent(AgentSpec) -> AgentStarted { task, agent }` | 在 `spec.parent`（运行的主会话）下立刻起一个子 Agent；那里正跑着太多时答 `AgentError::Busy`（派工器过一会儿再起，不算失败），其余答 `AgentError::Host`（这次尝试失败）（缺省拒绝） |
+| `agent_task(parent, tag) -> Option<AgentTask>` | `parent` 下用 `tag` 起的最新一个子 Agent 现在的样子；宿主不知道时 `None`（缺省 `None`） |
+| `stop_agent(parent, task)` | 停掉它；已经结束的答 `Ok`（缺省什么都不做） |
 
 `OpenSpec` 带 `key`（任务自己的会话 `flow:<运行>/<站>/<任务>@<token>`，共享的 `flow:<运行>#<键>`，主会话 `flow:<运行>@main`）、
 `run`、`main`、`profile`、主会话的 `title`、`project_root`、`Placement`（模型、provider、`effort`，以及 `instance`/`template`/
@@ -138,7 +146,14 @@ Feature：
 它是 `#[non_exhaustive]`：只加字段，不删。
 
 `Frame` 是宿主报告的会话动静：`TurnStarted { turn, text }`、`ToolCall`、`ToolResult`、`Asked { turn, ask, call, tool, paths, agent }`、
-`AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: TurnEnd, output, usage }` 和 `Lagged`。`TurnEnd` 是 `Done`、`Interrupted` 或
+`AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: TurnEnd, output, usage }`、`AgentTask(AgentTask)`、
+`AgentAsked { task, agent, ask, call, tool, paths }` 和 `Lagged`。两个 `Agent…` 帧是派工器让宿主起的子 Agent 的，出在父会话的帧里，
+不属于任何一轮（`turn()` 为 `None`）：`AgentTask` 在它起来、状态变了、结束时各来一次——`task`、`tag`、`agent`（它自己的会话）、
+`status`（`AgentStatus`：`Running`、`Waiting`（等回答）、`Done`、`Failed`、`Stopped`）、它用结构化输出交的 `output`、它自己的模型
+调用的 `usage`、`error`；`AgentAsked` 是它问的权限问句，带它的 `task`，不知道时带它自己的会话 `agent`。`AgentSpec`
+（`#[non_exhaustive]`）是派工器起子 Agent 用的：`run`、`parent`、`tag`（`flow:<运行>/<站>/<任务>@<token>`，每次认领一个；同一次认领下
+为补正再起的子 Agent 用同一个）、`prompt`（协议层、规则、skill）、`description`、`agent_type`、`model`、`provider`、`output_schema`
+（站的契约，由引擎校验）、`disallowed_tools`（`flow_submit`）和 `token_budget`（留给收预算的引擎）。`TurnEnd` 是 `Done`、`Interrupted` 或
 `Error { retryable, kind, message }`——不会好转的失败（没凭据）立刻让这次尝试失败；可能会好的（限流）当作一轮什么都没交。
 `HostError` 是 `Gone`（尝试失败：「the session went away」）、`Refused`（尝试失败并带原因）、`Unavailable`（派工器放弃、不记失败；
 租约过期后下次启动恢复）或 `Other`（记日志，当 `Unavailable`）。
@@ -155,9 +170,17 @@ Feature：
 - 只有权限问句作为 `Asked` 送来；要话的问句（模型的、MCP server 的）是人的。宿主为 spec 的 `asks` 点名的工具发 `Asked`，也为它自己
   拦下的（项目外的写、保留目录里的写）发。
 - 派工器只靠不再等来停，从不要求宿主取消。任务结束时轮还在跑的，打断并等它结束（30 秒），会话才给下一个任务。
+- 起子 Agent 的宿主把每个子 Agent 从起到结束都作为 `AgentTask` 报在父会话的帧里，带上它的 `tag`（至少带 `task`）；主 Agent 自己起的
+  子 Agent 照旧（`AgentStarted`、`AgentEnded`、带 `agent` 的 `ToolCall`）。子 Agent 的权限问句作为 `AgentAsked` 送来，带它的任务，
+  宿主只知道它的会话时带会话（引擎在问句前标 `[sub-agent <会话>]` 的，用 `sub_agent_of_prompt(message)` 读）；认不出是哪个子 Agent
+  的问句不发 `AgentAsked`，留给人答。`answer` 发到父会话。收到 `Lagged` 后，派工器对它等着的每个子 Agent 问一次 `agent_task`；宿主
+  不认识了的，在同一次认领下再起一次。只有认领丢了（任务取消、过期、运行结束）派工器才调 `stop_agent`；派工器停下时子 Agent 照跑，
+  下次启动按 tag 接回。
 
 `ScriptedHost`（`runner::testing`）是按脚本（`Turn::{Ends, Runs, Asks, Errors}`，按站、主会话、共享键）答话的 `SessionHost`：
-有了它，派工器不用模型就能把整个流程包从头跑到尾（`tests/runner.rs`、`examples/flowctl.rs`）。
+有了它，派工器不用模型就能把整个流程包从头跑到尾（`tests/runner.rs`、`examples/flowctl.rs`）。`agent(station, starts)` 给它起的
+子 Agent 写脚本，每起一次用一个 `AgentScript::{Hands, Ends, Fails, Runs, Asks, Busy}`；`agents_started`、`agent_tasks`、
+`agents_running`、`agent_stops`、`finish_agent`、`forget_agent`（引擎重启过）是测试看它们、动它们用的。
 
 ### 命令门禁的命令：`Commands`
 
@@ -304,8 +327,10 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 或等人时停下。拷走库的宿主原样跑它，就是「拷入后能加载示例包、校验、试运行」的验证。
 
 `harnix_flow::conformance::run_all(&Subject)` 是每个 `SessionHost` 都要做到的事，对着真宿主查：一个 key 只开一次；一次 send
-恰起一轮并且结束；空闲时 interrupt 是 `Ok`；问句送来并能被答；关掉的会话不在了；note 和信任问句有答复。宿主给出它的
-`Subject`——自己、一个场景、一句让会话答完就停的话，以及（能的话）一句让它调一个守住的工具的话——断言没有失败。`ScriptedHost`
+恰起一轮并且结束；空闲时 interrupt 是 `Ok`；问句送来并能被答；关掉的会话不在了；note 和信任问句有答复；起子 Agent 的宿主、
+`Subject` 又给了 `agent_prompt` 时，起一个子 Agent，它按 tag 报在父会话的帧里、交上输出、按 tag 找得回来。宿主给出它的
+`Subject`——自己、一个场景、一句让会话答完就停的话，以及（能的话）一句让它调一个守住的工具的话、一句让子 Agent 交一个对象的
+提示——断言没有失败。`ScriptedHost`
 用脚本跑它（`tests/conformance.rs`），套件本身因此也被查过；Harnix 对着它的中枢用录像跑。
 
 ## 6. 版本与格式
@@ -370,6 +395,13 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
   `Engine::mark_deleted` 与 `Engine::forget`、`Op::DeleteRun`、事件 `run.deleted`。用结构体字面量建 `RunRecord` 的宿主补上这个字段。
   派工器里：`Runner::delete_run`，`Deleted`、`DeletedRun`、`Item`（`#[non_exhaustive]`），`SessionHost::run_deleted`（缺省什么都不做），
   `ScriptedHost::deleted`。
+- **子 Agent 工作项的子 Agent 可以由宿主自己起**：`Engine::with_host_agents` 与 `Engine::host_agents`、`Executor::turn_of_main`；
+  `SessionHost::starts_agents`、`start_agent`、`agent_task`、`stop_agent`（缺省都不起），以及 `AgentSpec` 与 `AgentTask`
+  （`#[non_exhaustive]`，`AgentSpec::new`、`AgentTask::new`）、`AgentStarted`、`AgentError`、`AgentStatus`；帧 `Frame::AgentTask`、
+  `Frame::AgentAsked`；`sub_agent_of_prompt`；`Runner::set_agents_per_run`、`Runner::agents_per_run` 与 `AGENTS_PER_RUN`；
+  `ScriptedHost::agent`、`starting_agents`、`agents_started`、`agent_tasks`、`agents_running`、`agent_stops`、`finish_agent`、
+  `forget_agent` 与 `AgentScript`；`Subject::agent_prompt` 和一致性检查 `a_sub_agent_is_started_and_hands_in`。引擎保持原样的宿主
+  什么都不用改：主 Agent 照旧转交子 Agent 工作项。
 
 ### `FLOW_API_VERSION = 1`
 

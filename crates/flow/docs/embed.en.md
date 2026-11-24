@@ -98,7 +98,12 @@ runs: those are the traits in `kernel::host`, and the host hands them in.
 
 `Engine::new(store, packs)` builds the engine; `with_authorizer`, `with_tools`, `with_clock`,
 `with_lease_ms`, `with_retries`, `with_guarded`, `with_submit_scenes`, `with_main_scene`,
-`with_workspaces` and `with_layout` configure it. Each operation (`create`, `submit`, `confirm`, `tick`…) loads,
+`with_host_agents`, `with_workspaces` and `with_layout` configure it. `with_host_agents(true)` says
+the host starts a `kind: agent` task's sub-agent itself (`SessionHost::start_agent`, below): such a
+task's work item then has no session key and hands in by structured output, the station's contract
+as its output schema, its protocol layer told to the sub-agent; off (the default), the main Agent is
+told to hand it to a sub-agent with its own `Agent` tool and hand the result in with `flow_submit`,
+in a turn of the main session. Each operation (`create`, `submit`, `confirm`, `tick`…) loads,
 computes and commits against revs, and only after the commit returns an
 `Outcome { value, events, work, bookkeeping }`:
 
@@ -129,7 +134,10 @@ publishes them), the hooks are told, and each work item is started on a task of 
 `start_run(input, by)` starts a run as the runner does (trust heard, worktree made, output
 directory claimed); `delete_run(run, by)` deletes one that is over (§3); `end_worktree`,
 `ensure_main`, `hook_status`, `agents_of`, `run_of_session`, `set_trust`, `hear` are the rest a
-host's methods call.
+host's methods call. `set_agents_per_run(n)` (before `start`; `AGENTS_PER_RUN`, 4, by default) is
+how many sub-agents of one run the runner has the host start at once: the others wait for a slot,
+their claims renewed — fewer than an engine runs under one session, so the main Agent can start
+its own.
 
 `RunnerConfig` is what the host offers sessions and hands in: `profiles` (the scene names
 definitions write, which the catalog offers), `submit_profiles` (those whose sessions hand in with
@@ -159,6 +167,10 @@ runner keeps in run records:
 | `project_trusted(root)` | whether the project is trusted (Harnix asks its engine) |
 | `run_over(run)` | the run is over: what the host made for it alone can go (default: nothing) |
 | `run_deleted(run, sessions)` | the run is being deleted: its sessions (main, keyed, the tasks' own) can go, and what else the host keeps for it; asked again when a deletion goes on, so a session gone already is fine (default: nothing) |
+| `starts_agents()` | whether the host starts sub-agents itself; it must with `Engine::with_host_agents(true)`, or each sub-agent task fails saying so (default: `false`) |
+| `start_agent(AgentSpec) -> AgentStarted { task, agent }` | starts a sub-agent under `spec.parent` (the run's main session), at once; `AgentError::Busy` when too many run there now (the runner asks again later, no failed attempt), `AgentError::Host` otherwise (the attempt fails) (default: refused) |
+| `agent_task(parent, tag) -> Option<AgentTask>` | the newest sub-agent started under `parent` with `tag`, as it is now; `None` when the host does not know one (default: `None`) |
+| `stop_agent(parent, task)` | stops it; one that is over already is `Ok` (default: nothing) |
 
 `OpenSpec` carries the `key` (`flow:<run>/<station>/<task>@<token>` for a task's own session,
 `flow:<run>#<key>` for a shared one, `flow:<run>@main` for the main session), the `run`, `main`,
@@ -171,7 +183,19 @@ are added, never removed.
 
 `Frame` is what the host reports of a session: `TurnStarted { turn, text }`, `ToolCall`,
 `ToolResult`, `Asked { turn, ask, call, tool, paths, agent }`, `AgentStarted`, `AgentEnded`,
-`TurnSettled { turn, end: TurnEnd, output, usage }` and `Lagged`. `TurnEnd` is `Done`,
+`TurnSettled { turn, end: TurnEnd, output, usage }`, `AgentTask(AgentTask)`,
+`AgentAsked { task, agent, ask, call, tool, paths }` and `Lagged`. The two `Agent…` frames are of
+the sub-agents the runner had the host start, on their parent's frames and part of no turn
+(`turn()` is `None`): `AgentTask` when one started, changed and is over — its `task`, `tag`,
+`agent` (its own session), `status` (`AgentStatus`: `Running`, `Waiting` for an answer, `Done`,
+`Failed`, `Stopped`), the `output` it handed in by structured output, the `usage` of its own model
+calls, the `error`; `AgentAsked` when it asks a permission question, naming its `task` or else its
+own session `agent`. `AgentSpec` (`#[non_exhaustive]`) is what the runner starts one with: the
+`run`, the `parent`, the `tag` (`flow:<run>/<station>/<task>@<token>`, one for each claim; a
+sub-agent started again under the claim to fix its output has the same), the `prompt` (the
+protocol layer, the rules, the skill), a `description`, `agent_type`, `model`, `provider`, the
+`output_schema` (the station's contract, which the engine holds the output to),
+`disallowed_tools` (`flow_submit`) and `token_budget` (kept for an engine that takes one). `TurnEnd` is `Done`,
 `Interrupted` or `Error { retryable, kind, message }` — a turn that failed for good (no
 credentials) fails the attempt at once; one that may go through again (a rate limit) is treated as
 a turn that handed in nothing. `HostError` is `Gone` (the attempt fails: "the session went away"),
@@ -196,11 +220,25 @@ failure; the lease lapses and the next start recovers) or `Other` (logged, as `U
   holds back on its own (a write outside the project, into a reserved directory).
 - The runner stops only by not waiting; it never asks the host to cancel. A task that is over
   while its turn runs is interrupted and waited for (30 s) before its session serves the next.
+- A host that starts sub-agents reports each on its parent's frames as `AgentTask`, carrying its
+  `tag` (or at least its `task`), from its start to its end; frames of sub-agents the main Agent
+  started itself go as before (`AgentStarted`, `AgentEnded`, a `ToolCall` with `agent`). A
+  sub-agent's permission question comes as `AgentAsked` naming its task, or its own session when
+  the host knows only that (an engine that marks the question `[sub-agent <session>]`:
+  `sub_agent_of_prompt(message)` reads it); one the host cannot put down to a sub-agent comes as
+  no `AgentAsked` at all, and a person answers it. `answer` goes to the parent session. After a
+  `Lagged`, the runner asks `agent_task` what became of each sub-agent it waits for; one the host
+  no longer knows is started again once under the same claim. A claim that is lost (the task
+  cancelled, expired, the run over) is the only time the runner calls `stop_agent`; a runner that
+  stops leaves its sub-agents running and takes them up by their tags at its next start.
 
 `ScriptedHost` (`runner::testing`) is a `SessionHost` played from scripts of turns
 (`Turn::{Ends, Runs, Asks, Errors}`), by station, for the main session, or for a shared key: with
 it the runner drives a whole pack from start to finish with no model (`tests/runner.rs`,
-`examples/flowctl.rs`).
+`examples/flowctl.rs`). `agent(station, starts)` scripts the sub-agents it starts, one
+`AgentScript::{Hands, Ends, Fails, Runs, Asks, Busy}` for each start; `agents_started`,
+`agent_tasks`, `agents_running`, `agent_stops`, `finish_agent` and `forget_agent` (an engine that
+restarted) are what a test looks at and does to them.
 
 ### A command gate's command: `Commands`
 
@@ -427,8 +465,11 @@ the check that the copy loads, validates and runs the example pack.
 `harnix_flow::conformance::run_all(&Subject)` is what every `SessionHost` must do, checked against
 a live one: a key opens once; a send starts exactly one turn, which settles; an idle interrupt is
 `Ok`; a question comes and is answered; a closed session is gone; a note and the trust question are
-answered. A host gives its `Subject` — itself, a profile, a message that makes a session answer and
-stop, and (when it can) one that makes it call a guarded tool — and asserts the failures are none.
+answered; and, for a host that starts sub-agents and a subject with an `agent_prompt`, a sub-agent
+is started, reports on its parent's frames by its tag, hands in and is found again by its tag. A
+host gives its `Subject` — itself, a profile, a message that makes a session answer and stop, and
+(when it can) one that makes it call a guarded tool and a prompt a sub-agent hands an object in
+after — and asserts the failures are none.
 `ScriptedHost` runs it with a script (`tests/conformance.rs`), which keeps the suite itself honest;
 Harnix runs it against its hub with a recording.
 
@@ -515,6 +556,16 @@ added while the number was still 1 (after Harnix 0.4.7):
   builds `RunRecord` as a struct literal adds the field. In the runner: `Runner::delete_run`,
   `Deleted`, `DeletedRun` and `Item` (`#[non_exhaustive]`), `SessionHost::run_deleted` (default:
   nothing), `ScriptedHost::deleted`.
+- **The host may start a sub-agent task's sub-agent itself**: `Engine::with_host_agents` and
+  `Engine::host_agents`, `Executor::turn_of_main`; `SessionHost::starts_agents`, `start_agent`,
+  `agent_task` and `stop_agent` (defaults: none started), with `AgentSpec` and `AgentTask`
+  (`#[non_exhaustive]`, `AgentSpec::new`, `AgentTask::new`), `AgentStarted`, `AgentError`,
+  `AgentStatus`; the frames `Frame::AgentTask` and `Frame::AgentAsked`; `sub_agent_of_prompt`;
+  `Runner::set_agents_per_run`, `Runner::agents_per_run` and `AGENTS_PER_RUN`; `ScriptedHost::agent`,
+  `starting_agents`, `agents_started`, `agent_tasks`, `agents_running`, `agent_stops`,
+  `finish_agent`, `forget_agent` and `AgentScript`; `Subject::agent_prompt` and the conformance
+  check `a_sub_agent_is_started_and_hands_in`. A host that leaves the engine as it was changes
+  nothing: the main Agent hands sub-agent tasks on as before.
 
 ### `FLOW_API_VERSION = 1`
 
