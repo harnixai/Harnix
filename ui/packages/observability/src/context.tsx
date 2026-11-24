@@ -26,7 +26,7 @@ interface ProjectStatus {
   withheld?: { key: string; category: string; name: string | null }[];
 }
 
-/** `observability.context`'s `engine_session`: the engine's `session.get` keys, each only when it gave it. */
+/** `observability.context`'s `engine_session`: `engine.session.get`'s keys, each only when the engine gave it. */
 interface EngineSession {
   scripts?: {
     calls: number;

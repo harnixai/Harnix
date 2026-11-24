@@ -536,7 +536,7 @@ transcript 里没有 diff。所以**一轮结束时，中枢把这一轮写过�
 
 | 方法 | 参数 | 答 |
 |---|---|---|
-| `observability.context` | `{instance?, session_id, space?}` | 引擎的 `inspectContext`：下一次调用要带的系统块（来源、正文、估算的 token）、工具表、消息，压缩阈值；另带 `measured`，上一次调用 provider 实测的数 |
+| `observability.context` | `{instance?, session_id, space?}` | 引擎的 `inspectContext`：下一次调用要带的系统块（来源、正文、估算的 token）、工具表、消息，压缩阈值；另带 `measured`，上一次调用 provider 实测的数；`engine_session`：同一次 `engine.session.get` 里的 `scripts`、`health`、`usage`，引擎没给的键不带，三个都没有就没有这个键 |
 | `observability.tasks.output` | `{instance?, session_id, space?, task_id, tail_bytes?, from_byte?}` | 引擎的 `taskOutput`：一个后台任务的输出，整份、末尾或从某个字节起；`{output, from_byte, next_byte, dropped, final}` |
 | `observability.tasks.stop` | `{instance?, session_id, space?, task_id}` | 引擎的 `stopTask`：Shell 命令连同它的进程组结束，子 Agent 在下一个检查点停下；`{stopped}`，没有这个任务或它已经结束是 `false` |
 
@@ -546,11 +546,23 @@ transcript 里没有 diff。所以**一轮结束时，中枢把这一轮写过�
 | 部分 | 从哪来 |
 |---|---|
 | 系统、工具、消息的比例，实测（上一次调用）与估算（下一次），压缩阈值；每个系统块的来源与正文，工具表（`@harnix/react` 的 `ContextReport`） | `observability.context` |
+| 脚本：调用、采纳、无改动、失败、拒绝各几次，最近没生效（失败、拒绝）的那几次的点、脚本与原因；只有绑了脚本的会话才有 | `observability.context` 的 `engine_session.scripts` |
+| 插件健康：插件注册的检查各自的状态与摘要，标题是最差的一项；只有插件注册了检查的会话才有 | `engine_session.health` |
+| 会话累计用量：四项与合计，从会话创建起，跨重启，含子 Agent 与旁路调用；会话在内存里时才有 | `engine_session.usage` |
 | 生效的技能与钩子；技能标来源层，引擎用户层的分开标「全局」「场景」（`user_tier`），悬停是说明和读它的目录 | `harnix.session.skills`、`harnix.session.hooks` |
 | 每个 MCP 服务器的工具与指令 | `settings.mcp.context` |
 | 被项目信任扣下的项，带「信任这个项目」（§3.1） | `harnix-app.sessions.projectStatus` |
 
 这个会话一轮结束后、项目的信任变了（主题 `harnix-app.trust`）时，各部分重读。
+
+**追加段按来源分块。** 引擎把追加在提示词后的文本当一块（`config.prompt_append`，来源 `config`）。中枢发给它的是几部分用空行拼起来的一段：
+会话所在场景层的各块（基层在前；扩展的块由宿主记成 `harnix:<扩展 id>`），最后是调用方自己的文本（`harnix.session.setPrompt` 的 `append`）。
+中枢在会话的描述（`engine.session.get`、`engine.session.list` 的行、建与分叉的答）里补 `prompt_parts: [{source, chars}]`，次序即发送的次序，
+`source` 是 `harnix:<扩展 id>`、`session`，或没人说时的 `null`，`chars` 按 Unicode 标量计。`observability.context` 照它把那一块切成几块，
+各块名字照旧，来源写成 `{"harnix": "<扩展 id>"}` 或 `"session"`（`null` 的保留 `config`）；整块的 token 按字符数分给各块，带 `apportioned: true`。
+切不开的（文本与各部分的长度、中间的空行对不上：managed 层追加的那一块，或场景层在会话建好之后变了）保持整块。
+
+**用量**页签另显示最近一轮的三份拆分：这一轮自己的调用、旁路调用、子 Agent，取自页签开着时收到的 `turn_complete` 帧的 `usage_breakdown`（老引擎没有这个键就不显示）。
 
 **输出**（`sidebar.tab`，`kind: "output"`，`multiple` 且 `keepMounted`，地址 `harnix-resource://output/<实例>/<会话>/<任务>`）：一个后台 Shell 或监视器一个页签，
 从对话里 `Bash`、`Monitor` 工具行的「查看输出」打开（`session.action` 的 `observability.output`，`at: ["tool"]`）。只读：先读末尾（`observability.tasks.output`），
