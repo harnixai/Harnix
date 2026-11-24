@@ -42,11 +42,11 @@ Feature：
 
 | feature | 缺省 | 带来 |
 |---|---|---|
-| `runner` | 开 | 派工器、`ScriptedHost`、一致性套件（`tokio-util`、`futures`；tokio 的 `time`、`process`、`macros`、`io-util`） |
-| `webhooks` | 开 | `Webhooks`，钩子的 HTTP 传输（`reqwest`，rustls）；关掉则宿主给自己的 `HookTransport`，不给就不投递钩子 |
+| `runner` | 开 | 派工器、`ScriptedHost`、一致性套件（`tokio-util`、`futures`；tokio 的 `time`、`macros`） |
 | `ts` | 关 | 给定义、运行记录这些类型派生 TypeScript 声明（`ts-rs`），宿主自己生成 |
 
-`default-features = false` 时这个 crate 只剩内核，和有派工器之前一样。
+`default-features = false` 时这个 crate 只剩内核，和有派工器之前一样。带不带派工器，它都不经网络发任何东西，也不跑流程的命令：
+钩子的投递和命令门禁的命令是宿主的（`HookTransport`、`Commands`，§2）。
 
 ### 依赖
 
@@ -65,10 +65,9 @@ Feature：
 | `libc` | `0.2` | macOS 上 `FileStore` 的落盘（`fsync`）；输出目录名里的本地日期 | 有 |
 | `tokio-util`（`rt`；feature `runner`） | `0.7` | 派工器的任务，跟踪、叫停 | 有 |
 | `futures`（feature `runner`） | `0.3` | 把会话读成一个帧流 | 有 |
-| `reqwest`（rustls，无缺省 feature；feature `webhooks`） | `0.12` | 钩子的 webhook | 有 |
 | `ts-rs`（可选，feature `ts`） | `12` | TypeScript 声明 | 有 |
 | 开发：`tempfile` | `3` | 测试的临时目录 | 有 |
-| 开发：`tokio`（`macros`、`test-util`） | `1` | `#[tokio::test]`、暂停的时间 | 有 |
+| 开发：`tokio`（`macros`、`test-util`、`process`、`io-util`） | `1` | `#[tokio::test]`、暂停的时间；测试和 `flowctl` 的 `LocalCommands` | 有 |
 | 开发：`syn`（`full`）、`quote` | `2`、`1` | `tests/surface.rs` 读源码 | 无 |
 
 两边都有的，版本写得一样（Harnix 的 `tests/crate-metadata.mjs` 查）。
@@ -248,9 +247,10 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
   那一行），流程和件的明细在 `DirPacks::shadowed()`（`Shadowing { kind, name, plugin, by }`）。同一个插件名再挂一次，换掉它的目录。
   插件停用或卸载（目录没了，或宿主不带它重建流程包）之后，它的流程不再提供；已经在跑的运行照常跑完——定义、策略、门禁启动时就钉在
   运行记录里；skill 和规则在派活时才读（进站时只钉摘要），插件带走的那份在之后的任务消息里就没有了。Harnix 自己挂：流程扩展读每个启用的 Agix 插件 `plugin.toml` 里的 `[x-harnix-flows] dir = "…"`（相对插件根目录，出了根目录的拒绝），对每个插件 `with_plugin`，插件装卸后在下一次读取时重建（`Packs::set_plugins` 换掉整组）。
-- **钩子**：运行的每个事件告诉流程包（和项目的）里想要它的钩子，经 `HookTransport` `POST` 出去，头是 `<前缀>-Event`、`-Delivery`、
-  `-Timestamp`，有 `secret_env` 时还有 `-Signature`（`<timestamp>.<body>` 的 HMAC-SHA256）；`Runner::hook_status()` 列出每个钩子和
-  它最近一次投递。
+- **钩子**：运行的每个事件告诉流程包（和项目的）里想要它的钩子，经宿主的 `HookTransport`（`RunnerConfig.hook_transport`；一次尝试
+  至多 `HOOK_TIMEOUT`）`POST` 出去，头是 `<前缀>-Event`、`-Delivery`、`-Timestamp`，有 `secret_env` 时还有 `-Signature`
+  （`<timestamp>.<body>` 的 HMAC-SHA256）；`Runner::hook_status()` 列出每个钩子和它最近一次投递。库里没有 HTTP 客户端：不给
+  transport 就不投递，每个钩子的状态里写明。`flowctl` 把每次投递打印出来（`PrintHooks`）；Harnix 的流程扩展自己投递（`docs/harnix-ext.md`）。
 
 ## 4. 流程自己的工具，和它答的问句
 
@@ -311,7 +311,7 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 
 | 号 | 现在 | 在哪 | 什么时候升 |
 |---|---|---|---|
-| `FLOW_API_VERSION` | `1` | `src/lib.rs` | 库的 Rust 接口有破坏性变化：宿主实现的 trait（含 `SessionHost`）、它们交出与收进的类型、根上的名字、存储与流程包的构造、派工器提供的东西。`tests/surface.rs` 守着这几张表 |
+| `FLOW_API_VERSION` | `2` | `src/lib.rs` | 库的 Rust 接口有破坏性变化：宿主实现的 trait（含 `SessionHost`）、它们交出与收进的类型、根上的名字、存储与流程包的构造、派工器提供的东西。`tests/surface.rs` 守着这几张表 |
 | `DEFINITION_FORMAT` | `1` | `src/lib.rs` | 流程定义与件的格式语义变了。只加带缺省的字段不升（定义拒收不认识的字段，旧库读到新字段会清楚地报错） |
 | `RUN_FORMAT` | `1` | `src/lib.rs` | 运行记录、历史、运行 id 的格式变了。`tests/golden.rs` 留着几个运行的记录与历史，跟着一起变 |
 
@@ -342,6 +342,33 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 ## 8. 版本与迁移
 
 一节一个 `FLOW_API_VERSION`，新的在上。
+
+### `FLOW_API_VERSION = 2`
+
+库不跑流程的命令，也不经网络发任何东西：命令门禁的命令和钩子的投递都是宿主的。
+
+破坏的地方，和宿主要做的：
+
+- **命令门禁在宿主跑命令的地方跑。** 新 trait **`Commands`**（`runner::host`）和 `CommandRun`（`#[non_exhaustive]`）、
+  `CommandResult`，经 `RunnerConfig.commands` 交进来。库自己不再 `sh -c`：开了 `command_gates` 的宿主要给一个 `Commands`，
+  否则每个命令门禁都失败（「the host runs no commands」）。想保持库原来的做法，照抄 `tests/common/mod.rs`（或
+  `examples/flowctl.rs`）里的 `LocalCommands`。用结构体字面量建 `RunnerConfig` 的宿主补上 `commands`（或以 `..Default::default()` 结尾）。
+- **钩子只经宿主的 transport 发出。** feature `webhooks`、类型 `Webhooks`、依赖 `reqwest` 都删了；`RunnerConfig.hook_transport`
+  是投递钩子的唯一途径（不给就不投递）。想保持原来的做法，在自己的 HTTP 客户端上写一个 `HookTransport`：照给的头和正文
+  `POST` 一次，一次尝试至多 `HOOK_TIMEOUT`，成功时答状态码，错误里不带 URL（它可能带 token），本机地址不走代理。
+  在 `Cargo.toml` 里点过这个 feature 的宿主把它去掉。
+- 派工器不再向 tokio 要进程（feature `runner` 不再打开 tokio 的 `process`、`io-util`）。
+
+新增：`HOOK_TIMEOUT`（`runner`），一次投递尝试至多多久。这一版里还有号仍是 1 时（Harnix 0.4.7 之后）加的：
+
+- **插件层可以在运行中换**：`DirPacks::set_plugins(列表)` 整个替换插件层（插件装上、停用、卸载之后重建它，不必重建整个 packs），
+  `DirPacks::plugin_list()` 读回现在挂着的；`Packs::set_plugins`（缺省什么都不做）让包着它的 `CatalogPacks` 也转得过去。
+  `with_plugin` 照旧。
+- **已结束的运行可以删**：`RunStore::delete`（缺省拒绝；`MemStore`、`FileStore`、`Hooked` 都实现了）、`RunRecord::deleting` 与
+  `DeleteRec { by, at }`（新，在根上）、`RunSummary::deleting`、`RunQuery::ended_before` 与 `RunQuery::deleting`、
+  `Engine::mark_deleted` 与 `Engine::forget`、`Op::DeleteRun`、事件 `run.deleted`。用结构体字面量建 `RunRecord` 的宿主补上这个字段。
+  派工器里：`Runner::delete_run`，`Deleted`、`DeletedRun`、`Item`（`#[non_exhaustive]`），`SessionHost::run_deleted`（缺省什么都不做），
+  `ScriptedHost::deleted`。
 
 ### `FLOW_API_VERSION = 1`
 
@@ -379,17 +406,6 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 - **`ProjectLayout::runs`**（`with_runs_dir`，缺省 `RUNS_DIR`）：过程目录在数据目录里的相对路径；`runs_dir`、过程目录、站目录、
   worktree 运行和没有项目的运行都按它。用结构体字面量建 `ProjectLayout` 的宿主补上这个字段（文档里的建法是 `new` 加 `with_*`）。
 - `<dir>/.gitignore`：仓库已忽略过程目录就不写；写的是实际的相对路径；不跟随符号链接。`worktrees_root` 可以在项目里。
-
-之后的开发版又加了（只做加法，`FLOW_API_VERSION` 仍是 1）：
-
-- **插件层可以在运行中换**：`DirPacks::set_plugins(列表)` 整个替换插件层（插件装上、停用、卸载之后重建它，不必重建整个 packs），
-  `DirPacks::plugin_list()` 读回现在挂着的；`Packs::set_plugins`（缺省什么都不做）让包着它的 `CatalogPacks` 也转得过去。
-  `with_plugin` 照旧。
-- **已结束的运行可以删**：`RunStore::delete`（缺省拒绝；`MemStore`、`FileStore`、`Hooked` 都实现了）、`RunRecord::deleting` 与
-  `DeleteRec { by, at }`（新，在根上）、`RunSummary::deleting`、`RunQuery::ended_before` 与 `RunQuery::deleting`、
-  `Engine::mark_deleted` 与 `Engine::forget`、`Op::DeleteRun`、事件 `run.deleted`。用结构体字面量建 `RunRecord` 的宿主补上这个字段。
-  派工器里：`Runner::delete_run`，`Deleted`、`DeletedRun`、`Item`（`#[non_exhaustive]`），`SessionHost::run_deleted`（缺省什么都不做），
-  `ScriptedHost::deleted`。
 
 迁移：从 `harnix-ext-flow` 用过来的宿主，`harnix_ext_flow::X` 仍然可用（它转出了整个库）；直接依赖本库的写 `harnix_flow::X`。
 这些改动之前写下的运行状态不再读：`show_in_space` 和光秃秃的会话 id 没有了，没有 `FORMAT` 的存储目录会被拒——清掉，或自己迁。

@@ -25,7 +25,8 @@
 //!
 //! Each event of the run goes to stdout as a line of JSON; `run` ends when the run is over or
 //! waits for a person, and says which. Command gates run here, `sh -c` on this machine
-//! ([`LocalCommands`]), when the catalog (`--catalog`) turns them on. A host that copies the library runs this unchanged, which
+//! ([`LocalCommands`]), when the catalog (`--catalog`) turns them on. Hooks are not sent: each
+//! delivery goes to stderr as a line of JSON instead ([`PrintHooks`]). A host that copies the library runs this unchanged, which
 //! is the check that the copy loads, validates and runs a pack.
 
 use std::collections::BTreeMap;
@@ -34,7 +35,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use harnix_flow::dryrun::{SandboxConfig, StartIn};
-use harnix_flow::runner::{CatalogPacks, CommandResult, CommandRun, Commands, Runner, RunnerConfig, ScriptedHost, Turn};
+use harnix_flow::runner::{
+    redact_url, CatalogPacks, CommandResult, CommandRun, Commands, HookTransport, Runner, RunnerConfig, ScriptedHost, Turn,
+};
 use harnix_flow::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -246,6 +249,7 @@ async fn run(args: &[String]) -> i32 {
         tick_ms: 200,
         command_gates: catalog.command_gates,
         commands: Some(Arc::new(LocalCommands)),
+        hook_transport: Some(Arc::new(PrintHooks)),
         ..Default::default()
     };
     let packs = CatalogPacks::over(&cfg, vec![], packs_at(dir, catalog));
@@ -405,5 +409,21 @@ impl Commands for LocalCommands {
         let mut output = String::from_utf8_lossy(&o).into_owned();
         output.push_str(&String::from_utf8_lossy(&e));
         CommandResult { exit: status.code(), output, ..Default::default() }
+    }
+}
+
+/// Hooks printed rather than sent: each delivery a line of JSON on stderr, `{hook_delivery: {url,
+/// headers, body}}` (the URL without its query or credentials). The library sends nothing over
+/// the network; a host gives the transport, and this one is for looking.
+struct PrintHooks;
+
+#[async_trait::async_trait]
+impl HookTransport for PrintHooks {
+    /// Status `0`: printed, not sent.
+    async fn post(&self, url: &str, headers: &[(String, String)], body: Vec<u8>) -> std::result::Result<u16, String> {
+        let body: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+        let headers: BTreeMap<&str, &str> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        eprintln!("{}", json!({"hook_delivery": {"url": redact_url(url), "headers": headers, "body": body}}));
+        Ok(0)
     }
 }

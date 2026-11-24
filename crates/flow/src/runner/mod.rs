@@ -17,7 +17,7 @@
 //! turns.rs     a session task's turns: sending, judging, correcting, nudging, interrupting
 //! main.rs      the run's main session, watched: questions answered, usage counted, sub-agents noted
 //! gate.rs      a gate's work item; `command` gates around the host's commands
-//! hooks.rs     webhooks: queues, retries, signatures; the transport a host may replace
+//! hooks.rs     webhooks: queues, retries, signatures; the host's transport delivers them
 //! project.rs   a run's output directory and process directory in its project; starting a run
 //! worktree.rs  a run in a worktree of its project: made at start, merged, kept or discarded after
 //! delete.rs    deleting a run that is over, with what it left: sessions, directories, worktree
@@ -71,7 +71,7 @@ pub use host::{
     SessionInfo, ToolSpec, TurnEnd, Watch,
 };
 pub use delete::{Deleted, DeletedRun, Item};
-pub use hooks::{HookTransport, QUEUE_KEPT};
+pub use hooks::{HookTransport, QUEUE_KEPT, TIMEOUT as HOOK_TIMEOUT};
 pub use state::{Binding, TaskKey};
 pub use testing::{ScriptedHost, Turn};
 pub use hooks::redact_url;
@@ -79,9 +79,6 @@ pub use tools::{tool_specs, FlowTools, ToolReply, TOOL_PROPOSE, TOOL_STATE, TOOL
 pub use trust::withheld;
 pub use turns::{NUDGE, NUDGE_STRUCTURED};
 pub use worktree::{info as worktree_info, EndError};
-
-#[cfg(feature = "webhooks")]
-pub use hooks::Webhooks;
 
 /// The tools that change something outside the conversation, as the engine Harnix runs on names
 /// them: the shell, the file editors, the notebook editor, the interpreters. What a flow task is
@@ -131,8 +128,8 @@ pub struct RunnerConfig {
     pub programs: Option<Arc<dyn Programs>>,
     /// The application's own checks `host` gates name.
     pub gates: Option<Arc<dyn Gates>>,
-    /// How webhooks go out; [`Webhooks`] (feature `webhooks`) when none is given and the feature
-    /// is on, else no hook is delivered.
+    /// How webhooks go out: the host's, since the library sends nothing over the network. With
+    /// none, no hook is delivered (and each hook's status says so).
     pub hook_transport: Option<Arc<dyn HookTransport>>,
     /// Whether projects are trusted, as last heard: shared with the packs the engine reads
     /// ([`CatalogPacks`]), so a project's own flows are read only while it is.
