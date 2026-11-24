@@ -5,7 +5,7 @@ Harnix 的界面由十二个具名的贡献点拼起来（贡献点 v3 在 0.4.2
 别的 UI 包往里注册的点（如 `harnix-app.project.items`、`observability.usage.section`，见第二张表，不算进十二个）。
 
 **这首先不是给第三方代码用的扩展面。** 扩展 agent 是 Agix 的事——脚本、manifest、能力门控、沙箱、披露，全在那边；
-Agix 插件的 `[[ui]]` 段是几个预编译的 ES 模块，Harnix 把它们发给浏览器，与页面同级（见[概念与架构](concept_and_architecture.md)，产品可以用
+Agix 插件的 `[[x-harnix-ui]]` 段是几个预编译的 ES 模块，Harnix 把它们发给浏览器，与页面同级（见[概念与架构](concept_and_architecture.md)，产品可以用
 `[ui] runtime_modules = false` 整个关掉）。扩展包的界面也落在这些点上，但商店的包不直接注册：它的面与行内点由外壳照清单替它注册
 （见文末）。这些点存在的理由是别的：让界面不是一堆 switch。工具行、流块、详情面板、
 侧栏分组、命令、设置节，每一样都是一次具名注册，外壳问注册表而不是自己认识每一种情况。

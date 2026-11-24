@@ -20,14 +20,14 @@ fn package(dir: &Path, id: &str, calls: &[&str], more: &str) -> PathBuf {
     std::fs::write(
         src.join("harnix-ext.toml"),
         format!(
-            "[app]\nid = \"{id}\"\nversion = \"1.0.0\"\nharnix_api = 2\npublisher = \"acme\"\ntitle = \"Board\"\n\n\
+            "[extension]\nid = \"{id}\"\nversion = \"1.0.0\"\nharnix_api = 3\npublisher = \"acme\"\ntitle = \"Board\"\n\n\
              [capabilities]\ncalls = [{calls}]\n\n[[space]]\nid = \"{id}\"\n{more}"
         ),
     )
     .unwrap();
     std::fs::write(src.join("ui/page.html"), "<!doctype html>").unwrap();
     let out = dir.join(format!("{id}.hxext"));
-    harnix_package::package::zip_dir(&src, &out).unwrap();
+    harnix_pkg::package::zip_dir(&src, &out).unwrap();
     out
 }
 

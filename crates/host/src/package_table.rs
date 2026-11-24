@@ -501,7 +501,7 @@ impl PackageTable {
     /// The live package `id`'s topic client, when `by` registered it.
     fn registered_by(&self, by: &str, id: &str) -> Result<Option<u64>, RpcError> {
         match self.live().get(id).filter(|l| l.summary.by == by) {
-            Some(app) => Ok(app.client),
+            Some(package) => Ok(package.client),
             None => Err(RpcError::invalid_params(format!("no package `{id}` is registered by this component"))),
         }
     }

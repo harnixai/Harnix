@@ -16,12 +16,12 @@ exclude = ["harnix/agix", "harnix/crates/ext", "harnix/crates/carrier", "harnix/
 harnix           = { path = "harnix/crates/harnix" }
 harnix-assembly  = { path = "harnix/crates/assembly" }
 harnix-host      = { path = "harnix/crates/host" }
-harnix-wasm-host = { path = "harnix/crates/wasm-host" }
-harnix-package   = { path = "harnix/crates/package" }
-harnix-proc      = { path = "harnix/crates/proc" }
-harnix-wasm-port = { path = "harnix/crates/wasm-port" }
+harnix-pkg-host = { path = "harnix/crates/pkg-host" }
+harnix-pkg   = { path = "harnix/crates/pkg" }
+harnix-pkg-proc      = { path = "harnix/crates/pkg-proc" }
+harnix-pkg-port = { path = "harnix/crates/pkg-port" }
 harnix-carrier-shared = { path = "harnix/crates/carrier/shared" }
-harnix-carrier-wasm = { path = "harnix/crates/carrier/wasm" }
+harnix-carrier-inproc = { path = "harnix/crates/carrier/inproc" }
 harnix-carrier-proc = { path = "harnix/crates/carrier/proc" }
 harnix-instance  = { path = "harnix/crates/instance" }
 harnix-supervise = { path = "harnix/crates/supervise" }
@@ -46,7 +46,7 @@ harnix-hub       = { path = "harnix/crates/hub" }
 harnix-kernel    = { path = "harnix/crates/kernel" }
 harnix-router    = { path = "harnix/crates/router" }
 harnix-transport = { path = "harnix/crates/transport" }
-harnix-wasm      = { path = "harnix/crates/wasm" }
+harnix-pkg-vm      = { path = "harnix/crates/pkg-vm" }
 agix = { path = "harnix/agix/crates/agix", default-features = false, features = ["mcp", "agents", "skills", "web", "structured-output", "ptc", "scripts", "plugin-packages", "sandbox"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["full"] }

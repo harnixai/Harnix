@@ -61,7 +61,7 @@ pub use state::{session_name, session_ref};
 use state::{Config, ConversationRecordingFn, Shared};
 
 /// The extension's id: methods and topics are `flow.*`, its templates `flow.<id>`.
-pub const MODULE_ID: &str = "flow";
+pub const EXTENSION_ID: &str = "flow";
 
 /// What a run's worktree branch is named under in Harnix: `harnix/flow/<run>`, apart from the
 /// engine's own `harnix/worktree-*`. A branded product's is `<its lowercase name>/flow`.
@@ -423,7 +423,7 @@ impl FlowBuilder {
             self.scenes = builtin_scenes().into_iter().map(|(base, project)| (base, Some(project))).collect();
         }
         let (events, _) = broadcast::channel(1024);
-        let own_templates: Vec<String> = self.templates.iter().map(|t| format!("{MODULE_ID}.{}", t.id)).collect();
+        let own_templates: Vec<String> = self.templates.iter().map(|t| format!("{EXTENSION_ID}.{}", t.id)).collect();
         let sh = Arc::new(Shared::new(Config {
             space: self.space.clone(),
             instance: FLOW_INSTANCE.to_string(),
@@ -534,7 +534,7 @@ impl Extension for Flow {
     type Config = ();
 
     fn manifest(&self) -> Manifest {
-        Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
+        Manifest::new(EXTENSION_ID, env!("CARGO_PKG_VERSION"))
             .title("Flows")
             .disclosure(
                 "runs flows: headless sessions in its space (or where a station places them, on \
@@ -569,7 +569,7 @@ impl Extension for Flow {
         r.topic("focus").param("instance").param("session_id");
         r.topic("dry_runs");
         // Its UI package defines a task row's badges and the other ways to start a flow, for others to fill.
-        for point in catalog::points_of(MODULE_ID) {
+        for point in catalog::points_of(EXTENSION_ID) {
             r.ui().point(point.decl());
         }
     }

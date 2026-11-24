@@ -2,7 +2,7 @@
 //! ring bounded per extension and in all (`harnix.extensions.log`, which a device reads through `observability.extensions.log`).
 //!
 //! A line is an extension's when the event names it — the `extension` field (the host's lines
-//! about it, and its process's stderr, `stream = "stderr"`), or `app` (a WebAssembly package's
+//! about it, and its process's stderr, `stream = "stderr"`), or `package` (a WebAssembly package's
 //! log and its carrier's lines about it) — or when it was logged inside the span the host opens
 //! around everything the extension is asked to do ([`harnix_kernel::EXTENSION_SPAN`]): a call, a
 //! topic, its start and stop. Work an extension spawns itself is outside that span unless it
@@ -208,7 +208,7 @@ fn wanted(meta: &Metadata<'_>) -> bool {
     if meta.is_span() {
         return meta.name() == EXTENSION_SPAN;
     }
-    *meta.level() <= Level::INFO || meta.fields().field("extension").is_some() || meta.fields().field("app").is_some()
+    *meta.level() <= Level::INFO || meta.fields().field("extension").is_some() || meta.fields().field("package").is_some()
 }
 
 /// Fills the ring from what is logged.
@@ -237,10 +237,10 @@ where
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let mut fields = Fields::default();
         event.record(&mut fields);
-        let (owner, origin) = match (fields.extension.take(), fields.app.take()) {
+        let (owner, origin) = match (fields.extension.take(), fields.package.take()) {
             (Some(id), _) if fields.stderr => (id, ExtensionLogOrigin::Process),
             (Some(id), _) => (id, ExtensionLogOrigin::Host),
-            (None, Some(app)) => (app, ExtensionLogOrigin::Package),
+            (None, Some(package)) => (package, ExtensionLogOrigin::Package),
             (None, None) => {
                 // The innermost extension span: a call one extension makes into another is the
                 // other's while it answers.
@@ -264,7 +264,7 @@ struct Fields {
     message: String,
     rest: String,
     extension: Option<String>,
-    app: Option<String>,
+    package: Option<String>,
     stderr: bool,
 }
 
@@ -281,7 +281,7 @@ impl Fields {
         match field.name() {
             "message" => self.message = value,
             "extension" => self.extension = Some(value),
-            "app" => self.app = Some(value),
+            "package" => self.package = Some(value),
             "stream" => self.stderr = value == "stderr",
             // Whose process it was: the line is the extension's whatever its pid.
             "pid" => {}
@@ -400,7 +400,7 @@ mod tests {
                 tracing::warn!("settings answers flow's call");
             }
             tracing::info!(extension = "acme.proc", stream = "stderr", pid = 7, "from its stderr");
-            tracing::debug!(app = "acme.wasm", "a package's own debug line");
+            tracing::debug!(package = "acme.wasm", "a package's own debug line");
             tracing::error!(extension = "acme.proc", "the host on it");
         });
         let lines = log.read(&all()).lines;

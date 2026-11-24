@@ -46,7 +46,7 @@ let built: { bin: string; pack: string } | null = null;
 /** `harnix` as it ships, and the packing tool beside the test application. */
 export function appsTools(): { bin: string; pack: string } {
   if (built) return built;
-  buildBeside("harnix-package", ["--features", "compile", "--bin", "harnix-pack"]);
+  buildBeside("harnix-pkg", ["--features", "compile", "--bin", "harnix-pack"]);
   built = { bin: binary("harnix"), pack: join(TARGET, "release", "harnix-pack") };
   return built;
 }

@@ -123,7 +123,7 @@ carrier = "spawn"
   test("a package that is wrong is refused with why, and nothing of it stays", TAGS, async () => {
     const { fingerprint } = showcasePackage();
     const cases: [string, string, (e: Map<string, Buffer>) => void][] = [
-      ["bad-toml", "not valid TOML", (e) => e.set("harnix-ext.toml", Buffer.from("[app\nid = 1"))],
+      ["bad-toml", "not valid TOML", (e) => e.set("harnix-ext.toml", Buffer.from("[extension\nid = 1"))],
       ["unknown-capability", "unknown capability `gpu`", (e) => {
         e.set("harnix-ext.toml", Buffer.from(e.get("harnix-ext.toml")!.toString().replace("storage_mb = 1", "storage_mb = 1\ngpu = true")));
       }],
@@ -131,7 +131,7 @@ carrier = "spawn"
         e.set("harnix-ext.toml", Buffer.from(`${e.get("harnix-ext.toml")!.toString()}\n[daemon]\nrun = "x"\n`));
       }],
       ["methods-without-a-backend", "are a backend's", (e) => {
-        e.set("harnix-ext.toml", Buffer.from(e.get("harnix-ext.toml")!.toString().replace("backend-ext@1.0.0", "tools-ext@1.0.0")));
+        e.set("harnix-ext.toml", Buffer.from(e.get("harnix-ext.toml")!.toString().replace("backend-ext@3.0.0", "tools-ext@3.0.0")));
       }],
       ["other-engine", "engine-0.0.0+elsewhere+000000000000", (e) => {
         const cwasm = `wasm/tools.${fingerprint}.cwasm`;
@@ -263,7 +263,7 @@ carrier = "spawn"
         && f.params.value?.session_id === s.session_id)
       .map((f) => f.params.value);
     expect(steps.map((v) => v.text)).toEqual(["step 1 of 3", "step 2 of 3", "step 3 of 3"]);
-    expect(steps[0]).toMatchObject({ app: SHOWCASE_ID, tool: TOOL("slow") });
+    expect(steps[0]).toMatchObject({ package: SHOWCASE_ID, tool: TOOL("slow") });
     expect(results(api, s)).toContain("worked through 3 steps");
   });
 

@@ -8,15 +8,15 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use harnix_ext::engine::ToolsChanged;
-use harnix_package::manifest::{Interface, Surface, UiEntry};
-use harnix_package::signature::Trust;
-use harnix_wasm_port::ToolDef;
+use harnix_pkg::manifest::{Interface, Surface, UiEntry};
+use harnix_pkg::signature::Trust;
+use harnix_pkg_port::ToolDef;
 use serde_json::Value;
 
 use crate::sync::{lock, read, write};
 use crate::tools::EventScope;
 
-pub use harnix_package::tool_name;
+pub use harnix_pkg::tool_name;
 
 /// How long one call into a package is given when its manifest has no component to say.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -59,7 +59,7 @@ impl Loaded {
     }
 }
 
-/// Where a running tool call's progress is told: `{app, tool, session_id, tool_use_id, text}`.
+/// Where a running tool call's progress is told: `{package, tool, session_id, tool_use_id, text}`.
 pub type OnProgress = Arc<dyn Fn(Value) + Send + Sync>;
 
 /// Where one tool call's progress goes, by the call's id.

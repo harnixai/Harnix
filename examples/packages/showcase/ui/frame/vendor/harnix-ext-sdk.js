@@ -60,16 +60,16 @@ var HarnixExt = (function(exports) {
   async function connect(options = {}) {
     const timeoutMs = options.timeoutMs ?? 1e4;
     const port = options.port ?? await shellPort(timeoutMs);
-    const app = new HarnixExt2(port);
+    const ext = new HarnixExt2(port);
     let timer;
     const welcome = await Promise.race([
-      app.request("hello", { sdk: SDK_VERSION }),
+      ext.request("hello", { sdk: SDK_VERSION }),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new BridgeError({ code: "timeout", message: "the shell did not answer hello" })), timeoutMs);
       })
     ]).finally(() => clearTimeout(timer));
-    app.welcome(welcome, options);
-    return app;
+    ext.welcome(welcome, options);
+    return ext;
   }
   class HarnixExt2 {
     /** @internal Use `connect()`. */

@@ -104,7 +104,7 @@
 | **原生扩展** | `impl Extension` | Rust 写、编进二进制的扩展，产品在 `main.rs` 里列出并授予能力。信任来自出身 |
 | **WASM 扩展** | — | 一个装上的扩展包所成的扩展，跑在同进程（模式 2）或它自己的进程（模式 3）。能力来自同意记录 |
 | **第一方扩展** | `harnix-ext-<id>`、`harnix::first_party` | Harnix 自己带的原生扩展：`harnix-app`、`settings`、`plugins`、`observability`、`devices`、`flow`、`schedule`。**是出处，不是特权**：它们的权力就是被授予的那几项能力 |
-| **宿主组件** | `packages`、`harnix-carrier-wasm`、`harnix-carrier-proc` | 写成扩展的形状、但要碰宿主管道的那几个，凭能力 `extensions.manage` 拿 `harnix-host-api` 的服务 |
+| **宿主组件** | `packages`、`harnix-carrier-inproc`、`harnix-carrier-proc` | 写成扩展的形状、但要碰宿主管道的那几个，凭能力 `extensions.manage` 拿 `harnix-host-api` 的服务 |
 | **`packages`** | `harnix-ext-packages` | 管扩展包的宿主组件：安装记录、商店、披露与同意、升级与回滚、启停、卸载，按名字选载体，把每个启用的包登记成扩展 |
 | **扩展宿主** | `harnix-host` | 骨架里登记、迁移、启动、停用扩展，查授予，把描述装进路由表、中枢、传输层与界面板的那部分 |
 | **模式 1 / 2 / 3** | 模式 2：feature `wasm`；模式 3：feature `proc` + `[ext.packages] carrier = "process"` | 在 Harnix 上做应用的三种模式，产品都是 Rust 写的：**模式 1** 纯 Rust 应用，不装扩展包；**模式 2** Rust 加同进程的扩展，扩展包在产品进程里、每个包一台 WASM 虚拟机，**是缺省**；**模式 3** Rust 加每个扩展一个进程，每个扩展包一个关在操作系统沙箱里的扩展进程，给安全要求高的场景，**不是缺省**。见 [应用开发](app-development.md) |
@@ -114,14 +114,14 @@
 | **沙箱** | `[ext.packages] sandbox` | 扩展进程所在的操作系统沙箱（macOS `sandbox-exec`、Linux Landlock），由产品在 exec 之前套上：只看得见自己的运行目录与包。**不挡网络**。是唯一的边界：沙箱开着时 Agix 自己的命令沙箱在里面关掉 |
 | **扩展线** | `harnix-ext-wire@1` | 扩展进程与产品之间、继承的 socketpair 上的 JSON-RPC。进程发的方法是 `proc.*`，产品发的是 `ctl.*` |
 | **监护器** | `harnix-supervise` | 产品侧拉起、看护、退避、回收子进程（daemon 与扩展进程）的那部分 |
-| **虚拟机** | `harnix-wasm` | 一个扩展包的那一台 WASM「虚拟机」：一个边界，不是一个进程。里面是常驻 Store 与每次工具调用、每次事件的调用 Store |
+| **虚拟机** | `harnix-pkg-vm` | 一个扩展包的那一台 WASM「虚拟机」：一个边界，不是一个进程。里面是常驻 Store 与每次工具调用、每次事件的调用 Store |
 | **常驻 Store** / **调用 Store** | wasmtime 的 `Store` | 组件跑在里面的那份内存与状态。常驻 Store 是后端：长期存活，状态、订阅、定时器在这里，方法调用排队串行进入；超时、越过配额时换一个新的。调用 Store 每次工具调用、每次事件新建一个，用完即弃 |
-| **宿主核心** | `harnix-wasm-host` | 两种 WASM 载体共用的那一份：生命周期、注册表、健康、分派、休眠。模式 2 在产品进程里，模式 3 在扩展进程里 |
+| **宿主核心** | `harnix-pkg-host` | 两种载体共用的那一份：生命周期、注册表、健康、分派、休眠。模式 2 在产品进程里，模式 3 在扩展进程里 |
 | **信任等级** | `store` / `trusted` / `unsigned` | 扩展包由签名定的出身：商店副署、受信发布者签全、未签名（只在开发模式） |
 | **休眠** | `hibernating`，`[backend] resident = "on-demand"` | `on-demand` 的扩展包闲置、没有东西拿着它时卸下后端（模式 3 连进程一起停），下一次要它做事时再起。不是故障 |
 | **置于一旁** | `faulted` | 扩展包的后端或进程反复崩溃，不再拉起；行留在表里，答 `EXTENSION_UNAVAILABLE`。停用再启用会重来 |
-| **Agix 插件** | `plugin.toml`，`plugins` 扩展 | Agix 的包：QuickJS 脚本、skill、agent 类型、manifest，装进实例、由引擎判能力与披露。可以带 `[[ui]]` 段（Harnix 读）。扩展包的 `agent/` 就是一个 |
-| **界面模块** | Agix 插件的 `[[ui]]`；扩展的 `ui.modules` | 给浏览器加载的预编译 ES 模块，从页面的 import map 拿 React。与页面同级；扩展包只有 `trusted` 发布者才能带 |
+| **Agix 插件** | `plugin.toml`，`plugins` 扩展 | Agix 的包：QuickJS 脚本、skill、agent 类型、manifest，装进实例、由引擎判能力与披露。可以带 `[[x-harnix-ui]]` 段（Harnix 读）。扩展包的 `agent/` 就是一个 |
+| **界面模块** | Agix 插件的 `[[x-harnix-ui]]`；扩展的 `ui.modules` | 给浏览器加载的预编译 ES 模块，从页面的 import map 拿 React。与页面同级；扩展包只有 `trusted` 发布者才能带 |
 | **UI 包** | `@harnix/<扩展 id>` | 编译进外壳产物的一个原生扩展的界面，导出 `extension` 与 `register(r, host)`；外壳按 `hello` 只激活启用了的扩展的包 |
 | **外壳核心** | `@harnix/shell` | 每个产品都要的那部分界面：外框、space 切换、对话区、会话菜单、设置面板的框、扩展包界面的运行时。不认识任何第一方 UI 包 |
 | **面** | surface，`[[surface]]` | 外壳的一块区域，扩展包的页面画在里面的一个隔离 iframe 里 |

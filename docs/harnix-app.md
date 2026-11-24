@@ -893,7 +893,7 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 设置 → 诊断是外壳核心的一节（`ui/packages/shell/src/settings.tsx` 的 `Diagnostics`），排在各扩展的节之后、「关于」之前：
 
 - **引擎**：`engine.daemon.status` 的版本、运行时长、会话数，以及启用的场景。
-- **运行期界面模块**：贡献点 API 版本、`[ext.plugins] ui_modules`、页面的 import map 与 CSP，以及各 Agix 插件的 `[[ui]]` 条目（`plugins.list`）。
+- **运行期界面模块**：贡献点 API 版本、`[ext.plugins] ui_modules`、页面的 import map 与 CSP，以及各 Agix 插件的 `[[x-harnix-ui]]` 条目（`plugins.list`）。
 - **扩展**：每个扩展（hello 与 `harnix.ui` 说的）是否启用、载体、信任、版本；在本页上有界面面板的，下面跟着**本页上的面板**
   （在用的个数 · 崩过的次数，每个面的点、id、状态：加载中 / 运行中 / 出错 / 已搁置 / 已停止）与**最近被拒的界面请求**
   （iframe 经桥要、被拒的名字与理由，留最近 20 条）。只是这一页的，刷新就清零；一个面 5 分钟内失败 3 次就被置于一旁。

@@ -89,9 +89,9 @@ pub mod first_party {
     pub fn packages() -> Packages {
         let packages = Packages::new();
         #[cfg(feature = "wasm")]
-        let packages = packages.carrier(harnix_carrier_wasm::carrier());
+        let packages = packages.carrier(harnix_carrier_inproc::carrier());
         #[cfg(feature = "proc")]
-        let packages = packages.carrier(harnix_carrier_proc::carrier(harnix_proc::this_build()));
+        let packages = packages.carrier(harnix_carrier_proc::carrier(harnix_pkg_proc::this_build()));
         packages
     }
 
@@ -156,7 +156,7 @@ impl App {
     pub fn builder() -> AppBuilder {
         let builder = harnix_assembly::App::builder();
         #[cfg(feature = "proc")]
-        let builder = builder.child_entry("ext-proc", harnix_proc::entry);
+        let builder = builder.child_entry("ext-proc", harnix_pkg_proc::entry);
         builder
     }
 }

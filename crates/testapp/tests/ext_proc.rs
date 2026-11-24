@@ -18,11 +18,11 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use harnix_supervise::{ChildEvent, ChildSpec, RestartPolicy, Supervisor, Tail};
-use harnix_wasm_port::rpc::ControlClient;
-use harnix_wasm_port::socket::{
+use harnix_pkg_port::rpc::ControlClient;
+use harnix_pkg_port::socket::{
     Answer, CallMeta, CancellationToken, Inbound, KernelAnswer, Options as WireOptions, SocketWire,
 };
-use harnix_wasm_port::*;
+use harnix_pkg_port::*;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -79,7 +79,7 @@ fn showcase_package() -> &'static Path {
         let (wasm, out_s) = (wasm.to_str().unwrap(), out.to_str().unwrap());
         cargo(
             &root(),
-            &["run", "-q", "-p", "harnix-package", "--features", "compile", "--bin", "harnix-pack", "--",
+            &["run", "-q", "-p", "harnix-pkg", "--features", "compile", "--bin", "harnix-pack", "--",
               "pack", "examples/packages/showcase", "--wasm", wasm, "-o", out_s],
             &[],
         );
@@ -90,11 +90,11 @@ fn showcase_package() -> &'static Path {
 /// The showcase unpacked where an install puts it: `<ext>/<id>/<version>/`. Answers its directory
 /// and version.
 fn unpack(dir: &Path) -> (PathBuf, String) {
-    let app_dir = dir.join("ext").join(ID);
+    let package_dir = dir.join("ext").join(ID);
     let version = "0.1.0".to_string();
-    harnix_package::package::extract(showcase_package(), &app_dir.join(&version)).unwrap();
-    std::fs::create_dir_all(app_dir.join("run")).unwrap();
-    (app_dir, version)
+    harnix_pkg::package::extract(showcase_package(), &package_dir.join(&version)).unwrap();
+    std::fs::create_dir_all(package_dir.join("run")).unwrap();
+    (package_dir, version)
 }
 
 /* ── the product's end ───────────────────────────────────────────────── */
@@ -121,7 +121,7 @@ struct Product {
 
 impl Product {
     fn calls(&self) -> Vec<String> {
-        self.registered.lock().unwrap().iter().find(|r| r.app == ID).map(|r| r.calls.clone()).unwrap_or_default()
+        self.registered.lock().unwrap().iter().find(|r| r.package == ID).map(|r| r.calls.clone()).unwrap_or_default()
     }
 
     fn said(&self, prefix: &str) -> Vec<String> {
@@ -136,12 +136,12 @@ impl Product {
 #[async_trait]
 impl Kernel for Product {
     async fn register(&self, _: CallMeta, r: Registration) -> Result<(), RpcError> {
-        self.said.lock().unwrap().push(format!("register {}", r.app));
+        self.said.lock().unwrap().push(format!("register {}", r.package));
         self.registered.lock().unwrap().push(r);
         Ok(())
     }
-    async fn withdraw(&self, _: CallMeta, app: String) -> Result<(), RpcError> {
-        self.said.lock().unwrap().push(format!("withdraw {app}"));
+    async fn withdraw(&self, _: CallMeta, package: String) -> Result<(), RpcError> {
+        self.said.lock().unwrap().push(format!("withdraw {package}"));
         Ok(())
     }
     async fn call(&self, meta: CallMeta, c: CallAs) -> Result<Value, RpcError> {
@@ -155,7 +155,7 @@ impl Kernel for Product {
             let began = Instant::now();
             let control = self.control.get().unwrap().clone();
             let call = MethodCall {
-                app: ID.into(),
+                package: ID.into(),
                 method: own,
                 caller: Subject::extension(harnix::ExtId::package(ID).unwrap()),
                 params,
@@ -257,16 +257,16 @@ impl Connection {
 
     /// Started as the product would after verifying it: the sha256 of the component the process
     /// loads, compiled for the engine its hello named. Where it runs from is the process's own.
-    async fn start(&self, app_dir: &Path, version: &str) -> Started {
+    async fn start(&self, package_dir: &Path, version: &str) -> Started {
         let engine = self.hello().await.0["engine"].as_str().unwrap().to_string();
-        let cwasm = app_dir.join(version).join("wasm").join(format!("tools.{engine}.cwasm"));
+        let cwasm = package_dir.join(version).join("wasm").join(format!("tools.{engine}.cwasm"));
         // The limits the product starts it with: its manifest's.
-        let manifest = harnix_package::package::inspect_dir(&app_dir.join(version)).unwrap().manifest;
+        let manifest = harnix_pkg::package::inspect_dir(&package_dir.join(version)).unwrap().manifest;
         let start = Start {
-            app: ID.into(),
+            package: ID.into(),
             version: version.into(),
             trust: "store".into(),
-            cwasm_sha256: Some(harnix_package::signature::sha256(&std::fs::read(cwasm).unwrap())),
+            cwasm_sha256: Some(harnix_pkg::signature::sha256(&std::fs::read(cwasm).unwrap())),
             config: Value::Null,
             secrets: Default::default(),
             parts: json!({}),
@@ -279,7 +279,7 @@ impl Connection {
 
     async fn device_call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         let call = MethodCall {
-            app: ID.into(),
+            package: ID.into(),
             method: method.into(),
             caller: Subject::Device { id: "d1".into() },
             params,
@@ -329,7 +329,7 @@ async fn next_start(events: &mut Supervisor) -> u32 {
 
 fn tool(name: &str, input: Value, call_id: &str) -> ToolCall {
     ToolCall {
-        app: ID.into(),
+        package: ID.into(),
         tool: name.into(),
         input,
         call_id: call_id.into(),
@@ -342,9 +342,9 @@ fn tool(name: &str, input: Value, call_id: &str) -> ToolCall {
 async fn the_showcase_runs_in_an_extension_process_of_this_binary() {
     showcase_package();
     let dir = tempfile::tempdir().unwrap();
-    let (app_dir, version) = unpack(dir.path());
-    let run = app_dir.join("run");
-    let pkg = app_dir.join(&version);
+    let (package_dir, version) = unpack(dir.path());
+    let run = package_dir.join("run");
+    let pkg = package_dir.join(&version);
     let (ends, mut product_ends) = mpsc::unbounded_channel();
     let (spawn_pkg, spawn_run) = (pkg.clone(), run.clone());
     // Its stderr read as a product reads it, under a `RUST_LOG` that would keep `info` out.
@@ -365,18 +365,18 @@ async fn the_showcase_runs_in_an_extension_process_of_this_binary() {
     let (hello, to_hello) = process.hello().await;
     assert_eq!(hello["ext"], json!(ID));
     assert_eq!(hello["pid"], json!(pid));
-    assert_eq!(hello["harnix_api"], json!(harnix_package::manifest::HARNIX_API));
+    assert_eq!(hello["harnix_api"], json!(harnix_pkg::manifest::HARNIX_API));
     let idle_bare = rss_kib(pid);
 
     // Started from the record: its names come back as `proc.register`, then `init` subscribes.
     let before = Instant::now();
-    let started = process.start(&app_dir, &version).await;
+    let started = process.start(&package_dir, &version).await;
     let to_started = before.elapsed();
     assert_eq!(started.world.as_deref(), Some("backend"));
     assert_eq!(started.tools.len(), 8);
     let registration = process.product.registered.lock().unwrap()[0].clone();
     assert_eq!(registration.digest.len(), 64, "its manifest's sha256");
-    assert!(registration.methods.iter().any(|m| m.name == "state" && m.subjects == ["device", "module"]));
+    assert!(registration.methods.iter().any(|m| m.name == "state" && m.subjects == ["device", "extension"]));
     assert_eq!(registration.topics, ["notes", "heartbeat", "fetched"]);
     assert_eq!(registration.spaces[0].id, ID);
     assert_eq!(process.product.said("subscribe"), ["subscribe harnix.sessions.status"]);
@@ -413,7 +413,7 @@ async fn the_showcase_runs_in_an_extension_process_of_this_binary() {
     process
         .control
         .deliver(CallMeta::default(), TopicValue {
-            app: ID.into(),
+            package: ID.into(),
             topic: "harnix.sessions.status".into(),
             value: json!({"sessions": [{}, {}, {}]}),
         })
@@ -484,12 +484,12 @@ async fn the_showcase_runs_in_an_extension_process_of_this_binary() {
     let (stream, spawned) = product_ends.recv().await.unwrap();
     let process = Connection::new(stream, spawned);
     assert_eq!(process.hello().await.0["pid"], json!(again));
-    process.start(&app_dir, &version).await;
+    process.start(&package_dir, &version).await;
     // Its notes are in its storage, under its own directory: they outlived the process.
     assert_eq!(process.device_call("notes.list", json!({})).await.unwrap()["notes"].as_array().unwrap().len(), 2);
 
     // Stopped: its names withdrawn and its subscription given back, over the wire.
-    process.control.stop(CallMeta::default(), Stop { app: ID.into(), parts: json!({}) }).await.unwrap();
+    process.control.stop(CallMeta::default(), Stop { package: ID.into(), parts: json!({}) }).await.unwrap();
     assert_eq!(process.product.said("withdraw"), [format!("withdraw {ID}")]);
     assert_eq!(process.product.said("unsubscribe"), ["unsubscribe harnix.sessions.status"]);
     // Asked to go, it answers before it lets go of the wire; the product then stops keeping it,
@@ -532,12 +532,12 @@ async fn it_goes_with_the_product_and_says_why_it_cannot_start() {
 async fn a_backend_that_calls_back_into_itself_over_the_wire_is_refused_at_once() {
     showcase_package();
     let dir = tempfile::tempdir().unwrap();
-    let (app_dir, version) = unpack(dir.path());
+    let (package_dir, version) = unpack(dir.path());
     let (ends, mut product_ends) = mpsc::unbounded_channel();
-    let child = spec(&app_dir.join(&version), &app_dir.join("run"), &ends).unwrap().spawn().unwrap();
+    let child = spec(&package_dir.join(&version), &package_dir.join("run"), &ends).unwrap().spawn().unwrap();
     let (stream, spawned) = product_ends.recv().await.unwrap();
     let process = Connection::new(stream, spawned);
-    process.start(&app_dir, &version).await;
+    process.start(&package_dir, &version).await;
     process.product.reroute.set("state".into()).unwrap();
 
     let answer = process.device_call("overreach", json!({})).await.unwrap();
@@ -555,7 +555,7 @@ async fn a_backend_that_calls_back_into_itself_over_the_wire_is_refused_at_once(
     let status = process.control.status(CallMeta::default(), ID.into()).await.unwrap();
     assert_eq!(status["health"]["recycles"], json!(0), "{status}");
     let later = MethodCall {
-        app: ID.into(),
+        package: ID.into(),
         method: "state".into(),
         caller: Subject::Kernel,
         params: json!({}),

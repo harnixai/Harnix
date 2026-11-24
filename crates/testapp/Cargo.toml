@@ -34,14 +34,14 @@ wasm = ["harnix/wasm"]
 # extension package behind the extension wire (`tests/ext_proc.rs` starts it so).
 proc = ["harnix/proc"]
 # `--features probe`: `harnix-testapp ext-proc --probe …` tries what its sandbox lets it reach
-# (`crates/proc/tests/sandbox.rs` builds it so).
+# (`crates/pkg-proc/tests/sandbox.rs` builds it so).
 probe = ["harnix/proc-probe"]
 
 [dev-dependencies]
 harnix-carrier-shared = { workspace = true }
-harnix-package   = { workspace = true }
+harnix-pkg   = { workspace = true }
 harnix-supervise = { workspace = true }
-harnix-wasm-port = { workspace = true, features = ["socket"] }
+harnix-pkg-port = { workspace = true, features = ["socket"] }
 async-trait      = { workspace = true }
 libc             = { workspace = true }
 tempfile         = { workspace = true }

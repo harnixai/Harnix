@@ -16,10 +16,10 @@ use std::path::Path;
 
 use harnix_ext::{caps, ExtId, Rpc, RpcError};
 use harnix_host_api::{Installed, StopReason};
-use harnix_package::acquire::{internal, no_such_instance, refused, Disclosure};
-use harnix_package::manifest::Manifest;
-use harnix_package::package;
-use harnix_package::signature::Verified;
+use harnix_pkg::acquire::{internal, no_such_instance, refused, Disclosure};
+use harnix_pkg::manifest::Manifest;
+use harnix_pkg::package;
+use harnix_pkg::signature::Verified;
 use serde_json::{json, Value};
 
 use crate::records::{write_one, InstallRecord};
@@ -45,27 +45,27 @@ fn grants(manifest: &Manifest) -> (Vec<harnix_ext::Capability>, BTreeSet<String>
 /// and the names have no further effect.
 fn instances_named(state: &State, manifest: &Manifest) -> Rpc<()> {
     match manifest.agent.install_into.iter().find(|target| state.cx.engine(target).is_none()) {
-        Some(target) => Err(no_such_instance(&manifest.app.id, target)),
+        Some(target) => Err(no_such_instance(&manifest.package.id, target)),
         None => Ok(()),
     }
 }
 
 /// What the installed packages' tools leave room for: no name another package's already has once
-/// mapped (`harnix_package::tool_name`), and at most 64 in all. A record whose files do not read
+/// mapped (`harnix_pkg::tool_name`), and at most 64 in all. A record whose files do not read
 /// is skipped. `manifest`'s own package, when installed, is replaced rather than counted.
 fn tools_named(state: &State, manifest: &Manifest) -> Rpc<()> {
     let (records, _) = crate::records::read_all(&state.dir);
     let others: Vec<Manifest> = records
         .iter()
-        .filter(|r| r.id != manifest.app.id)
-        .filter_map(|r| harnix_package::acquire::manifest_in(&state.package_dir(&r.id).join(&r.version)).ok())
+        .filter(|r| r.id != manifest.package.id)
+        .filter_map(|r| harnix_pkg::acquire::manifest_in(&state.package_dir(&r.id).join(&r.version)).ok())
         .collect();
-    harnix_package::check_tools_beside(manifest, &others).map_err(refused)
+    harnix_pkg::check_tools_beside(manifest, &others).map_err(refused)
 }
 
 /// The manifest unpacked at `root`, as JSON for the carrier.
 fn manifest_value(root: &Path) -> Value {
-    std::fs::read_to_string(root.join(harnix_package::manifest::MANIFEST))
+    std::fs::read_to_string(root.join(harnix_pkg::manifest::MANIFEST))
         .ok()
         .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
         .and_then(|toml| serde_json::to_value(toml).ok())
@@ -78,7 +78,7 @@ fn manifest_value(root: &Path) -> Value {
 pub(crate) fn installed(state: &State, record: &InstallRecord, verified: Option<&Verified>) -> Rpc<Installed> {
     let pkg_dir = state.package_dir(&record.id).join(&record.version);
     // Its record without its files: nothing to start, and nothing to check them against.
-    if !pkg_dir.join(harnix_package::manifest::MANIFEST).is_file() {
+    if !pkg_dir.join(harnix_pkg::manifest::MANIFEST).is_file() {
         return Err(refused(format!(
             "`{}` {}: its files are not there ({}); install it again",
             record.id,
@@ -89,7 +89,7 @@ pub(crate) fn installed(state: &State, record: &InstallRecord, verified: Option<
     match verified {
         Some(verified) => described(state, record, Some(verified)),
         None => {
-            let manifest = harnix_package::acquire::manifest_in(&pkg_dir)?;
+            let manifest = harnix_pkg::acquire::manifest_in(&pkg_dir)?;
             let on_disk = state.admission.admit_root(&pkg_dir, &manifest)?;
             described(state, record, Some(&on_disk))
         }
@@ -105,15 +105,15 @@ pub(crate) fn recorded(state: &State, record: &InstallRecord) -> Rpc<Installed> 
 
 /// The sha256 of the manifest unpacked at `pkg_dir`, as its bytes are on disk.
 pub(crate) fn manifest_digest(pkg_dir: &Path) -> Rpc<String> {
-    let path = pkg_dir.join(harnix_package::manifest::MANIFEST);
+    let path = pkg_dir.join(harnix_pkg::manifest::MANIFEST);
     let bytes = std::fs::read(&path).map_err(|e| internal(format!("{}: {e}", path.display())))?;
-    Ok(harnix_package::signature::sha256(&bytes))
+    Ok(harnix_pkg::signature::sha256(&bytes))
 }
 
 fn described(state: &State, record: &InstallRecord, verified: Option<&Verified>) -> Rpc<Installed> {
     let id = ext_id(&record.id)?;
-    let app_dir = state.package_dir(&record.id);
-    let pkg_dir = app_dir.join(&record.version);
+    let package_dir = state.package_dir(&record.id);
+    let pkg_dir = package_dir.join(&record.version);
     // Checked whenever it is to run: the manifest it runs by is the one consented to.
     if verified.is_some() && record.digest.as_deref() != Some(manifest_digest(&pkg_dir)?.as_str()) {
         return Err(refused(format!(
@@ -121,15 +121,15 @@ fn described(state: &State, record: &InstallRecord, verified: Option<&Verified>)
             record.id
         )));
     }
-    let installed = Installed::new(id, &record.version, pkg_dir.clone(), app_dir.join(crate::records::RUN))
+    let installed = Installed::new(id, &record.version, pkg_dir.clone(), package_dir.join(crate::records::RUN))
         .record(serde_json::to_value(record).map_err(|e| internal(e.to_string()))?)
         .config(state.sections.get(&record.id).cloned().unwrap_or(Value::Null))
         .trust(verified.map(|v| v.trust.as_str()).unwrap_or(record.trust()));
     // Taking back what it put in place needs only its record: its files may be gone.
-    if verified.is_none() && !pkg_dir.join(harnix_package::manifest::MANIFEST).is_file() {
+    if verified.is_none() && !pkg_dir.join(harnix_pkg::manifest::MANIFEST).is_file() {
         return Ok(installed);
     }
-    let manifest = harnix_package::acquire::manifest_in(&pkg_dir)?;
+    let manifest = harnix_pkg::acquire::manifest_in(&pkg_dir)?;
     let (held, calls) = grants(&manifest);
     // Only the secrets its `env` names: what the person consented to it reading.
     let secrets: BTreeMap<String, String> = state
@@ -190,30 +190,30 @@ pub(crate) async fn install(state: &State, path: &Path, disclosed: &Disclosure, 
     let verified = state.admission.admit_zip(path, &inspected.manifest)?;
     instances_named(state, &inspected.manifest)?;
     tools_named(state, &inspected.manifest)?;
-    let app = &inspected.manifest.app;
-    let app_dir = state.package_dir(&app.id);
-    std::fs::create_dir_all(&app_dir).map_err(|e| internal(format!("{}: {e}", app_dir.display())))?;
+    let package = &inspected.manifest.package;
+    let package_dir = state.package_dir(&package.id);
+    std::fs::create_dir_all(&package_dir).map_err(|e| internal(format!("{}: {e}", package_dir.display())))?;
     let mut record = InstallRecord {
-        id: app.id.clone(),
-        version: app.version.clone(),
-        title: app.title.clone(),
+        id: package.id.clone(),
+        version: package.version.clone(),
+        title: package.title.clone(),
         enabled: true,
         parts: parts(Value::Null, verified.trust.as_str(), source),
         ..InstallRecord::default()
     };
     let started = async {
-        package::extract(path, &app_dir.join(&app.version)).map_err(refused)?;
-        record.digest = Some(manifest_digest(&app_dir.join(&app.version))?);
+        package::extract(path, &package_dir.join(&package.version)).map_err(refused)?;
+        record.digest = Some(manifest_digest(&package_dir.join(&package.version))?);
         // Before its carrier starts it: a process of its own reads them from its sandbox.
-        crate::skills::sync(&app_dir, &app_dir.join(&app.version))?;
+        crate::skills::sync(&package_dir, &package_dir.join(&package.version))?;
         state.carrier.start(&*state.host, &state.cx, installed(state, &record, Some(&verified))?).await
     }
     .await;
     let (placed, summary) = match started {
         Ok(running) => running.into_parts(),
         Err(e) => {
-            tracing::warn!(package = %app.id, error = %e.message, "the install failed; undoing it");
-            let _ = std::fs::remove_dir_all(&app_dir);
+            tracing::warn!(package = %package.id, error = %e.message, "the install failed; undoing it");
+            let _ = std::fs::remove_dir_all(&package_dir);
             return Err(e);
         }
     };
@@ -225,7 +225,7 @@ pub(crate) async fn install(state: &State, path: &Path, disclosed: &Disclosure, 
         if let Ok(installed) = recorded(state, &record) {
             let _ = state.carrier.unplace(&state.cx, &installed).await;
         }
-        let _ = std::fs::remove_dir_all(&app_dir);
+        let _ = std::fs::remove_dir_all(&package_dir);
         return Err(e);
     }
     tracing::info!(package = %record.id, version = %record.version, trust = %disclosed.trust.as_str(), source, "package installed");
@@ -246,21 +246,21 @@ pub(crate) async fn update(state: &State, record: &InstallRecord, path: &Path, d
     let id = ext_id(&record.id)?;
     let fingerprint = state.carrier.fingerprint();
     let inspected = package::inspect(path, &fingerprint).map_err(refused)?;
-    if inspected.manifest.app.id != record.id {
-        return Err(refused(format!("the package is `{}`, not `{}`", inspected.manifest.app.id, record.id)));
+    if inspected.manifest.package.id != record.id {
+        return Err(refused(format!("the package is `{}`, not `{}`", inspected.manifest.package.id, record.id)));
     }
     let verified = state.admission.admit_zip(path, &inspected.manifest)?;
     // Before the installed version is taken down.
     instances_named(state, &inspected.manifest)?;
     tools_named(state, &inspected.manifest)?;
-    let version = inspected.manifest.app.version.clone();
+    let version = inspected.manifest.package.version.clone();
     if version == record.version {
         return Err(refused(format!("`{}` {version} is the version installed", record.id)));
     }
-    let app_dir = state.package_dir(&record.id);
-    let old_root = app_dir.join(&record.version);
+    let package_dir = state.package_dir(&record.id);
+    let old_root = package_dir.join(&record.version);
     package::inspect_dir(&old_root).map_err(|e| internal(format!("the installed `{}`: {e}", record.id)))?;
-    let new_root = app_dir.join(&version);
+    let new_root = package_dir.join(&version);
     // What an update that did not finish may have left.
     let _ = std::fs::remove_dir_all(&new_root);
     // From here on the installed version is taken down: a failure says what became of it.
@@ -268,7 +268,7 @@ pub(crate) async fn update(state: &State, record: &InstallRecord, path: &Path, d
     state.carrier.unplace(&state.cx, &recorded(state, record)?).await?;
     let mut next = InstallRecord {
         version: version.clone(),
-        title: inspected.manifest.app.title.clone(),
+        title: inspected.manifest.package.title.clone(),
         parts: parts(Value::Null, verified.trust.as_str(), "store"),
         // Another version: what the store said of the last one is not said of this.
         revoked: None,
@@ -278,7 +278,7 @@ pub(crate) async fn update(state: &State, record: &InstallRecord, path: &Path, d
     let started = async {
         package::extract(path, &new_root).map_err(refused)?;
         next.digest = Some(manifest_digest(&new_root)?);
-        crate::skills::sync(&app_dir, &new_root)?;
+        crate::skills::sync(&package_dir, &new_root)?;
         state.carrier.start(&*state.host, &state.cx, installed(state, &next, Some(&verified))?).await
     }
     .await;
@@ -309,7 +309,7 @@ pub(crate) async fn update(state: &State, record: &InstallRecord, path: &Path, d
         Err(e) => {
             tracing::warn!(package = %record.id, error = %e.message, "the update failed; putting the installed version back");
             let _ = std::fs::remove_dir_all(&new_root);
-            if let Err(again) = crate::skills::sync(&app_dir, &old_root) {
+            if let Err(again) = crate::skills::sync(&package_dir, &old_root) {
                 tracing::warn!(package = %record.id, error = %again.message, "the installed version's skills were not put back");
             }
             let back = InstallRecord { parts: parts(Value::Null, record.trust(), "store"), ..record.clone() };

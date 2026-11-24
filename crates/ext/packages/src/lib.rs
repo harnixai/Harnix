@@ -61,7 +61,7 @@ use std::time::Duration;
 
 use harnix_ext::{caps, Access, Extension, ExtensionContext, Manifest, PackageCarrier, Registrar};
 use harnix_host_api::{Carrier, CarrierRegistrar, CarrierSettings, ChildSandbox, HostApi, HostServices, StopReason};
-use harnix_package::acquire::Admission;
+use harnix_pkg::acquire::Admission;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -260,7 +260,7 @@ impl Extension for Packages {
     async fn start(&self, cx: ExtensionContext) -> anyhow::Result<()> {
         let config: Config = cx.config()?;
         let carrier = self.chosen(&config).map_err(anyhow::Error::msg)?;
-        let keys = harnix_package::acquire::keys(self.store_keys.as_deref(), &config.trusted_publishers)
+        let keys = harnix_pkg::acquire::keys(self.store_keys.as_deref(), &config.trusted_publishers)
             .map_err(|e| anyhow::anyhow!("[ext.packages] {e}"))?;
         let host = cx.service::<HostServices>().map_err(|e| anyhow::anyhow!("{}", e.message))?;
         // `ext/packages/data` is this extension's own; the packages' are its siblings'.

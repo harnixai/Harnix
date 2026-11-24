@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use harnix_package::manifest::Manifest;
-use harnix_wasm_port::Limits;
+use harnix_pkg::manifest::Manifest;
+use harnix_pkg_port::Limits;
 
 /// `manifest`'s limits; an on-demand backend idling `idle` when the product says, in place of its
 /// `idle_secs`.
@@ -22,7 +22,7 @@ pub fn limits(manifest: &Manifest, idle: Option<Duration>) -> Limits {
 
 #[cfg(test)]
 mod tests {
-    use harnix_package::manifest::RESIDENT;
+    use harnix_pkg::manifest::RESIDENT;
 
     use super::*;
 

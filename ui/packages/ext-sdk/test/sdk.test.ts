@@ -9,18 +9,18 @@ import { afterEach, describe, expect, it } from "vitest";
 import { BridgeError, PROTOCOL, admits, connect, inDialog, shellKey, type HarnixExt } from "../src/index.ts";
 import { createMockHost, type MockHost } from "../src/mock.ts";
 
-let open: { host: MockHost; app: HarnixExt }[] = [];
+let open: { host: MockHost; ext: HarnixExt }[] = [];
 
 async function connected(options: Parameters<typeof createMockHost>[0] = {}) {
   const host = createMockHost(options);
-  const app = await connect({ port: host.port, timeoutMs: 2000 });
-  open.push({ host, app });
-  return { host, app };
+  const ext = await connect({ port: host.port, timeoutMs: 2000 });
+  open.push({ host, ext });
+  return { host, ext };
 }
 
 afterEach(() => {
-  for (const { host, app } of open) {
-    app.disconnect();
+  for (const { host, ext } of open) {
+    ext.disconnect();
     host.close();
   }
   open = [];
@@ -30,29 +30,29 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe("the bridge", () => {
   it("says hello and learns what it is", async () => {
-    const { host, app } = await connected({ ext: "acme.notes", point: "home.card", autoHeight: true, env: { theme: "dark", locale: "zh-CN" } });
+    const { host, ext } = await connected({ ext: "acme.notes", point: "home.card", autoHeight: true, env: { theme: "dark", locale: "zh-CN" } });
     expect(PROTOCOL).toBe("harnix-ui-bridge@2");
     expect(host.requests[0]).toEqual({ method: "hello", params: { sdk: "0.1.0" } });
-    expect(app.surface).toMatchObject({ ext: "acme.notes", point: "home.card", autoHeight: true });
-    expect(app.env).toMatchObject({ theme: "dark", locale: "zh-CN", visible: true, modal: false });
+    expect(ext.surface).toMatchObject({ ext: "acme.notes", point: "home.card", autoHeight: true });
+    expect(ext.env).toMatchObject({ theme: "dark", locale: "zh-CN", visible: true, modal: false });
   });
 
   it("calls its own methods, and is refused another's, with the reason", async () => {
-    const { host, app } = await connected({ methods: { "acme.notes.list": () => ({ notes: ["a"] }) }, calls: ["harnix.sessions.list"] });
-    expect(await app.call("acme.notes.list")).toEqual({ notes: ["a"] });
-    const refused = await app.call("packages.uninstall", { id: "acme.notes" }).catch((e: unknown) => e);
+    const { host, ext } = await connected({ methods: { "acme.notes.list": () => ({ notes: ["a"] }) }, calls: ["harnix.sessions.list"] });
+    expect(await ext.call("acme.notes.list")).toEqual({ notes: ["a"] });
+    const refused = await ext.call("packages.uninstall", { id: "acme.notes" }).catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(BridgeError);
     expect((refused as BridgeError).code).toBe("refused");
     expect(host.refused.map((r) => r.name)).toEqual(["packages.uninstall"]);
     // A name in the calls goes through to the host (which has no such method here: a failure, not a refusal).
-    const failed = (await app.call("harnix.sessions.list").catch((e: unknown) => e)) as BridgeError;
+    const failed = (await ext.call("harnix.sessions.list").catch((e: unknown) => e)) as BridgeError;
     expect(failed.code).toBe("failed");
   });
 
   it("follows a topic until it unsubscribes, and is refused a topic not its own", async () => {
-    const { host, app } = await connected();
+    const { host, ext } = await connected();
     const seen: unknown[] = [];
-    const off = app.subscribe("acme.notes.changed", {}, (v) => seen.push(v));
+    const off = ext.subscribe("acme.notes.changed", {}, (v) => seen.push(v));
     await off.ready;
     host.publish("acme.notes.changed", { n: 1 });
     host.publish("acme.other.changed", { n: 9 });
@@ -64,29 +64,29 @@ describe("the bridge", () => {
     await tick();
     expect(seen).toEqual([{ n: 1 }]);
     expect(host.requests.some((r) => r.method === "unsubscribe")).toBe(true);
-    const bad = app.subscribe("harnix.sessions.status", {}, () => undefined);
+    const bad = ext.subscribe("harnix.sessions.status", {}, () => undefined);
     await expect(bad.ready).rejects.toMatchObject({ code: "refused" });
   });
 
   it("follows the environment and says what changed", async () => {
-    const { host, app } = await connected({ env: { tokens: { "--accent": "#2563eb" } } });
+    const { host, ext } = await connected({ env: { tokens: { "--accent": "#2563eb" } } });
     const changes: string[][] = [];
-    app.onEnv((_env, changed) => changes.push(changed));
+    ext.onEnv((_env, changed) => changes.push(changed));
     host.setEnv({ theme: "dark", tokens: { "--accent": "#4f8cff" } });
     await tick();
-    expect(app.env.theme).toBe("dark");
-    expect(app.env.tokens["--accent"]).toBe("#4f8cff");
+    expect(ext.env.theme).toBe("dark");
+    expect(ext.env.tokens["--accent"]).toBe("#4f8cff");
     expect(changes).toEqual([["theme", "tokens"]]);
   });
 
   it("knows its space's open session, and follows it", async () => {
-    const { host, app } = await connected({ current: { instance: "main", sessionId: "s1" } });
-    expect(app.session.current()).toEqual({ instance: "main", sessionId: "s1" });
+    const { host, ext } = await connected({ current: { instance: "main", sessionId: "s1" } });
+    expect(ext.session.current()).toEqual({ instance: "main", sessionId: "s1" });
     const seen: unknown[] = [];
-    app.session.onChange((c) => seen.push(c));
+    ext.session.onChange((c) => seen.push(c));
     host.setCurrent(null);
     await tick();
-    expect(app.session.current()).toBeNull();
+    expect(ext.session.current()).toBeNull();
     expect(seen).toEqual([null]);
   });
 
@@ -96,33 +96,33 @@ describe("the bridge", () => {
   });
 
   it("asks the shell for its dialogs and answers what they answered", async () => {
-    const { app } = await connected({
+    const { ext } = await connected({
       requests: {
         confirm: (p) => (p as { text: string }).text === "Delete it?",
         openModal: (p) => ({ opened: (p as { id: string }).id }),
       },
     });
-    expect(await app.confirm("Delete it?", { danger: true })).toBe(true);
-    expect(await app.confirm("Something else?")).toBe(false);
-    expect(await app.openModal("edit", { n: 1 })).toEqual({ opened: "edit" });
+    expect(await ext.confirm("Delete it?", { danger: true })).toBe(true);
+    expect(await ext.confirm("Something else?")).toBe(false);
+    expect(await ext.openModal("edit", { n: 1 })).toEqual({ opened: "edit" });
   });
 
   it("closes a modal with its result, and takes new params", async () => {
-    const { host, app } = await connected({ point: "modal", id: "edit", params: { n: 1 } });
-    expect(app.surface.params).toEqual({ n: 1 });
+    const { host, ext } = await connected({ point: "modal", id: "edit", params: { n: 1 } });
+    expect(ext.surface.params).toEqual({ n: 1 });
     const seen: unknown[] = [];
-    app.onParams((p) => seen.push(p));
+    ext.onParams((p) => seen.push(p));
     host.setParams({ n: 2 });
     await tick();
     expect(seen).toEqual([{ n: 2 }]);
-    expect(app.surface.params).toEqual({ n: 2 });
-    app.close({ saved: true });
+    expect(ext.surface.params).toEqual({ n: 2 });
+    ext.close({ saved: true });
     expect(await host.next("close")).toEqual({ result: { saved: true } });
   });
 
   it("uploads through the shell, the bytes moved over the port", async () => {
     let got: { name?: string; size?: number } = {};
-    const { app } = await connected({
+    const { ext } = await connected({
       requests: {
         upload: (p) => {
           const { name, data } = p as { name: string; data: ArrayBuffer };
@@ -132,14 +132,14 @@ describe("the bridge", () => {
       },
     });
     const file = new File(["hello"], "note.txt", { type: "text/plain" });
-    expect(await app.upload(file)).toEqual({ path: "/uploads/note.txt" });
+    expect(await ext.upload(file)).toEqual({ path: "/uploads/note.txt" });
     expect(got).toEqual({ name: "note.txt", size: 5 });
   });
 
   it("rejects what is pending when it disconnects", async () => {
-    const { app } = await connected({ requests: { confirm: () => new Promise(() => undefined) } });
-    const asked = app.confirm("never answered");
-    app.disconnect();
+    const { ext } = await connected({ requests: { confirm: () => new Promise(() => undefined) } });
+    const asked = ext.confirm("never answered");
+    ext.disconnect();
     await expect(asked).rejects.toMatchObject({ code: "closed" });
   });
 });

@@ -10,8 +10,8 @@
  *   ext: "acme.notes",
  *   methods: { "acme.notes.list": () => ({ notes: [] }) },
  * });
- * const app = await connect({ port: host.port });
- * expect(await app.call("acme.notes.list")).toEqual({ notes: [] });
+ * const ext = await connect({ port: host.port });
+ * expect(await ext.call("acme.notes.list")).toEqual({ notes: [] });
  * host.publish("acme.notes.changed", { notes: [{ text: "hi" }] });   // to its subscribers
  * host.setEnv({ theme: "dark" });                                        // as the shell pushes it
  * expect(host.requests.map((r) => r.method)).toContain("call");

@@ -199,7 +199,7 @@ test.describe("the store, trusted", () => {
         env: ["SHOWCASE_TOKEN"],
         calls: ["harnix.session.create", "harnix.session.send", "topic:harnix.sessions.status", "harnix.session.entries.append"],
       },
-      component: { world: "harnix:ext/backend-ext@1.0.0" },
+      component: { world: "harnix:ext/backend-ext@3.0.0" },
       // A store's application runs its interface in isolated frames, never in the page.
       ui_in_page: false,
       ui: [

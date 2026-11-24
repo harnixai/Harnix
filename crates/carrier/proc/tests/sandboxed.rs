@@ -1,7 +1,7 @@
 //! A package on the process carrier, in its sandbox: the host starts the test application (built
 //! by a nested cargo, with `proc`) as the package's extension process, inside the operating
 //! system's sandbox, and the list says so. What the sandbox lets the process reach is
-//! `crates/proc/tests/sandbox.rs`; here, that a process started the way a product starts one is
+//! `crates/pkg-proc/tests/sandbox.rs`; here, that a process started the way a product starts one is
 //! in it, and still comes up and answers.
 //!
 //! macOS always runs it. Linux runs it when Landlock and Yama are there, and otherwise checks that
@@ -38,13 +38,13 @@ fn package(dir: &Path, id: &str) -> PathBuf {
     let src = dir.join(format!("src-{id}"));
     std::fs::create_dir_all(src.join("ui")).unwrap();
     let manifest = format!(
-        "[app]\nid = \"{id}\"\nversion = \"1.0.0\"\nharnix_api = 2\npublisher = \"acme\"\ntitle = \"Board\"\n\n\
+        "[extension]\nid = \"{id}\"\nversion = \"1.0.0\"\nharnix_api = 3\npublisher = \"acme\"\ntitle = \"Board\"\n\n\
          [capabilities]\ncalls = [\"harnix.session.create\"]\n\n[[space]]\nid = \"{id}\"\n"
     );
     std::fs::write(src.join("harnix-ext.toml"), manifest).unwrap();
     std::fs::write(src.join("ui/page.html"), "<!doctype html>").unwrap();
     let out = dir.join(format!("{id}.hxext"));
-    harnix_package::package::zip_dir(&src, &out).unwrap();
+    harnix_pkg::package::zip_dir(&src, &out).unwrap();
     out
 }
 

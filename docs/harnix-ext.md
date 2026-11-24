@@ -449,7 +449,7 @@ attach 的 daemon 握手时比对协议版本，不一致就 `down`，原因里�
 ### 6.3 Agix 插件（运行期包）
 
 Agent 侧的第三方扩展可以是一个 Agix 插件，装到实例里（QuickJS 脚本、skill、agent 类型），能力与披露都在引擎那边；管理它的是第一方扩展 `plugins`。
-Harnix 只读包里的 `[[ui]]` 段：贡献点 API 2 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和
+Harnix 只读包里的 `[[x-harnix-ui]]` 段：贡献点 API 2 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和
 `@harnix/react`（§22.6，范例 `tests/fixtures/packages/demo-rows-v2/`）。Agix 插件**不能**新增 space，也不能往别的
 space 加页签；`[ext.plugins] ui_modules = false` 一条都不加载。
 
@@ -844,8 +844,8 @@ test('关注组列表 @feature:watchlist @layer:api', async ({ api }) => {
 | 扩展 API | `1` | `harnix::ext::EXT_API_VERSION` | 写进文档、`--version` 打印的数，不做编译期检查：兼容靠 crate 的版本，从 0.4.4 起扩展接口只做加法（公开的结构与枚举都是 `non_exhaustive` 或只有私有字段，一个 feature 只加函数与模块）；破坏性的变化升它，也升 crate 的大版本。`harnix::ext::http::axum` 与 `harnix::axum`（feature `axum`）、`harnix::testing`（feature `testing`）不在承诺内 |
 | 贡献点 API | `4` | `harnix::CONTRIB_API_VERSION`；`harnix.hello` 里也有 | 贡献点的契约变了。2：运行期包的界面模块是预编译的 ES 模块，从页面的 import map 拿 React；**React 的大版本是它的一部分**。3：宿主 API `HostApi`/`useHost()`、第九个内核点 `session.action`、扩展自己定义的点（`definePoint`）、`space` 分组、按 `hello.extensions` 激活。4：第十个内核点 `sidebar.tab`（右栏的页签类型）、宿主 API `host.sidebar`（导航控制器）、页签域 `useTabInfo()`；第十一个内核点 `shortcut`（有快捷键的命令，§22.8）；仍是 4、同一版里加的：第十二个内核点 `conversation.view`（中区里对话之外的视图，§22.10）、宿主 API `host.conversation`、`session.open(ref, { view })`；只做加法，照 3 写的模块照常 |
 | 协议 | `5` | `harnix_contract::PROTOCOL_VERSION` | 握手比对，不一致拒绝（`HANDSHAKE_REFUSED`）。5：名字规整（内核 `harnix.<区域>.<动词>`、引擎直通 `engine.*`、扩展在自己的 id 下），默认实例叫 `main`，新增错误码 `CANCELLED`、`DEADLINE_EXCEEDED`、`EXTENSION_UNAVAILABLE`。`harnix.event` 帧里的事件负载与 `engine.*` 的答是 Agix 的形状，不在加法承诺里，由 `hello.engine_protocol` 标明 |
-| 扩展包接口 | `2` | `harnix-ext.toml` 的 `[app] harnix_api`；`harnix_package::HARNIX_API` | 扩展包的契约（WIT world 与清单）有破坏性变化。见 [扩展包](harnix-ext-package.md) |
-| 扩展线 | `1` | `harnix_wasm_port::EXT_WIRE_VERSION` | 产品与它自己的扩展进程之间那条线（`harnix-ext-wire`）的帧或方法改了形状。两端是同一次构建，扩展进程的 `proc.hello` 报的数不等就被拒绝；应用不直接用它 |
+| 扩展包接口 | `3` | `harnix-ext.toml` 的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 扩展包的契约（WIT world 与清单）有破坏性变化。3：清单的 `[app]` 节改叫 `[extension]`，方法的 `subject` 值 `module` 改叫 `extension`，WIT 包的大版本等于 `harnix_api`（`harnix:ext@3.0.0`）。见 [扩展包](harnix-ext-package.md) |
+| 扩展线 | `1` | `harnix_pkg_port::EXT_WIRE_VERSION` | 产品与它自己的扩展进程之间那条线（`harnix-ext-wire`）的帧或方法改了形状。两端是同一次构建，扩展进程的 `proc.hello` 报的数不等就被拒绝；应用不直接用它 |
 | 流程库 API | `1` | `harnix_flow::FLOW_API_VERSION` | 流程库 `harnix-flow`（§23）的 Rust 接口有破坏性变化：宿主实现的 trait、它们交出的类型、根上的名字、存储与流程包的构造（`crates/flow/tests/surface.rs` 守着）。只做加法时不升；定义与运行记录的格式另有自己的号（`DEFINITION_FORMAT`、`RUN_FORMAT`）。每一版的变化写在[嵌入指南](../crates/flow/docs/embed.zh-CN.md)的版本一节。不在 `--version` 里 |
 
 `<app> --version` 打印上面全部，加上引擎的版本。从 0.4.4 起线上协议与扩展接口只做加法；契约里露出的 Agix 类型除外。
@@ -1026,7 +1026,7 @@ pub trait Extension: Send + Sync + 'static {
 录像按根会话存：整棵会话树（侧链、子 Agent）的调用在根会话的一份录像里，`calls` 的 `index` 是它在这份录像里的位置，行上有 `session_id` 与 `parent_session_id`。录像只覆盖最近一次运行（daemon 重启后第一次调用会把它重写），`calls`、`turns`、`envelopes`、`usage` 的结果带 `run`，读者见过上一次运行消失时标 `earlier_run`，用量不是跨运行的合计。`calls` 的列表只有每次调用的概况与工具调用的名字、字数，工具的输入与结果在 `call` 的详情里。`usage` 不叫醒休眠的模式 3 进程，给读过的旧数并标 `stale`，其余读者的调用会叫醒它。`usage_by_day(sessions, &DayWindow::new(since_ms, offset_minutes))` 把每个会话整棵树的调用按发出的那天（日界在东 `offset_minutes` 分钟）和模型加起来，`since_ms` 那天之前的不给，同样不叫醒；读者另记每个会话的这份合计，会话没再动就不重读录像。`Recordings` 的实现方不写它时，缺省答 `Unreadable` |
 | `process()` | `process.observe`：版本、运行时长、内存、线程、已连接的客户端 |
 | `bulk()` | 一次性上传凭据：`grant(max_bytes)`、`grant_named(name, max_bytes)`（文件名以清理过的 `name` 结尾，给按名字或后缀读它的，如 `plugins.upload`） |
-| `ui()` | `UiPublisher`：运行期发布的界面条目（`plugins` 发 Agix 包的 `[[ui]]`） |
+| `ui()` | `UiPublisher`：运行期发布的界面条目（`plugins` 发 Agix 包的 `[[x-harnix-ui]]`） |
 | `devices()` | `devices.manage`：`list`、`pair_begin`、`pair_complete`、`revoke` |
 | `service::<S>()` | 一个有名字的宿主服务；`S` 只给名字（`NAME`）和交出来的类型（`Handle`），要什么能力由提供它的宿主按名字定、按授予查——请求方自己写的类型说了不算。0.4.4 的服务是 `harnix_host_api::HostServices`（`extensions.manage`，只有宿主组件用）与过渡的 `SettingsTiers`（`engine.config.write`，只有 `settings` 用）（§17.8） |
 | `listen()` / `listening().await` | 进程监听在哪：`Listen { addrs, url }`（`addrs` 是实际绑上的地址，`--port 0` 时是系统给的端口；`url` 是 `http(s)://<第一个地址>/`，不带令牌）。扩展的 `start` 在监听**之前**，所以 `start` 里 `listen()` 是 `None`；要写运行记录就 `tokio::spawn` 一个任务 `listening().await` |
@@ -1103,7 +1103,7 @@ pub trait Extension: Send + Sync + 'static {
 |---|---|---|
 | 扩展进程（模式 3）的 stderr | 载体读 stderr 的那一端把每行记成这个扩展的（字段 `extension`、`stream = "stderr"`），级别照子进程那行写的 | `process` |
 | 宿主关于某个扩展的行 | 事件带 `extension` 字段（停用、迁移、扩展进程起来了……） | `host` |
-| WASM 扩展包 | 它的 `host::log`，以及它的载体关于它的行（字段 `app`）；`debug`、`trace` 的也留 | `package` |
+| WASM 扩展包 | 它的 `host::log`，以及它的载体关于它的行（字段 `package`）；`debug`、`trace` 的也留 | `package` |
 | 原生扩展 | 宿主在扩展被要求做的每件事外面开一个 span（`harnix_kernel::EXTENSION_SPAN`，即 `harnix.extension`，字段 `extension`）：应答一个方法、计算一个主题、订阅、`start`、`stop`。span 里 `info` 及以上的事件都是它的；一个扩展调另一个，被调的那个应答时写的是被调者的 | `call` |
 
 **原生扩展自己 `tokio::spawn` 的任务不在那个 span 里**，它写的行不进扩展日志（进程日志里照有）。要它们也算进来，把当前 span 带过去：
@@ -1166,7 +1166,7 @@ off = ["flow"]                 # 链进来、但关掉的扩展：注册（别�
 default_space = "sessions"     # 盖过扩展用 SpaceDecl::default_space() 声明的缺省 space；必须是某个启用的扩展声明的
 
 [ext.plugins]                  # plugins 扩展
-ui_modules = true              # false：Agix 包的 [[ui]] 模块一律不进页面
+ui_modules = true              # false：Agix 包的 [[x-harnix-ui]] 模块一律不进页面
 
 [ext.packages]                 # packages 宿主组件；没有 enabled：链进来就开，要关写 [extensions] off = ["packages"]
 dev = false                    # true：未签名的包也能从文件装、能启动（开发应用用）
@@ -1566,7 +1566,7 @@ import map 的 hash，§22.6）：没有 `eval`、远程 import、CDN、内联�
 ### 22.6 Agix 插件（运行期包）的界面模块
 
 ```toml
-[[ui]]
+[[x-harnix-ui]]
 point = "tool.row"
 module = "rows.js"     # 包的 ui/ 下
 api_version = 4
@@ -1866,7 +1866,7 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | 没有 MCP 服务端、角色令牌 | 外部 Agent 要连：扩展 `start()` 里自己起监听 | 0.4.4 之后 |
 | 批准原语 | 不进 Harnix：照 §10.1 用条目 + 主题 + 只许设备的方法自己做 | 不做 |
 | `harnix.session.respond` 没有单独的能力 | 现状是对扩展开（flow 按策略作答），扩展包被收窄到自己的 space | 0.4.4 之后再议（如加 `sessions.answer`，只授 flow） |
-| Agix 插件新增 space | Agix 插件的 `[[ui]]` 只能贡献内核点里除 `space` 之外的 | 不做：要自己的 space 的第三方代码写成扩展包（[扩展包](harnix-ext-package.md)） |
+| Agix 插件新增 space | Agix 插件的 `[[x-harnix-ui]]` 只能贡献内核点里除 `space` 之外的 | 不做：要自己的 space 的第三方代码写成扩展包（[扩展包](harnix-ext-package.md)） |
 | 子 Agent 的进度 | 后台任务页能读 Shell / 监视器边跑边出的输出、子 Agent 的回答，但看不到子 Agent 正在第几步；要看过程走它的侧链会话 | 引擎，有需要再提 Harnix issue |
 | 应用自己的 pnpm workspace 怎么摆 | 外部应用靠 Vite 去重解析 `react`、`@harnix/react`；类型检查与别的依赖要应用自己装（见迁移说明） | 消费者落地时定 |
 | 桌面壳在 Windows 上没有干净的停止 | 关窗口 5 秒后直接结束子进程，扩展的 `stop` 不跑 | 有需要再做 |

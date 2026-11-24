@@ -129,7 +129,7 @@ pub mod testing {
     }
 
     /// The name a session sees a package's tool by, as the host's check of a descriptor spells it:
-    /// a test holds it to `harnix_package::tool_name`.
+    /// a test holds it to `harnix_pkg::tool_name`.
     pub fn session_tool_name(id: &str, tool: &str) -> String {
         harnix_host::dynamic::session_tool_name(id, tool)
     }

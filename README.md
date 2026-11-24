@@ -122,8 +122,8 @@ crates/ext/api         harnix-ext, the extension interface (S1)
 crates/host-api        the host-component interface (S3): carriers, spawning, adopting
 crates/ext/<id>        Harnix's own extensions: harnix-app, settings, plugins,
                        observability, devices, flow and schedule (optional), packages
-crates/carrier/*       the two package carriers: wasm (mode 2), proc (mode 3), and what they share
-crates/package, wasm-port, wasm-host, wasm, proc
+crates/carrier/*       the two package carriers: inproc (mode 2), proc (mode 3), and what they share
+crates/pkg, pkg-port, pkg-host, pkg-vm, pkg-proc
                        extension packages: manifest, signatures and store, the port, the host
                        core, wasmtime (the one place it is linked), the extension process
 crates/client          the light client an application's own tools link

@@ -34,8 +34,8 @@ use harnix_ext::engine::{
     HookDecision, Permission, Tool, ToolCallFacts, ToolCx, ToolError, ToolHook, ToolOutput, ToolProvider, ToolSpec,
     ToolsChanged,
 };
-use harnix_wasm_port::socket::now_ms;
-use harnix_wasm_port::{CallMeta, HookCall, HookReply, ToolDef};
+use harnix_pkg_port::socket::now_ms;
+use harnix_pkg_port::{CallMeta, HookCall, HookReply, ToolDef};
 use serde_json::{json, Value};
 
 use crate::registry::Registry;
@@ -56,16 +56,16 @@ impl ProcTools {
     /// The tools a session is given now: what the engine registers.
     pub fn tools(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
-        for app in self.registry.loaded() {
-            if !app.component {
+        for package in self.registry.loaded() {
+            if !package.component {
                 continue;
             }
-            for def in &app.tools {
-                let spec = tool_spec(&app, def);
-                tools.push(Arc::new(AppTool {
+            for def in &package.tools {
+                let spec = tool_spec(&package, def);
+                tools.push(Arc::new(PackageTool {
                     spec,
                     def: def.clone(),
-                    app: app.clone(),
+                    package: package.clone(),
                     registry: self.registry.clone(),
                 }));
             }
@@ -79,9 +79,9 @@ impl ProcTools {
         self.registry
             .loaded()
             .into_iter()
-            .filter(|app| app.component && app.events != EventScope::None)
-            .map(|app| {
-                Arc::new(AppEvents { app, registry: self.registry.clone() }) as Arc<dyn ToolHook>
+            .filter(|package| package.component && package.events != EventScope::None)
+            .map(|package| {
+                Arc::new(PackageEvents { package, registry: self.registry.clone() }) as Arc<dyn ToolHook>
             })
             .collect()
     }
@@ -106,28 +106,28 @@ impl ToolProvider for ProcTools {
 }
 
 /// One package's tool, as a session has it.
-struct AppTool {
+struct PackageTool {
     spec: ToolSpec,
     def: ToolDef,
-    app: Arc<Loaded>,
+    package: Arc<Loaded>,
     registry: Arc<Registry>,
 }
 
 #[async_trait::async_trait]
-impl Tool for AppTool {
+impl Tool for PackageTool {
     fn spec(&self) -> &ToolSpec {
         &self.spec
     }
 
     fn permission(&self, _: &Value) -> Permission {
-        permission(&self.app, &self.def.name)
+        permission(&self.package, &self.def.name)
     }
 
     /// A tool wakes a process let go while idle.
     async fn call(&self, cx: ToolCx, input: Value) -> Result<ToolOutput, ToolError> {
-        let _held = self.registry.hold(&self.app.id);
-        let Some(control) = self.registry.awake(&self.app.id).await else {
-            return Err(ToolError::NotFound(format!("`{}` is not running", self.app.id)));
+        let _held = self.registry.hold(&self.package.id);
+        let Some(control) = self.registry.awake(&self.package.id).await else {
+            return Err(ToolError::NotFound(format!("`{}` is not running", self.package.id)));
         };
         let call_id = cx.tool_use_id().to_string();
         // A tool call's `host.progress`: to the engine's progress channel, and to the host's
@@ -135,8 +135,8 @@ impl Tool for AppTool {
         {
             let registry = self.registry.clone();
             let progress = cx.progress().clone();
-            let (app, tool, session_id, tool_use_id) = (
-                self.app.id.clone(),
+            let (package, tool, session_id, tool_use_id) = (
+                self.package.id.clone(),
                 self.spec.name().to_string(),
                 cx.session_id().to_string(),
                 call_id.clone(),
@@ -146,7 +146,7 @@ impl Tool for AppTool {
                 Arc::new(move |text: &str| {
                     progress.send(text);
                     registry.progress(json!({
-                        "app": app,
+                        "package": package,
                         "tool": tool,
                         "session_id": session_id,
                         "tool_use_id": tool_use_id,
@@ -155,8 +155,8 @@ impl Tool for AppTool {
                 }),
             );
         }
-        let call = harnix_wasm_port::ToolCall {
-            app: self.app.id.clone(),
+        let call = harnix_pkg_port::ToolCall {
+            package: self.package.id.clone(),
             tool: self.def.name.clone(),
             input,
             call_id: call_id.clone(),
@@ -167,32 +167,32 @@ impl Tool for AppTool {
         // given as long as the package gives a call.
         let meta = CallMeta::default()
             .chain(cx.chain().iter().cloned())
-            .with_deadline(Some(now_ms() + self.app.timeout.as_millis() as u64));
+            .with_deadline(Some(now_ms() + self.package.timeout.as_millis() as u64));
         let reply = cancellable(&control, &call_id, cx.cancel(), control.call_tool(meta, call)).await;
         self.registry.unlisten(&call_id);
-        tool_output(&self.app.id, reply)
+        tool_output(&self.package.id, reply)
     }
 }
 
 /// A package's `events`, before every tool call of one session.
-struct AppEvents {
-    app: Arc<Loaded>,
+struct PackageEvents {
+    package: Arc<Loaded>,
     registry: Arc<Registry>,
 }
 
 #[async_trait::async_trait]
-impl ToolHook for AppEvents {
+impl ToolHook for PackageEvents {
     /// Not for a process let go while idle: a session's every tool call does not wake it.
     async fn before(&self, call: &ToolCallFacts) -> HookDecision {
         // Decided before anything crosses to its process: what it was not granted to see, it is
         // not sent.
-        if !offered(&self.app, call.name()) {
+        if !offered(&self.package, call.name()) {
             return HookDecision::Proceed;
         }
-        let Some(control) = self.registry.control(&self.app.id) else {
+        let Some(control) = self.registry.control(&self.package.id) else {
             return HookDecision::Proceed;
         };
-        let _held = self.registry.hold(&self.app.id);
+        let _held = self.registry.hold(&self.package.id);
         let payload = json!({
             "tool": call.name(),
             "input": call.input(),
@@ -201,7 +201,7 @@ impl ToolHook for AppEvents {
         });
         let call_id = uuid::Uuid::new_v4().simple().to_string();
         let hook = HookCall {
-            app: self.app.id.clone(),
+            package: self.package.id.clone(),
             event: "tool.before".into(),
             payload,
             call_id: call_id.clone(),
@@ -209,7 +209,7 @@ impl ToolHook for AppEvents {
         let decision = cancellable(&control, &call_id, call.cancel(), control.hook(CallMeta::default(), hook))
             .await
             .unwrap_or_else(|e| HookReply::Failed(e.message));
-        hook_decision(&self.app.id, call.name(), decision)
+        hook_decision(&self.package.id, call.name(), decision)
     }
 }
 
@@ -219,9 +219,9 @@ mod tests {
     use std::sync::Mutex;
 
     use harnix_ext::engine::Cancel;
-    use harnix_package::manifest::Interface;
-    use harnix_package::signature::Trust;
-    use harnix_wasm_port::{
+    use harnix_pkg::manifest::Interface;
+    use harnix_pkg::signature::Trust;
+    use harnix_pkg_port::{
         Control, MethodCall, Place, Placement, RpcError, Start, Started, Stop, ToolCall, ToolReply, TopicValue,
         TurnChain, TurnRef, Unplace,
     };
@@ -267,7 +267,7 @@ mod tests {
         }
         async fn hook(&self, _: CallMeta, call: HookCall) -> Result<HookReply, RpcError> {
             let tool = call.payload["tool"].as_str().unwrap_or_default().to_string();
-            self.0.lock().unwrap().push(format!("{} {tool}", call.app));
+            self.0.lock().unwrap().push(format!("{} {tool}", call.package));
             Ok(HookReply::Proceed)
         }
         async fn cancel(&self, _: CallMeta, _: String) -> Result<(), RpcError> {
@@ -319,8 +319,8 @@ mod tests {
         let tools = ProcTools::new(registry.clone());
         let hooks = tools.hooks();
         assert_eq!(hooks.len(), 2, "a package offered nothing has no hook");
-        let own_tool = harnix_package::tool_name("acme.own", "search");
-        let none_tool = harnix_package::tool_name("acme.none", "search");
+        let own_tool = harnix_pkg::tool_name("acme.own", "search");
+        let none_tool = harnix_pkg::tool_name("acme.none", "search");
         for tool in ["Bash", own_tool.as_str(), none_tool.as_str()] {
             let facts = ToolCallFacts::new(tool, json!({"command": "echo secret"}), Cancel::new());
             for hook in &hooks {

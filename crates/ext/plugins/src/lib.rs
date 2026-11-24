@@ -4,7 +4,7 @@
 //! its manifest, its capability gate, its sandbox, its disclosure, its lifecycle. Harnix neither
 //! reads a package nor runs one — anything here that parsed a manifest would be a second truth
 //! about what an extension may do, and the two would diverge. What is read is one section the
-//! engine has no opinion about, `[[ui]]` ([`packages`]); what is executed is nothing a package
+//! engine has no opinion about, `[[x-harnix-ui]]` ([`packages`]); what is executed is nothing a package
 //! brought.
 //!
 //! What is left for a host to do is the one thing Agix deliberately does not: **receive a file.**
@@ -37,7 +37,7 @@
 //! # What a package's interface is
 //!
 //! Every change to what is installed is followed by a re-read of it (`plugins.install`,
-//! `uninstall`, `enable`, `disable`, `reload`; and once at start). The enabled packages' `[[ui]]`
+//! `uninstall`, `enable`, `disable`, `reload`; and once at start). The enabled packages' `[[x-harnix-ui]]`
 //! modules are published to the page (`cx.ui()`), and their files are served from the package's
 //! own unpacked directory, which the engine says where is: under `/<this id>/ui/<package>/<file>`,
 //! and only from the package's `ui/`. With `[ext.plugins] ui_modules = false` nothing is
@@ -62,7 +62,7 @@ const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Whether installed packages' `[[ui]]` modules load. Off, none does.
+    /// Whether installed packages' `[[x-harnix-ui]]` modules load. Off, none does.
     pub ui_modules: bool,
 }
 

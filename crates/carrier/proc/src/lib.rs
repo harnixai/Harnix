@@ -2,7 +2,7 @@
 //! component runs them on when the profile says `[ext.packages] carrier = "process"`.
 //!
 //! A package runs in an extension process: this product's own binary re-executed as `ext-proc`
-//! (`harnix-proc`), its VM and host there, its wire the only way in or out. The carrier asks the
+//! (`harnix-pkg-proc`), its VM and host there, its wire the only way in or out. The carrier asks the
 //! host to start it (`HostApi::spawn_child`, which binds the extension's subject to the stream
 //! and hands the process to a supervisor) and keeps it (`process.rs`). The product answers its
 //! process over the wire (`kernel.rs`) and never takes its word:
@@ -50,9 +50,9 @@ use harnix_host_api::{
     AdoptSpec, Availability, Carrier, CarrierRegistrar, CarrierSettings, ChildRequest, HostApi, HostServices, Installed,
     Running, StopReason,
 };
-use harnix_package::egress::Egress;
-use harnix_package::signature::Trust;
-use harnix_wasm_port::socket::Hello;
+use harnix_pkg::egress::Egress;
+use harnix_pkg::signature::Trust;
+use harnix_pkg_port::socket::Hello;
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, watch};
 
@@ -101,7 +101,7 @@ pub(crate) struct Inner {
 
 impl ProcCarrier {
     /// Packages in processes of this build: `ours` is what one says in its hello but for who it is
-    /// (`harnix_proc::this_build()`, which only a build that links the process has).
+    /// (`harnix_pkg_proc::this_build()`, which only a build that links the process has).
     pub fn new(ours: Hello) -> Self {
         Self(Arc::new(Inner {
             ours,
@@ -157,8 +157,8 @@ impl Inner {
     }
 
     /// An unsigned package's interface, in developer mode, changes under it on disk.
-    fn watches_ui(&self, app: &Loaded) -> bool {
-        self.settings.get().is_some_and(CarrierSettings::is_dev) && app.trust == Trust::Unsigned
+    fn watches_ui(&self, package: &Loaded) -> bool {
+        self.settings.get().is_some_and(CarrierSettings::is_dev) && package.trust == Trust::Unsigned
     }
 
     /// An exit after `ran_for`: true when it is the last of [`CRASHES`] in a row, each within
@@ -178,7 +178,7 @@ impl Inner {
     pub(crate) fn refresh(&self) {
         let Some(cx) = self.cx() else { return };
         let Ok(host) = cx.service::<HostServices>() else { return };
-        host.publish_ui(self.registry.loaded().iter().flat_map(|app| frames::ui_entries(app)).collect());
+        host.publish_ui(self.registry.loaded().iter().flat_map(|package| frames::ui_entries(package)).collect());
         self.moved();
     }
 
@@ -203,8 +203,8 @@ impl Inner {
                 tokio::time::sleep(UI_TICK).await;
                 let Some(me) = me.upgrade() else { break };
                 let mut now = 0u64;
-                for app in me.registry.loaded().iter().filter(|app| me.watches_ui(app)) {
-                    now = now.rotate_left(7) ^ harnix_carrier_shared::ui_stamp(&app.root.join("ui"));
+                for package in me.registry.loaded().iter().filter(|package| me.watches_ui(package)) {
+                    now = now.rotate_left(7) ^ harnix_carrier_shared::ui_stamp(&package.root.join("ui"));
                 }
                 if last.is_some_and(|last| last != now) {
                     me.moved();
@@ -245,20 +245,20 @@ impl Inner {
         }
         map.insert("carrier".into(), json!("process"));
         map.insert("process".into(), phase.describe());
-        let app = &package.loaded;
-        map.insert("ui".into(), json!(app.ui.iter().map(|u| format!("/ext/{id}/ui/{}", u.module)).collect::<Vec<_>>()));
-        map.insert("frames".into(), json!(frames::frames(app)));
+        let package = &package.loaded;
+        map.insert("ui".into(), json!(package.ui.iter().map(|u| format!("/ext/{id}/ui/{}", u.module)).collect::<Vec<_>>()));
+        map.insert("frames".into(), json!(frames::frames(package)));
         map.insert(
             "surfaces".into(),
-            json!(app.surfaces.iter().map(|s| format!("{}:{}", s.point, s.id())).collect::<Vec<_>>()),
+            json!(package.surfaces.iter().map(|s| format!("{}:{}", s.point, s.id())).collect::<Vec<_>>()),
         );
         // An unsigned package's interface, in developer mode, changes under it: the page reloads
         // its frames when this does.
         map.insert(
             "ui_rev".into(),
-            json!(self.watches_ui(app).then(|| format!("{:016x}", harnix_carrier_shared::ui_stamp(&app.root.join("ui"))))),
+            json!(self.watches_ui(package).then(|| format!("{:016x}", harnix_carrier_shared::ui_stamp(&package.root.join("ui"))))),
         );
-        map.insert("inline".into(), app.inline.clone());
+        map.insert("inline".into(), package.inline.clone());
         status
     }
 }
@@ -311,24 +311,24 @@ impl Carrier for ProcCarrier {
         r.provider(Arc::new(ProcTools::new(self.0.registry.clone())));
     }
 
-    async fn start(&self, host: &dyn HostApi, cx: &ExtensionContext, app: Installed) -> Rpc<Running> {
+    async fn start(&self, host: &dyn HostApi, cx: &ExtensionContext, package: Installed) -> Rpc<Running> {
         let me = &self.0;
         me.bind(cx);
         me.follow(cx);
-        let id = app.id().clone();
+        let id = package.id().clone();
         let running = lock(&me.packages).get(id.as_str()).cloned();
         if let Some(running) = running {
             let (parts, disclosure) = (running.placed(), running.phase().disclosure);
             let status = me.status_of(id.as_str()).await;
             return Ok(Running::new(parts.clone(), summary(&me.ours.engine, &parts, &disclosure, status)));
         }
-        let manifest = harnix_package::acquire::manifest_in(app.pkg_dir())?;
-        let expected = kernel::declared(&manifest, &kernel::consented_digest(&app)?);
+        let manifest = harnix_pkg::acquire::manifest_in(package.pkg_dir())?;
+        let expected = kernel::declared(&manifest, &kernel::consented_digest(&package)?);
         // With an agent package or a space, its process runs an engine of its own.
-        let instance = (app.pkg_dir().join("agent").is_dir() || !manifest.spaces.is_empty()).then(|| format!("proc.{id}"));
+        let instance = (package.pkg_dir().join("agent").is_dir() || !manifest.spaces.is_empty()).then(|| format!("proc.{id}"));
         // The product's to register, from what was consented to, before the process says a word.
-        let descriptor = kernel::descriptor(&app, &manifest, &expected, &me.registry, instance.as_deref())?;
-        let handle = host.registrar().register(descriptor, app.capabilities().to_vec()).await?;
+        let descriptor = kernel::descriptor(&package, &manifest, &expected, &me.registry, instance.as_deref())?;
+        let handle = host.registrar().register(descriptor, package.capabilities().to_vec()).await?;
         handle.mark(Availability::Starting);
         let (commands, received) = tokio::sync::mpsc::unbounded_channel();
         let given_up = |e: RpcError| {
@@ -343,7 +343,7 @@ impl Carrier for ProcCarrier {
         let engine = match &instance {
             Some(_) => {
                 // Its spaces' sessions are on it, and nobody else's: what the hub holds a call naming it to.
-                let spec = AdoptSpec::new(app.run_dir().join("engine"), Arc::new(Wakes(commands.clone())))
+                let spec = AdoptSpec::new(package.run_dir().join("engine"), Arc::new(Wakes(commands.clone())))
                     .inherit_providers()
                     .spaces(manifest.spaces.iter().map(|s| s.id.clone()));
                 match host.adopt(&id, spec).await {
@@ -354,7 +354,7 @@ impl Carrier for ProcCarrier {
             None => None,
         };
         debug_assert_eq!(engine.as_ref().map(|e| e.instance().to_string()), instance);
-        let mut request = ChildRequest::new().pkg_dir(app.pkg_dir().clone()).run_dir(app.run_dir().clone());
+        let mut request = ChildRequest::new().pkg_dir(package.pkg_dir().clone()).run_dir(package.run_dir().clone());
         if engine.is_some() {
             request = request.with_engine();
         }
@@ -373,18 +373,18 @@ impl Carrier for ProcCarrier {
         let timeout = manifest.component.as_ref().map(|c| Duration::from_millis(c.timeout_ms)).unwrap_or(DEFAULT_TIMEOUT);
         let loaded = Arc::new(Loaded {
             id: id.to_string(),
-            version: app.version().to_string(),
-            title: manifest.app.title.clone(),
-            root: app.pkg_dir().clone(),
+            version: package.version().to_string(),
+            title: manifest.package.title.clone(),
+            root: package.pkg_dir().clone(),
             component: manifest.component.is_some(),
             // What its process says when it starts may narrow this to none
             // (`process::loaded_as_started`), never widen it.
-            events: EventScope::of(true, &manifest, app.capabilities()),
+            events: EventScope::of(true, &manifest, package.capabilities()),
             tools: expected.tools.clone(),
             ui: manifest.ui.clone(),
             interface: manifest.interface.clone(),
             surfaces: manifest.surfaces.clone(),
-            trust: Trust::parse(app.trust_level()),
+            trust: Trust::parse(package.trust_level()),
             backend_spaces: manifest.spaces.iter().map(|s| s.id.clone()).collect(),
             inline: serde_json::to_value(&manifest.inline).unwrap_or(Value::Null),
             timeout,
@@ -395,9 +395,9 @@ impl Carrier for ProcCarrier {
         let idle = limits.on_demand().then(|| Duration::from_millis(limits.idle_ms));
         let package = Arc::new(Package {
             id: id.clone(),
-            parts: placed_of(&app),
+            parts: placed_of(&package),
             net: manifest.capabilities.net.clone(),
-            installed: app,
+            installed: package,
             handle: handle.clone(),
             loaded: loaded.clone(),
             expected,
@@ -462,8 +462,8 @@ impl Carrier for ProcCarrier {
     }
 
     /// What it placed is in its process's engine, and goes with it: nothing to take out here.
-    async fn unplace(&self, _cx: &ExtensionContext, app: &Installed) -> Rpc<Value> {
-        let placed = placed_of(app);
+    async fn unplace(&self, _cx: &ExtensionContext, package: &Installed) -> Rpc<Value> {
+        let placed = placed_of(package);
         Ok(json!({"agent": placed.get("agent").cloned().unwrap_or(Value::Null)}))
     }
 

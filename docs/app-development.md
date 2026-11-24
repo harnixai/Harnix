@@ -152,7 +152,7 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
                                                   ▼
                                    <产品> ext-proc（每个扩展包一个，在沙箱里）
                                    ├─ 宿主核心（与模式 2 同一份）
-                                   ├─ harnix-wasm（同一份）
+                                   ├─ harnix-pkg-vm（同一份）
                                    └─ 它自己的 Agix：装它的 Agix 插件和工具；产品收养成实例 proc.<id>
 ```
 
@@ -247,26 +247,26 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
 | 流程库 | `harnix-flow` | 流程的定义、运行记录、内核、派工器、存储与流程包；会话只经 trait `SessionHost`。不依赖任何 Harnix crate，也不依赖 Agix，整个目录可以拷走（`crates/flow/tests/deps.rs`、`scripts/check-flow-copy.sh` 守着） | ✔ | ✔ | ✔ |
 | 宿主组件接口 | `harnix-host-api` | 运行期登记、拉起扩展进程、收养（S3，凭 `extensions.manage`） | | ✔ | ✔ |
 | 扩展包的管理 | `harnix-ext-packages` | 安装记录与同意、商店、升级与回滚、按名字选载体、把包登记成扩展 | | ✔ | ✔ |
-| 载体 | `harnix-carrier-wasm` · `harnix-carrier-proc` | 模式 2 的载体 · 模式 3 载体的产品侧（拉起、复核、扩展线的产品一端、`proc.<id>` 的收养） | | ✔ · | · ✔ |
+| 载体 | `harnix-carrier-inproc` · `harnix-carrier-proc` | 模式 2 的载体 · 模式 3 载体的产品侧（拉起、复核、扩展线的产品一端、`proc.<id>` 的收养） | | ✔ · | · ✔ |
 | 载体共用 | `harnix-carrier-shared` | 两个载体共用的部分：运行中包的名册、界面条目、包的工具在会话里的样子、`/ext/<id>/` 的 `ui` 路由 | | ✔ | ✔ |
-| 分发与信任 | `harnix-package` | 清单 `harnix-ext.toml`、包 `.hxext`、签名、商店与下载、披露、出口策略；打包工具 `harnix-pack` | | ✔ | ✔ |
-| 端口与线 | `harnix-wasm-port` | 宿主核心要外面做的（`Kernel`：产品的；`Agent`：引擎的）与外面要它做的（`Control`），每个调用带 `CallMeta`；feature `socket` 是流上的扩展线 | | ✔ | ✔ |
-| 宿主核心 | `harnix-wasm-host` | 生命周期、注册表、健康、分派、进度、休眠 | | ✔ | ✔（扩展进程侧） |
-| 虚拟机 | `harnix-wasm` | wasmtime 的引擎、Store、健康、记账、休眠；feature `compile` 带 Cranelift | | ✔ | ✔（扩展进程侧） |
-| 扩展进程的入口 | `harnix-proc`（库） | `ext-proc` 子命令跑的那一份：宿主核心 + 虚拟机 + 线的客户端 + 它自己的 Agix；沙箱由产品在 exec 时套好 | | | ✔ |
+| 分发与信任 | `harnix-pkg` | 清单 `harnix-ext.toml`、包 `.hxext`、签名、商店与下载、披露、出口策略；打包工具 `harnix-pack` | | ✔ | ✔ |
+| 端口与线 | `harnix-pkg-port` | 宿主核心要外面做的（`Kernel`：产品的；`Agent`：引擎的）与外面要它做的（`Control`），每个调用带 `CallMeta`；feature `socket` 是流上的扩展线 | | ✔ | ✔ |
+| 宿主核心 | `harnix-pkg-host` | 生命周期、注册表、健康、分派、进度、休眠 | | ✔ | ✔（扩展进程侧） |
+| 虚拟机 | `harnix-pkg-vm` | wasmtime 的引擎、Store、健康、记账、休眠；feature `compile` 带 Cranelift | | ✔ | ✔（扩展进程侧） |
+| 扩展进程的入口 | `harnix-pkg-proc`（库） | `ext-proc` 子命令跑的那一份：宿主核心 + 虚拟机 + 线的客户端 + 它自己的 Agix；沙箱由产品在 exec 时套好 | | | ✔ |
 | 前端 | 外壳核心、第一方 UI 包、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`、行内点 | | ✔ | ✔ | ✔（完全一样） |
 
-feature 的链：库 `harnix` 的缺省不带载体，应用自己选；`harnix-cli` 缺省开 `wasm`、`proc`、`flow`、`schedule`（两个载体都链，不写 `carrier` 取 `wasm`）。`flow` 链进 `harnix-ext-flow` 与它的库 `harnix-flow`，`schedule` 链进 `harnix-ext-schedule`。`wasm` 链进 `harnix-ext-packages` 与 `harnix-carrier-wasm`；
-`proc` 链进 `harnix-ext-packages`、`harnix-carrier-proc` 与 `harnix-proc`，并登记子命令 `ext-proc`。两个都不开的构建里这些 crate 一个都不链，二进制里没有 wasmtime。
+feature 的链：库 `harnix` 的缺省不带载体，应用自己选；`harnix-cli` 缺省开 `wasm`、`proc`、`flow`、`schedule`（两个载体都链，不写 `carrier` 取 `wasm`）。`flow` 链进 `harnix-ext-flow` 与它的库 `harnix-flow`，`schedule` 链进 `harnix-ext-schedule`。`wasm` 链进 `harnix-ext-packages` 与 `harnix-carrier-inproc`；
+`proc` 链进 `harnix-ext-packages`、`harnix-carrier-proc` 与 `harnix-pkg-proc`，并登记子命令 `ext-proc`。两个都不开的构建里这些 crate 一个都不链，二进制里没有 wasmtime。
 
-- **编译器**：产品构建不带 Cranelift。`harnix-package` 的 `compile` 拉上 `harnix-wasm/compile`，只给打包工具 `harnix-pack` 和测试用。
+- **编译器**：产品构建不带 Cranelift。`harnix-pkg` 的 `compile` 拉上 `harnix-pkg-vm/compile`，只给打包工具 `harnix-pack` 和测试用。
 - **HTTP 出口**：扩展包的 HTTP 请求在产品侧按 `net` 判，由产品发出；模式 3 经扩展线（`proc.fetch`）交给产品。
 
 这些边界由 `crates/harnix/tests/layering.rs` 守着：
 
 - 分发与信任、端口、宿主核心这三层，不依赖骨架的内部（kernel、router、hub、instance、authz、transport、host、assembly）、扩展接口、HTTP 框架、wasmtime 和 Agix 的任何 crate；
-  `harnix-package` 对 `harnix-wasm` 的依赖必须是可选的，`harnix-wasm-port` 的外部依赖不超出 async-trait、serde、serde_json（tokio 只在 `socket` 下）。
-- 只有 `harnix-wasm` 链 wasmtime；它自己不依赖任何 Harnix crate，也不依赖 Agix。`harnix-wasm` 只被宿主核心、扩展进程的入口与 `harnix-package`（可选）依赖；
+  `harnix-pkg` 对 `harnix-pkg-vm` 的依赖必须是可选的，`harnix-pkg-port` 的外部依赖不超出 async-trait、serde、serde_json（tokio 只在 `socket` 下）。
+- 只有 `harnix-pkg-vm` 链 wasmtime；它自己不依赖任何 Harnix crate，也不依赖 Agix。`harnix-pkg-vm` 只被宿主核心、扩展进程的入口与 `harnix-pkg`（可选）依赖；
   宿主核心只被模式 2 的载体与扩展进程的入口依赖。
 - `harnix-ext-packages` 不依赖任何载体与虚拟机；模式 3 载体的产品侧不链虚拟机与宿主核心，也不链扩展进程的入口；扩展进程的入口不链骨架的内部与扩展接口。
 - `harnix-carrier-shared` 只被两个载体依赖，自己不依赖任一载体、扩展进程的入口、虚拟机、宿主核心与 `harnix-engine`；两个载体彼此不依赖。

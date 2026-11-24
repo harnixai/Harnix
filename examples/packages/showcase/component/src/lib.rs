@@ -1,4 +1,4 @@
-//! The showcase's component: a `backend-ext` (`harnix:ext`, `crates/wasm/wit/ext.wit`) — a
+//! The showcase's component: a `backend-ext` (`harnix:ext`, `crates/pkg-vm/wit/ext.wit`) — a
 //! resident backend, and the agent's tools, each tool call in an instance of its own.
 //!
 //! # The backend
@@ -43,7 +43,7 @@
 //! (`blocked_tool`).
 
 wit_bindgen::generate!({
-    path: "../../../../crates/wasm/wit",
+    path: "../../../../crates/pkg-vm/wit",
     world: "backend-ext-events",
 });
 

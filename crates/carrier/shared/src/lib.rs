@@ -13,7 +13,7 @@ pub mod tools;
 mod ui_stamp;
 
 pub use limits::limits;
-pub use harnix_package::tool_name;
+pub use harnix_pkg::tool_name;
 pub use registry::{Listener, Loaded, OnProgress, Roster, DEFAULT_TIMEOUT};
 pub use routes::{Hosted, UiFiles, FRAME_CSP};
 pub use tools::{EventScope, MAX_NOTE, NAME as TOOLS_NAME};

@@ -97,8 +97,8 @@ crates/ext/api         harnix-ext，扩展接口（S1）
 crates/host-api        宿主组件的接口（S3）：载体、拉起进程、收养
 crates/ext/<id>        Harnix 自己的扩展：harnix-app、settings、plugins、
                        observability、devices、flow 与 schedule（可选）、packages
-crates/carrier/*       扩展包的两个载体：wasm（模式 2）、proc（模式 3），以及它们共用的部分
-crates/package、wasm-port、wasm-host、wasm、proc
+crates/carrier/*       扩展包的两个X、proc（模式 3），以及它们共用的部分
+crates/pkg、pkg-port、pkg-host、pkg-vm、pkg-proc
                        扩展包：清单、签名与商店、端口、宿主核心、wasmtime（唯一链它的地方）、扩展进程
 crates/client          应用自己的工具链接的轻量客户端
 crates/flow            harnix-flow，流程库：定义、运行、内核与派工器，会话经 SessionHost；

@@ -131,7 +131,7 @@ You need the `wasm32-wasip2` target (`rustup target add wasm32-wasip2`) and the 
 which links the engine's compiler and so is never part of the product:
 
 ```sh
-cargo build --release -p harnix-package --features compile --bin harnix-pack --target-dir target/packages
+cargo build --release -p harnix-pkg --features compile --bin harnix-pack --target-dir target/packages
 target/packages/release/harnix-pack pack examples/packages/showcase --build -o showcase.hxext
 ```
 

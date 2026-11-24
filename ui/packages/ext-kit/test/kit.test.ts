@@ -1,5 +1,5 @@
 /**
- * The kit: it follows the shell's environment through a connected app (the SDK's mock host), and
+ * The kit: it follows the shell's environment through a connected extension (the SDK's mock host), and
  * its components are plain DOM with the kit's classes.
  */
 
@@ -22,9 +22,9 @@ afterEach(() => {
 describe("following the shell", () => {
   it("sets the theme, the language and the token values, and changes them as the shell does", async () => {
     const host = createMockHost({ env: { theme: "light", locale: "en", tokens: { "--accent": "#2563eb" } } });
-    const app = await connect({ port: host.port, keys: false });
+    const ext = await connect({ port: host.port, keys: false });
     try {
-      const stop = follow(app);
+      const stop = follow(ext);
       const root = document.documentElement;
       expect(root.dataset.theme).toBe("light");
       expect(root.lang).toBe("en");
@@ -39,7 +39,7 @@ describe("following the shell", () => {
       await tick();
       expect(root.dataset.theme).toBe("dark");
     } finally {
-      app.disconnect();
+      ext.disconnect();
       host.close();
     }
   });

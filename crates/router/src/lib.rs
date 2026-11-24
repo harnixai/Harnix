@@ -81,9 +81,9 @@ impl Router {
     /// ([`RouteTable::install_package`]). Put on the record who did: one `declare` entry
     /// per name, or one `refuse` entry naming the first name that did not take. What it may reach
     /// as itself is its consent, in the grants.
-    pub fn install_package(&self, by: &Subject, app: &str, rows: Vec<Row>) -> Result<(), TableError> {
+    pub fn install_package(&self, by: &Subject, package: &str, rows: Vec<Row>) -> Result<(), TableError> {
         let names: Vec<String> = rows.iter().map(|r| r.name().to_string()).collect();
-        let result = self.table_mut().install_package(app, rows);
+        let result = self.table_mut().install_package(package, rows);
         match &result {
             Ok(()) => {
                 for name in &names {

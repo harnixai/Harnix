@@ -206,7 +206,7 @@ fn readers(cfg: &Config) -> Generated {
 /// `harnix-ext-packages`: `packages.list`'s rows, with the manifest's `[inline]` they carry.
 fn packages(cfg: &Config) -> Generated {
     use harnix_ext_packages::wire::*;
-    use harnix_package::inline::{Button, Command, Field, FlowBlock, Inline, SidebarGroup, Text, ToolRow};
+    use harnix_pkg::inline::{Button, Command, Field, FlowBlock, Inline, SidebarGroup, Text, ToolRow};
     Generated {
         path: "core/src/protocol/generated/packages.ts",
         text: joined(

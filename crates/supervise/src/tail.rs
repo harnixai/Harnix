@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn a_line_of_the_childs_log_is_read_for_its_level() {
-        assert_eq!(parse("2026-11-13T10:00:00.1Z  WARN harnix_proc: gone"), (Some("WARN"), "harnix_proc: gone"));
+        assert_eq!(parse("2026-11-13T10:00:00.1Z  WARN harnix_pkg_proc: gone"), (Some("WARN"), "harnix_pkg_proc: gone"));
         assert_eq!(parse("2026-11-13T10:00:00.1Z ERROR x: y"), (Some("ERROR"), "x: y"));
         assert_eq!(parse("thread 'main' panicked at src/lib.rs:1:1"), (None, "thread 'main' panicked at src/lib.rs:1:1"));
         assert_eq!(parse("one"), (None, "one"));

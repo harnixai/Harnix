@@ -60,7 +60,7 @@ fn showcase(into: &Path) -> PathBuf {
     cargo(
         &root(),
         &[
-            "run", "-q", "-p", "harnix-package", "--features", "compile", "--bin", "harnix-pack", "--", "pack",
+            "run", "-q", "-p", "harnix-pkg", "--features", "compile", "--bin", "harnix-pack", "--", "pack",
             "examples/packages/showcase", "--wasm", wasm, "-o", out_s,
         ],
         &[],

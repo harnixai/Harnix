@@ -9,7 +9,7 @@ fn the_host_and_the_package_crate_name_a_tool_alike() {
         for tool in tools {
             assert_eq!(
                 harnix_assembly::testing::session_tool_name(id, tool),
-                harnix_package::tool_name(id, tool),
+                harnix_pkg::tool_name(id, tool),
                 "`{id}` / `{tool}`"
             );
         }

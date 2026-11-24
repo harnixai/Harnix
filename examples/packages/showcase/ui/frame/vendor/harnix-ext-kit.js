@@ -9,9 +9,9 @@ var HarnixKit = (function(exports) {
       if (name.startsWith("--") && typeof value === "string") root.style.setProperty(name, value);
     }
   }
-  function follow(app, root) {
-    applyEnv(app.env, root);
-    return app.onEnv((env) => applyEnv(env, root));
+  function follow(ext, root) {
+    applyEnv(ext.env, root);
+    return ext.onEnv((env) => applyEnv(env, root));
   }
   function h(tag, props = {}, ...children) {
     const el = document.createElement(tag);

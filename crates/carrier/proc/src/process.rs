@@ -30,9 +30,9 @@ use harnix_host_api::{
     AdoptedEngine, Availability, ChildEvent, ChildHandle, ChildRequest, EngineNote, ExtensionHandle, HostServices, Installed,
     Waker,
 };
-use harnix_wasm_port::rpc::{ControlClient, Wire};
-use harnix_wasm_port::socket::{now_ms, CallMeta, Options, SocketWire};
-use harnix_wasm_port::{Control, Place, Registration, Started, Stop, TurnChain, TurnRef};
+use harnix_pkg_port::rpc::{ControlClient, Wire};
+use harnix_pkg_port::socket::{now_ms, CallMeta, Options, SocketWire};
+use harnix_pkg_port::{Control, Place, Registration, Started, Stop, TurnChain, TurnRef};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
@@ -74,8 +74,8 @@ pub(crate) struct Package {
     pub request: ChildRequest,
     /// Its own engine, adopted, when it has `agent/` or a `[[space]]`.
     pub engine: Option<Arc<dyn AdoptedEngine>>,
-    /// What its process holds it to ([`harnix_wasm_port::Start::limits`]).
-    pub limits: harnix_wasm_port::Limits,
+    /// What its process holds it to ([`harnix_pkg_port::Start::limits`]).
+    pub limits: harnix_pkg_port::Limits,
     /// How long it idles before its process is let go: an on-demand backend's, as long as its
     /// backend idles before it hibernates.
     pub idle: Option<Duration>,
@@ -620,7 +620,7 @@ async fn connect(
     let stream = tokio::net::UnixStream::from_std(stream).map_err(|e| crashed(format!("its wire: {e}")))?;
     let options = Options { deadline_cap: package.loaded.timeout, ..Options::default() };
     let parts = Parts {
-        app: id.clone(),
+        package: id.clone(),
         handle: package.handle.clone(),
         expected: package.expected.clone(),
         net: package.net.clone(),
@@ -677,9 +677,9 @@ async fn connect(
 
     // Put in place before it first starts: into its own engine, none of the product's instances.
     if package.phase().placed.is_none() && package.parts.get("agent").is_none() {
-        let app_dir = package.installed.pkg_dir().parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let package_dir = package.installed.pkg_dir().parent().map(std::path::Path::to_path_buf).unwrap_or_default();
         let instances = package.engine.iter().map(|e| e.instance().to_string()).collect();
-        let place = Place { app: id.clone(), app_dir, version: package.installed.version().to_string(), instances: Some(instances) };
+        let place = Place { package: id.clone(), package_dir, version: package.installed.version().to_string(), instances: Some(instances) };
         match control.place(CallMeta::default().with_deadline(Some(deadline_ms)), place).await {
             Ok(placement) => package.set(|p| {
                 p.placed = Some(placement.parts);
@@ -741,7 +741,7 @@ fn loaded_as_started(loaded: &Arc<Loaded>, started: &Started) -> Arc<Loaded> {
 async fn shut(package: &Package, up: Up) {
     let id = package.id.to_string();
     let within = || CallMeta::default().with_deadline(Some(now_ms() + STOP_WITHIN.as_millis() as u64));
-    if let Err(e) = up.control.stop(within(), Stop { app: id.clone(), parts: package.placed() }).await {
+    if let Err(e) = up.control.stop(within(), Stop { package: id.clone(), parts: package.placed() }).await {
         tracing::warn!(package = %id, error = %e.message, "the package did not stop cleanly in its process");
     }
     let _ = up.control.shutdown(within(), "the product stops it".into()).await;

@@ -28,7 +28,7 @@ scripts/prune.sh                 # 清构建缓存：增量缓存全删，超过
 | 层 | 跑什么 | 要什么 |
 |---|---|---|
 | `build` | `pnpm install --frozen-lockfile`、外壳构建；`harnix-cli`（缺省带两种载体 `wasm`、`proc`）与 `harnix-testapp` 的发布构建；打包工具 `harnix-pack`（并照 `harnix-pack new` 起一个脚手架、`build` 一遍）、带 `wasm,proc` 的 `harnix-testapp`，编在 `target/packages`；`examples/hello-app` 照应用的方式构建 | — |
-| `rust` | Harnix 各 crate 的 `cargo test`；`harnix-wasm-port` 带 `socket`、`harnix-wasm`、`harnix-wasm-host` 带 `compile` 各再跑一遍；`harnix-testapp` 带 `proc` 跑 `ext_proc`（它自己重新执行成扩展进程）。契约、层次规则、方法表快照、沙箱的探针都在这一层（§2.1） | — |
+| `rust` | Harnix 各 crate 的 `cargo test`；`harnix-pkg-port` 带 `socket`、`harnix-pkg-vm`、`harnix-pkg-host` 带 `compile` 各再跑一遍；`harnix-testapp` 带 `proc` 跑 `ext_proc`（它自己重新执行成扩展进程）。契约、层次规则、方法表快照、沙箱的探针都在这一层（§2.1） | — |
 | `clippy` | 同样的 crate 与 feature（含两个载体与 `socket`、`proc`），`-D warnings`、`--no-deps` | — |
 | `offline` | `tests/crate-metadata.mjs`（版本、许可、Agix 钉，以及 `docs/harnix-ext.md` 版本表写的数）、`app-scripts`、`style-lint`、`readme-pairing`、`recordings`（录像名两头都对得上，§6）、`ui-layering`；桌面壳的 `check-no-ipc`、`check-rename` | — |
 | `frontend` | 各包的 typecheck（含 `tests/live`，与各包一样 `strict`）与 Vitest；协议类型对着 Rust 重新生成再比；覆盖表 `--check`；扩展包带的 SDK 与 ui-kit 是否最新（`tests/app-ui-vendored.mjs`） | — |
@@ -62,11 +62,11 @@ scripts/prune.sh                 # 清构建缓存：增量缓存全删，超过
 | **子命令分派**：`ext-proc` 走登记的入口，不读 profile、不拿状态锁、不装配扩展 | `crates/assembly/tests/child_entry.rs` |
 | **并发**：`ensure`、`harnix.session.create`、`attach`、`restart` 一起来，锁序的 `debug_assert!` 打开 | `crates/assembly/tests/instances_stress.rs` |
 | **不受信的实例**：假的扩展实例刷大帧、刷频、伪造标题与 `turn_state`——被截断、降级、审计 | `crates/hub/tests/extension_trust.rs` |
-| **扩展线**：每个端口方法往返、取消、截止时间、元数据只是提示、背压、超长帧 | `crates/wasm-port/tests/wire.rs`（`--features socket`） |
-| **重入**：后端经产品回调自己，两种载体都当场答 `reentrant` | `crates/wasm-host/tests/chain.rs`、`crates/carrier/proc/tests/reentry.rs` |
+| **扩展线**：每个端口方法往返、取消、截止时间、元数据只是提示、背压、超长帧 | `crates/pkg-port/tests/wire.rs`（`--features socket`） |
+| **重入**：后端经产品回调自己，两种载体都当场答 `reentrant` | `crates/pkg-host/tests/chain.rs`、`crates/carrier/proc/tests/reentry.rs` |
 | **监护**：退避、放弃、stdin 断开、进程组收割、只继承声明的 fd | `crates/supervise/tests/children.rs` |
 | **载体（真进程）**：版本或指纹不符被拒、多报方法被拒并被杀、闲置回收后唤醒、崩溃三次置于一旁、它的引擎被收养成 `proc.<id>` | `crates/carrier/proc/tests/process.rs`、`crates/testapp/tests/ext_proc.rs` |
-| **沙箱的探针**：见下 | `crates/supervise/tests/sandbox.rs`、`crates/proc/tests/sandbox.rs`、`crates/carrier/proc/tests/sandboxed.rs` |
+| **沙箱的探针**：见下 | `crates/supervise/tests/sandbox.rs`、`crates/pkg-proc/tests/sandbox.rs`、`crates/carrier/proc/tests/sandboxed.rs` |
 | **不受信内容的渲染**：`trust: "extension"` 的会话里 HTML 只当文本、链接变文字、外部图片不加载 | `ui/packages/react/test/untrusted.test.tsx` |
 
 **方法表快照**。每个能调的方法、主题、路由，谁拥有、对谁开放（设备、扩展、引擎、要不要能力、范围），固定在
@@ -76,7 +76,7 @@ scripts/prune.sh                 # 清构建缓存：增量缓存全删，超过
 人经界面做的决定不许对扩展开放。
 
 **沙箱的探针**。`harnix-testapp` 带 feature `probe` 时，`ext-proc --probe` 在沙箱里试一遍它和它起的 shell 够得着什么，由 `harnix-supervise` 以真的
-`SandboxSpec` 拉起。`crates/proc/tests/sandbox.rs` 查：读不到状态目录的 `token`、`devices.json`、别的扩展的数据、`main` 引擎根、自己的 `install.json`；
+`SandboxSpec` 拉起。`crates/pkg-proc/tests/sandbox.rs` 查：读不到状态目录的 `token`、`devices.json`、别的扩展的数据、`main` 引擎根、自己的 `install.json`；
 写不了自己的包目录；读写得了自己的 `run/`；连得上回环；`/bin/sh -c cat …` 继承同样的限制。macOS 总是跑（`sandbox-exec` 随系统）；
 Linux 要有 Landlock 与 Yama，缺了就说「没跑」和原因，不算过。`harnix-testapp` 的探针由测试起一个嵌套的 cargo 构建，不是 dev-dependency
 （那会让整次测试的 feature 合并打开 `compile`）。
@@ -355,21 +355,21 @@ node tests/live/coverage.mjs --check               # scripts/check.sh 跑的就�
 | 东西 | 在哪 |
 |---|---|
 | `harnix` | 缺省构建（`target/release`），同 `pnpm live`；载体由 `--carrier` 定（`tests/live/api/packages-host.ts`） |
-| 打包工具 `harnix-pack` | `cargo build --release -p harnix-package --features compile --bin harnix-pack --target-dir target/packages`；`scripts/check.sh` 编好（设了 `HARNIX_BIN` 时套件不再问 cargo），单跑时套件自己编 |
+| 打包工具 `harnix-pack` | `cargo build --release -p harnix-pkg --features compile --bin harnix-pack --target-dir target/packages`；`scripts/check.sh` 编好（设了 `HARNIX_BIN` 时套件不再问 cargo），单跑时套件自己编 |
 | 带 `wasm,proc` 的 `harnix-testapp` | 同一个目录；信 mock 商店、能缩短休眠的只有它（见下面的两个构建方法） |
 | 示例包 | `examples/packages/showcase`：测试开始时编组件（`wasm32-wasip2`）、为这个引擎编译、打成 `.hxext`，按源码哈希缓存在 `target/packages/showcase/` |
 | mock 商店 | `tests/live/api/packages-store.ts` 在 `target/live/` 下的临时目录里用 `harnix-pack sign` / `countersign` / `index` 把 showcase 做成两个版本（0.2.0 多要几项能力）、写出 `index.json`，经 `[ext.packages] store = "file://…"` 给后端；mock 的发布者与商店密钥在 `tests/live/fixtures/store/`，只是测试钥 |
 
 **Rust 这边**（载体与沙箱的测试见 §2.1）：
 
-- `harnix-wasm` 拿真组件跑：`crates/wasm/tests/fixtures/` 下的组件用 `cargo build --target wasm32-wasip2` 现编（rustc 的 wasip2 链接器直接出组件，
-  不需要别的工具），按源码哈希缓存在 `target/tmp/` 下。第一次之前 `rustup target add wasm32-wasip2`。它跑两遍：`cargo test -p harnix-wasm` 是产品的
-  构建（不带编译器，那里的测试加载编译工具编出的产物），`cargo test -p harnix-wasm --features compile` 跑组件测试。
-- `cargo test -p harnix-wasm-host --features compile`：宿主核心对着假的 `Kernel` 与 `Agent`，它们与 `Control` 每个方向的每次调用都经
-  `harnix-wasm-port` 的回环适配器（feature `loopback`）用 `serde_json` 编码再解码，证明这条边界能搬上 RPC。
+- `harnix-pkg-vm` 拿真组件跑：`crates/pkg-vm/tests/fixtures/` 下的组件用 `cargo build --target wasm32-wasip2` 现编（rustc 的 wasip2 链接器直接出组件，
+  不需要别的工具），按源码哈希缓存在 `target/tmp/` 下。第一次之前 `rustup target add wasm32-wasip2`。它跑两遍：`cargo test -p harnix-pkg-vm` 是产品的
+  构建（不带编译器，那里的测试加载编译工具编出的产物），`cargo test -p harnix-pkg-vm --features compile` 跑组件测试。
+- `cargo test -p harnix-pkg-host --features compile`：宿主核心对着假的 `Kernel` 与 `Agent`，它们与 `Control` 每个方向的每次调用都经
+  `harnix-pkg-port` 的回环适配器（feature `loopback`）用 `serde_json` 编码再解码，证明这条边界能搬上 RPC。
 - `cargo test -p harnix-ext-packages`：`packages` 的装、用、停、卸与装到一半失败的回滚（`crates/ext/packages/tests/lifecycle.rs`）。
-- 签名、目录、披露的逻辑另有单测（`crates/package/src/{signature,store,disclosure,publish}.rs`）；休眠的规则在
-  `crates/wasm-host/tests/idle.rs`（闲置时限由 `Start::limits` 给）与 `crates/wasm/tests/hibernate.rs`。
+- 签名、目录、披露的逻辑另有单测（`crates/pkg/src/{signature,store,disclosure,publish}.rs`）；休眠的规则在
+  `crates/pkg-host/tests/idle.rs`（闲置时限由 `Start::limits` 给）与 `crates/pkg-vm/tests/hibernate.rs`。
 
 **LIVE 这边**（都在 `tests/live/{api,ui}/packages*.spec.ts`，另有 `package-ui.spec.ts`）：装与运行时、后端、商店、iframe、行内点、休眠，API 与界面各一份，
 两种拓扑都跑，进程载体再跑一遍（§3）。`api/packages-process.spec.ts` 只在进程载体上成立：重启、置于一旁、版本与复核、它的 space 的会话在 `proc.<id>`、

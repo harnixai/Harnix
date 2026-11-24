@@ -41,7 +41,7 @@ fn testapp(into: &Path) -> PathBuf {
 /// The manifest of an unsigned package `id` with a space, and `more` after it.
 fn manifest(id: &str, more: &str) -> String {
     format!(
-        "[app]\nid = \"{id}\"\nversion = \"1.0.0\"\nharnix_api = 2\npublisher = \"acme\"\ntitle = \"Board\"\n\n\
+        "[extension]\nid = \"{id}\"\nversion = \"1.0.0\"\nharnix_api = 3\npublisher = \"acme\"\ntitle = \"Board\"\n\n\
          [capabilities]\ncalls = [\"harnix.session.create\"]\n\n[[space]]\nid = \"{id}\"\n{more}"
     )
 }
@@ -53,7 +53,7 @@ fn package(dir: &Path, id: &str) -> (PathBuf, PathBuf) {
     std::fs::write(src.join("harnix-ext.toml"), manifest(id, "")).unwrap();
     std::fs::write(src.join("ui/page.html"), "<!doctype html>").unwrap();
     let out = dir.join(format!("{id}.hxext"));
-    harnix_package::package::zip_dir(&src, &out).unwrap();
+    harnix_pkg::package::zip_dir(&src, &out).unwrap();
     (src, out)
 }
 
@@ -263,7 +263,7 @@ async fn packages_run_kept_and_checked_in_processes_of_their_own() {
 
     // A product of another build: the process's hello names one Harnix, the product another, and
     // the process is refused before it is asked anything.
-    let other_build = harnix_wasm_port::socket::Hello { version: "0.0.0-another".into(), ..harnix_proc::this_build() };
+    let other_build = harnix_pkg_port::socket::Hello { version: "0.0.0-another".into(), ..harnix_pkg_proc::this_build() };
     let packages = harnix::first_party::Packages::new().carrier(harnix_carrier_proc::carrier(other_build));
     let app = harnix::App::builder().extensions(harnix::first_party::standard_with(packages));
     let second = dir.join("second");

@@ -448,9 +448,9 @@ mod scope {
 mod names {
     use super::*;
 
-    fn package(r: &Registered, app: &str) -> Result<(), TableError> {
-        let row = Row::method(format!("{app}.x"), Access::device(), Arc::new(scope_answer()));
-        r.router.install_package(&Subject::Kernel, app, vec![row])
+    fn package(r: &Registered, package: &str) -> Result<(), TableError> {
+        let row = Row::method(format!("{package}.x"), Access::device(), Arc::new(scope_answer()));
+        r.router.install_package(&Subject::Kernel, package, vec![row])
     }
 
     fn scope_answer() -> impl Handler {

@@ -14,7 +14,7 @@ scripts/build.sh
 is a Harnix issue, whatever layer it turns out to live in.
 
 Rename `myapp` (in `app/Cargo.toml`, `app/src/main.rs`, `profiles/`,
-`scripts/build.sh`), then add your first module: see
+`scripts/build.sh`), then add your first extension: see
 `harnix/docs/harnix-ext.md`.
 
 The profile's `[brand]` is your product's names: `product_id` names its state directory

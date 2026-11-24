@@ -20,7 +20,7 @@ import { SandboxAlert } from "./sandbox.tsx";
 
 /** What the row's dot says: running, idle with its backend stopped until the next call, set aside
  *  after faulting, switched off, or did not start. */
-function appState(row: PackageRow): string {
+function packageState(row: PackageRow): string {
   if (!row.enabled) return "stopped";
   return row.runtime?.state ?? "stopped";
 }
@@ -49,7 +49,7 @@ export function PackagesTab({ host }: { host: HostApi }) {
         <table className="packages-table">
           <thead>
             <tr>
-              <th>{tr("packages.runtime.app")}</th>
+              <th>{tr("packages.runtime.package")}</th>
               <th>{tr("packages.runtime.state")}</th>
               <th>{tr("packages.runtime.backend")}</th>
               <th>{tr("packages.runtime.calls")}</th>
@@ -58,7 +58,7 @@ export function PackagesTab({ host }: { host: HostApi }) {
           </thead>
           <tbody data-rows="">
             {list.packages.map((row) => {
-              const state = appState(row);
+              const state = packageState(row);
               const rt = row.runtime;
               const h = rt?.health ?? undefined;
               const backend = h?.world === "backend" ? (h.hibernating ? "asleep" : h.state === "running" ? "up" : "down") : null;

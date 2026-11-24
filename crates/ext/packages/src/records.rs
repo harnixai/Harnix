@@ -83,7 +83,7 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> RpcError {
 
 /// Whether a directory name under the records' directory can be a package's.
 pub(crate) fn is_package_id(id: &str) -> bool {
-    harnix_package::valid_id(id) && ExtId::package(id).is_ok()
+    harnix_pkg::valid_id(id) && ExtId::package(id).is_ok()
 }
 
 /// Every record that reads, by id; and what did not, with why.
@@ -262,22 +262,22 @@ mod tests {
     #[test]
     fn clearing_takes_what_it_keeps_and_nothing_else() {
         let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("acme.notes");
-        std::fs::create_dir_all(app.join("data/sub")).unwrap();
-        std::fs::create_dir_all(app.join("kv")).unwrap();
-        std::fs::create_dir_all(app.join("1.0.0")).unwrap();
-        std::fs::write(app.join("data/sub/a"), [0u8; 10]).unwrap();
-        std::fs::write(app.join("kv/b"), [0u8; 5]).unwrap();
-        std::fs::write(app.join("1.0.0/package-file"), [0u8; 100]).unwrap();
-        std::fs::write(app.join(RECORD), "{}").unwrap();
-        assert_eq!(data_bytes(&app), Some(15));
-        clear_data(&app).unwrap();
+        let package = dir.path().join("acme.notes");
+        std::fs::create_dir_all(package.join("data/sub")).unwrap();
+        std::fs::create_dir_all(package.join("kv")).unwrap();
+        std::fs::create_dir_all(package.join("1.0.0")).unwrap();
+        std::fs::write(package.join("data/sub/a"), [0u8; 10]).unwrap();
+        std::fs::write(package.join("kv/b"), [0u8; 5]).unwrap();
+        std::fs::write(package.join("1.0.0/package-file"), [0u8; 100]).unwrap();
+        std::fs::write(package.join(RECORD), "{}").unwrap();
+        assert_eq!(data_bytes(&package), Some(15));
+        clear_data(&package).unwrap();
         // The directories are there to be written again, empty; the package and the record are
         // untouched.
-        assert_eq!(std::fs::read_dir(app.join("data")).unwrap().count(), 0);
-        assert_eq!(std::fs::read_dir(app.join("kv")).unwrap().count(), 0);
-        assert!(app.join("1.0.0/package-file").exists() && app.join(RECORD).exists());
-        assert_eq!(data_bytes(&app), Some(0));
+        assert_eq!(std::fs::read_dir(package.join("data")).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(package.join("kv")).unwrap().count(), 0);
+        assert!(package.join("1.0.0/package-file").exists() && package.join(RECORD).exists());
+        assert_eq!(data_bytes(&package), Some(0));
         // Nothing kept, nothing to clear.
         let bare = dir.path().join("acme.bare");
         std::fs::create_dir_all(&bare).unwrap();

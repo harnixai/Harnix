@@ -278,7 +278,7 @@ pub fn check(d: &ExtensionDescriptor, caps: &[Capability], router: &Router) -> R
 }
 
 /// A package's tool, as a session names it: the id's `.` made `_`. The same rule as
-/// `harnix_package::tool_name`, which the carriers name tools by; a second copy because this layer
+/// `harnix_pkg::tool_name`, which the carriers name tools by; a second copy because this layer
 /// does not depend on the packages' crates (`layering.rs`, l11).
 pub fn session_tool_name(id: &str, tool: &str) -> String {
     format!("ext__{}__{tool}", id.replace('.', "_"))

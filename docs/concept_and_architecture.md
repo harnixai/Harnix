@@ -123,14 +123,14 @@ Harnix 的骨架是四件事：**传输、路由与准入、中枢、装配**。
 （信任 `Consent`、载体 `wasm` 或 `process`）。原生扩展能做的是全集，扩展包是它的一个子集，子集之外的每一样都写明了理由（§4.5）。
 
 **扩展不是 Agix 插件。** Agix 插件（QuickJS 脚本、skill、agent 类型）是引擎的包：包格式、取包、校验、能力声明、披露、沙箱、生命周期，整件事都在引擎那边；
-它跑在实例里，够不到 Harnix 的方法面。Harnix 只经第一方扩展 `plugins` 把文件送过去、读它引擎不关心的那一段 `[[ui]]`（§4.7）。
+它跑在实例里，够不到 Harnix 的方法面。Harnix 只经第一方扩展 `plugins` 把文件送过去、读它引擎不关心的那一段 `[[x-harnix-ui]]`（§4.7）。
 扩展包的 Agent 部分就是一个 Agix 插件，由载体装进实例。
 
 #### 2.2.1 只在 WASM 沙箱里执行包里的代码，QuickJS 按签名信任
 
 > **Harnix 只在 WASM 沙箱里执行包里的代码。包里的 QuickJS 在引擎里跑，按签名信任。**
 
-- **WASM**：扩展包的后端与工具是 WASM 组件，跑在 Harnix 自己的 wasmtime 里（`harnix-wasm`），模式 2 在产品进程里，模式 3 在扩展进程里，是同一份。
+- **WASM**：扩展包的后端与工具是 WASM 组件，跑在 Harnix 自己的 wasmtime 里（`harnix-pkg-vm`），模式 2 在产品进程里，模式 3 在扩展进程里，是同一份。
   它是隔离边界：内存安全，没有环境里的文件与网络，能碰到的只有宿主函数，而每个宿主函数都按同意记录查（`net` 精确主机、`env` 名单、`storage` 上限、
   能调的名字、`fs` 预开目录）。
 - **QuickJS**：扩展包的 Agent 部分可以带 QuickJS 脚本，它们挂在 Agix 的扩展点上、在引擎里跑、没有 I/O。Agix 明说 QuickJS 只限资源、
@@ -138,7 +138,7 @@ Harnix 的骨架是四件事：**传输、路由与准入、中枢、装配**。
 - **不执行的**：原生动态库、包里的任意进程、Harnix 自己的脚本解释器。Harnix 侧没有一个能跑包里脚本的地方：扩展 Agent 的脚本是 Agix 的。
   模式 3 的扩展进程不是包里的进程：它是产品二进制自己（§4.6）。
 
-由 `crates/harnix/tests/layering.rs` 盯着：整个 crate 树里不许出现任何解释器；wasmtime 只许出现在 `harnix-wasm` 里，外面经它的 API 碰组件，
+由 `crates/harnix/tests/layering.rs` 盯着：整个 crate 树里不许出现任何解释器；wasmtime 只许出现在 `harnix-pkg-vm` 里，外面经它的 API 碰组件，
 那个 API 叫不出 wasmtime 的类型。
 
 **为什么不是更宽的规则。** 早先有过一个例外：Agix 包的 `[[host]]` 段里的投影，一个折叠会话事件流的纯函数，由 Harnix 执行。它让规则必须写成
@@ -262,7 +262,7 @@ Harnix 进程
  │  第一方扩展与应用的扩展（原生）   harnix-app · settings · plugins ·                  │
  │                                observability · devices · flow · schedule ·       │
  │                                应用自己的                                        │
- │  宿主组件                       packages · harnix-carrier-wasm · harnix-carrier-proc│
+ │  宿主组件                       packages · harnix-carrier-inproc · harnix-carrier-proc│
  │ ─────────────── 扩展接口 harnix-ext · harnix-engine-api ── 宿主组件接口 harnix-host-api │
  │  装配 harnix-assembly    App::builder()、profile、子命令、内核自己的行               │
  │  宿主 harnix-host        扩展宿主：座位、生命周期、动态登记、包表、扩展进程         │
@@ -303,7 +303,7 @@ Harnix 进程
 
 | 层级 | 包含 | 承诺 |
 |---|---|---|
-| **S1 扩展接口** | Rust：`harnix-ext`、`harnix-engine-api`、`harnix_contract::s1` 的全部公开项（经 `harnix` 门面重导出；门面只依赖前两者）；包：清单、WIT `harnix:ext@1.0.0`、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`；界面：`@harnix/react` 的公开导出 | 只做加法 |
+| **S1 扩展接口** | Rust：`harnix-ext`、`harnix-engine-api`、`harnix_contract::s1` 的全部公开项（经 `harnix` 门面重导出；门面只依赖前两者）；包：清单、WIT `harnix:ext@3.0.0`、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`；界面：`@harnix/react` 的公开导出 | 只做加法 |
 | **S2 线上协议** | 方法、主题、通知、错误码、握手，**除了**随 Agix 变的两块（§9） | 只做加法；改形状升 `PROTOCOL_VERSION` |
 | **S3 内核内部接口** | `harnix-kernel`、`harnix-engine-link`（引擎链接、操作、事件）、`harnix-host-api`、端口与扩展线 | 骨架与宿主组件之间的契约；本仓库内可改；普通扩展不许依赖 |
 | **U 不稳定** | `harnix::testing`、`harnix_ext::http::axum`、事件负载与 `engine.*` 的答 | 不在任何承诺里，文档首句写明 |
@@ -899,9 +899,9 @@ Harnix 不定义它的包格式、不校验、不解包、不判定能力。第�
 1. **把文件送过去。** 引擎的 `engine.plugin.install` 自己去取 URL，**没有上传通道**——这是引擎的选择，它在包已经躺在
    跑引擎那台机器上时完全够用；而当包在使用者的笔记本上、引擎在另一台机器上时，就没有路可走。那一步是
    宿主的活：`plugins.upload` 换一个一次性 URL（大负载旁路），`plugins.install` 把落盘路径交给引擎。扩展包的 `agent/` 由载体装进实例。
-2. **读包里引擎不关心的那一段**——`[[ui]]`（§5.8）。**包在哪由引擎说**：`engine.plugin.list` 的条目带 `root`，
+2. **读包里引擎不关心的那一段**——`[[x-harnix-ui]]`（§5.8）。**包在哪由引擎说**：`engine.plugin.list` 的条目带 `root`，
    Harnix 只读那下面的 `plugin.toml`，自己不拼任何路径，引擎的缓存布局因此仍然是引擎的。
-   扩展包的 `agent/` 另有一个读者：装包之前，`harnix-package` 从它的 `plugin.toml` 读 `[plugin]` 的 `name` 和
+   扩展包的 `agent/` 另有一个读者：装包之前，`harnix-pkg` 从它的 `plugin.toml` 读 `[plugin]` 的 `name` 和
    `version`，是要请引擎装成的名字，此外一个键也不读（`layering.rs` 查这两处）。
 
 **生命周期走 `plugins.*`，引擎自己那几个名字不对设备开。** 装、卸、启、停都是引擎干的活，`plugins` 不加判断也不发明参数，以自己的身份、
@@ -1267,13 +1267,13 @@ space 自己的会话。这件事错一次就是把消息发进了别的产品�
 ### 5.8 Agix 插件的界面模块
 
 ```toml
-[[ui]]                          # 同源 ES 模块，浏览器 import
+[[x-harnix-ui]]                          # 同源 ES 模块，浏览器 import
 point       = "tool.row"
 module      = "rows.js"         # 相对包里的 ui/，只在那底下解析
 api_version = 4                 # 贡献点 API，与 [plugin] api_version 是两个数
 ```
 
-**两个版本号，各由拥有它的一侧检查。** `[plugin] api_version` 是引擎的扩展 API，引擎校验；`[[ui]] api_version`
+**两个版本号，各由拥有它的一侧检查。** `[plugin] api_version` 是引擎的扩展 API，引擎校验；`[[x-harnix-ui]] api_version`
 是贡献点 API，Harnix 校验。一个包可以在一边是新的、在另一边是旧的，所以它们不能是同一个数。
 
 **模块是预编译好的 ES 模块**（JSX 已编译掉），**不带自己的 React**——页面上两份 React 会让 hooks 失效。
@@ -1669,7 +1669,7 @@ provider 的密钥在产品的密钥库（`keys`），引擎向它要，不进�
 **Harnix 跟着 Agix 持续升级**：`agix/` 子仓的钉就是 Harnix 验证过的那一版，每个 Harnix 发布对应一个 Agix 发布；Agix 改自己的类型，对一个
 不实现引擎逻辑的宿主不该有代价，而接缝只有一处正是为了让这个代价落在一处。
 
-**WASM 在这一侧。** Agix 只留编译进宿主的 Rust 插件与 QuickJS 脚本，带 `[[wasm]]` 段的包拒装；扩展包的 WASM 组件跑在 Harnix 的 `harnix-wasm` 里，
+**WASM 在这一侧。** Agix 只留编译进宿主的 Rust 插件与 QuickJS 脚本，带 `[[wasm]]` 段的包拒装；扩展包的 WASM 组件跑在 Harnix 的 `harnix-pkg-vm` 里，
 经载体的 `ToolProvider` 进会话（模式 3 进的是它自己的引擎）。所以 WASM 只有一处，Agent 侧的扩展也只有一处。
 
 Harnix 依赖 Agix 提供的、并且已经由它提供的：

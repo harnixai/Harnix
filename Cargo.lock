@@ -1413,8 +1413,8 @@ dependencies = [
  "async-trait",
  "axum",
  "harnix-assembly",
+ "harnix-carrier-inproc",
  "harnix-carrier-proc",
- "harnix-carrier-wasm",
  "harnix-contract",
  "harnix-ext",
  "harnix-ext-devices",
@@ -1426,8 +1426,8 @@ dependencies = [
  "harnix-ext-schedule",
  "harnix-ext-settings",
  "harnix-flow",
- "harnix-package",
- "harnix-proc",
+ "harnix-pkg",
+ "harnix-pkg-proc",
  "serde",
  "serde_json",
  "ts-rs",
@@ -1485,6 +1485,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "harnix-carrier-inproc"
+version = "0.4.7-2026111901"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "harnix-carrier-shared",
+ "harnix-ext",
+ "harnix-host-api",
+ "harnix-pkg",
+ "harnix-pkg-host",
+ "harnix-pkg-port",
+ "hex",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "harnix-carrier-proc"
 version = "0.4.7-2026111901"
 dependencies = [
@@ -1494,9 +1517,9 @@ dependencies = [
  "harnix-carrier-shared",
  "harnix-ext",
  "harnix-host-api",
- "harnix-package",
- "harnix-proc",
- "harnix-wasm-port",
+ "harnix-pkg",
+ "harnix-pkg-port",
+ "harnix-pkg-proc",
  "libc",
  "serde_json",
  "tempfile",
@@ -1511,35 +1534,12 @@ version = "0.4.7-2026111901"
 dependencies = [
  "async-trait",
  "harnix-ext",
- "harnix-package",
- "harnix-wasm-port",
+ "harnix-pkg",
+ "harnix-pkg-port",
  "http",
  "serde_json",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "harnix-carrier-wasm"
-version = "0.4.7-2026111901"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "harnix-carrier-shared",
- "harnix-ext",
- "harnix-host-api",
- "harnix-package",
- "harnix-wasm-host",
- "harnix-wasm-port",
- "hex",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml",
- "tracing",
- "uuid",
- "zip",
 ]
 
 [[package]]
@@ -1706,7 +1706,7 @@ dependencies = [
  "harnix",
  "harnix-ext",
  "harnix-host-api",
- "harnix-package",
+ "harnix-pkg",
  "serde",
  "serde_json",
  "tempfile",
@@ -1884,13 +1884,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "harnix-package"
+name = "harnix-pkg"
 version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
  "async-trait",
  "harnix-contract",
- "harnix-wasm",
+ "harnix-pkg-vm",
  "hex",
  "jsonschema",
  "reqwest 0.12.28",
@@ -1907,7 +1907,38 @@ dependencies = [
 ]
 
 [[package]]
-name = "harnix-proc"
+name = "harnix-pkg-host"
+version = "0.4.7-2026111901"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "harnix-contract",
+ "harnix-pkg",
+ "harnix-pkg-port",
+ "harnix-pkg-vm",
+ "jsonschema",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "harnix-pkg-port"
+version = "0.4.7-2026111901"
+dependencies = [
+ "async-trait",
+ "harnix-contract",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "harnix-pkg-proc"
 version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
@@ -1916,16 +1947,34 @@ dependencies = [
  "harnix-engine",
  "harnix-engine-api",
  "harnix-engine-link",
- "harnix-package",
+ "harnix-pkg",
+ "harnix-pkg-host",
+ "harnix-pkg-port",
  "harnix-supervise",
- "harnix-wasm-host",
- "harnix-wasm-port",
  "libc",
  "serde_json",
  "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "harnix-pkg-vm"
+version = "0.4.7-2026111901"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "wasmtime",
+ "wasmtime-wasi",
 ]
 
 [[package]]
@@ -1960,9 +2009,9 @@ dependencies = [
  "harnix",
  "harnix-carrier-shared",
  "harnix-host-api",
- "harnix-package",
+ "harnix-pkg",
+ "harnix-pkg-port",
  "harnix-supervise",
- "harnix-wasm-port",
  "libc",
  "serde",
  "serde_json",
@@ -1997,55 +2046,6 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "harnix-wasm"
-version = "0.4.7-2026111901"
-dependencies = [
- "anyhow",
- "async-trait",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "wasmtime",
- "wasmtime-wasi",
-]
-
-[[package]]
-name = "harnix-wasm-host"
-version = "0.4.7-2026111901"
-dependencies = [
- "anyhow",
- "async-trait",
- "harnix-contract",
- "harnix-package",
- "harnix-wasm",
- "harnix-wasm-port",
- "jsonschema",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml",
- "tracing",
-]
-
-[[package]]
-name = "harnix-wasm-port"
-version = "0.4.7-2026111901"
-dependencies = [
- "async-trait",
- "harnix-contract",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
 ]
 
 [[package]]

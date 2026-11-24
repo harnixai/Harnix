@@ -798,12 +798,12 @@ pub trait Carrier: Send + Sync + 'static {
     /// says nothing is. Its descriptor — the carrier's handlers over its manifest and its consent
     /// — is registered through `host`'s registrar while it starts, before its own start code runs:
     /// that code already acts as it.
-    async fn start(&self, host: &dyn HostApi, cx: &ExtensionContext, app: Installed) -> Rpc<Running>;
+    async fn start(&self, host: &dyn HostApi, cx: &ExtensionContext, package: Installed) -> Rpc<Running>;
 
     async fn stop(&self, id: &ExtId, why: StopReason);
 
     /// Take out what it placed for a package outside its own directory (an agent package, skills).
-    async fn unplace(&self, cx: &ExtensionContext, app: &Installed) -> Rpc<Value>;
+    async fn unplace(&self, cx: &ExtensionContext, package: &Installed) -> Rpc<Value>;
 
     async fn status(&self, id: &ExtId) -> Value;
 

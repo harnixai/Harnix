@@ -59,8 +59,8 @@ free_port() {
 
 CRATES=(-p harnix -p harnix-cli -p harnix-assembly -p harnix-host -p harnix-instance -p harnix-engine -p harnix-engine-api -p harnix-engine-link -p harnix-authz -p harnix-kernel -p harnix-router
         -p harnix-client -p harnix-contract -p harnix-flow -p harnix-ext-flow -p harnix-hub -p harnix-transport
-        -p harnix-testapp -p harnix-wasm -p harnix-package -p harnix-wasm-port -p harnix-wasm-host
-        -p harnix-carrier-shared -p harnix-carrier-wasm -p harnix-carrier-proc -p harnix-ext-packages -p harnix-supervise -p harnix-proc -p harnix-ext -p harnix-host-api
+        -p harnix-testapp -p harnix-pkg-vm -p harnix-pkg -p harnix-pkg-port -p harnix-pkg-host
+        -p harnix-carrier-shared -p harnix-carrier-inproc -p harnix-carrier-proc -p harnix-ext-packages -p harnix-supervise -p harnix-pkg-proc -p harnix-ext -p harnix-host-api
         -p harnix-ext-harnix-app -p harnix-ext-settings -p harnix-ext-plugins
         -p harnix-ext-observability -p harnix-ext-devices -p harnix-ext-schedule)
 
@@ -141,7 +141,7 @@ run_build() {
   pnpm install --frozen-lockfile || return 1
   pnpm --filter @harnix/shell build || return 1
   cargo build --release -p harnix-cli -p harnix-testapp || return 1
-  cargo build --release -p harnix-package --features compile --bin harnix-pack --target-dir "$PACKAGES_TARGET" || return 1
+  cargo build --release -p harnix-pkg --features compile --bin harnix-pack --target-dir "$PACKAGES_TARGET" || return 1
   # What an author starts from builds: `harnix-pack new`, then `build`. Its component's target
   # directory is kept between runs, so only the first is slow.
   local scaffold="$scratch/scaffold"
@@ -155,18 +155,18 @@ run_build() {
   # its spaces' interface compiled in. The spaces suites run it.
   examples/hello-app/scripts/build.sh --offline
 }
-# `harnix-wasm` runs twice: as the product builds it (no compiler; its test there loads what
+# `harnix-pkg-vm` runs twice: as the product builds it (no compiler; its test there loads what
 # the store's compiler produced) and with `compile`, which its component tests need. Nothing
 # else enables that feature, so neither run changes what the other crates are built with.
 # The same for the application host, whose tests compile the showcase's component and run it
-# behind the port carried through JSON (`harnix-wasm-port`'s loopback). The port once more with
+# behind the port carried through JSON (`harnix-pkg-port`'s loopback). The port once more with
 # `socket`: the extension wire, carried over a socket pair. The test application once more with
 # `proc`: itself re-executed as an extension process, running the showcase behind the wire.
 run_rust()    {
   cargo test "${CRATES[@]}" || return 1
-  cargo test -p harnix-wasm-port --features socket || return 1
-  cargo test -p harnix-wasm --features compile || return 1
-  cargo test -p harnix-wasm-host --features compile || return 1
+  cargo test -p harnix-pkg-port --features socket || return 1
+  cargo test -p harnix-pkg-vm --features compile || return 1
+  cargo test -p harnix-pkg-host --features compile || return 1
   cargo test -p harnix-testapp --features proc --test ext_proc || return 1
   # The flow library copied into a workspace of its own, as another host takes it in.
   scripts/check-flow-copy.sh
@@ -176,8 +176,8 @@ run_rust()    {
 # does not own. Harnix's own crates are held to zero warnings.
 run_clippy()  {
   cargo clippy "${CRATES[@]}" --all-targets --no-deps -- -D warnings || return 1
-  cargo clippy -p harnix-wasm -p harnix-package -p harnix-wasm-host -p harnix-carrier-wasm -p harnix-wasm-port --all-targets \
-    --features harnix-wasm/compile,harnix-package/compile,harnix-wasm-host/compile,harnix-carrier-wasm/compile,harnix-wasm-port/socket --no-deps -- -D warnings || return 1
+  cargo clippy -p harnix-pkg-vm -p harnix-pkg -p harnix-pkg-host -p harnix-carrier-inproc -p harnix-pkg-port --all-targets \
+    --features harnix-pkg-vm/compile,harnix-pkg/compile,harnix-pkg-host/compile,harnix-carrier-inproc/compile,harnix-pkg-port/socket --no-deps -- -D warnings || return 1
   cargo clippy -p harnix-testapp --all-targets --features proc --no-deps -- -D warnings
 }
 

@@ -9,13 +9,13 @@ description  = "Packages in processes of their own: each one's WebAssembly in an
 
 # The carrier the `packages` component runs packages on in processes of their own (mode 3): each
 # package's extension process started through the host (`HostApi::spawn_child`), kept, and driven
-# over the extension wire (`harnix-wasm-port`'s `socket`); what the process says checked against
+# over the extension wire (`harnix-pkg-port`'s `socket`); what the process says checked against
 # what was consented to; the package's methods, topics, tools and routes forwarded to it. It names
 # no VM: the VM is in the process, which is the product's own binary re-executed as `ext-proc`
-# (`harnix-proc`), and only the facade links both (`crates/harnix/tests/layering.rs`).
+# (`harnix-pkg-proc`), and only the facade links both (`crates/harnix/tests/layering.rs`).
 [dependencies]
-harnix-wasm-port  = { workspace = true, features = ["socket"] }
-harnix-package    = { workspace = true }
+harnix-pkg-port  = { workspace = true, features = ["socket"] }
+harnix-pkg    = { workspace = true }
 harnix-host-api   = { workspace = true }
 harnix-ext        = { workspace = true }
 harnix-carrier-shared = { workspace = true }
@@ -32,5 +32,5 @@ tempfile = { workspace = true }
 # and starts the test application, built with `proc`, as each package's extension process.
 harnix   = { workspace = true, features = ["testing", "proc"] }
 # The build a process of this one says it is, to make a product of another.
-harnix-proc = { workspace = true }
+harnix-pkg-proc = { workspace = true }
 libc     = { workspace = true }
