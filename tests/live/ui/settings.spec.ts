@@ -360,7 +360,7 @@ test("the advanced section shows what the engine runs with, its source and the f
   await section(page, "advanced");
   const shown = page.getByTestId("advanced");
   await expect(shown).toBeVisible();
-  for (const key of ["compaction", "execution", "hooks_config", "team", "checkpoints"]) {
+  for (const key of ["compaction", "turn", "agents", "hooks", "team", "checkpoints"]) {
     await expect(page.getByTestId(`settings-${key}`)).toBeVisible();
   }
   await expect(shown.locator("input, select")).toHaveCount(0);
