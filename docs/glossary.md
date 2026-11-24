@@ -19,6 +19,9 @@
 | **Harnix app** | 扩展 `harnix-app`、UI 包 `@harnix/harnix-app` | Harnix 自带的一个第一方扩展：首页、会话 space、项目 space，新建会话、按时间看、按项目管理。不叫「最小应用」。见 [Harnix app](harnix-app.md) |
 | **首页** | space `home`，点 `harnix-app.home.panels` | Harnix app 的落地处（`landing`）：新开的页面先到这里。一页区块——没做完时的首次运行、全局统计、待我处理、最近的会话与任务、全部定时、30 天的用量——各由拥有那份数据的包注册。不持有对话（`no_sessions()`）。见 [Harnix app](harnix-app.md) §10 |
 | **诊断** | 设置 → 诊断，`settings.section` 的 `within: "diagnostics"` | 设置里外壳内建的一节：引擎、界面模块、扩展、被拒的贡献、自检，之后是别的包放进来的区块（扩展包运行状况、扩展日志）。见 [Harnix app](harnix-app.md) §12 |
+| **诊断包** | `harnix.diagnostics.bundle` | 设置 → 诊断里生成的一份 JSON：版本、doctor、扩展、扩展日志、审计、解析后的 profile；密钥只留引用，本机路径只留哈希。报问题时附上它。见 [Harnix app](harnix-app.md) §12.3 |
+| **用量记账** | 扩展 `metrics`（`harnix-ext-metrics`），`metrics.usage` | 本机的用量账本：中枢的轮次记录拆成行、一天一个文件，存在 `metrics` 自己的数据目录（不进项目），不含说了什么；缺省开、留 90 天，设置里能关、能清。首页与流程的用量有它时读它。见 [Harnix app](harnix-app.md) §7.4 |
+| **开发工具** | 扩展 `devtools`、UI 包 `@harnix/devtools`，`[dev] devtools = true` | 开发用的 profile 里才登记的一个跨 space 的 space：任一会话的原始帧、Agix 插件的函数与一次调用、轮次记录。发布的 profile 里完全没有它。见 [应用开发](app-development.md) |
 | **定时** | 扩展 `schedule`（`harnix-ext-schedule`），`Schedule`、`Receipt` | 到点由 Harnix 投递的一件事：往已有会话发一轮、在项目里新建会话发一轮、或起一个项目任务；时间按它的 IANA 时区算。每个到点留一条**投递回执**（已投递、跳过、失败），只说明交出去了。Harnix 没在跑时不投递，起来后按「错过」策略补最近一次或跳过。模型用引擎的 `CronCreate` 建的是「**模型建的定时**」：存在引擎里、按会话、按 UTC，这里只能看和删。不叫「定时任务」：「任务」另有所指。见 [Harnix app](harnix-app.md) §9 |
 | **二开** | — | 在 Harnix 上做应用，不 fork Harnix |
 | **profile** | `profiles/*.toml` | 一份声明式配置：引擎、实例、拓扑、品牌、各扩展的配置节。每一节有一个所有者，没有所有者的节、不认识的键都拒绝启动 |
@@ -62,6 +65,9 @@
 | **步** | step | 一轮里的一次模型调用及其工具执行 |
 | **场景** | scene | Agix 的概念：一套系统提示词与工具集。会话创建时选定 |
 | **场景层** | `SceneLayer` | 原生扩展包装一个场景的写法：只说要改的几样（追加的系统块、工具、交互方式、是否要项目、命名），其余照底版；由中枢在建会话时展开 |
+| **追加段的部分** | prompt part，会话描述的 `prompt_parts: [{source, chars}]` | 引擎收到的追加提示是一段，中枢列出它由哪几块拼成、各自来源：`harnix:<扩展 id>`（扩展的场景层，宿主记的）、`session`（调用方自己的文本）。上下文页签照它切块 |
+| **关联键** | `(instance, session_id, turn_id)`，`TurnRef`、`CallMeta::turn` | 一轮在哪都叫的同一个名字：`turn_id` 是 Harnix 开这一轮时起的，引擎的录像与遥测用同一个；调用、审计、扩展日志都带它。见 [concept](concept_and_architecture.md) §5.5 |
+| **轮次记录** | `SessionRecord`（`TurnRecord`、`TaskRecord`），`ExtensionContext::turns()`，能力 `sessions.observe` | 中枢给每一轮收尾、每件任务完成做的无内容的记录：步骤、工具、压缩、换 provider、引擎的合计与 `usage_breakdown`、为谁、在哪；没听全的标 `partial`。只喂给被授予 `sessions.observe` 的原生扩展 |
 
 **别混**：
 
@@ -104,7 +110,7 @@
 | **扩展载体** | — | 一个扩展的后端部分怎么跑：**原生** · **WASM 同进程**（模式 2）· **WASM 进程**（模式 3）。只有后端部分有载体 |
 | **原生扩展** | `impl Extension` | Rust 写、编进二进制的扩展，产品在 `main.rs` 里列出并授予能力。信任来自出身 |
 | **WASM 扩展** | — | 一个装上的扩展包所成的扩展，跑在同进程（模式 2）或它自己的进程（模式 3）。能力来自同意记录 |
-| **第一方扩展** | `harnix-ext-<id>`、`harnix::first_party` | Harnix 自己带的原生扩展：`harnix-app`、`settings`、`plugins`、`observability`、`devices`、`flow`、`schedule`。**是出处，不是特权**：它们的权力就是被授予的那几项能力 |
+| **第一方扩展** | `harnix-ext-<id>`、`harnix::first_party` | Harnix 自己带的原生扩展：`harnix-app`、`settings`、`plugins`、`observability`、`devices`、`metrics`、`flow`、`schedule`、`devtools`。**是出处，不是特权**：它们的权力就是被授予的那几项能力 |
 | **宿主组件** | `packages`、`harnix-carrier-inproc`、`harnix-carrier-proc` | 写成扩展的形状、但要碰宿主管道的那几个，凭能力 `extensions.manage` 拿 `harnix-host-api` 的服务 |
 | **`packages`** | `harnix-ext-packages` | 管扩展包的宿主组件：安装记录、商店、披露与同意、升级与回滚、启停、卸载，按名字选载体，把每个启用的包登记成扩展 |
 | **扩展宿主** | `harnix-host` | 骨架里登记、迁移、启动、停用扩展，查授予，把描述装进路由表、中枢、传输层与界面板的那部分 |
@@ -133,15 +139,15 @@
 | **界面 space** | 贡献点 `space` | 外壳里的那块：左栏 + 中区（缺省是对话）+ 右栏，原子注册 |
 | **后端 space** | `SpaceDecl`、清单的 `[[space]]`、`harnix.spaces.list`、`SPACE_MISMATCH` | 会话的归属：在它里面建的会话落在哪台实例、用哪个场景，会话永远属于建它的 space。由扩展声明，内核不认识任何 space id |
 | **缺省 space** | `SpaceDecl::default_space()` | 不声称 space 的设备调用按它检查的 space；一个进程至多一个（Harnix app 的 `sessions`） |
-| **跨 space 的 space** | `SpaceDecl::cross_space()` | 声称它的设备调用可以观看、操作任何 space 的会话。**防误的标志，不是能力**；只有原生扩展能声明，第一方里没有，留给应用自己的调试面 |
+| **跨 space 的 space** | `SpaceDecl::cross_space()` | 声称它的设备调用可以观看、操作任何 space 的会话。**防误的标志，不是能力**；只有原生扩展能声明，第一方里只有开发用的 `devtools`，调试面用 |
 | **不收会话的 space** | `SpaceDecl::no_sessions()`、`harnix.spaces.list` 行的 `no_sessions` | 一个存在、能被声称、但不持有会话的后端 space：在它里面建、导入、挪进会话都答 `SPACE_MISMATCH`。首页 `home` 就是 |
 | **展示**（会话的） | `harnix.session.expose`、`cx.sessions().expose`、行的 `exposed_to` / `exposed_from` | 建会话的扩展让它在另一个 space 里也能打开：只看（`view`）或还能说（`interact`）。归属、实例不变，关闭、删除等仍只能从它自己的 space 做。项目里的任务就是这样进项目 space 的 |
 | **条目** | entry | space 左栏里用户新建的东西，例如项目 space 的项目（工作区）、Helm 的关注组。存在拥有它的扩展的数据里 |
 | **前台 space** | — | 当前显示的 space。中区、输入框、右栏只操作它自己的会话 |
 | **space 的缺省实例** | `SpaceDecl::instance(..)` | space 里新建会话缺省落在哪台实例：`main`、一台固定实例、或 `template:<id>` |
 | **固定部分** | — | 外壳里不随 space 变的东西：顶部的标识、新建对话、搜索，底部的头像（设置入口，外圈表示连接）。其余都是 space 的 |
-| **贡献点** | contribution point | 前端的接缝。**内核点** 12 个：`space`、`home.card`、`tool.row`、`flow.block`、`details.panel`、`sidebar.group`、`command`、`settings.section`、`session.action`、`sidebar.tab`、`shortcut`、`conversation.view`。外加扩展定义的点 |
-| **扩展定义的贡献点** | `r.definePoint("<id>.<名>", ..)` | 一个原生扩展的界面定义、别的扩展往里注册的点，例如 `harnix-app.home.panels`。不算进 12 个 |
+| **贡献点** | contribution point | 前端的接缝。**内核点** 13 个：`space`、`home.card`、`tool.row`、`flow.block`、`details.panel`、`sidebar.group`、`command`、`settings.section`、`session.action`、`sidebar.tab`、`shortcut`、`conversation.view`、`conversation.follower`。外加扩展定义的点 |
+| **扩展定义的贡献点** | `r.definePoint("<id>.<名>", ..)` | 一个原生扩展的界面定义、别的扩展往里注册的点，例如 `harnix-app.home.panels`。不算进 13 个 |
 | **宿主 API** | `HostApi`、`useHost()` | 前端代码拿到的全部能力。拿不到 Harnix 自己的连接 |
 | **停靠面** | `SurfaceState`，`harnix.sidebar.v1.<会话>` | 一个会话在右栏里的那一份：开着的页签、哪一页在前、布局树（本版一格）。存在浏览器本地，刷新后还在；会话之间互不影响 |
 | **页签类型** | 贡献点 `sidebar.tab` | 右栏能打开的一种页：资源类按 `patterns` 认领资源地址，页类按 `kind` 打开。一个 `kind` 至多一份 extension 加一份 builtin，extension 生效 |
@@ -204,8 +210,8 @@
 | **子仓** | submodule | 应用只有一个：`harnix/`。它自己带 `agix/`（Agix），应用经 `--recursive` 取到、不单独引入 |
 | **钉** | pin | 子仓指针指向的提交。应用钉 Harnix；Harnix 钉 Agix，应用随之拿到同一份 |
 | **版本标识** | `Harnix-v<x.y.z>-<YYYYMMDD><NN>` | 发布的标签名，见 CLAUDE.md |
-| **稳定层级** | S1 · S2 · S3 · U | S1 扩展接口（Rust、包、界面三份）与 S2 线上协议只做加法；S3 是骨架内部的接口，不对外承诺；U 不在任何承诺里 |
-| **扩展接口版本** | `EXT_API_VERSION` | `harnix-ext` 的版本，写进文档与 `--version`；兼容性靠 crate 的 semver |
+| **稳定层级** | S1 · S2 · S3 · U | S1 扩展接口（Rust、包、界面三份）与 S2 线上协议在两次升号之间只做加法；S3 是骨架内部的接口，不对外承诺；U 不在任何承诺里 |
+| **扩展接口版本** | `EXT_API_VERSION` | `harnix-ext` 的版本，写进文档与 `--version`；破坏性的变化才升；兼容性靠 crate 的 semver |
 | **贡献点 API 版本** | `CONTRIB_API_VERSION`，`[[ui]] api_version` | 界面的接口照哪一版写的 |
 | **协议版本** | `PROTOCOL_VERSION`、`hello.engine_protocol` | 线上协议的版本；随 Agix 变的那两块由 `engine_protocol` 另行标明 |
 | **扩展包接口版本** | `harnix_api` | 清单、WIT、桥、`@harnix/ext-sdk` 合起来的版本 |
@@ -236,12 +242,13 @@
 | **站** | `Station` | 流程里的判定单位：出口条件、返工、确认、强制通过都按站算 |
 | **工作项** | `TaskRec`，`tasks` | 流程里一站的执行单位：一站 0..N 个，每个交一份结构化输出。界面与文档里说「工作项」，代码、协议、事件名（`task.asking`）里仍是 task |
 | **执行者** | `Executor` | 做一个工作项的那一方：`session`（会话）· `agent`（主会话下的子 Agent）· `program`（应用代码）· `external`（人或外部 Agent 来认领）· `subflow`（子运行） |
-| **主会话** / **主 Agent** | `RunRecord::main_session`，会话键 `@main` | 每个运行一个，运行建好就开：没写 `scene` 的会话站、子 Agent 站都在它里面一轮一轮地做；落点与模型写在流程级 `main:`。写了 `scene` 的会话站是**独立会话** |
+| **主会话** / **主 Agent** | `RunRecord::main_session`，会话键 `@main` | 每个运行一个，运行建好就开：没写 `scene` 的会话站在它里面一轮一轮地做，子 Agent 站的子 Agent 挂在它下面跑；落点与模型写在流程级 `main:`。写了 `scene` 的会话站是**独立会话** |
 | **会话键** | `RunRecord.session_keys`：键 → `BoundSession {id, opened_with}` | 同一个键的工作项进同一个会话（`@main` 是主会话）；记下会话和开它时的设置（场景、模型、推理强度、落点），开法不一样的工作项不进那个会话 |
-| **子 Agent 站** | `kind: agent` | 主 Agent 用 Agix 的 `Agent` 工具把工作项交给子 Agent（`agent_type`、`model` 可选），拿到结果用 `flow_submit` 交；`description` 是工作项的标签 `flow:<run>/<station>/<task>` |
+| **子 Agent 站** | `kind: agent` | 宿主在主会话下给每个工作项起一个子 Agent（Harnix：`engine.session.startAgent`；库：`SessionHost::start_agent`），不占主会话的一轮，同一站的几个并排跑；子 Agent 用 `StructuredOutput` 照站的契约交付，标签 `flow:<run>/<station>/<task>@<认领>`，重启后按它找回。`agent_type`、`model`、`provider` 可选。宿主不起子 Agent 时（`with_host_agents` 关着）退回旧路：主 Agent 在自己的一轮里用 `Agent` 工具交出去，拿到结果用 `flow_submit` 交 |
+| **token 预算** | 流程与站的 `token_budget` | 一个运行、一个工作项至多花的 token，内核按记下的用量软执行：工作项超了就失败、不再尝试，运行超了暂停一次。Harnix 另把站的预算作为任务会话的引擎预算（`SessionSpec::token_budget`）交出去 |
 | **运行状态** | `Phase` | 读者看到的：`running` · `waiting`（`reason`：approval / confirm / held / unmet / failed / external / children / work）· `pausing` · `paused` · `finished` · `cancelled`。由 `RunStatus` 与「此刻有没有活在手上」推出 |
 | **暂停** | `pause` / `resume`，`RunRecord.paused` | 手上的活跑完、照常记下，不进下一站、不派新工作项；恢复后接着走。状态仍是 `active` |
-| **用量** | `Usage` | 一个工作项各轮的 token 合计（`TaskRec.usage`）；主会话里不属于工作项的轮次记在运行的 `usage_other` |
+| **用量** | `Usage` | 一个工作项各轮的 token 合计（`TaskRec.usage`；宿主起的子 Agent 结束时记一次它自己的）；主会话里不属于工作项的轮次记在运行的 `usage_other` |
 | **流程会话** / **通用会话** | `flow.session {flow?}` | 每条流程一个 `flow-author` 对话，它的当前流程就是这条、改不了；里面的编写与运行操作直接执行，不审批；不属于哪条流程的是通用会话（新建流程、问帮助），在里面新建的流程把它认作自己的会话 |
 | **纯关卡** | — | 没有工作项的站，进站就判出口 |
 | **出口条件** | `ExitCond` | 出站要满足的结构化条件：`output` · `gate` · `confirm` · `children` |

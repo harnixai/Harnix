@@ -869,7 +869,7 @@ test('关注组列表 @feature:watchlist @layer:api', async ({ api }) => {
 | 「只许设备」 | 只对后端成立 | 挡不住受信发布者的进页面模块，见 §10.1 |
 | 原生扩展是出身即信任 | — | 你的扩展能做的事就是这个进程能做的事；第三方代码不要做成原生扩展，做成扩展包（[扩展包](harnix-ext-package.md)），它在 WASM 沙箱里、按同意的能力行事 |
 | 观测（`observability`） | 不链它或 `[extensions] off` 时方法一起撤 | 它读录像与会话的上下文，能看到完整的系统提示词；只对设备声称的 space 的会话 |
-| `cross_space()` | **不是**，只防 bug | 第一方里没有 space 声明它；你自己的调试面要跨 space，权力在授予它的 `engine.inspect`、`engine.control` |
+| `cross_space()` | **不是**，只防 bug | 第一方里只有开发用的 `devtools` 声明它；你自己的调试面要跨 space，权力在授予它的 `engine.inspect`、`engine.control` |
 | 密钥 | — | 只在 profile 里写引用，值走 `Credentials`（§17.5） |
 
 ## 14. 迁移现有代码

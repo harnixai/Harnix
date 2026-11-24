@@ -259,7 +259,7 @@ Harnix 进程
  │ UI 包           @harnix/{harnix-app,settings,plugins,devices,packages,         │
  │                 observability,flow,schedule} 与应用自己的；只依赖 react、core    │
  │ 扩展包的界面     隔离 iframe 里的页面，经桥（@harnix/ext-sdk）借外壳的手           │
- │ @harnix/react   注册表（12 个内核点 + 扩展定义的点）、HostApi/useHost()、i18n、令牌 │
+ │ @harnix/react   注册表（13 个内核点 + 扩展定义的点）、HostApi/useHost()、i18n、令牌 │
  │ @harnix/core    协议类型（生成）、客户端、会话状态；唯一认识 Agix 事件形状的解析层   │
  └───────────────────────────────┬──────────────────────────────────────────┘
                                  │ 五种通道语义（拓扑可选）· /ext/<id>/ 扩展的路由
@@ -746,10 +746,12 @@ fn main() -> anyhow::Result<()> {
 | 内核能力 | 意思 | 原生 | 扩展包 | Harnix 里谁有 |
 |---|---|---|---|---|
 | `instances.admin` | 停、重启任何不属于内核的实例；按任何模板建实例、列出全部模板 | ✔ | | —（应用自己的调试面要它） |
-| `engine.inspect` | 读**任何**会话的内部：上下文、后台任务、后台任务的输出、目标、历史 | ✔ | | observability（会话的上下文、后台任务的输出）、flow、schedule（模型建的定时）、settings（会话的 MCP 上下文，可选） |
-| `engine.control` | 改任何会话的内部：后台任务、消息、压缩、清空、模型、名字、目标；读、改项目的信任 | ✔ | | flow（给它开的会话改名）、schedule（删模型建的定时）、harnix-app（项目信任，可选）、observability（替人停后台任务、改写或去掉人说的话，可选） |
+| `engine.inspect` | 读**任何**会话的内部：上下文、后台任务、后台任务的输出、目标、历史 | ✔ | | observability（会话的上下文、后台任务的输出）、flow、schedule（模型建的定时）、settings（会话的 MCP 上下文，可选）、devtools |
+| `engine.control` | 改任何会话的内部：后台任务、在它下面起子 Agent（`startAgent`）、消息、压缩、清空、模型、名字、目标；读、改项目的信任 | ✔ | | flow（给它开的会话改名、起子 Agent 站的子 Agent）、schedule（删模型建的定时）、harnix-app（项目信任，可选）、observability（替人停后台任务、改写或去掉人说的话，可选） |
 | `engine.config.read` / `engine.config.write` | 读 / 写引擎设置与 provider；后者含重读设置、交给继承 provider 的实例 | ✔ | | settings · settings |
 | `engine.plugins` | Agix 插件的装、卸、启停、重读 | ✔ | | plugins、packages |
+| `engine.functions` | 调 Agix 插件的 `[[function]]`（`engine.plugin.call`）：在一个会话的环境里、走它整条工具管线，算宿主的调用；每次都进时间线 | ✔ | | packages（包调自己 A 部分的函数）、flow（命令门禁）、devtools |
+| `sessions.observe` | 收到中枢对每个会话每一轮、每件任务的记录：名字、次数、用量、耗时，**不含说了什么**（§5.5） | ✔ | | metrics、packages（告诉包自己 space 的一轮怎么结束）、devtools |
 | `engine.export` | 导出、导入会话 | ✔ | | harnix-app |
 | `engine.mcp` | 在引擎的任一层加、改、删、停用 MCP 服务器，重连它，登录远端的 | ✔ | | settings（可选） |
 | `recordings.read` · `transcripts.read` | 录像与用量的读者 · 转录的读者；都经引擎的协议读（`session.calls`、`call`、`callBlob`、`search`），每台实例各有一套，实例连不上读者返回 `Unavailable` | ✔ | | observability · harnix-app |
@@ -1026,7 +1028,7 @@ IPDrun 已经有能对着 Harnix 协议跑的 React 对话组件，直接回流�
 | 包 | 依赖框架吗 | 职责 |
 |---|---|---|
 | `@harnix/core` | 否 | `/protocol`（从序列化到线上的 Rust 类型**生成**：`harnix-contract` 的帧与行、readers 的答、`packages.list` 的行；漂移就失败）、`/client`（握手、拓扑与回退、追赶）、`/state`（会话事件归约、实例树、每个 space 的当前会话）。**唯一认识 Agix 事件形状的解析层** |
-| `@harnix/react` | React | 注册表（12 个内核点 + 扩展定义的点）、宿主 API `HostApi`/`useHost()`、i18n、令牌、图标、对话组件、对话框与菜单原语、不受信内容的渲染。**写界面只依赖它** |
+| `@harnix/react` | React | 注册表（13 个内核点 + 扩展定义的点）、宿主 API `HostApi`/`useHost()`、i18n、令牌、图标、对话组件、对话框与菜单原语、不受信内容的渲染。**写界面只依赖它** |
 | `@harnix/shell` | React | **外壳核心**（§5.3）。应用的入口，不被 import |
 | `@harnix/harnix-app` | React | 首页、会话 space、项目 space、新会话与添加项目的对话框、`@` 文件候选、归档与导出；定义项目的条目与概况、待我处理、首页的区块等点 |
 | `@harnix/settings` · `@harnix/plugins` · `@harnix/devices` | React | 设置节：模型、场景、MCP · Agix 插件 · 设备 |
@@ -1136,7 +1138,7 @@ space 自己的会话。这件事错一次就是把消息发进了别的产品�
 1. **前端没有全局的「当前会话」。** 状态里记的是「每个 space 的当前会话」，切换 space 就是切换取哪一项。
 2. **会话总是带着实例一起出现。** 草稿、滚动位置、权限卡、队列的键都是 `(instance, session)`。
 3. **服务端也核对。** 会话调用带上调用方声称的 `space`，中枢对着账本核对，不属于就拒绝
-   （`SPACE_MISMATCH`，错误里写明它属于哪个 space）。**声明了 `cross_space()` 的 space 是例外**（第一方里没有，留给应用自己的调试面）：声称它的调用可以观看、操作任何 space
+   （`SPACE_MISMATCH`，错误里写明它属于哪个 space）。**声明了 `cross_space()` 的 space 是例外**（调试面用：第一方只有开发用的 `devtools`，§5.5）：声称它的调用可以观看、操作任何 space
    的会话，每一次跨 space 的操作都写审计。
 4. **新建会话的去向只看前台 space。** 不存在「先建再挪」。
 5. **在一个 `cross_space()` 的 space 里看别的 space 的会话是「观看」**，不改变归属，也不改写那个 space 记住的当前会话。
@@ -1161,8 +1163,10 @@ space 自己的会话。这件事错一次就是把消息发进了别的产品�
 | 首页 | 没做完时的首次运行（没配模型的提示与首次运行的几步）、全局统计（版本、运行时长、内存、线程、连接、实例、Agent、运行中的会话与后台任务、等人处理的）、待我处理、最近的会话与任务、全部定时、30 天的用量 | `harnix-app` 定义的点 `harnix-app.home.panels`，各块由 `observability`、`harnix-app`、`flow`、`schedule` 的 UI 包注册 |
 | 会话的右栏 | 下一次调用将要带的上下文（每个会话的页签栏末尾常驻）、用量、后台任务的输出 | `observability` |
 | 会话的中区 | 轨迹：记录下来的每一次模型调用 | `observability` |
-| 设置 → 诊断 | 引擎、界面模块、扩展与它们在本页上的面板、被拒的贡献、自检；扩展包运行状况；扩展日志 | 外壳；`packages`、`observability` 的区块（`settings.section` 的 `within: "diagnostics"`） |
+| 设置 → 诊断 | 引擎、界面模块、扩展与它们在本页上的面板、被拒的贡献、自检；扩展包运行状况；扩展日志；诊断包（一份 JSON，密钥只留引用、本机路径只留哈希） | 外壳；`packages`、`observability` 的区块（`settings.section` 的 `within: "diagnostics"`）；诊断包是装配的行 `harnix.diagnostics.bundle` |
+| 设置 → 隐私 | 用量记账：开关、保留天数、清除 | `metrics` 的区块 |
 | 流程 space | 应用的工具链：流程、运行、参考 | `flow` |
+| 开发工具 space（只在开发用的 profile 里） | 任一会话的原始帧、Agix 插件的函数与一次调用、中枢的轮次记录 | `devtools`（`[dev] devtools = true` 才登记） |
 
 每一块、每个数据来源见 [Harnix app](harnix-app.md) §6.1、§10、§11、§12。都只用公开的扩展接口与贡献点，没有私有通道；首页不认识往里放东西的包，
 挂在哪由点有没有定义决定，不按 id（§5.6）。
@@ -1170,21 +1174,35 @@ space 自己的会话。这件事错一次就是把消息发进了别的产品�
 **设备够不着的引擎方法包在扩展后面。** 读会话的上下文与后台任务的输出要 `engine.inspect`，停后台任务、改写或去掉人说的话要 `engine.control`，读进程信息与扩展日志要 `process.observe`；`observability`
 被授予它们，包成设备能调的方法：`observability.context`、`observability.tasks.output`、`observability.tasks.stop`、`observability.messages.edit`、`observability.messages.drop`、`observability.process`、`observability.extensions.log`。
 设备调它，它以自己的身份、凭自己的能力调引擎或内核，两次判定都进审计（§3.4.6）。关于一个会话的五个按 `RowScope::Session` 判，只对设备声称的 space 的会话，
-转过去的调用照设备声称的 space——**它不跨 space**；扩展日志只转 `extension`、`level`、`after`、`limit` 四个键，内核那一行不对设备与扩展包开放。
+转过去的调用照设备声称的 space——**它不跨 space**；扩展日志只转 `extension`、`session_id`、`turn_id`、`level`、`after`、`limit` 六个键，内核那一行不对设备与扩展包开放。
 
 **录像里有完整的系统提示词，敏感级别和 transcript 相同**（§6.4），所以只能经要能力的方法读（`observability.*` 要 `recordings.read`），录像目录永不经 HTTP 暴露。
 录像存哪由链路定：建会话时问引擎生效的 `recorder.root`（没配用 `<数据根>/recordings`），写进会话的 `recorder.dir`；整棵会话树在根会话的一份录像里。它只覆盖最近一次运行，所以用量也只算这次运行，读用量的结果标 `run`/`earlier_run`；休眠的模式 3 进程不为读用量叫醒，给旧数并标 `stale`。
 产品不要这些，就不链 `observability`，或者 `[extensions] off = ["observability"]`：它的方法连同授予一起没有——**撤的是方法，不只是不画**。
 
-**要一个观看、操作任何 space 的会话的调试面，应用自己写。** 一个原生扩展被授予 `engine.inspect`、`engine.control`（要管实例再加 `instances.admin`），
+**观看任何 space 的会话的调试面是一个普通扩展。** 一个原生扩展被授予 `engine.inspect`、`engine.control`（要管实例再加 `instances.admin`），
 声明一个 `cross_space()` 的 space，就能看、能改任何 space 的会话，每一次跨 space 的操作都写审计；不授予就每一样都被拒（§2.5 的 `debugger`）。
-骨架里没有一行认它，第一方里也没有这样的 space。
+骨架里没有一行认它。第一方的参考实现是 `devtools`（授予 `engine.inspect`、`engine.functions`、`sessions.observe`）：它链进产品的构建，
+但只在 profile 写了 `[dev] devtools = true` 时登记，发布的 profile 不写就完全没有它——帧里有会话说了什么，所以它只给开发的人。
+
+**一个关联键。** 一轮在哪都叫同一个名字：`(instance, session_id, turn_id)`，`turn_id` 是 Harnix 开这一轮时起的 id，交给引擎，Agix 的录像、遥测、
+OTel span 用同一个值，不另起 `trace_id`。轮次之下的调用之间靠 `call_id` 与 `parent` 连起来。扩展的工具在它被调的那一轮里跑，这一轮作为
+`CallMeta.turn` 随调用跨进程传、子调用继承；审计条目与扩展日志的行都带着它，所以从一轮能找到它引起的每一次调用、每一行日志、每一条审计。
+
+**轮次记录。** 中枢读帧时给每一轮收尾、每件任务完成做一条**无内容**的记录（步骤、工具、压缩、换 provider、引擎的合计与 `usage_breakdown`、为谁、在哪跑，
+没听全的标 `partial`），按关联键作键，在这一轮的 `harnix.turn_settled` 之前做好。它不进哪个文件：被授予 `sessions.observe` 的原生扩展经
+`ExtensionContext::turns()` 收到它（有界，落后的读者被告知丢了几条）。用量记账就是这样一个扩展：`metrics` 把记录拆成行，写在它自己的数据目录里
+（实例的状态目录下，不进项目），不含提示词与消息，缺省开、留 90 天，人在设置里能关、能清；首页、流程的用量有它时读它，没有时读录像。
+Agix 自己的遥测缺省关，OTLP 导出是可选的构建 feature `otel`。
+
+**追加段按来源分块。** 场景层的每一块提示带来源（扩展的由宿主记成 `harnix:<扩展 id>`），引擎收到的仍是用空行拼成的一段（它只把追加段当一块）；
+中枢在会话的描述里列出各部分与来源（`prompt_parts`），上下文页签照它把引擎报的那一块切回几块。引擎能收多块之后（harnixai/Agix#107）就不必再切。
 
 **Agix 没给的，不画假的。** 页签或按钮在 Agix 补上之前不出现，而不是做成灰的或者在 Harnix 侧模拟。
 
 ### 5.6 贡献点与宿主 API
 
-**内核贡献点十二个**，数量本身是设计的一部分，再加一个是一个需要论证的决定。完整目录由代码生成，见 [contribution_points.md](contribution_points.md)。
+**内核贡献点十三个**，数量本身是设计的一部分，再加一个是一个需要论证的决定。完整目录由代码生成，见 [contribution_points.md](contribution_points.md)。
 
 | 贡献点 | 贡献什么 |
 |---|---|
@@ -1200,6 +1218,7 @@ space 自己的会话。这件事错一次就是把消息发进了别的产品�
 | `sidebar.tab` | 右栏的一种页签类型：认领 `harnix-resource://` 地址的资源页，或按 `kind` 打开的页；右栏是每个会话一个停靠面 |
 | `shortcut` | 一条有快捷键的命令：按平台的缺省键、生效的地方（全局、输入框、右栏）、动作；人在设置里改的键存在浏览器里 |
 | `conversation.view` | 中区画一个打开的会话的另一种画法（缺省是对话）；外壳在中区顶上画「对话 \| …」的切换，每个会话各记自己的选择 |
+| `conversation.follower` | 跟着打开的会话跑的一段代码：拿到会话的读写柄（往流里插一行、订阅状态），会话关闭或换掉时收尾；只给编进外壳的 UI 包与运行期模块 |
 
 **这些是界面自己的接缝。** 它们存在的理由不是给第三方一个扩展面——扩展 agent 是引擎的事——而是让界面不是
 一堆 switch：于是「换一整套界面」是换一批注册，而不是改一堆分支。**频率是约束**：没有一个点跟着流式分片求值。
@@ -1220,10 +1239,13 @@ space 自己的会话。这件事错一次就是把消息发进了别的产品�
 **第十二个的理由**：中区把一个会话画成对话，而轨迹（这个会话的调用按轮列成一张表）是同一个会话的另一种画法——它占对话的位置，不在对话旁边。
 `space` 的 `center` 是整个 space 的、不是一个会话的，右栏的页签在对话旁边，都承载不了它；于是有 `conversation.view`，`@harnix/observability` 注册「轨迹」。
 
+**第十三个的理由**：外壳自己的代码曾跟着打开的会话，把一样诊断（请求的信封）读进对话里；拥有录像的是 `observability`，外壳不点它的名就做不到。
+跟着一个会话打开、关闭的东西不是上面任何一种——它不画在哪个位置，外壳在每次打开会话时问它——于是有 `conversation.follower`，信封由 `@harnix/observability` 注册，外壳不再认 `observability.*`。
+
 **扩展定义的贡献点。** 一个原生扩展的 UI 包可以定义自己的点（`r.definePoint("<自己的 id>.<名>", ..)`），别的包往里注册；后端在界面声明里写同一个点，
 进生成的目录。注册进还没定义的点先挂着，全部注册完还没人定义就丢掉并记进诊断。要「接不上就自己来」，注册时给 `orElse`：点在全部注册结束时还没定义就调它。
 首页就是这样拼起来的：`@harnix/observability`、`@harnix/flow`、`@harnix/schedule` 往 `harnix-app.home.panels` 里注册，`orElse` 什么都不做，
-没有 Harnix app 的产品里它们悄悄不出现——这是「挂在哪由点有没有定义决定，不按 id」。扩展定义的点不算进十二个。
+没有 Harnix app 的产品里它们悄悄不出现——这是「挂在哪由点有没有定义决定，不按 id」。扩展定义的点不算进十三个。
 
 **外壳必须真的去问。** 一个没人问的贡献点等于只存在于目录里，产品照旧自己直接画，而所有测试都还是绿的。这件
 事真的发生过一次，七个点里的五个。判据因此不是「注册了」，是「被问过」，并且由测试盯着——点的名单本身也从
@@ -1280,7 +1302,7 @@ space 自己的会话。这件事错一次就是把消息发进了别的产品�
 [[x-harnix-ui]]                          # 同源 ES 模块，浏览器 import
 point       = "tool.row"
 module      = "rows.js"         # 相对包里的 ui/，只在那底下解析
-api_version = 4                 # 贡献点 API，与 [plugin] api_version 是两个数
+api_version = 5                 # 贡献点 API，与 [plugin] api_version 是两个数
 ```
 
 **两个版本号，各由拥有它的一侧检查。** `[plugin] api_version` 是引擎的扩展 API，引擎校验；`[[x-harnix-ui]] api_version`
