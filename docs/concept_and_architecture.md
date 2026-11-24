@@ -1167,7 +1167,7 @@ space 自己的会话。这件事错一次就是把消息发进了别的产品�
 | 会话的右栏 | 下一次调用将要带的上下文（每个会话的页签栏末尾常驻）、用量、后台任务的输出 | `observability` |
 | 会话的中区 | 轨迹：记录下来的每一次模型调用 | `observability` |
 | 设置 → 诊断 | 引擎、界面模块、扩展与它们在本页上的面板、被拒的贡献、自检；扩展包运行状况；扩展日志；诊断包（一份 JSON，密钥只留引用、本机路径只留哈希） | 外壳；`packages`、`observability` 的区块（`settings.section` 的 `within: "diagnostics"`）；诊断包是装配的行 `harnix.diagnostics.bundle` |
-| 设置 → 隐私 | 用量记账：开关、保留天数、清除 | `metrics` 的区块 |
+| 设置 → 用量记账 | 记不记、留几天、存在哪、清除 | `observability` 的 UI 包，读写 `metrics` |
 | 流程 space | 应用的工具链：流程、运行、参考 | `flow` |
 | 开发工具 space（只在开发用的 profile 里） | 任一会话的原始帧、Agix 插件的函数与一次调用、中枢的轮次记录 | `devtools`（`[dev] devtools = true` 才登记） |
 
