@@ -9,8 +9,11 @@
 import type { EngineEvent, Usage, TurnUsageBreakdown } from "./engine.ts";
 import type { Hello } from "./generated/contract.ts";
 
-/** 这一层读得懂的引擎协议版本（`hello.engine_protocol`）。 */
-export const ENGINE_PROTOCOLS: readonly number[] = [4];
+/**
+ * 这一层读得懂的引擎协议版本（`hello.engine_protocol`）。锁定的 Agix 的版本必须在里面：
+ * `tests/crate-metadata.mjs` 对着 `agix/crates/assembly/src/discovery.rs` 查。
+ */
+export const ENGINE_PROTOCOLS: readonly number[] = [5];
 
 /** 不认识的引擎协议：为什么拒绝；认识（或没说）时 null。 */
 export function engineProtocolRefusal(hello: Partial<Pick<Hello, "engine_protocol">> | null | undefined): string | null {
