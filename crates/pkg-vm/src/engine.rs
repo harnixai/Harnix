@@ -219,7 +219,7 @@ fn world_of(engine: &Engine, component: &Component) -> Result<crate::World> {
         .map(|(name, _)| name.to_string())
         .collect();
     let exports_interface = |interface: &str| {
-        let prefix = format!("harnix:ext/{interface}@3.0.");
+        let prefix = format!("harnix:ext/{interface}@3.");
         exports.iter().any(|e| e.starts_with(&prefix))
     };
     if exports_interface("backend") {

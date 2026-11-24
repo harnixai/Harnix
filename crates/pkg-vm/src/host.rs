@@ -159,6 +159,25 @@ impl Host for PackageState {
         Ok(result.to_string())
     }
 
+    async fn call_function(
+        &mut self,
+        name: String,
+        input_json: String,
+        session: Option<String>,
+        writes: bool,
+        timeout_ms: Option<u32>,
+    ) -> Result<String, String> {
+        let input = parse("input-json", &input_json)?;
+        let call = crate::FunctionCall { name, input, session, writes, timeout_ms };
+        let value = self
+            .shared
+            .services
+            .host
+            .call_function(&self.shared.package, self.serving.as_deref(), call)
+            .await?;
+        Ok(value.to_string())
+    }
+
     async fn publish(&mut self, topic: String, value_json: String) -> Result<(), String> {
         let value = parse("value-json", &value_json)?;
         self.shared

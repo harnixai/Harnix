@@ -487,6 +487,9 @@ impl Host {
             self.kernel.clone(),
             self.generation.clone(),
         );
+        // What `host.call-function` adds to a name: its agent package's own, read from where it is
+        // unpacked.
+        bridge.agent_plugin(harnix_pkg::package::inspect_dir(&root).ok().and_then(|i| i.agent).map(|a| a.name));
         lock(&self.bridges).insert(id.clone(), bridge.clone());
         let booted = match self
             .boot(meta, &manifest, start, (bytes, &run), registration, bridge.clone())
@@ -542,7 +545,17 @@ impl Host {
             component: running.vm.is_some(),
             tools: booted.tools.clone(),
         };
+        let bridge = running.bridge.clone();
         write(&self.running).insert(id.clone(), running);
+        if manifest.events.wants_turns() {
+            // Told of its own spaces' turns, as the manifest asked: a notification, so a package
+            // that cannot be told still runs.
+            if !events {
+                tracing::warn!(package = %id, "it asks for turn events, and its component exports no `events`");
+            } else if let Err(e) = bridge.watch_turns(manifest.events.on.clone()).await {
+                tracing::warn!(package = %id, error = %e, "its turn events are not watched");
+            }
+        }
         if let Err(e) = self.agent.expose_tools(offer).await {
             tracing::warn!(package = %id, error = %e.message, "its tools were not offered");
         }

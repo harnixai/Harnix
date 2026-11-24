@@ -38,7 +38,7 @@
 //! [tool.input_schema]           # JSON Schema of its input, an object
 //! type = "object"
 //!
-//! [events]                      # what its `events` export is offered (when it has one)
+//! [events]                      # what its `events` export is offered (when it has one): tool calls; `on` names turn events
 //! tools = "own"                 # own (the default): its own tools' calls; all: every tool call
 //!
 //! [[method]]                    # <id>.<name>, answered by the backend (`backend-ext` only)
@@ -147,22 +147,34 @@ pub struct Manifest {
 /// call of every session (by name, with its input) — which is a capability, disclosed.
 pub const EVENT_SCOPES: &[&str] = &["own", "all"];
 
-/// `[events]`: which tool calls a component's `events` export is offered (`tool.before`).
+/// The turn events a package may ask for with `[events] on`.
+pub const TURN_EVENTS: &[&str] = &["turn.started", "turn.settled"];
+
+/// The topic the host watches to learn of turns; a package that asks for turn events must be
+/// allowed to subscribe to it, since the host does it in the package's name.
+pub const TURN_TOPIC: &str = "topic:harnix.sessions.status";
+
+/// `[events]`: which tool calls a component's `events` export is offered (`tool.before`), and
+/// which turn events of its own space's sessions.
 ///
 /// By default, `own`: only the calls of its own tools. Anything more is what a person installing
 /// it has to be told, because seeing another tool's input is seeing what the session does with it
-/// — the commands it runs, the files it writes.
+/// — the commands it runs, the files it writes. `on` lists the turn events it wants: they say
+/// that a turn of one of its own space's sessions started or settled, nothing of its content.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Events {
     #[serde(default = "default_event_scope")]
     pub tools: String,
+    #[serde(default)]
+    pub on: Vec<String>,
 }
 
 impl Default for Events {
     fn default() -> Self {
         Self {
             tools: default_event_scope(),
+            on: Vec::new(),
         }
     }
 }
@@ -171,6 +183,16 @@ impl Events {
     /// Offered every tool call, not only its own tools'.
     pub fn all(&self) -> bool {
         self.tools == EVENT_SCOPES[1]
+    }
+
+    /// Whether it asked for any turn event.
+    pub fn wants_turns(&self) -> bool {
+        !self.on.is_empty()
+    }
+
+    /// Whether it asked for the turn event `event`.
+    pub fn wants(&self, event: &str) -> bool {
+        self.on.iter().any(|e| e == event)
     }
 }
 
@@ -642,6 +664,18 @@ impl Manifest {
                 self.events.tools
             ));
         }
+        if let Some(unknown) = self.events.on.iter().find(|e| !TURN_EVENTS.contains(&e.as_str())) {
+            return Err(format!(
+                "{MANIFEST}: `[events] on` lists turn events, one of {}, not `{unknown}`",
+                TURN_EVENTS.join(", ")
+            ));
+        }
+        if self.events.wants_turns() && !self.capabilities.calls.iter().any(|c| c == TURN_TOPIC) {
+            return Err(format!(
+                "{MANIFEST}: `[events] on` is told of turns through the session status, which the host \
+                 watches in the package's name: `[capabilities] calls` must list `{TURN_TOPIC}`"
+            ));
+        }
         if self.component.is_none() && self.events != Events::default() {
             return Err(format!(
                 "{MANIFEST}: `[events]` is a component's: it says what its `events` export is offered"
@@ -976,6 +1010,22 @@ install_into = ["main"]
         }
         let none = "[extension]\nid = \"a.b\"\nversion = \"1.0.0\"\nharnix_api = 3\npublisher = \"a\"\n\n[events]\ntools = \"all\"\n";
         assert!(Manifest::parse(none).unwrap_err().contains("a component's"));
+    }
+
+    #[test]
+    fn turn_events_are_named_and_need_the_status_topic() {
+        // Without the topic in `calls`, the host could not watch for turns in the package's name.
+        let err = with(|m| format!("{m}\n[events]\non = [\"turn.settled\"]\n")).unwrap_err();
+        assert!(err.contains("must list `topic:harnix.sessions.status`"), "{err}");
+        let granted = |events: &str| {
+            let text = GOOD.replace("storage_mb = 1\n", "storage_mb = 1\ncalls = [\"topic:harnix.sessions.status\"]\n");
+            Manifest::parse(&format!("{text}\n[events]\n{events}\n"))
+        };
+        let m = granted("on = [\"turn.started\", \"turn.settled\"]").unwrap();
+        assert!(m.events.wants("turn.settled") && m.events.wants("turn.started") && m.events.wants_turns());
+        assert!(!Manifest::parse(GOOD).unwrap().events.wants_turns(), "none unless written");
+        let err = granted("on = [\"turn.finished\"]").unwrap_err();
+        assert!(err.contains("one of turn.started, turn.settled, not `turn.finished`"), "{err}");
     }
 
     #[test]

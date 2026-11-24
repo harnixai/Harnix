@@ -54,7 +54,7 @@ pub use engine::{PackageComponent, WasmEngine, CPU, EPOCH_TICK, WASMTIME_VERSION
 pub use health::{HealthSnapshot, VmState, FAULT_LIMIT};
 pub use kv::{FileKv, KvError, KvStore, MemoryKv, MAX_KEY_BYTES};
 pub use services::{
-    VmHost, HttpFetcher, HttpRequest, HttpResponse, NoNetwork, ProgressSink, Services,
+    FunctionCall, VmHost, HttpFetcher, HttpRequest, HttpResponse, NoNetwork, ProgressSink, Services,
 };
 pub use spec::{PackageDirs, PackageSpec, Capabilities, FsGrant, Limits};
 /// How the files a quota counts are measured: for a host that reports what a package keeps

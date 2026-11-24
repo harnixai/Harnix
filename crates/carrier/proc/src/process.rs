@@ -38,7 +38,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::kernel::{start_of, Connection, Parts};
 use crate::registry::Registry;
-use harnix_carrier_shared::{EventScope, Loaded};
+use harnix_carrier_shared::{EventScope, Loaded, OwnAgent};
 use harnix_carrier_shared::sync::lock;
 use crate::{unavailable, Inner, CRASHES, CRASH_WINDOW, READY_WITHIN};
 
@@ -627,6 +627,12 @@ async fn connect(
         egress: me.egress.clone(),
         registry: me.registry.clone(),
         engine: package.engine.clone(),
+        agent: me.cx().zip(OwnAgent::read(
+            package.installed.pkg_dir(),
+            package.installed.run_dir(),
+            package.engine.as_ref().map(|engine| engine.instance()),
+        ))
+        .map(|(cx, agent)| (agent, cx)),
     };
     let (wire, connection) = Connection::open(stream, parts, me.ours.clone(), options);
     let deadline = Instant::now() + READY_WITHIN;

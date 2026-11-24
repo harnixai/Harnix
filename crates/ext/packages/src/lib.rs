@@ -233,6 +233,9 @@ impl Extension for Packages {
                  登记成扩展；把包的 agent 包装进实例、技能写进 <状态目录>/ext/<包 id>/skills/",
             )
             .requires([caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS])
+            // A package calling a function of its own agent package: refused, saying so, when
+            // the product did not grant it.
+            .optional([caps::ENGINE_FUNCTIONS])
     }
 
     fn register(&self, r: &mut Registrar<'_, Config>) {
@@ -413,7 +416,7 @@ mod tests {
     fn it_asks_for_what_registering_and_placing_packages_take() {
         let manifest = Packages::new().manifest();
         assert_eq!(manifest.required(), [caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS]);
-        assert!(manifest.optionals().is_empty());
+        assert_eq!(manifest.optionals(), [caps::ENGINE_FUNCTIONS]);
     }
 
     #[test]

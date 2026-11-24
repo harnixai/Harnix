@@ -15,9 +15,15 @@
 /// this package is its WIT form. Within one `harnix_api`:
 ///
 /// - **Functions and types are only added**, never changed or removed. A new
-///   function ships as a new patch version of this package (3.0.1, …), which
-///   a component built against 3.0.0 still links to: wasmtime matches imports
-///   semver-compatibly, and a component imports only what it calls.
+///   function ships as a new minor version of this package (3.1.0, …), which
+///   a component built against an earlier 3.x still links to: wasmtime matches
+///   imports and exports semver-compatibly, and a component imports only what
+///   it calls. The manifest's `world` keeps naming the base (`@3.0.0`).
+///
+/// # Versions
+///
+/// - 3.1.0: `host.call-function` (the package's own agent functions), and the
+///   events `turn.started` and `turn.settled` (`events.on-event`).
 /// - **An existing record's fields and an existing variant's cases are
 ///   frozen.** Unlike JSON, component-model types are checked structurally
 ///   when a component is linked: a field added to `tool-def` makes it a
@@ -29,7 +35,7 @@
 ///   know.
 /// - Anything else — a changed signature, a removed function, a new required
 ///   export — is a new `harnix_api` and a new major version of this package.
-package harnix:ext@3.0.0;
+package harnix:ext@3.1.0;
 
 interface types {
   /// One tool a component exports.
@@ -163,6 +169,29 @@ interface host {
   /// instance, do not survive a restart, and are bounded in number.
   set-timer: func(id: string, after-ms: u64) -> result<_, string>;
   cancel-timer: func(id: string);
+
+  /// Call a function of the package's own agent package: a `[[function]]` of
+  /// its `agent/plugin.toml`, run by the agent engine. `name` is the function's
+  /// name inside that plugin (no plugin prefix, no dot); the host adds the
+  /// plugin's name, so a package reaches its own functions and no other.
+  /// `input-json` is the function's input and the answer is its value, both
+  /// JSON; a function that failed, a refused call and a timeout are all `err`.
+  ///
+  /// `session` runs it in that session's environment (its project, its
+  /// permissions); it must be a session of one of the package's own spaces.
+  /// Without one it runs outside any session. `writes` lets the function
+  /// write the scopes its declaration lists, and nothing more: the host never
+  /// loosens permission rules for a package. `timeout-ms` shortens the
+  /// engine's own limit. Needs no capability of its own: the package's agent
+  /// package is part of what the installer showed. The call is recorded like
+  /// any call into the engine.
+  call-function: func(
+    name: string,
+    input-json: string,
+    session: option<string>,
+    writes: bool,
+    timeout-ms: option<u32>,
+  ) -> result<string, string>;
 }
 
 interface tools {
@@ -180,8 +209,12 @@ interface tools {
 /// this at all (the `*-events` worlds below are the ones that do).
 ///
 /// What it is offered is the manifest's `[events]`: by default only the calls
-/// of the package's own tools; with `tools = "all"`, every tool call of
-/// every session, by name and with its input, which the installer is told.
+/// of the package's own tools (`tool.before`); with `tools = "all"`, every tool
+/// call of every session, by name and with its input, which the installer is
+/// told. `on = ["turn.started", "turn.settled"]` adds those turn events, for
+/// the sessions of the package's own spaces: `{instance, session_id, turn_id}`
+/// and, for `turn.settled`, an `outcome` (null while the host cannot tell).
+/// A turn event is a notification: the answer is ignored.
 /// `add-context` is attached only to the result of one of its own tools.
 interface events {
   use types.{hook-decision};

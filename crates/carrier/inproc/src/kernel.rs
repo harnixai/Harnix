@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use async_trait::async_trait;
 use harnix_carrier_shared::sync::{lock, read, write};
+use harnix_carrier_shared::OwnAgent;
 use base64::Engine as _;
 use harnix_ext::{codes, RpcError};
 use harnix_ext::engine::ToolSpec;
@@ -25,7 +26,7 @@ use harnix_host_api::{Availability, ExtensionHandle, HostServices, Installed, To
 use harnix_pkg::acquire::{internal, refused};
 use harnix_pkg::egress::{self, Egress, Request};
 use harnix_pkg_port::{
-    CallAs, Control, Fetch, Fetched, Kernel, MethodCall, Progress, Publish, Registration, Subscription, TopicValue, TurnChain,
+    CallAs, CallFunction, Control, Fetch, Fetched, Kernel, MethodCall, Progress, Publish, Registration, Subscription, TopicValue, TurnChain,
     TurnRef,
 };
 use serde_json::{json, Value};
@@ -44,6 +45,8 @@ pub(crate) struct CarrierKernel {
     pending: Mutex<BTreeMap<String, Installed>>,
     /// Each registered package's handle.
     handles: RwLock<BTreeMap<String, ExtensionHandle>>,
+    /// What each registered package's agent package is, for the calls of its own functions.
+    agents: RwLock<BTreeMap<String, OwnAgent>>,
     pub(crate) registry: Arc<Registry>,
     /// Where a package's HTTP goes out, once decided.
     pub(crate) egress: Egress,
@@ -57,6 +60,7 @@ impl CarrierKernel {
             control: OnceLock::new(),
             pending: Mutex::new(BTreeMap::new()),
             handles: RwLock::new(BTreeMap::new()),
+            agents: RwLock::new(BTreeMap::new()),
             registry,
         }
     }
@@ -249,10 +253,15 @@ impl Kernel for CarrierKernel {
         let handle = host.registrar().register(d.build(), installed.capabilities().to_vec()).await?;
         handle.mark(Availability::Ready);
         write(&self.handles).insert(r.package.clone(), handle);
+        // Read from the package's own directory: what a call of its own functions is held to.
+        if let Some(agent) = OwnAgent::read(installed.pkg_dir(), installed.run_dir(), None) {
+            write(&self.agents).insert(r.package.clone(), agent);
+        }
         Ok(())
     }
 
     async fn withdraw(&self, _meta: CallMeta, package: String) -> Result<(), RpcError> {
+        write(&self.agents).remove(&package);
         let handle = write(&self.handles).remove(&package);
         match handle {
             Some(handle) => handle.withdraw().await.map(|_| ()),
@@ -294,6 +303,16 @@ impl Kernel for CarrierKernel {
             headers: response.headers,
             body_b64: base64::engine::general_purpose::STANDARD.encode(response.body),
         })
+    }
+
+    /// Run in this process's engine, by the `packages` component: held to the package's own
+    /// plugin and its own spaces' sessions ([`OwnAgent`]).
+    async fn call_function(&self, _meta: CallMeta, call: CallFunction) -> Result<Value, RpcError> {
+        let agent = read(&self.agents)
+            .get(&call.package)
+            .cloned()
+            .ok_or_else(|| refused(format!("`{}` has no agent package to call a function of", call.package)))?;
+        agent.run(&self.cx()?, call).await
     }
 
     /// Every engine of this process reads its turns' chains itself.

@@ -25,7 +25,8 @@ use std::sync::{Arc, Mutex, Weak};
 use async_trait::async_trait;
 use base64::Engine as _;
 use harnix_ext::engine::ToolSpec;
-use harnix_ext::{codes, Access, Call, CallMeta, DescriptorBuilder, ExtId, ExtensionDescriptor, MethodHandler, PackageCarrier, RpcError, Trust};
+use harnix_carrier_shared::OwnAgent;
+use harnix_ext::{codes, Access, Call, CallMeta, DescriptorBuilder, ExtId, ExtensionContext, ExtensionDescriptor, MethodHandler, PackageCarrier, RpcError, Trust};
 use harnix_host_api::{AdoptedEngine, ExtensionHandle, Installed, TopicSink};
 use harnix_pkg::acquire::{internal, refused};
 use harnix_pkg::egress::{self, Egress, Request};
@@ -34,7 +35,7 @@ use harnix_pkg_port::rpc::{ControlClient, Wire};
 use harnix_pkg_port::socket::{Answer, Hello, Inbound, KernelAnswer, SocketWire, HELLO};
 use harnix_ext::DefaultInstance;
 use harnix_pkg_port::{
-    CallAs, Control, Fetch, Fetched, Kernel, MethodCall, MethodDecl, Progress, Publish, Registration, SpaceDecl, Subscription,
+    CallAs, CallFunction, Control, Fetch, Fetched, Kernel, MethodCall, MethodDecl, Progress, Publish, Registration, SpaceDecl, Subscription,
     ToolDef, TopicValue, TurnChain, TurnRef,
 };
 use serde_json::{json, Value};
@@ -310,6 +311,9 @@ pub(crate) struct Connection {
     subscriptions: Mutex<BTreeSet<(String, String)>>,
     /// Its own engine, adopted, when it has one: whose turns' chains it may ask for.
     engine: Option<Arc<dyn AdoptedEngine>>,
+    /// Its agent package, for the calls of its own functions, and the component's context they
+    /// are made through.
+    agent: Option<(OwnAgent, ExtensionContext)>,
 }
 
 /// What a [`Connection`] is made with, besides its wire.
@@ -321,6 +325,7 @@ pub(crate) struct Parts {
     pub egress: Arc<Egress>,
     pub registry: Arc<Registry>,
     pub engine: Option<Arc<dyn AdoptedEngine>>,
+    pub agent: Option<(OwnAgent, ExtensionContext)>,
 }
 
 impl Connection {
@@ -345,6 +350,7 @@ impl Connection {
                     told: told.clone(),
                     subscriptions: Mutex::new(BTreeSet::new()),
                     engine: parts.engine,
+                    agent: parts.agent,
                 });
                 made = Some(connection.clone());
                 Arc::new(ProductEnd { connection: connection.clone(), ours, kernel: KernelAnswer(connection) })
@@ -495,6 +501,16 @@ impl Kernel for Connection {
             headers: response.headers,
             body_b64: base64::engine::general_purpose::STANDARD.encode(response.body),
         })
+    }
+
+    /// Run in the engine its agent package is in — its own, when it has one — held to its own
+    /// plugin and its own spaces' sessions ([`OwnAgent`]).
+    async fn call_function(&self, _meta: CallMeta, call: CallFunction) -> Result<Value, RpcError> {
+        self.check(&call.package)?;
+        let Some((agent, cx)) = &self.agent else {
+            return Err(refused(format!("`{}` has no agent package to call a function of", self.package)));
+        };
+        agent.run(cx, call).await
     }
 
     /// A turn on its own engine, as the hub runs it; none for any other instance's — the chains

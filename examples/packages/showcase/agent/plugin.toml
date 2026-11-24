@@ -24,3 +24,12 @@ description = "Shows what the showcase application does by trying its tools"
 prompt = "agents/guide.md"
 allowed_tools = ["ext__example_showcase__echo", "ext__example_showcase__config", "ext__example_showcase__count"]
 max_turns = 5
+
+# A function is for the host only: the application's backend calls it by name (`host.call-function`,
+# here from its `agent.describe` method), with a structured input, and gets a structured answer.
+# It is not in the model's tool list. QuickJS, as the scripts above; the signature is
+# `async function describe(input, ctx)`.
+[[function]]
+name = "describe"
+entry = "scripts/functions.js:describe"
+description = "Answers with its input and where it ran, for the backend's `agent.describe`"

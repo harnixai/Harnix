@@ -15,6 +15,18 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
 
+/// `host.call-function`: one function of the package's own agent package.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionCall {
+    /// The function's name inside the plugin, as the component gave it: the host adds the plugin.
+    pub name: String,
+    pub input: Value,
+    /// The session whose environment it runs in; none runs it outside any session.
+    pub session: Option<String>,
+    pub writes: bool,
+    pub timeout_ms: Option<u32>,
+}
+
 /// Harnix, as a package's component sees it.
 #[async_trait]
 pub trait VmHost: Send + Sync {
@@ -43,6 +55,15 @@ pub trait VmHost: Send + Sync {
     /// process, refuses it by that id instead of letting it wait for itself.
     fn delivering(&self, package: &str, serving: Option<&str>) {
         let _ = (package, serving);
+    }
+
+    /// `host.call-function`, made while the instance serves `serving` (as for
+    /// [`VmHost::call_within`]). The implementation holds the call to the package's own plugin and
+    /// its own space's sessions: the VM has no way to know either. A host with no agent engine
+    /// refuses.
+    async fn call_function(&self, package: &str, serving: Option<&str>, call: FunctionCall) -> Result<Value, String> {
+        let _ = (serving, call);
+        Err(format!("this host runs no agent engine for `{package}`'s functions"))
     }
 
     /// `host.publish`: publish on `<id>.<topic>`.

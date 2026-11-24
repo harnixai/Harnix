@@ -5,6 +5,7 @@
 //! crate names neither, and neither carrier names the other.
 
 pub mod frames;
+pub mod function;
 mod limits;
 pub mod registry;
 pub mod routes;
@@ -12,6 +13,7 @@ pub mod sync;
 pub mod tools;
 mod ui_stamp;
 
+pub use function::OwnAgent;
 pub use limits::limits;
 pub use harnix_pkg::tool_name;
 pub use registry::{Listener, Loaded, OnProgress, Roster, DEFAULT_TIMEOUT};

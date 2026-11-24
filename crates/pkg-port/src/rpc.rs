@@ -141,6 +141,7 @@ wire!(Kernel, KernelClient, serve_kernel, told_kernel, {
     unsubscribe(Subscription) -> ();
     fetch(Fetch) -> Fetched;
     turn_chain(TurnRef) -> TurnChain;
+    call_function(CallFunction) -> Value;
 } notify {
     progress(Progress);
 });
@@ -291,6 +292,9 @@ mod tests {
         async fn turn_chain(&self, _: CallMeta, t: TurnRef) -> Result<TurnChain, RpcError> {
             Ok(TurnChain { instance: t.instance, session_id: t.session_id, chain: vec![ChainLink::new("acme.a", "1")] })
         }
+        async fn call_function(&self, _: CallMeta, c: CallFunction) -> Result<Value, RpcError> {
+            Ok(serde_json::json!({"function": c.function, "input": c.input, "session": c.session, "writes": c.writes, "timeout_ms": c.timeout_ms}))
+        }
         fn progress(&self, p: Progress) {
             self.0.lock().unwrap().push(format!("progress {}", p.text));
         }
@@ -353,6 +357,19 @@ mod tests {
         assert_eq!(wire.turn_chain(CallMeta::default(), turn).await.unwrap().chain, [ChainLink::new("acme.a", "1")]);
         let fetched = Fetch { package: "acme.notes".into(), method: "GET".into(), url: "https://x".into(), headers: vec![], body_b64: Some("aGk=".into()) };
         assert_eq!(wire.fetch(CallMeta::default(), fetched).await.unwrap().body_b64, "aGk=");
+        let function = CallFunction {
+            package: "acme.notes".into(),
+            function: "acme-notes.check".into(),
+            input: serde_json::json!({"n": 1}),
+            session: Some("s1".into()),
+            writes: true,
+            timeout_ms: None,
+        };
+        let answered = wire.call_function(CallMeta::default(), function).await.unwrap();
+        assert_eq!(
+            answered,
+            serde_json::json!({"function": "acme-notes.check", "input": {"n": 1}, "session": "s1", "writes": true, "timeout_ms": null})
+        );
         wire.progress(Progress { package: "acme.notes".into(), tool: "t".into(), call_id: "c".into(), text: "half".into() });
         assert!(agent.has_instance("main".into()).await.unwrap());
         assert!(!agent.has_instance("other".into()).await.unwrap());

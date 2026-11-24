@@ -118,6 +118,37 @@ pub struct Subscription {
     pub params: Value,
 }
 
+/// `host.call-function`: one function of the package's own agent package, called by the engine.
+///
+/// The host has checked what it can (the name is a function's name, not a command line or another
+/// plugin's); the product checks again against the agent package it installed for the package —
+/// a process of its own is not taken at its word — and decides where the call runs: the package's
+/// own directory without a session, and never with permission rules of the package's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallFunction {
+    pub package: String,
+    /// The call name the engine takes: `<plugin>.<name>`.
+    pub function: String,
+    pub input: Value,
+    /// The session whose environment it runs in: one of the package's own spaces' sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub writes: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u32>,
+}
+
+/// Whether `name` is the name of a plugin function (the engine's rule for a command's: 1 to 32
+/// lowercase ASCII letters, digits and `-`, starting with a letter). A dot or a space is not in
+/// it, so a name cannot reach into another plugin or carry a command line.
+pub fn is_function_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= 32
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
 /// A package's agent package, into one instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentInstall {
@@ -249,6 +280,13 @@ pub trait Kernel: Send + Sync {
     /// The chain of a session's running turn, for a host whose own engine runs it and has not
     /// been told of it yet ([`Control::turn_started`]).
     async fn turn_chain(&self, meta: CallMeta, turn: TurnRef) -> Result<TurnChain, RpcError>;
+
+    /// `host.call-function`: the function's value, or why there is none (a refusal, the function's
+    /// own error, a timeout). A product with no agent engine for packages refuses.
+    async fn call_function(&self, meta: CallMeta, call: CallFunction) -> Result<Value, RpcError> {
+        let _ = (meta, call);
+        Err(RpcError::refused("this product runs no agent functions for packages"))
+    }
 
     /// A tool call's progress, for whoever started it ([`ToolCall::call_id`]). A notification: it
     /// does not wait, and is told before the tool call's answer is.
@@ -462,7 +500,8 @@ pub enum ToolReply {
 }
 
 /// A lifecycle event offered to the package's `events` hook: `tool.before`, around a
-/// session's tool call.
+/// session's tool call, or a turn event (`turn.started`, `turn.settled`) of one of its own
+/// spaces' sessions, which the host makes itself.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HookCall {
     pub package: String,

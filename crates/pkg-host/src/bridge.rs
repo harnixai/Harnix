@@ -37,13 +37,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
-use harnix_pkg_port::{CallAs, CallMeta, Failure, Kernel, Publish, RpcError, Subject, Subscription};
-use harnix_pkg_vm::{VmHost, PackageVm, CallFailure, WeakPackageVm};
+use harnix_pkg_port::{is_function_name, CallAs, CallFunction, CallMeta, Failure, Kernel, Publish, RpcError, Subject, Subscription};
+use harnix_pkg_vm::{FunctionCall, VmHost, PackageVm, CallFailure, WeakPackageVm};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
 use harnix_pkg_port::codes;
 use harnix_contract::sync::lock;
+
+use crate::turns::{TurnEvent, Turns, STATUS_TOPIC};
 
 /// Refused calls kept per package for the settings' diagnostics.
 const REFUSALS_KEPT: usize = 20;
@@ -213,6 +215,17 @@ pub struct Bridge {
     booting: Mutex<Option<String>>,
     /// The timer firing or topic value the backend answers now, by the id the VM gave it.
     delivering: Mutex<Option<String>>,
+    /// Turn events waiting for the package's `events` export.
+    events: Mutex<Option<mpsc::Sender<TurnEvent>>>,
+    /// `[plugin] name` of the package's agent package: what `host.call-function` adds to a name.
+    plugin: Mutex<Option<String>>,
+    /// The VM, once it has started: where turn events go.
+    vm: Mutex<Option<WeakPackageVm>>,
+    /// The turns of the package's own spaces, while it asked for turn events.
+    turns: Mutex<Option<Turns>>,
+    /// The topics the backend itself subscribed to: a status value the host watches for turns is
+    /// the backend's only when it did.
+    backend_topics: Mutex<BTreeSet<String>>,
 }
 
 impl Bridge {
@@ -268,6 +281,11 @@ impl Bridge {
             served: Mutex::new(HashMap::new()),
             booting: Mutex::new(None),
             delivering: Mutex::new(None),
+            events: Mutex::new(None),
+            plugin: Mutex::new(None),
+            vm: Mutex::new(None),
+            turns: Mutex::new(None),
+            backend_topics: Mutex::new(BTreeSet::new()),
         })
     }
 
@@ -312,9 +330,88 @@ impl Bridge {
         }
     }
 
-    /// A value on a topic it subscribed to, from the kernel.
-    pub fn deliver(&self, topic: String, value: Value) {
+    /// The name of the package's agent package, for `host.call-function`. None: it has none, and
+    /// the call is refused.
+    pub fn agent_plugin(&self, plugin: Option<String>) {
+        *lock(&self.plugin) = plugin;
+    }
+
+    /// A value on a topic it subscribed to, from the kernel. The session status the host watches
+    /// for turn events is read for them, and goes on to the backend only if it subscribed too.
+    pub fn deliver(self: &Arc<Self>, topic: String, value: Value) {
+        if topic == STATUS_TOPIC {
+            let events = lock(&self.turns).as_mut().map(|turns| turns.observe(&value));
+            if let Some(events) = events {
+                for event in events {
+                    self.fire(event);
+                }
+                if !lock(&self.backend_topics).contains(&topic) {
+                    return;
+                }
+            }
+        }
         self.queue_value(topic, value);
+    }
+
+    /// Watch the package's own spaces' turns for the events in `wants`: subscribes to the session
+    /// status in its name — the hub holds it to the spaces it claims, and the manifest checks its
+    /// `calls` lists the topic — and tells its `events` export each turn that starts or settles,
+    /// in order, one at a time. A failing handler is logged, and the next event goes on.
+    pub async fn watch_turns(self: &Arc<Self>, wants: Vec<String>) -> Result<(), String> {
+        let mut rx = self.subscribe_turns(wants).await?;
+        let bridge = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                let Some(bridge) = bridge.upgrade() else { break };
+                bridge.tell(event).await;
+            }
+        });
+        Ok(())
+    }
+
+    /// The subscription and the queue of events [`Bridge::watch_turns`] hands to the package.
+    async fn subscribe_turns(&self, wants: Vec<String>) -> Result<mpsc::Receiver<TurnEvent>, String> {
+        let (tx, rx) = mpsc::channel::<TurnEvent>(QUEUE);
+        let mut turns = Turns::new(wants);
+        // Claiming no space: the product holds a package's subscription to its own.
+        let outcome = self
+            .kernel
+            .subscribe(self.made_within(None), Subscription {
+                package: self.package.clone(),
+                topic: STATUS_TOPIC.to_string(),
+                params: json!({}),
+            })
+            .await;
+        self.stats.hub(&format!("topic:{STATUS_TOPIC}"), &outcome);
+        let answer = outcome.map_err(|e| e.message)?;
+        turns.seed(&answer["value"]);
+        *lock(&self.events) = Some(tx);
+        *lock(&self.turns) = Some(turns);
+        Ok(rx)
+    }
+
+    fn fire(&self, event: TurnEvent) {
+        let tx = lock(&self.events).clone();
+        if let Some(tx) = tx {
+            if tx.try_send(event).is_err() {
+                self.stats.counted().dropped_topic_values += 1;
+                tracing::warn!(package = %self.package, "the package's turn event queue is full; an event dropped");
+            }
+        }
+    }
+
+    /// Offer one turn event to the package's `events` export. Fire and forget: the answer of a
+    /// turn event is not read, and a failure is only logged.
+    async fn tell(self: &Arc<Self>, event: TurnEvent) {
+        let vm = lock(&self.vm).as_ref().and_then(WeakPackageVm::upgrade);
+        let Some(vm) = vm else { return };
+        let serving = self.serve("", &CallMeta::default(), false);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        match vm.on_event_as(Some(serving.id()), event.event, &event.payload, &cancel).await {
+            Ok(harnix_pkg_vm::HookDecision::Proceed) => {}
+            Ok(_) => tracing::debug!(package = %self.package, event = event.event, "a turn event cannot be vetoed or add context; its answer is ignored"),
+            Err(failure) => tracing::warn!(package = %self.package, event = event.event, %failure, "its events export failed on a turn event"),
+        }
     }
 
     fn queue_value(&self, topic: String, value: Value) {
@@ -326,6 +423,7 @@ impl Bridge {
 
     /// The VM has started: hand it what arrived meanwhile, and everything after.
     pub fn started(&self, vm: &PackageVm) {
+        *lock(&self.vm) = Some(vm.downgrade());
         if let Some(tx) = lock(&self.started).take() {
             let _ = tx.send(vm.downgrade());
         }
@@ -366,6 +464,34 @@ impl VmHost for Bridge {
         }
     }
 
+    /// One function of the package's own agent package: the plugin's name is added here, so the
+    /// call can only name its own plugin's; which sessions are its own is the product's to say,
+    /// where the sessions are.
+    async fn call_function(&self, _package: &str, serving: Option<&str>, call: FunctionCall) -> Result<Value, String> {
+        let Some(plugin) = lock(&self.plugin).clone() else {
+            return Err(format!("`{}` has no agent package, so it has no functions to call", self.package));
+        };
+        if !is_function_name(&call.name) {
+            return Err(format!(
+                "`{}` is not a function name: 1 to 32 lowercase letters, digits and `-`, starting with a letter, \
+                 and no plugin before it (`{plugin}` is added)",
+                call.name
+            ));
+        }
+        let function = format!("{plugin}.{}", call.name);
+        let request = CallFunction {
+            package: self.package.clone(),
+            function: function.clone(),
+            input: call.input,
+            session: call.session,
+            writes: call.writes,
+            timeout_ms: call.timeout_ms,
+        };
+        let outcome = self.kernel.call_function(self.made_within(serving), request).await;
+        self.stats.hub(&format!("function:{function}"), &outcome);
+        outcome.map_err(|e| e.message)
+    }
+
     fn publish(&self, _package: &str, topic: &str, value: Value) -> Result<(), String> {
         if !self.topics.contains(topic) {
             return Err(format!(
@@ -400,6 +526,7 @@ impl VmHost for Bridge {
             .await;
         self.stats.hub(&format!("topic:{topic}"), &outcome);
         let answer = outcome.map_err(|e| e.message)?;
+        lock(&self.backend_topics).insert(topic.to_string());
         // The value now, as any subscriber is given it; every later one comes from the kernel.
         let value = &answer["value"];
         if !value.is_null() {
@@ -409,6 +536,12 @@ impl VmHost for Bridge {
     }
 
     async fn unsubscribe(&self, _package: &str, topic: &str, params: &Value) {
+        lock(&self.backend_topics).remove(topic);
+        // The host's own watch for turns holds the session status; the backend letting go of it
+        // does not end that.
+        if topic == STATUS_TOPIC && lock(&self.turns).is_some() {
+            return;
+        }
         let _ = self
             .kernel
             .unsubscribe(CallMeta::default(), Subscription {
@@ -566,6 +699,122 @@ mod tests {
         fn progress(&self, _: harnix_pkg_port::Progress) {
             unreachable!()
         }
+    }
+
+    /// A kernel that keeps the function calls it is asked, and answers a subscription with a
+    /// status in which one session runs a turn.
+    #[derive(Default)]
+    struct Rec {
+        functions: Mutex<Vec<(CallMeta, CallFunction)>>,
+        subscribed: Mutex<Vec<Subscription>>,
+    }
+
+    #[async_trait]
+    impl Kernel for Rec {
+        async fn register(&self, _: CallMeta, _: harnix_pkg_port::Registration) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn withdraw(&self, _: CallMeta, _: String) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn call(&self, _: CallMeta, _: CallAs) -> Result<Value, RpcError> {
+            unreachable!()
+        }
+        async fn publish(&self, _: CallMeta, _: Publish) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn subscribe(&self, _: CallMeta, s: Subscription) -> Result<Value, RpcError> {
+            lock(&self.subscribed).push(s);
+            Ok(json!({"value": {"sessions": [{"instance": "main", "session_id": "old", "turn_id": "t0"}]}}))
+        }
+        async fn unsubscribe(&self, _: CallMeta, _: Subscription) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn fetch(&self, _: CallMeta, _: harnix_pkg_port::Fetch) -> Result<harnix_pkg_port::Fetched, RpcError> {
+            unreachable!()
+        }
+        async fn turn_chain(&self, _: CallMeta, _: harnix_pkg_port::TurnRef) -> Result<harnix_pkg_port::TurnChain, RpcError> {
+            unreachable!()
+        }
+        async fn call_function(&self, meta: CallMeta, call: CallFunction) -> Result<Value, RpcError> {
+            lock(&self.functions).push((meta, call));
+            Ok(json!({"checked": true}))
+        }
+        fn progress(&self, _: harnix_pkg_port::Progress) {
+            unreachable!()
+        }
+    }
+
+    fn function(name: &str, session: Option<&str>) -> FunctionCall {
+        FunctionCall { name: name.into(), input: json!({"n": 1}), session: session.map(str::to_string), writes: true, timeout_ms: Some(900) }
+    }
+
+    #[tokio::test]
+    async fn a_function_is_called_in_its_own_plugin_and_no_other() {
+        let kernel = Arc::new(Rec::default());
+        let bridge = Bridge::new("acme.notes", [], BTreeMap::new(), kernel.clone(), Default::default());
+        // No agent package: nothing to call.
+        let none = VmHost::call_function(&*bridge, "acme.notes", None, function("check", None)).await.unwrap_err();
+        assert!(none.contains("no agent package"), "{none}");
+        bridge.agent_plugin(Some("acme-notes".into()));
+        let serving = bridge.serve("c1", &CallMeta::new("c1"), false);
+        let value = VmHost::call_function(&*bridge, "acme.notes", Some(serving.id()), function("check", Some("s1"))).await.unwrap();
+        assert_eq!(value, json!({"checked": true}));
+        {
+            let calls = lock(&kernel.functions);
+            let (meta, call) = &calls[0];
+            // The plugin's name is the host's to add; the rest is as the package gave it.
+            assert_eq!(call.function, "acme-notes.check");
+            assert_eq!((call.package.as_str(), call.session.as_deref(), call.writes, call.timeout_ms), ("acme.notes", Some("s1"), true, Some(900)));
+            assert_eq!(meta.parent_id(), Some("c1"), "made within the call it serves");
+        }
+        // A name that is another plugin's, a command line or not a name never leaves the host.
+        for name in ["xflow.check", "acme-notes.check", "check --all", "Check", "", "a/b"] {
+            let refused = VmHost::call_function(&*bridge, "acme.notes", None, function(name, None)).await.unwrap_err();
+            assert!(refused.contains("is not a function name"), "{name}: {refused}");
+        }
+        assert_eq!(lock(&kernel.functions).len(), 1);
+        assert_eq!(bridge.stats.report()["hub_calls"], json!(1));
+    }
+
+    fn status(rows: &[(&str, &str)]) -> Value {
+        json!({"sessions": rows.iter().map(|(s, t)| json!({"instance": "main", "session_id": s, "turn_id": t})).collect::<Vec<_>>()})
+    }
+
+    #[tokio::test]
+    async fn turn_events_are_the_asked_for_ones_of_what_the_hub_tells_its_own_space() {
+        let kernel = Arc::new(Rec::default());
+        let bridge = Bridge::new("acme.notes", [], BTreeMap::new(), kernel.clone(), Default::default());
+        let mut events = bridge.subscribe_turns(vec!["turn.settled".into()]).await.unwrap();
+        {
+            // In its own name and claiming no space: the product holds it to its own.
+            let subscribed = lock(&kernel.subscribed);
+            assert_eq!((subscribed[0].package.as_str(), subscribed[0].topic.as_str()), ("acme.notes", "harnix.sessions.status"));
+            assert_eq!(subscribed[0].params, json!({}));
+        }
+        // The turn already running when it looked is known; one that starts is not asked for.
+        bridge.deliver(STATUS_TOPIC.into(), status(&[("old", "t0"), ("new", "t1")]));
+        assert!(events.try_recv().is_err());
+        bridge.deliver(STATUS_TOPIC.into(), status(&[("new", "t1")]));
+        let settled = events.try_recv().unwrap();
+        assert_eq!(settled.event, "turn.settled");
+        assert_eq!(settled.payload, json!({"instance": "main", "session_id": "old", "turn_id": "t0", "outcome": null}));
+        // Other topics are not turns.
+        bridge.deliver("harnix.instances.sessions".into(), status(&[]));
+        assert!(events.try_recv().is_err());
+        // The status is the backend's only if it subscribed: none of it waits in the backend's
+        // queue until it does (a full queue counts what it drops; the one value waiting is the
+        // other topic's above).
+        for _ in 0..QUEUE + 3 {
+            bridge.deliver(STATUS_TOPIC.into(), status(&[("new", "t1")]));
+        }
+        assert_eq!(bridge.stats.report()["dropped"]["topic_values"], json!(0));
+        VmHost::subscribe(&*bridge, "acme.notes", STATUS_TOPIC, &json!({})).await.unwrap();
+        for _ in 0..QUEUE + 3 {
+            bridge.deliver(STATUS_TOPIC.into(), status(&[("new", "t1")]));
+        }
+        // Now two are waiting already (that one and the value the subscription answered with).
+        assert_eq!(bridge.stats.report()["dropped"]["topic_values"], json!(QUEUE + 3 + 2 - QUEUE));
     }
 
     #[test]

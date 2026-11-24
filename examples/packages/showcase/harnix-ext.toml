@@ -118,8 +118,11 @@ properties = {}
 
 # Its event hook is offered the calls of its own tools: the default, written out. `tools = "all"`
 # would be every tool call of every session, with its input — which the installer would be told.
+# `on` adds the turns of its own spaces' sessions: the hook is told when one settles (the host
+# watches `topic:harnix.sessions.status` in its name, which `calls` lists above).
 [events]
 tools = "own"
+on = ["turn.settled"]
 
 # The backend's methods: example.showcase.<name>. Callable by the page (a device) unless said
 # otherwise; always by the application itself (the `board` tool asks `state`).
@@ -199,6 +202,15 @@ properties.session_id = { type = "string" }
 properties.instance = { type = "string" }
 properties.title = { type = "string", maxLength = 200 }
 properties.body = { type = "string", maxLength = 2000 }
+
+[[method]]
+name = "agent.describe"
+description = "Call `describe`, a function of its own agent package, with `text`; in `session_id`'s environment when one is given"
+[method.params]
+type = "object"
+required = ["text"]
+properties.text = { type = "string" }
+properties.session_id = { type = "string" }
 
 [[method]]
 name = "complete"

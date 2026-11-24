@@ -24,6 +24,7 @@ mod host;
 mod http;
 mod idle;
 mod placement;
+mod turns;
 
 pub use bridge::Stats;
 pub use host::{Host, HostOptions};
