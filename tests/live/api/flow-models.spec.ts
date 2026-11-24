@@ -8,6 +8,12 @@
  * session: without a `provider` its `model` (a tier) is the main session's provider's; with one
  * (one of the session's `model.order`) it is served by that provider first (Agix#101).
  *
+ * The host starts each sub-agent itself (`engine.session.startAgent`, tag `flow:<run>/<station>/<task>@<token>`):
+ * it is a task of the main session, its own session is the flow task's (`task.session`) and a side chain
+ * of the main one, and what it spent is counted on the station's task (`subAgentFacts` below). The
+ * sub-agent cases are written for that and have not run against it yet: run them with `--live` and
+ * look at the `served` annotations.
+ *
  * What a run read through `observability.trace`: each model call, with the provider and the model
  * that served it, and (for the sub-agents) the session it was made in. A provider whose key the
  * endpoint rejects is skipped with the reason (`probe`), not failed, and the cases that need only
@@ -161,6 +167,33 @@ const answered = (rows: any[]) => rows.filter((c) => c.purpose == null && c.stat
 /** What served a session's calls, for the test's report. */
 const served = (rows: any[]) => [...new Set(rows.map((c) => `${c.provider}/${c.model}`))];
 
+/**
+ * What a run's host-started sub-agents leave, for each task of `station` named in `ids`: the engine's
+ * agent task under the main session, tagged for the flow task; the task's own session, the sub-agent's,
+ * listed among the run's agents and not the main session; and the tokens counted on the task.
+ */
+async function subAgentFacts(done: View, station: string, ids: string[]): Promise<any[]> {
+  const run = done.record.id as string;
+  const mainRef = done.record.session_keys["@main"].id as string;
+  const sessions = await api.call("flow.sessions", { run });
+  const frames = sessions.tasks.filter((t: any) => t.kind === "agent");
+  const agents: any[] = sessions.agents;
+  const rows: any[] = [];
+  for (const id of ids) {
+    const t = task(done, station, id);
+    expect(t.session, `${id} has no session of its own`).toEqual(expect.any(String));
+    expect(t.session, id).not.toBe(mainRef);
+    const tag = frames.map((f: any) => f.detail?.tag as string).find((g: string) => g?.startsWith(`flow:${run}/${station}/${id}@`));
+    expect(tag, `${id}: no agent task tagged for it in ${JSON.stringify(frames).slice(0, 600)}`).toBeTruthy();
+    const agent = agents.find((a: any) => a.flow?.task === id);
+    expect(agent, `${id}: not among the run's agents ${JSON.stringify(agents)}`).toBeTruthy();
+    expect(`${agent.instance}/${agent.agent_session_id}`, id).toBe(t.session);
+    expect(t.usage?.input_tokens, `${id}: no usage on the task`).toBeGreaterThan(0);
+    rows.push({ id, session: t.session, tag, usage: t.usage });
+  }
+  return rows;
+}
+
 function report(what: string, value: unknown): void {
   test.info().annotations.push({ type: "served", description: `${what}: ${JSON.stringify(value)}` });
   console.log(`served ${what}: ${JSON.stringify(value)}`);
@@ -178,7 +211,8 @@ test("a session task of its own on ds is served by ds with ds's model; sub-agent
   expect(answered(own).map((c) => c.model)).toEqual(answered(own).map(() => providers.ds.model));
   report("t_ds", served(own));
 
-  // The sub-agents ran inside the main session, one each, named by their task.
+  // The sub-agents ran under the main session, one each, named by their task.
+  await subAgentFacts(done, "agents", ["a_strong", "a_fast"]);
   const mainRef = done.record.session_keys["@main"].id as string;
   const agents = (await api.call("flow.sessions", { run: done.record.id })).agents;
   expect(agents.map((a: any) => a.flow.task).sort(), JSON.stringify(agents)).toEqual(["a_fast", "a_strong"]);
@@ -227,6 +261,7 @@ test("sub-agents of a main session on ds: one on ds's tier is served by ds, one 
   const agents = (await api.call("flow.sessions", { run: done.record.id })).agents;
   expect(agents.map((a: any) => a.flow.task).sort(), JSON.stringify(agents)).toEqual(["a_cc", "a_ds"]);
 
+  await subAgentFacts(done, "agents", ["a_ds", "a_cc"]);
   const mainRef = done.record.session_keys["@main"].id as string;
   const mainId = ref(mainRef).session_id;
   const usage = (await api.call("observability.usage", { session_ids: [mainId] })).sessions[mainId];
