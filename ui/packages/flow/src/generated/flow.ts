@@ -762,7 +762,13 @@ worktree?: WorktreeRec | null,
  * Being deleted (`RunRecord::deleting`): what it left is being taken away. A list leaves it
  * out unless asked ([`RunQuery::deleting`]).
  */
-deleting?: boolean, };
+deleting?: boolean, 
+/**
+ * The sessions its record names, sorted: those its session keys are bound to (its main
+ * session among them) and each task's (a sub-agent the host started is its task's). What a
+ * ledger of turns and tasks is read by for the run.
+ */
+sessions?: Array<string>, };
 
 /**
  * Which runs to list. Every field set must match.

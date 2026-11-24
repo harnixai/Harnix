@@ -852,7 +852,16 @@ impl RunRecord {
             shown_in: self.shown_in.clone(),
             worktree: self.worktree.clone(),
             deleting: self.deleting.is_some(),
+            sessions: self.sessions(),
         }
+    }
+
+    /// [`RunSummary::sessions`].
+    pub fn sessions(&self) -> Vec<String> {
+        let keyed = self.session_keys.values().map(|b| b.id.as_str());
+        let tasks = self.stations.values().flat_map(|s| &s.tasks).filter_map(|t| t.session.as_deref());
+        let all: std::collections::BTreeSet<&str> = keyed.chain(tasks).filter(|s| !s.is_empty()).collect();
+        all.into_iter().map(String::from).collect()
     }
 }
 
@@ -992,6 +1001,11 @@ pub struct RunSummary {
     /// out unless asked ([`RunQuery::deleting`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleting: bool,
+    /// The sessions its record names, sorted: those its session keys are bound to (its main
+    /// session among them) and each task's (a sub-agent the host started is its task's). What a
+    /// ledger of turns and tasks is read by for the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
 }
 
 /// Which runs to list. Every field set must match.

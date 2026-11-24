@@ -399,6 +399,48 @@ describe("UsageByFlow", () => {
     expect(rows[0]!.querySelector('[data-column="elapsed"]')?.textContent).toBe("1m 01s");
   });
 
+  it("reads the ledger where the product has it: one call, by session, for the runs' sessions", async () => {
+    const run = (id: string, flow: string, created: number, sessions: string[]) => ({ id, flow, subject: "", status: "running", rev: 1, created_at: created, sessions, usage: { input_tokens: 1 } });
+    const { host, calls } = fakeHost({
+      "flow.list": [run("demo-review-1", "demo-review", 2000, ["main/a", "main/b"]), run("other-1", "other", 3000, ["main/c"])],
+      "flow.defs": [],
+      "metrics.usage": { groups: [{ key: { session: "main/a" }, turns: 2, usage: { input_tokens: 70 } }, { key: { session: "main/b" }, turns: 0, usage: { output_tokens: 30 } }] },
+    });
+    (host as { extensions: unknown }).extensions = { list: () => [{ id: "metrics", enabled: true }], onChange: () => () => {} };
+    render(
+      <HostProvider host={host}>
+        <UsageByFlow module="flow" since={1000} days={30} />
+      </HostProvider>,
+    );
+    await act(async () => undefined);
+    const asked = calls.filter(([m]) => m === "metrics.usage");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]![1]).toMatchObject({ days: 30, by: ["session"], filter: { session_ids: ["main/c", "main/a", "main/b"] } });
+    const rows = [...screen.getByTestId("usage-by-flow").querySelectorAll("tbody tr")];
+    expect(rows.map((r) => r.getAttribute("data-key"))).toEqual(["demo-review", "other"]);
+    expect(rows[0]!.querySelector('[data-column="total"]')?.textContent).toBe("100");
+    expect(rows[0]!.querySelector('[data-column="turns"]')?.textContent).toBe("2");
+    expect(screen.getByTestId("usage-by-flow-source").dataset.source).toBe("ledger");
+  });
+
+  it("a ledger that does not answer: the run records' figures", async () => {
+    const run = { id: "demo-review-1", flow: "demo-review", subject: "", status: "running", rev: 1, created_at: 2000, sessions: ["main/a"], usage: { input_tokens: 5 } };
+    const { host } = fakeHost({ "flow.list": [run], "flow.defs": [] });
+    (host as { call: unknown }).call = vi.fn(async (method: string) => {
+      if (method === "metrics.usage") throw new Error("refused");
+      return method === "flow.list" ? [run] : [];
+    });
+    (host as { extensions: unknown }).extensions = { list: () => [{ id: "metrics", enabled: true }], onChange: () => () => {} };
+    render(
+      <HostProvider host={host}>
+        <UsageByFlow module="flow" since={1000} />
+      </HostProvider>,
+    );
+    await act(async () => undefined);
+    expect(screen.getByTestId("usage-by-flow-source").dataset.source).toBe("records");
+    expect(screen.getByTestId("usage-by-flow").querySelector('tbody [data-column="total"]')?.textContent).toBe("5");
+  });
+
   it("no runs in the window: says so", async () => {
     const { host } = fakeHost({ "flow.list": [] });
     render(

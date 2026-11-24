@@ -413,6 +413,8 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
   以及写下它们的 `Engine::submit_from`、`fail_from`、`attach_session_from`、`account_from`，原来的方法什么都不写。轮次写在这一步所属运行的
   每一条上，子 Agent 只写在它那个任务的条目上。派工器从一轮的帧和它起的子 Agent 填上它们；`FlowTools::call_in` 带上工具调用所在的那一轮
   （`call` 不带）。加上会话的 id，它们就是按轮次、按任务的账本拿来关联的键。用结构体字面量构造 `History` 的宿主要补上这几个字段。
+- **运行的摘要列出它的会话**：`RunSummary::sessions`（与 `RunRecord::sessions`），会话键绑定的会话与每个工作项的会话，排好序，没有就不写——
+  读列表的一方拿它去问账本，不用一次次读每个运行。
 
 ### `FLOW_API_VERSION = 1`
 

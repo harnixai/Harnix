@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   usageByFlow,
+  usageByFlowFromLedger,
+  ledgerSessions,
   defBlockedKey,
   ORIGINS,
   originLabel,
@@ -493,5 +495,48 @@ describe("usageByFlow", () => {
   it("nothing started since: no rows", () => {
     expect(usageByFlow([run("a-1", "a", 10)], 100)).toEqual([]);
     expect(usageByFlow([], 0)).toEqual([]);
+  });
+});
+
+describe("the usage ledger, by flow", () => {
+  const run = (id: string, flow: string, created: number, sessions: string[], over: Record<string, unknown> = {}) =>
+    ({ id, flow, subject: "", status: "running", rev: 1, created_at: created, workspace: "project", trigger: { kind: "manual" }, sessions, ...over }) as never;
+  const runs = [
+    run("a-1", "a", 100, ["main/m1", "main/side1"], { finished_at: 400, usage: { input_tokens: 1 } }),
+    run("a-2", "a", 200, ["main/m2"]),
+    run("b-1", "b", 150, ["main/m3", "main/shared"]),
+    // Started before the window, still going: what it used in the window counts.
+    run("b-0", "b", 50, ["main/m4", "main/shared"]),
+    run("old-1", "a", 10, ["main/m5"], { finished_at: 20 }),
+    run("dry-a-1", "a", 300, ["main/m6"], { dry: true }),
+  ];
+
+  it("asks about the sessions of the runs not over before the window, dry runs aside, newest first", () => {
+    expect(ledgerSessions(runs, 100)).toEqual({ ids: ["main/m2", "main/m3", "main/shared", "main/m1", "main/side1", "main/m4"], cut: false });
+    // Not a run's sessions half: the run is left out whole.
+    expect(ledgerSessions(runs, 100, 4)).toEqual({ ids: ["main/m2", "main/m3", "main/shared"], cut: true });
+    expect(ledgerSessions([], 0)).toEqual({ ids: [], cut: false });
+  });
+
+  it("sums each flow's sessions' figures, a session once, a run counted when it started in the window or used anything", () => {
+    const answer = {
+      groups: [
+        { key: { session: "main/m1" }, turns: 2, usage: { input_tokens: 10, output_tokens: 5 } },
+        { key: { session: "main/side1" }, turns: 0, usage: { output_tokens: 7 } },
+        { key: { session: "main/m4" }, turns: 1, usage: { input_tokens: 100, cache_read_input_tokens: 50 } },
+        { key: { session: "main/shared" }, turns: 3, usage: { input_tokens: 1000 } },
+        { key: { session: "main/m6" }, turns: 9, usage: { input_tokens: 9999 } },
+        { key: { session: null }, turns: 1, usage: { input_tokens: 1 } },
+      ],
+    };
+    const rows = usageByFlowFromLedger(runs, 100, answer);
+    expect(rows.map((r) => [r.flow, r.runs, r.finished, r.usage.turns, r.elapsedMs])).toEqual([
+      ["b", 2, 0, 4, 0],
+      ["a", 2, 1, 2, 300],
+    ]);
+    expect(rows[0]!.usage).toMatchObject({ input_tokens: 1100, cache_read_input_tokens: 50 });
+    // The run records' own figures are not read.
+    expect(rows[1]!.usage).toMatchObject({ input_tokens: 10, output_tokens: 12 });
+    expect(usageByFlowFromLedger(runs, 1000, { groups: [] })).toEqual([]);
   });
 });

@@ -560,7 +560,7 @@ export function tokensOf(u: Usage | null | undefined): number {
 }
 
 /** Usages added up. */
-export function addUsage(...us: (Usage | null | undefined)[]): Usage {
+export function addUsage(...us: (Partial<Usage> | null | undefined)[]): Usage {
   const out = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, turns: 0 };
   for (const u of us) {
     if (!u) continue;
@@ -595,6 +595,65 @@ export function usageByFlow(runs: readonly RunSummary[], since: number): FlowUsa
     if (!row) by.set(run.flow, (row = { flow: run.flow, runs: 0, finished: 0, usage: addUsage(), elapsedMs: 0 }));
     row.runs += 1;
     row.usage = addUsage(row.usage, run.usage);
+    if (run.finished_at != null) {
+      row.finished += 1;
+      row.elapsedMs += Math.max(0, Number(run.finished_at) - Number(run.created_at ?? 0));
+    }
+  }
+  return [...by.values()].sort((a, b) => tokensOf(b.usage) - tokensOf(a.usage) || a.flow.localeCompare(b.flow));
+}
+
+/** The most sessions one ledger read names (`metrics.usage`'s `filter.session_ids` takes 5000). */
+export const LEDGER_SESSIONS = 5000;
+
+/** What `metrics.usage {by: ["session"]}` answers, as far as the section reads it. */
+export interface LedgerBySession {
+  groups?: { key?: { session?: string | null }; turns?: number; usage?: Partial<Usage> | null }[];
+}
+
+/**
+ * The sessions to ask the usage ledger about: those of the runs not over before `since` (one over
+ * earlier used nothing since), dry runs aside, the newest runs first, at most `most`; `cut` when
+ * some were left out.
+ */
+export function ledgerSessions(runs: readonly RunSummary[], since: number, most = LEDGER_SESSIONS): { ids: string[]; cut: boolean } {
+  const ids = new Set<string>();
+  const newest = [...runs].sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0));
+  for (const run of newest) {
+    if (run.dry || isDryRun(run.id) || (run.finished_at != null && Number(run.finished_at) < since)) continue;
+    const fresh = (run.sessions ?? []).filter((s) => !ids.has(s));
+    if (ids.size + fresh.length > most) return { ids: [...ids], cut: true };
+    for (const s of fresh) ids.add(s);
+  }
+  return { ids: [...ids], cut: false };
+}
+
+/**
+ * [`usageByFlow`] from the usage ledger: what each flow's runs' sessions actually used in the
+ * window (`answer`, grouped by session), a session counted once, for its newest run. A run counts
+ * when it started in the window or used anything in it; run time is the finished ones' as before.
+ */
+export function usageByFlowFromLedger(runs: readonly RunSummary[], since: number, answer: LedgerBySession): FlowUsageRow[] {
+  const used = new Map<string, { turns: number; usage: Usage }>();
+  for (const g of answer.groups ?? []) {
+    const session = g.key?.session;
+    if (session) used.set(session, { turns: g.turns ?? 0, usage: addUsage(g.usage) });
+  }
+  const by = new Map<string, FlowUsageRow>();
+  const counted = new Set<string>();
+  const newest = [...runs].sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0));
+  for (const run of newest) {
+    if (run.dry || isDryRun(run.id)) continue;
+    const mine = (run.sessions ?? []).filter((s) => !counted.has(s) && used.has(s));
+    for (const s of mine) counted.add(s);
+    if (!mine.length && Number(run.created_at ?? 0) < since) continue;
+    let row = by.get(run.flow);
+    if (!row) by.set(run.flow, (row = { flow: run.flow, runs: 0, finished: 0, usage: addUsage(), elapsedMs: 0 }));
+    row.runs += 1;
+    for (const s of mine) {
+      const u = used.get(s)!;
+      row.usage = addUsage(row.usage, { ...u.usage, turns: u.turns });
+    }
     if (run.finished_at != null) {
       row.finished += 1;
       row.elapsedMs += Math.max(0, Number(run.finished_at) - Number(run.created_at ?? 0));

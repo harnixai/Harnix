@@ -598,6 +598,10 @@ async fn sub_agents_the_host_starts_run_side_by_side_at_most_so_many_at_once() {
         }
     }
     assert!(history.iter().filter(|h| h.task.is_none()).all(|h| h.agent_task.is_none() && h.agent_session.is_none()), "{history:#?}");
+    // A list names the run's sessions: its main session and each sub-agent's own.
+    let sessions = rec.summary().sessions;
+    assert!(sessions.contains(&main), "{sessions:?}");
+    assert!(rec.stations["check"].tasks.iter().all(|t| t.session.as_ref().is_some_and(|s| sessions.contains(s))), "{sessions:?}");
     assert!(rn.stop(Duration::from_secs(5)).await);
 }
 

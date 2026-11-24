@@ -73,7 +73,7 @@ export function register(r: Registry, host: HostApi): void {
       id: "flow.usage",
       order: 10,
       title: () => t("flowui.usage.title"),
-      render: (context: { since: number }) => <UsageByFlow module={MODULE} since={context.since} />,
+      render: (context: { since: number; days?: number }) => <UsageByFlow module={MODULE} since={context.since} days={context.days} />,
     },
     extension,
     { orElse: () => undefined },

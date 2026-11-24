@@ -588,6 +588,9 @@ added while the number was still 1 (after Harnix 0.4.7):
   sub-agents it starts; `FlowTools::call_in` takes the turn a tool call is made in (`call` gives
   none). With the session's id they are what a ledger of turns and tasks is joined by. A host that
   builds `History` as a struct literal adds the fields.
+- **A run's summary lists its sessions**: `RunSummary::sessions` (and `RunRecord::sessions`), the
+  ones its session keys are bound to and each task's, sorted, left out when none — what a list's
+  reader asks a ledger about, without reading each run.
 
 ### `FLOW_API_VERSION = 1`
 
