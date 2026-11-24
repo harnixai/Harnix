@@ -525,8 +525,13 @@ fn executor_problems(c: &mut Ctx, id: &str, t: &TaskSpec) {
             }
             needs_output(c, id, &t.id, "session");
         }
-        Executor::Agent { agent_type, model, .. } => {
-            for (what, v) in [("agent_type", agent_type), ("model", model)] {
+        Executor::Agent {
+            agent_type,
+            model,
+            provider,
+            ..
+        } => {
+            for (what, v) in [("agent_type", agent_type), ("model", model), ("provider", provider)] {
                 if v.as_ref().is_some_and(|s| s.trim().is_empty()) {
                     c.at(id, format!("agent task {}: {what} is empty", t.id));
                 }

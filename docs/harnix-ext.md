@@ -371,8 +371,8 @@ fn register(&self, r: &mut Registrar<'_, ()>) {
   `HookDecision::AddContext` 的文字在这次调用放行之后、模型的下一步之前，作为 system-reminder 交给模型。
 - **宿主工具的权限**由链路按 `Tool::permission` 代答：`Allow` 与 `Deny` 直接生效，`Ask` 时把工具自己的问句（`Permission::Ask(text)`）附在转给界面的询问上，界面显示它。
 - **场景层由中枢在建会话时展开**：会话建在层的基场景上，再按层补上 `options.settings.prompt.append`、这个会话自己的宿主工具、`attended` 与 `auto_name`。
-  无人值守的层（`interactive(false)`）的工具没人可问：引擎启动时就按名字放行它们（引擎的 `cli` 层 `permissions.allow_exact`），deny 规则照样压过；
-  Agix 0.4 起会话自己给的 allow 会被扣下，所以不在会话上给。
+  无人值守的层（`interactive(false)`）的工具没人可问：会话的宿主工具条目带 `permit: "allow"`，只放行这一个工具、只在这个会话里，
+  任何一层的 deny 与 ask 规则照样压过它（会话自己给的 allow 会被引擎扣下，所以不走设置）。
   `requires_project` 由中枢检查（没有项目的会话建不了）；`PromptText::cached` 保留但不起作用。
   不同场景层里**同名的工具必须是同一个对象**（同一个 `Arc`）：宿主工具按连接登记，一个名字只有一个执行者；要在几层里共用，只造一份。
 - **会话的提示词**经 `harnix.session.setPrompt` 改（权限同 `setModel`）；`engine.session.setPrompt` 归中枢独占，因为中枢要让场景层的文字在前。

@@ -189,7 +189,10 @@ pub fn render(t: &TaskContext) -> String {
         );
     }
     if let Some(Executor::Agent {
-        agent_type, model, ..
+        agent_type,
+        model,
+        provider,
+        ..
     }) = t.executor
     {
         let mut how = vec![format!(
@@ -204,6 +207,9 @@ pub fn render(t: &TaskContext) -> String {
         }
         if let Some(m) = model {
             how.push(format!("`model: \"{m}\"`"));
+        }
+        if let Some(p) = provider {
+            how.push(format!("`provider: \"{p}\"`"));
         }
         s.push_str(&format!(
             "- **This task is a sub-agent's.** Do not do it yourself: call the `Agent` tool once, \
@@ -422,6 +428,20 @@ mod tests {
         let t = render(&c);
         assert!(t.contains("no `subagent_type`") && !t.contains("subagent_type: "), "{t}");
         assert!(t.contains("reply with the result only"), "{t}");
+        assert!(!t.contains("provider"), "{t}");
+    }
+
+    #[test]
+    fn a_sub_agent_named_on_a_provider_is_called_with_it() {
+        let def = FlowDef::parse(
+            "name: d\nstations: [{id: a, executor: {kind: agent, model: strong, provider: cc}, skill: s, output: {type: object}, exit: [{kind: output}]}]",
+        )
+        .unwrap();
+        let gates = BTreeMap::new();
+        let mut c = ctx(&def, &[], &gates, &[], Delivery::FlowSubmit);
+        c.executor = def.stations[0].executor.as_ref();
+        let t = render(&c);
+        assert!(t.contains("`model: \"strong\"`, `provider: \"cc\"`"), "{t}");
     }
 
     #[test]

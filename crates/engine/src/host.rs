@@ -506,7 +506,7 @@ mod tests {
 
 /// The tools of the unattended scene layers among `layers`, sorted, once each: nobody answers a
 /// session there, so the engine is told to let them run without an ask.
-pub fn unattended_tools(layers: &SceneLayers) -> Vec<String> {
+fn unattended_tools(layers: &SceneLayers) -> Vec<String> {
     let mut names: Vec<String> = layers
         .ids()
         .filter_map(|id| layers.get(id))

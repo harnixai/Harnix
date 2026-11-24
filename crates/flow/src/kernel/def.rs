@@ -332,6 +332,10 @@ pub enum Executor {
         /// The model the sub-agent talks to (the `Agent` tool's `model`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// The provider it is served by first (the `Agent` tool's `provider`): one of the main
+        /// session's `model.order`; the main session's own when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
         /// One line for people about what the sub-agent does.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         description: String,

@@ -62,9 +62,12 @@ pub const PLUGIN_LIST: &str = "plugin.list";
 /// What a daemon must say it has (`daemon.ping`'s `capabilities`) for a link to take it: the
 /// tools and hooks a connection registers, a session's own `attended`, `skill_dirs` and settings
 /// (`options.settings`: its effort, permission mode and rules, and the scene layer's prompt), its
-/// recorded calls and search, and the entries a host appends.
+/// recorded calls and search, the entries a host appends, a host tool's own `permit`, and a
+/// sub-agent's own provider.
 pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "host_tool_provider",
+    "host_tool_permit",
+    "subagent_provider",
     "session_settings",
     "host_hooks",
     "host_tool_progress",
@@ -634,11 +637,21 @@ fn set_up(mut params: Value, setup: &SessionSetup) -> Value {
             }
             settings["prompt"] = json!({"append": append});
         }
-        // Nobody answers a session that is unattended: its own tools run without an ask, by the
-        // allow the engine was started with over every settings file (`EngineConfig::
-        // unattended_tools`) — the engine withholds an allow a session is given.
+        // Nobody answers a session that is unattended: its own tools run without an ask, each
+        // entry allowing that tool alone (`permit`); a deny or an ask in any settings layer still
+        // wins over it.
         if !scene.tools.is_empty() {
-            let decls: Vec<Value> = scene.tools.iter().map(|t| host_tool_decl(t.spec())).collect();
+            let decls: Vec<Value> = scene
+                .tools
+                .iter()
+                .map(|t| {
+                    let mut decl = host_tool_decl(t.spec());
+                    if !attended {
+                        decl["permit"] = json!("allow");
+                    }
+                    decl
+                })
+                .collect();
             options.insert("host_tools".into(), json!(decls));
         }
     }
@@ -1573,15 +1586,17 @@ mod tests {
         assert_eq!((&options["model"], &options["attended"], &options["auto_name"]), (&json!("m"), &json!(true), &json!(false)));
         assert_eq!(options["settings"]["prompt"], json!({"append": "one\n\ntwo"}));
         assert_eq!(options["host_tools"][0]["name"], "Probe");
+        assert!(options["host_tools"][0].get("permit").is_none(), "an attended one's tool is asked about");
         assert!(options.get("skill_dirs").is_none());
 
         let quiet = layer(SceneLayer::new("quiet", SceneBase::builtin("code")).tool(tool).interactive(false));
         // The caller's own session settings are kept beside what the layer adds; an unattended
-        // layer's tools are allowed by the engine's start, not by the session.
+        // layer's tools allow themselves, not through the session's settings.
         let caller = json!({"permissions": {"deny": ["Probe"]}});
         let sent = set_up(json!({"options": {"settings": caller}}), &SessionSetup::new().scene(Some(quiet)));
         assert_eq!((&sent["scene"], &sent["options"]["attended"]), (&json!("code"), &json!(false)));
         assert_eq!(sent["options"]["settings"], json!({"permissions": {"deny": ["Probe"]}}));
+        assert_eq!(sent["options"]["host_tools"][0]["permit"], "allow");
         assert!(sent["options"].get("auto_name").is_none());
 
         let plain = set_up(Value::Null, &SessionSetup::new().skill_dirs(vec![PathBuf::from("/s/a")]));

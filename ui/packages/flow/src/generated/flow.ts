@@ -207,6 +207,11 @@ agent_type?: string | null,
  */
 model?: string | null, 
 /**
+ * The provider it is served by first (the `Agent` tool's `provider`): one of the main
+ * session's `model.order`; the main session's own when absent.
+ */
+provider?: string | null, 
+/**
  * One line for people about what the sub-agent does.
  */
 description?: string, } | { "kind": "program", step: string, } | { "kind": "external", who?: string | null, } | { "kind": "subflow", flow: string, inputs?: unknown, };

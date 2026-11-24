@@ -14,8 +14,6 @@ pub struct DaemonArgs {
     pub engine: EngineProfile,
     /// Where the providers' keys are: the spawning product's store.
     pub keys: Option<harnix_engine::KeyPlace>,
-    /// The tools of the spawning instance's unattended scene layers.
-    pub unattended_tools: Vec<String>,
     /// The spawning instance's agent packages, written out where this daemon reads them.
     pub plugins: Vec<PathBuf>,
     /// Exit when stdin closes: how a spawned daemon learns its parent is
@@ -58,7 +56,6 @@ pub async fn serve_daemon(args: DaemonArgs) -> anyhow::Result<()> {
         config = config.reaping();
     }
     config.keys = args.keys.clone().map(harnix_engine::ProviderKeys::new);
-    config.unattended_tools = args.unattended_tools.clone();
     config.plugins = args.plugins.clone();
     harnix_engine::serve_daemon(config, args.exit_with_stdin).await
 }

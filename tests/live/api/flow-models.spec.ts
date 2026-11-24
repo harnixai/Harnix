@@ -5,8 +5,8 @@
  * Two providers, `ds` (DeepSeek flash) and `cc` (Claude sonnet), written into the backend's
  * settings (`models.ts`). A session task of its own can name its provider and model, so each call of
  * its session is served by that provider. A sub-agent (`kind: agent`) runs inside the run's main
- * session: its `model` is mapped to a tier of the session's head provider and it cannot pick a
- * provider (harnixai/Agix#101), so there every call is the main session's provider's.
+ * session: without a `provider` its `model` (a tier) is the main session's provider's; with one
+ * (one of the session's `model.order`) it is served by that provider first (Agix#101).
  *
  * What a run read through `observability.trace`: each model call, with the provider and the model
  * that served it, and (for the sub-agents) the session it was made in. A provider whose key the
@@ -37,6 +37,22 @@ test.describe.configure({ mode: "serial" });
 /** Each task hands in `{ok: true}`; one short sentence is all it is asked for. */
 const OUTPUT = "output: {type: object, required: [ok], properties: {ok: {type: boolean}}}";
 const ASK = 'description: "Reply with one short sentence, then hand in ok as true. Use no tools."';
+
+/** The main session on ds; one sub-agent on its tier, one named on cc. */
+function subAgentsYaml(ds: LiveProvider): string {
+  return `name: models-sub
+title: Sub-agents on different providers
+main: {scene: flow-harnix, provider: ds, model: ${ds.model}}
+stations:
+  - id: agents
+    ${ASK}
+    tasks:
+      - {id: a_ds, executor: {kind: agent, model: strong, description: one short sentence}}
+      - {id: a_cc, executor: {kind: agent, model: strong, provider: cc, description: one short sentence}}
+    ${OUTPUT}
+    exit: [{kind: output}]
+`;
+}
 
 function flowYaml(name: string, ds: LiveProvider, cc: LiveProvider | null): string {
   const fanout = [
@@ -83,6 +99,7 @@ test.beforeAll(async ({ mode }) => {
   );
   writeFileSync(join(dir, "models-ds.yaml"), flowYaml("models-ds", set.ds, null));
   writeFileSync(join(dir, "models-mixed.yaml"), flowYaml("models-mixed", set.ds, set.cc ?? null));
+  writeFileSync(join(dir, "models-sub.yaml"), subAgentsYaml(set.ds));
   workspace = (await api.call("harnix-app.workspaces.create", { path: root, title: "flow models" })).workspace.id;
   await api.call("harnix-app.projects.trust", { project_root: root, trusted: true });
   api.close();
@@ -174,9 +191,8 @@ test("a session task of its own on ds is served by ds with ds's model; sub-agent
   expect(subs.length, `one sub-agent each for a_strong and a_fast: ${JSON.stringify(usage.agents)}`).toBeGreaterThanOrEqual(2);
   for (const sub of subs) {
     expect(sub.calls).toBeGreaterThan(0);
-    // Current behaviour (harnixai/Agix#101): a sub-agent's model is a tier of the session's head
-    // provider and it cannot name another provider, so ds's model serves both, whichever tier
-    // (`strong`, `fast`) the task asked for.
+    // Named by tier and no provider: the main session's provider's. ds has only its flash model,
+    // in every tier, so it serves both, whichever tier (`strong`, `fast`) the task asked for.
     expect(sub.models, sub.session_id).toEqual([providers.ds.model]);
   }
   report("sub-agents", subs.map((a: any) => a.models));
@@ -201,12 +217,27 @@ test("tasks in sessions of their own, in parallel, on ds and on cc: each call is
   expect(task(done, "fanout", "t_ds").session).not.toBe(task(done, "fanout", "t_cc").session);
 });
 
-// A sub-agent on a provider other than its session's: not possible until the engine lets the
-// Agent tool name a provider (harnixai/Agix#101). Written as it should read then.
-test.fixme("a sub-agent of the main session can be served by another provider than the main session's", TAGS, async () => {
-  const done = await runFlow("models-ds");
-  const mainId = ref(done.record.session_keys["@main"].id).session_id;
+// A sub-agent named on another provider than its main session's (Agix#101): the main session
+// on ds, both providers in its `model.order`.
+test("sub-agents of a main session on ds: one on ds's tier is served by ds, one named on cc by cc", TAGS, async () => {
+  test.skip(!providers.cc, "provider cc: CLAUDE_API_KEY not in .env");
+  await requireUsable(api, "cc");
+  const done = await runFlow("models-sub");
+  for (const id of ["a_ds", "a_cc"]) expect(task(done, "agents", id).output, id).toMatchObject({ ok: true });
+  const agents = (await api.call("flow.sessions", { run: done.record.id })).agents;
+  expect(agents.map((a: any) => a.flow.task).sort(), JSON.stringify(agents)).toEqual(["a_cc", "a_ds"]);
+
+  const mainRef = done.record.session_keys["@main"].id as string;
+  const mainId = ref(mainRef).session_id;
   const usage = (await api.call("observability.usage", { session_ids: [mainId] })).sessions[mainId];
   const subs = usage.agents.filter((a: any) => a.parent_session_id === mainId);
-  expect(subs.some((a: any) => a.models.includes(providers.cc!.model))).toBe(true);
+  // The two providers' models differ, so a sub-agent's models say which served it.
+  const models = subs.map((a: any) => a.models);
+  report("sub-agents", models);
+  expect(models, JSON.stringify(usage.agents)).toContainEqual([providers.ds.model]);
+  expect(models, JSON.stringify(usage.agents)).toContainEqual([providers.cc!.model]);
+  for (const sub of subs) expect(sub.calls, sub.session_id).toBeGreaterThan(0);
+  // The main session itself stayed on ds.
+  const own = await calls(mainRef);
+  expect(own.map((c) => c.provider)).toEqual(own.map(() => "ds"));
 });

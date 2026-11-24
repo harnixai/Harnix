@@ -50,10 +50,6 @@ pub struct EngineConfig {
     pub session_cap: Option<usize>,
     pub session_idle_timeout_secs: Option<u64>,
     pub permission_prompt_timeout_secs: Option<u64>,
-    /// The tools of the instance's unattended scene layers: nobody answers a session there, so
-    /// they run without an ask. Allowed by exact name over every settings file, where a deny still
-    /// wins; a session cannot be given an allow of its own (the engine withholds it).
-    pub unattended_tools: Vec<String>,
     /// Where the providers' keys are: what the engine asks for a key the environment does not have.
     pub keys: Option<Arc<ProviderKeys>>,
     /// The host's own plugin packages, each an unpacked directory with its `plugin.toml`: the
@@ -91,7 +87,6 @@ impl EngineConfig {
             session_cap: profile.session_cap,
             session_idle_timeout_secs: profile.session_idle_timeout_secs,
             permission_prompt_timeout_secs: profile.permission_prompt_timeout_secs,
-            unattended_tools: Vec::new(),
             keys: None,
             plugins: Vec::new(),
             data_root: data_root.to_path_buf(),
@@ -161,9 +156,6 @@ impl EngineConfig {
         }
         if let Some(n) = self.permission_prompt_timeout_secs {
             put("permissions", "prompt_timeout_secs", json!(n));
-        }
-        if !self.unattended_tools.is_empty() {
-            put("permissions", "allow_exact", json!(self.unattended_tools));
         }
         (!settings.is_empty()).then_some(Value::Object(settings))
     }

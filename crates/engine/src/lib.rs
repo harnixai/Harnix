@@ -35,7 +35,7 @@ mod translate;
 pub use daemon_link::{Connection, DaemonLink, Endpoint, Refusal, Taken};
 pub use embed::{active_scenes, serve_daemon, write_agent_packages, Engine, EngineConfig, InProcessEngine};
 pub use gate::WakeGate;
-pub use host::{unattended_tools, Chains, HostSide};
+pub use host::{Chains, HostSide};
 pub use keys::{KeyPlace, ProviderKeys};
 pub use replay_link::{Recorder, Recording, ReplayLink};
 pub use rows::PASSTHROUGH;

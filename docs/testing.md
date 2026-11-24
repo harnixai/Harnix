@@ -177,14 +177,18 @@ key 不写进设置：provider 的 `api_key_env` 指向后端环境里的变量�
   等到引擎报出它们；某个 id 的变量缺了就 `test.skip` 并说缺哪个。
 - `probe(api, id)` / `requireUsable(api, id)`：provider 配好之后问引擎列一次模型（`settings.listModels`，不花 token），key 被端点拒就返回原因，
   用例据此 `skip`，不失败，也不悄悄通过；端点不列模型（`MODELS_UNSUPPORTED`）不说明 key 有问题，算能用。每个 worker 只问一次。
-  今天 `.env` 里的 `CLAUDE_API_KEY` 被 api.anthropic.com 拒（`authentication_error`），所以凡是用 `cc` 的用例都先 `requireUsable`，其余只用 `ds` 的照跑。
+  `CLAUDE_API_KEY` 过期或被拒时（`authentication_error`）只有用 `cc` 的用例跳过，所以凡是用 `cc` 的用例都先 `requireUsable`，其余只用 `ds` 的照跑。
   把用 `cc` 的用例单独写成一个 `test(...)`，别和 `ds` 的混在一个里。
 - `scripts/check.sh` 的 live 层的 `has_model` 只看 DS 的变量；没有 `CLAUDE_API_KEY` 或它被拒时，`cc` 的用例自己跳过，不影响这一层的结果。
 
-引擎的限制（Agix 0.4.1）：每次模型调用都从会话的路由头部发出；子 Agent 的 `model` 被映射成会话头部 provider 的同一档，
-子 Agent 不能选 provider（harnixai/Agix#101）。所以不同 provider 只能分给不同的**会话**（流程里自己有会话的任务、run 的主会话），
-同一个会话里的子 Agent 分不开。`api/flow-models.spec.ts` 照这个写：`fanout` 站里 `t_ds`、`t_cc` 各在自己的会话里，断言 `observability.trace` 里
-每次调用的 provider 和 model；`agents` 站的两个子 Agent 断言现在的行为（都由主会话的 `ds` 服务），「子 Agent 用另一个 provider」是一个 `test.fixme`，等 #101。
+路由（Agix 0.4.2）：会话的调用从它的路由头部发出（流程里自己有会话的任务、run 的主会话各自点名 provider）；子 Agent 只写档位
+（`model: strong`）时用主会话那家的同一档，写了 `provider` 时从那家起，其余照主会话的路由回退。子 Agent 点名的 provider
+必须在主会话的 `model.order` 里，所以 `provideModels` 把 `ds`、`cc` 都写进去。`api/flow-models.spec.ts` 有三条：
+
+- `models-ds`：`t_ds` 在自己的会话里，断言 `observability.trace` 每次调用的 provider 与 model；`agents` 站两个子 Agent 只写档位，都由 `ds` 服务
+  （`ds` 只配了 flash，三档同一个模型）。
+- `models-mixed`：同一站里 `t_ds`、`t_cc` 各在自己的会话里并行，逐次核对 provider 与 model。
+- `models-sub`：主会话在 `ds`，子 Agent `a_ds` 只写档位、`a_cc` 写 `provider: cc`；按 `observability.usage` 里每个子 Agent 的模型断言各由哪家服务。
 
 ```sh
 pnpm live --live api/flow-models.spec.ts   # 只跑它；不加 --live 整个套件跳过
