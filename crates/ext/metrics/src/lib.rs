@@ -10,7 +10,8 @@
 //! `metrics.clear`), which a file of its own (`settings.json`) keeps over the profile's.
 //!
 //! - `metrics.usage {days, tz_offset_min, by, filter?}` — totals and rows grouped by `day`,
-//!   `model`, `provider`, `scene`, `space`, `project`, `origin` (`query.rs` says what is counted).
+//!   `model`, `provider`, `scene`, `space`, `project`, `origin`, `session` (`query.rs` says what is
+//!   counted); `filter.session_ids` keeps to some sessions.
 //! - `metrics.tools {days, tz_offset_min, filter?}` — each tool's calls, failures and times.
 //! - `metrics.status` — whether it records, how long it keeps, since when it has a record, its
 //!   files, and the records the feed lost since the process started.
@@ -179,10 +180,11 @@ impl Extension for Metrics {
         let device = Access::device;
         r.method("usage")
             .access(device())
-            .describe("what turns and tasks used over the last `days` days (30; at most 366) at `tz_offset_min` east of UTC: totals with usage_breakdown's parts, and rows grouped `by` day, model, provider, scene, space, project or origin; `filter` by any of those, instance or session_id")
+            .describe("what turns and tasks used over the last `days` days (30; at most 366) at `tz_offset_min` east of UTC: totals with usage_breakdown's parts, and rows grouped `by` day, model, provider, scene, space, project, origin or session (`<instance>/<session_id>`); `filter` by any of those but session, by instance or session_id, or to session_ids (at most 5000, each `<instance>/<session_id>` or bare)")
             .handler(|call, p: UsageParams| async move {
                 let state = call.state::<State>()?;
                 let (days, offset) = query::checked(p.days, p.tz_offset_min).map_err(RpcError::invalid_params)?;
+                p.filter.checked().map_err(RpcError::invalid_params)?;
                 let (since, dates) = day::window(days, offset, now_ms());
                 let rows = read_window(&state, since).await?;
                 let mut answer = query::usage(&rows, &p, since, &dates);
@@ -196,6 +198,7 @@ impl Extension for Metrics {
             .handler(|call, p: ToolsParams| async move {
                 let state = call.state::<State>()?;
                 let (days, offset) = query::checked(p.days, p.tz_offset_min).map_err(RpcError::invalid_params)?;
+                p.filter.checked().map_err(RpcError::invalid_params)?;
                 let (since, dates) = day::window(days, offset, now_ms());
                 let rows = read_window(&state, since).await?;
                 Ok(query::tools(&rows, &p, since, &dates))

@@ -23,6 +23,8 @@ pub const MAX_DAYS: u32 = 366;
 const DEFAULT_DAYS: u32 = 30;
 /// The furthest an offset from UTC goes, in minutes.
 const MAX_OFFSET: i32 = 14 * 60;
+/// The most sessions a filter may name.
+pub const MAX_SESSION_IDS: usize = 5000;
 
 fn default_days() -> u32 {
     DEFAULT_DAYS
@@ -39,6 +41,8 @@ pub enum Dim {
     Space,
     Project,
     Origin,
+    /// The session, as `<instance>/<session_id>`.
+    Session,
 }
 
 impl Dim {
@@ -51,6 +55,7 @@ impl Dim {
             Dim::Space => "space",
             Dim::Project => "project",
             Dim::Origin => "origin",
+            Dim::Session => "session",
         }
     }
 
@@ -71,6 +76,9 @@ pub struct Filter {
     pub origin: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
+    /// Only these sessions, each `<instance>/<session_id>` or a bare session id on any instance
+    /// (at most [`MAX_SESSION_IDS`]; none given, none passes).
+    pub session_ids: Option<BTreeSet<String>>,
 }
 
 impl Filter {
@@ -78,10 +86,25 @@ impl Filter {
         self.provider.is_some() || self.model.is_some()
     }
 
+    /// Whether the filter is one a query may be made with.
+    pub fn checked(&self) -> Result<(), String> {
+        match &self.session_ids {
+            Some(ids) if ids.len() > MAX_SESSION_IDS => Err(format!("`filter.session_ids` names at most {MAX_SESSION_IDS} sessions")),
+            _ => Ok(()),
+        }
+    }
+
+    fn one_of_sessions(&self, at: &Place) -> bool {
+        self.session_ids
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&at.session_id) || ids.contains(&session_key(at)))
+    }
+
     fn passes(&self, atom: &Atom) -> bool {
         let at = &atom.at;
         let is = |want: &Option<String>, have: Option<&str>| want.as_deref().is_none_or(|w| have == Some(w));
-        is(&self.instance, Some(&at.instance))
+        self.one_of_sessions(at)
+            && is(&self.instance, Some(&at.instance))
             && is(&self.session_id, Some(&at.session_id))
             && is(&self.space, Some(&at.space))
             && is(&self.scene, at.scene.as_deref())
@@ -93,7 +116,8 @@ impl Filter {
 
     fn passes_place(&self, at: &Place) -> bool {
         let is = |want: &Option<String>, have: Option<&str>| want.as_deref().is_none_or(|w| have == Some(w));
-        is(&self.instance, Some(&at.instance))
+        self.one_of_sessions(at)
+            && is(&self.instance, Some(&at.instance))
             && is(&self.session_id, Some(&at.session_id))
             && is(&self.space, Some(&at.space))
             && is(&self.scene, at.scene.as_deref())
@@ -324,6 +348,11 @@ fn turn_atoms<'a>(turn: &'a TurnRow, steps: &[&'a crate::ledger::StepRow], offse
     last.partial = partial;
 }
 
+/// A session's place as one key: `<instance>/<session_id>`, the way a host names its sessions.
+fn session_key(at: &Place) -> String {
+    format!("{}/{}", at.instance, at.session_id)
+}
+
 fn dim_value(atom: &Atom<'_>, dim: Dim) -> Value {
     let text = |v: Option<&str>| v.map_or(Value::Null, |v| json!(v));
     match dim {
@@ -334,6 +363,7 @@ fn dim_value(atom: &Atom<'_>, dim: Dim) -> Value {
         Dim::Space => json!(atom.at.space),
         Dim::Project => text(atom.at.project.as_deref()),
         Dim::Origin => text(atom.at.origin.as_deref()),
+        Dim::Session => json!(session_key(atom.at)),
     }
 }
 
@@ -577,6 +607,38 @@ mod tests {
         let answer = usage(&rows, &params(&[], m1), 0, &[]);
         assert_eq!(answer["totals"]["total_tokens"], 590);
         assert!(answer["totals"].get("breakdown").is_none());
+    }
+
+    #[test]
+    fn grouped_by_session_and_filtered_to_some() {
+        let rows = ledger();
+        let answer = usage(&rows, &params(&[Dim::Session], Filter::default()), 0, &[]);
+        // The host's sub-agent is counted under the session it was started under.
+        let s1 = group(&answer, json!({"session": "main/s1"}));
+        assert_eq!((s1["total_tokens"].as_u64(), s1["turns"].as_u64(), s1["tasks"].as_u64()), (Some(117), Some(1), Some(1)));
+        assert_eq!(group(&answer, json!({"session": "main/s2"}))["total_tokens"], 550);
+
+        // Named whole or bare; one named that has nothing is not a row.
+        let some = |ids: &[&str]| Filter { session_ids: Some(ids.iter().map(|s| s.to_string()).collect()), ..Filter::default() };
+        let answer = usage(&rows, &params(&[Dim::Session], some(&["main/s1", "gone"])), 0, &[]);
+        assert_eq!(answer["totals"]["total_tokens"], 117);
+        assert_eq!(answer["groups"].as_array().unwrap().len(), 1);
+        let answer = usage(&rows, &params(&[], some(&["s2"])), 0, &[]);
+        assert_eq!(answer["totals"]["total_tokens"], 550);
+        let answer = usage(&rows, &params(&[], some(&["other/s2"])), 0, &[]);
+        assert_eq!(answer["totals"]["total_tokens"], 0);
+        let answer = usage(&rows, &params(&[], some(&[])), 0, &[]);
+        assert_eq!(answer["totals"]["turns"], 0, "an empty list names no session");
+
+        // The tools of those sessions only.
+        let answer = tools(&rows, &ToolsParams { days: 30, tz_offset_min: 0, filter: some(&["main/s2"]) }, 0, &[]);
+        assert_eq!(answer["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Read"]);
+
+        let many: Vec<String> = (0..=MAX_SESSION_IDS).map(|i| format!("s{i}")).collect();
+        assert!(some(&many.iter().map(String::as_str).collect::<Vec<_>>()).checked().is_err());
+        assert!(some(&["main/s1"]).checked().is_ok());
+        let wire: UsageParams = serde_json::from_value(json!({"by": ["session"], "filter": {"session_ids": ["main/s1"]}})).unwrap();
+        assert_eq!(wire.by, [Dim::Session]);
     }
 
     #[test]
