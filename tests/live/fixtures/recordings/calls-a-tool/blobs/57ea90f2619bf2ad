@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"thinking","text":"The user wants me to run exactly `echo harnix-fixture` with Bash. Simple.","signature":"28dbfb11-ce8a-41ab-9f8c-aab39ae000e8","provider":"anthropic"},{"type":"tool_use","id":"call_00_lsZEDmW17ASUxWoknFa31235","name":"Bash","input":{"command":"echo harnix-fixture","description":"Print test fixture string"}}]}

@@ -1,1 +1,0 @@
-{"role":"assistant","content":[{"type":"tool_use","id":"call_00_ET_AVZ9wxdM7rEVhOM1q53L5008","name":"ext__example_showcase__read_project","input":{"path":"README.md"}}]}

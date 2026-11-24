@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"tool_use","id":"call_00_ET_fZz7jN7pfF1CWhBnQxgE8316","name":"AskUserQuestion","input":{"header":"Color","options":[{"key":"r","label":"red"},{"key":"b","label":"blue"}],"question":"Which color should I use?"}}]}

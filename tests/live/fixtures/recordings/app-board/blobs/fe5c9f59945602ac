@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"thinking","text":"The user wants me to call the board tool with no arguments, then reply exactly with the given sentence.","signature":"c6f8ad6e-b328-47bc-9181-185a87763387","provider":"anthropic"},{"type":"tool_use","id":"call_00_D4GnogXWGAQIKOemOMzq3174","name":"ext__example_showcase__board","input":{}}]}
