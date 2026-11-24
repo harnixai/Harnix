@@ -5,7 +5,10 @@
 //! can be answered, a closed session is gone. A host gives a [`Subject`]: itself, a profile its
 //! sessions can be opened on, and messages that make a session do something known — one that
 //! makes it answer and stop, and (when it can) one that makes it call a guarded tool so a
-//! question comes. Harnix runs it against its hub with a recording; `ScriptedHost` runs it with
+//! question comes. A host that starts sub-agents ([`SessionHost::starts_agents`]) is checked to
+//! start one, report it on its parent's frames by its tag, and find it again by that tag, when the
+//! subject gives a prompt the sub-agent hands an output in after ([`Subject::agent_prompt`]).
+//! Harnix runs it against its hub with a recording; `ScriptedHost` runs it with
 //! a script (`tests/conformance.rs`), which keeps the suite itself honest.
 //!
 //! ```no_run
@@ -28,7 +31,7 @@ use futures::StreamExt;
 use serde_json::json;
 
 use crate::kernel::host::Delivery;
-use crate::runner::host::{Decision, Frame, HostError, Note, OpenSpec, SessionHost, SessionId, Watch};
+use crate::runner::host::{AgentSpec, AgentStatus, Decision, Frame, HostError, Note, OpenSpec, SessionHost, SessionId, Watch};
 
 /// A host under test, and what makes its sessions do something known.
 pub struct Subject {
@@ -42,6 +45,9 @@ pub struct Subject {
     /// A message after which the session calls a tool the host asks about (`asks` lists it), so
     /// a [`Frame::Asked`] comes; none skips that check.
     pub asking_turn: Option<(String, String)>,
+    /// A prompt after which a sub-agent hands in an object by structured output; none skips the
+    /// sub-agent check (as does a host that starts none).
+    pub agent_prompt: Option<String>,
     /// How long one turn may take to settle.
     pub turn_timeout: Duration,
 }
@@ -54,6 +60,7 @@ impl Subject {
             project: None,
             idle_turn: "Say hello and stop.".into(),
             asking_turn: None,
+            agent_prompt: None,
             turn_timeout: Duration::from_secs(60),
         }
     }
@@ -66,6 +73,12 @@ impl Subject {
     /// A message that makes the session call `tool`, which the session is opened asking about.
     pub fn asking_turn(mut self, text: impl Into<String>, tool: impl Into<String>) -> Self {
         self.asking_turn = Some((text.into(), tool.into()));
+        self
+    }
+
+    /// A prompt after which a sub-agent hands in an object (`{"ok": true}`, say).
+    pub fn agent_prompt(mut self, text: impl Into<String>) -> Self {
+        self.agent_prompt = Some(text.into());
         self
     }
 
@@ -99,7 +112,7 @@ pub struct Failure {
 /// Every check, each against a session of its own; the failures, none when the host conforms.
 pub async fn run_all(s: &Subject) -> Vec<Failure> {
     let mut out = vec![];
-    let checks: [(&'static str, Check); 7] = [
+    let checks: [(&'static str, Check); 8] = [
         ("open_is_idempotent", Box::new(|s| Box::pin(open_is_idempotent(s)))),
         ("lookup_of_nothing_is_none", Box::new(|s| Box::pin(lookup_of_nothing_is_none(s)))),
         ("a_send_starts_one_turn_that_settles", Box::new(|s| Box::pin(a_send_starts_one_turn_that_settles(s)))),
@@ -107,6 +120,7 @@ pub async fn run_all(s: &Subject) -> Vec<Failure> {
         ("a_question_is_asked_and_answered", Box::new(|s| Box::pin(a_question_is_asked_and_answered(s)))),
         ("a_closed_session_is_gone", Box::new(|s| Box::pin(a_closed_session_is_gone(s)))),
         ("a_note_and_trust_are_answered", Box::new(|s| Box::pin(a_note_and_trust_are_answered(s)))),
+        ("a_sub_agent_is_started_and_hands_in", Box::new(|s| Box::pin(a_sub_agent_is_started_and_hands_in(s)))),
     ];
     for (name, check) in checks {
         if let Err(why) = check(s).await {
@@ -295,5 +309,49 @@ async fn a_note_and_trust_are_answered(s: &Subject) -> Result<(), String> {
         s.host.project_trusted(p).await.map_err(|e| format!("project_trusted: {e}"))?;
     }
     s.host.close(&id).await.map_err(|e| format!("close: {e}"))?;
+    Ok(())
+}
+
+async fn a_sub_agent_is_started_and_hands_in(s: &Subject) -> Result<(), String> {
+    let Some(prompt) = s.agent_prompt.as_ref().filter(|_| s.host.starts_agents()) else {
+        return Ok(());
+    };
+    let mut spec = s.spec("agent");
+    spec.main = true;
+    let run = spec.run.clone();
+    let parent = open(s, spec).await?;
+    let mut w = s.host.watch(&parent).await.map_err(|e| format!("watch: {e}"))?;
+    let tag = format!("flow:{run}/conformance/agent@t1");
+    let mut agent = AgentSpec::new(run, parent.clone(), tag.clone(), prompt.clone());
+    agent.description = "conformance".into();
+    agent.output_schema = Some(json!({"type": "object"}));
+    let started = s.host.start_agent(agent).await.map_err(|e| format!("start_agent: {e}"))?;
+    let over = loop {
+        match next_frame(&mut w, s.turn_timeout).await? {
+            Frame::AgentTask(t) if t.task == started.task => {
+                if t.tag.as_deref().is_some_and(|g| g != tag) {
+                    return Err(format!("the sub-agent's frame is tagged {:?}, not {tag:?}", t.tag));
+                }
+                if t.status.is_over() {
+                    break t;
+                }
+            }
+            Frame::AgentTask(_) => {}
+            f if f.turn().is_some() && !matches!(f, Frame::ToolCall { agent: Some(_), .. }) => {
+                return Err(format!("the parent had a turn of its own while its sub-agent worked: {f:?}"));
+            }
+            _ => {}
+        }
+    };
+    if over.status != AgentStatus::Done || over.output.as_ref().is_none_or(|o| !o.is_object()) {
+        return Err(format!("the sub-agent ended {:?} with {:?}, not done with an object", over.status, over.output));
+    }
+    match s.host.agent_task(&parent, &tag).await {
+        Ok(Some(t)) if t.task == started.task && t.status == AgentStatus::Done => {}
+        Ok(t) => return Err(format!("found by its tag as {t:?}, not the task done")),
+        Err(e) => return Err(format!("agent_task: {e}")),
+    }
+    s.host.stop_agent(&parent, &started.task).await.map_err(|e| format!("stop_agent of a sub-agent over: {e}"))?;
+    s.host.close(&parent).await.map_err(|e| format!("close: {e}"))?;
     Ok(())
 }

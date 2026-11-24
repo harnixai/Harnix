@@ -67,13 +67,13 @@ use crate::kernel::run::{Actor, RunRecord, WorktreeEnd};
 use crate::packs::{MemPacks, ProjectPacks, ProjectTrust};
 
 pub use host::{
-    CommandResult, CommandRun, Commands, Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId,
-    SessionInfo, ToolSpec, TurnEnd, Watch,
+    sub_agent_of_prompt, AgentError, AgentSpec, AgentStarted, AgentStatus, AgentTask, CommandResult, CommandRun, Commands,
+    Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId, SessionInfo, ToolSpec, TurnEnd, Watch,
 };
 pub use delete::{Deleted, DeletedRun, Item};
 pub use hooks::{HookTransport, QUEUE_KEPT, TIMEOUT as HOOK_TIMEOUT};
 pub use state::{Binding, TaskKey};
-pub use testing::{ScriptedHost, Turn};
+pub use testing::{AgentScript, ScriptedHost, Turn};
 pub use hooks::redact_url;
 pub use tools::{tool_specs, FlowTools, ToolReply, TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
 pub use trust::withheld;
