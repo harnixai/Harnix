@@ -108,6 +108,9 @@ pub mod caps {
     pub const ENGINE_CONFIG_WRITE: Capability = Capability::new("engine.config.write");
     /// Install, remove, switch and reload the engine's plugins.
     pub const ENGINE_PLUGINS: Capability = Capability::new("engine.plugins");
+    /// Call the functions of the engine's plugins (`[[function]]`): each runs in a session's
+    /// environment, through its whole tool pipeline, as the host's call.
+    pub const ENGINE_FUNCTIONS: Capability = Capability::new("engine.functions");
     /// Export a session, and import a bundle as new sessions.
     pub const ENGINE_EXPORT: Capability = Capability::new("engine.export");
     pub const ENGINE_MCP: Capability = Capability::new("engine.mcp");
@@ -133,6 +136,7 @@ pub mod caps {
         CapabilitySpec::new("engine.config.read", "读引擎设置与 provider"),
         CapabilitySpec::new("engine.config.write", "写引擎设置与 provider，重读设置，交给继承它的实例"),
         CapabilitySpec::new("engine.plugins", "装、卸、启停、重读 Agix 插件"),
+        CapabilitySpec::new("engine.functions", "调 Agix 插件的函数：在一个会话的环境里跑，走它整条工具管线，算宿主的调用"),
         CapabilitySpec::new("engine.export", "导出、导入会话"),
         CapabilitySpec::new("engine.mcp", "给引擎加、改 MCP 服务器，登录远端的"),
         CapabilitySpec::new("recordings.read", "读模型调用录像与用量"),
@@ -164,6 +168,7 @@ mod tests {
             caps::ENGINE_CONFIG_READ,
             caps::ENGINE_CONFIG_WRITE,
             caps::ENGINE_PLUGINS,
+            caps::ENGINE_FUNCTIONS,
             caps::ENGINE_EXPORT,
             caps::ENGINE_MCP,
             caps::RECORDINGS_READ,

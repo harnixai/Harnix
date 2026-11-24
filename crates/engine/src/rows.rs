@@ -87,6 +87,12 @@ pub const PASSTHROUGH: &[PassthroughRow] = &[
     PassthroughRow::new("engine.plugin.enable", Cap(caps::ENGINE_PLUGINS, RowScope::Open)).settings().audited(),
     PassthroughRow::new("engine.plugin.disable", Cap(caps::ENGINE_PLUGINS, RowScope::Open)).settings().audited(),
     PassthroughRow::new("engine.plugin.reload", Cap(caps::ENGINE_PLUGINS, RowScope::Open)).settings().audited(),
+    // The plugins' functions (`[[function]]`): what there is, open to read; calling one runs it in
+    // a session's environment through its tool pipeline as the host's own call — a session's asks
+    // count as answered, so it takes the capability, and every call is kept in the timeline.
+    PassthroughRow::new("engine.plugin.functions", Device(RowScope::Open)),
+    PassthroughRow::new("engine.plugin.call", Cap(caps::ENGINE_FUNCTIONS, RowScope::Open)).audited(),
+    PassthroughRow::new("engine.plugin.cancel", Cap(caps::ENGINE_FUNCTIONS, RowScope::Open)),
     // A project's trust: whether its own hooks, MCP servers, looser settings, agent types and
     // skills are in force (`docs/harnix-app.md` §3). Read and written by an extension holding
     // `engine.control` — a device decides through the projects space's own methods, which say what
@@ -228,6 +234,7 @@ mod tests {
             "engine.plugin.enable",
             "engine.plugin.disable",
             "engine.plugin.reload",
+            "engine.plugin.call",
             "engine.project.trust",
         ]
         .into_iter()

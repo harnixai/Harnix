@@ -170,6 +170,7 @@ impl Factory {
         let mut config = EngineConfig::from_profile(&profile, &data_root).named(&self.names);
         config.keys = self.keys.clone();
         config.unattended_tools = harnix_engine::unattended_tools(host.layers());
+        config.plugins = harnix_engine::write_agent_packages(&data_root, contrib.agent_packages())?;
         let engine = Engine::start(config).await?;
         let facts = Facts::from(&engine);
         let here = InProcessEngine::start(engine, id, host).await?;
@@ -245,6 +246,9 @@ impl Factory {
                 }
                 for tool in harnix_engine::unattended_tools(host.layers()) {
                     argv.extend(["--allow-tool".to_string(), tool]);
+                }
+                for dir in harnix_engine::write_agent_packages(&data_root, contrib.agent_packages())? {
+                    argv.extend(["--plugin".to_string(), dir.display().to_string()]);
                 }
                 // This binary's daemon holds the instance's lock on its data root (ipdrun-08); a
                 // program of somebody else's gets the arguments it always got.

@@ -432,7 +432,7 @@ fn neither_the_hub_nor_the_authorizer_names_a_topology() {
 /// same way (`engine.inspect`), and is the skeleton's own word.
 #[test]
 fn the_skeleton_spells_no_engine_method() {
-    let capabilities = ["engine.inspect", "engine.control", "engine.export", "engine.plugins", "engine.mcp", "engine.config.read", "engine.config.write"];
+    let capabilities = ["engine.inspect", "engine.control", "engine.export", "engine.plugins", "engine.functions", "engine.mcp", "engine.config.read", "engine.config.write"];
     let mut offenders = Vec::new();
     for layer in ["hub", "instance", "kernel", "router", "assembly", "host"] {
         let mut files = Vec::new();

@@ -19,6 +19,9 @@ pub(crate) fn merge(into: &mut EngineContribution, from: &EngineContribution) {
     for gate in from.prompt_gates() {
         into.prompt_gate(gate.clone());
     }
+    for package in from.agent_packages() {
+        into.agent_package(package.clone());
+    }
 }
 
 /// The same contribution, with its providers, gates and hooks doing nothing while `enabled` is
@@ -34,6 +37,11 @@ pub(crate) fn gated(c: &EngineContribution, enabled: Arc<AtomicBool>, changed: T
     }
     for inner in c.prompt_gates() {
         out.prompt_gate(Arc::new(Gated { inner: inner.clone(), enabled: enabled.clone(), changed: changed.clone() }));
+    }
+    // Loaded at the engine's start, like a scene: an extension that fails afterwards cannot take
+    // it back out until the next start.
+    for package in c.agent_packages() {
+        out.agent_package(package.clone());
     }
     out
 }

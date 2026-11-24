@@ -20,7 +20,7 @@ pub mod scene;
 pub mod template;
 pub mod tool;
 
-pub use contribution::EngineContribution;
+pub use contribution::{AgentPackage, EngineContribution};
 pub use gate::{Delivery, PromptDecision, PromptFacts, PromptGate};
 pub use provider::{HookDecision, ToolCallFacts, ToolHook, ToolProvider, ToolsChanged, ToolsWatch};
 pub use scene::{BaseKind, BuiltinArgs, Interaction, LayerParts, PromptText, SceneBase, SceneLayer};

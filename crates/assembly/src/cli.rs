@@ -55,6 +55,9 @@ pub(crate) struct DaemonCommand {
     /// A tool of an unattended scene layer, allowed without an ask (repeated).
     #[arg(long = "allow-tool")]
     pub allow_tools: Vec<String>,
+    /// An agent package's directory, loaded as the host's own plugin (repeated).
+    #[arg(long = "plugin")]
+    pub plugins: Vec<PathBuf>,
     /// Exit when stdin closes: how a spawned daemon follows its parent out.
     #[arg(long)]
     pub exit_with_stdin: bool,
@@ -97,6 +100,7 @@ impl DaemonCommand {
             },
             keys: self.keys.as_deref().map(harnix_engine::KeyPlace::from_arg).transpose().map_err(|e| anyhow::anyhow!("--keys {e}"))?,
             unattended_tools: self.allow_tools.clone(),
+            plugins: self.plugins.clone(),
             exit_with_stdin: self.exit_with_stdin,
             instance: self.instance.clone(),
             lock_wait: std::time::Duration::from_secs(self.lock_wait),

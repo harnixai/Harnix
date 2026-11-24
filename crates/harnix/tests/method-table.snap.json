@@ -508,6 +508,42 @@
         "hub_owned": false,
         "refused": null,
         "requires": [
+          "engine.functions"
+        ],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "engine.plugin.call",
+      "owner": "engine"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [
+          "engine.functions"
+        ],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "engine.plugin.cancel",
+      "owner": "engine"
+    },
+    {
+      "access": {
+        "consequential": true,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [
           "engine.plugins"
         ],
         "scope": "open"
@@ -532,6 +568,22 @@
       },
       "kind": "method",
       "name": "engine.plugin.enable",
+      "owner": "engine"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "engine.plugin.functions",
       "owner": "engine"
     },
     {

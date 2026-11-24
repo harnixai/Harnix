@@ -56,6 +56,9 @@ pub struct EngineConfig {
     pub unattended_tools: Vec<String>,
     /// Where the providers' keys are: what the engine asks for a key the environment does not have.
     pub keys: Option<Arc<ProviderKeys>>,
+    /// The host's own plugin packages, each an unpacked directory with its `plugin.toml`: the
+    /// extensions' Agent parts, written out by [`write_agent_packages`].
+    pub plugins: Vec<PathBuf>,
     /// The engine's data root — settings tiers, transcripts, memory, skills.
     pub data_root: PathBuf,
     /// The project a session belongs to when it names none. `None` is this process's working
@@ -90,6 +93,7 @@ impl EngineConfig {
             permission_prompt_timeout_secs: profile.permission_prompt_timeout_secs,
             unattended_tools: Vec::new(),
             keys: None,
+            plugins: Vec::new(),
             data_root: data_root.to_path_buf(),
             cwd: None,
             socket: None,
@@ -126,6 +130,7 @@ impl EngineConfig {
         }
         config.model = self.model.clone();
         config.settings = self.cli_settings();
+        config.plugins = self.plugins.clone();
         config.credentials = self.keys.clone().map(|keys| agix::embed::HostCredentials(Arc::new(KeySource(keys))));
         // The data root is guarded by Harnix's own lock on it (the instance's), not the engine's.
         config.instance = None;
@@ -175,6 +180,36 @@ impl agix::contracts::credentials::CredentialSource for KeySource {
             None => Err("no key saved in the product's settings".to_string()),
         }
     }
+}
+
+/// Write the extensions' agent packages out under `data_root`, each in a directory of its own
+/// (`host-plugins/<name>/`), replacing what an earlier start wrote, and answer the directories for
+/// [`EngineConfig::plugins`]. A package with a problem is refused with it.
+pub fn write_agent_packages(data_root: &Path, packages: &[harnix_engine_api::AgentPackage]) -> anyhow::Result<Vec<PathBuf>> {
+    let root = data_root.join("host-plugins");
+    // What an earlier start wrote and no extension gives now goes too.
+    if root.exists() {
+        std::fs::remove_dir_all(&root)?;
+    }
+    let mut dirs = Vec::new();
+    for package in packages {
+        if let Some(problem) = package.problem() {
+            anyhow::bail!(problem);
+        }
+        let dir = root.join(package.name());
+        if dirs.contains(&dir) {
+            anyhow::bail!("two agent packages are named `{}`", package.name());
+        }
+        for (path, contents) in package.files() {
+            let file = dir.join(path);
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&file, contents)?;
+        }
+        dirs.push(dir);
+    }
+    Ok(dirs)
 }
 
 /// Where an engine on `data_root` records its process groups: beside Agix's own records.
@@ -429,6 +464,29 @@ mod tests {
         }
         assert_eq!(here.carrier(), InstanceCarrier::InProcess);
         here.shutdown().await;
+    }
+
+    /// An extension's agent package is written out under the data root and loaded as the host's
+    /// own plugin; a start after it is gone leaves nothing of it behind.
+    #[tokio::test]
+    async fn an_agent_package_is_the_hosts_own_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let package = harnix_engine_api::AgentPackage::new("demo-agent")
+            .file("plugin.toml", "[plugin]\nname = \"demo-agent\"\nversion = \"0.1.0\"\napi_version = \"0.1\"\n");
+        let mut config = config(&root);
+        config.plugins = write_agent_packages(&root, std::slice::from_ref(&package)).unwrap();
+        let here = started_with(config).await;
+        let listed = here.link().ops().passthrough("plugin.list", json!({})).await.unwrap();
+        let plugins = listed["plugins"].as_array().cloned().unwrap_or_default();
+        let ours = plugins.iter().find(|p| p["name"] == "demo-agent").unwrap_or_else(|| panic!("{listed}"));
+        assert_eq!(ours["source"], "host", "{ours}");
+        here.shutdown().await;
+        assert!(write_agent_packages(&root, &[]).unwrap().is_empty());
+        assert!(!root.join("host-plugins").exists());
+        // A name or a path the host would not write is refused before anything is.
+        let bad = harnix_engine_api::AgentPackage::new("x").file("plugin.toml", "").file("../out", "");
+        assert!(write_agent_packages(&root, &[bad]).unwrap_err().to_string().contains("plain names"));
     }
 
     /// A project's tier is its `.harnix/settings.json`; an `.agix/` beside it is not read.

@@ -61,6 +61,7 @@ fn what_is_kept_in_the_timeline_is_what_changes_the_process_or_reads_a_sessions_
         "harnix-app.projects.trust",
         "engine.config.set", "engine.config.update", "engine.config.setProvider", "engine.config.reload",
         "engine.project.trust",
+        "engine.plugin.call",
     ]
     .into_iter()
     .map(String::from)

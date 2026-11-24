@@ -33,7 +33,7 @@ pub mod tiers;
 mod translate;
 
 pub use daemon_link::{Connection, DaemonLink, Endpoint, Refusal, Taken};
-pub use embed::{active_scenes, serve_daemon, Engine, EngineConfig, InProcessEngine};
+pub use embed::{active_scenes, serve_daemon, write_agent_packages, Engine, EngineConfig, InProcessEngine};
 pub use gate::WakeGate;
 pub use host::{unattended_tools, Chains, HostSide};
 pub use keys::{KeyPlace, ProviderKeys};
