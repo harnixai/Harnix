@@ -8,10 +8,10 @@
  * be read is no reason to disturb a conversation that otherwise works, so failures are swallowed.
  */
 
-import type { SessionController } from "@harnix/core/state";
-import { Disclosure, clip, t, Glyph } from "@harnix/react";
+import type { Block, BlockOf } from "@harnix/core";
+import { Disclosure, clip, t, Glyph, type DetailItem, type FollowHandle, type HostApi, type Registry } from "@harnix/react";
 
-import type { App } from "./app.ts";
+import { sessionParams, type Observed } from "./shared.tsx";
 
 export interface SystemPart {
   role?: string;
@@ -47,27 +47,28 @@ export interface RequestBlock {
 }
 
 /** Follow one opened session's envelopes. Returns the unsubscribe. */
-export function followEnvelopes(app: App, controller: SessionController): () => void {
+export function followEnvelopes(observed: Observed, handle: FollowHandle): () => void {
+  const { host } = observed;
+  const session = { instance: handle.instance, sessionId: handle.sessionId };
   let seen: string[] = [];
   let previous: Header | null = null;
   let wasLoading = true;
   let reading = false;
+  let stopped = false;
 
   const read = async () => {
     if (reading) return;
     reading = true;
     try {
-      const answer = await app.call<{ headers?: Header[] }>("observability.calls", {
-        instance: controller.instance,
-        session_id: controller.sessionId,
-      });
+      const answer = await host.call<{ headers?: Header[] }>("observability.calls", sessionParams(observed, session));
+      if (stopped) return;
       const headers = answer.headers ?? [];
       let shown = 0;
       while (shown < headers.length && shown < seen.length && seen[shown] === signature(headers[shown]!)) shown += 1;
       const fresh = headers.slice(shown);
       seen = headers.map(signature);
       for (const header of fresh) {
-        if (!controller.insert("request", { header, previous, change: change(previous, header) } satisfies RequestBlock)) break;
+        if (!handle.insert("request", { header, previous, change: change(previous, header) } satisfies RequestBlock)) break;
         previous = header;
       }
     } catch {
@@ -77,8 +78,8 @@ export function followEnvelopes(app: App, controller: SessionController): () => 
     }
   };
 
-  const offState = controller.subscribe(() => {
-    const loading = controller.getSnapshot().loading;
+  const offState = handle.subscribe(() => {
+    const loading = handle.isLoading();
     if (loading && !wasLoading) {
       // Opened again (a reconnect, a resync): the flow is rebuilt, so every envelope goes back in.
       seen = [];
@@ -87,19 +88,17 @@ export function followEnvelopes(app: App, controller: SessionController): () => 
     if (!loading && wasLoading) void read();
     wasLoading = loading;
   });
-  const offNotify = app.conn.onNotification((method, params) => {
-    if (method !== "harnix.event" || params.session_id !== controller.sessionId) return;
-    if ((params.instance ?? "main") !== controller.instance) return;
-    const kind = (params.event as { kind?: string } | undefined)?.kind;
-    if (kind === "turn_complete") void read();
+  const offEvents = host.events.onSessionEvent(session, (event) => {
+    if (event.parsed.kind === "turn_complete") void read();
   });
-  if (!controller.getSnapshot().loading) {
+  if (!handle.isLoading()) {
     wasLoading = false;
     void read();
   }
   return () => {
+    stopped = true;
     offState();
-    offNotify();
+    offEvents();
   };
 }
 
@@ -194,7 +193,7 @@ export function Labelled({ label, children, testId }: { label: string; children:
 
 /* ── the flow row ─────────────────────────────────────────────────────── */
 
-export function RequestRow({ app, block }: { app: App; block: RequestBlock }) {
+export function RequestRow({ host, block }: { host: HostApi; block: RequestBlock }) {
   const header = block.header ?? {};
   const sources = toolSources(header);
   return (
@@ -223,7 +222,7 @@ export function RequestRow({ app, block }: { app: App; block: RequestBlock }) {
           type="button"
           className="btn sm outline"
           data-testid="open-in-details"
-          onClick={() => app.showDetail({ kind: "request", name: t("request.title"), ...block })}
+          onClick={() => host.reveal({ kind: "request", name: t("request.title"), ...block })}
         >
           {t("flow.openInDetails")}
         </button>
@@ -269,5 +268,31 @@ export function RequestPanel({ block }: { block: RequestBlock }) {
         </Labelled>
       ) : null}
     </div>
+  );
+}
+
+/* ── registrations ────────────────────────────────────────────────────── */
+
+/** The envelope's three registrations: the follower that reads them, the flow row, the details page. */
+export function registerEnvelope(r: Registry, observed: Observed, owner: string): void {
+  r.register("conversation.follower", { id: "observability.request", follow: (handle: FollowHandle) => followEnvelopes(observed, handle) }, owner);
+  r.register(
+    "flow.block",
+    {
+      id: "observability.request",
+      match: (block: Block) => block.kind === "custom" && block.type === "request",
+      render: (block: Block) => <RequestRow host={observed.host} block={(block as BlockOf<"custom">).data as RequestBlock} />,
+    },
+    owner,
+  );
+  r.register(
+    "details.panel",
+    {
+      id: "observability.request",
+      match: (item: DetailItem) => item.kind === "request",
+      title: () => t("request.title"),
+      render: (item: DetailItem) => <RequestPanel block={item as unknown as RequestBlock} />,
+    },
+    owner,
   );
 }

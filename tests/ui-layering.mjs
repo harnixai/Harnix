@@ -1,4 +1,4 @@
-// The interface's layering rules (U1–U5), asserted rather than described.
+// The interface's layering rules (U1–U6), asserted rather than described.
 //
 //   U1  the shell's core names no first-party space and imports no first-party UI package
 //   U2  a first-party UI package imports only React, `@harnix/react` and `@harnix/core`
@@ -10,6 +10,8 @@
 //       readers, the packages' and the settings' that the shell and other packages draw), and
 //       nothing else: a first-party extension's own types are generated into its own package
 //       (`flow/src/generated`, `schedule/src/generated`), and core never imports its package
+//   U6  the shell's sources hold no `"observability.` string literal: the shell reads nothing of
+//       the observability extension; what it shows of it, the package registers (a follower, a block)
 //
 // A rule that does not hold yet is in `PENDING`, by rule and file, until the work that makes it
 // hold lands. The table can only get shorter: a violation that is not listed fails, and so does
@@ -86,6 +88,7 @@ export function violations() {
         const firstParty = imports(text).some((spec) => FIRST_PARTY.some((p) => spec === `@harnix/${p}` || spec.startsWith(`@harnix/${p}/`)));
         if (quoted || firstParty) add("U1", file);
       }
+      if (pkg === "shell" && /["'`]observability\./.test(text)) add("U6", file);
       if (FIRST_PARTY.includes(pkg) && imports(text).some((spec) => !ALLOWED_IMPORTS.includes(spec))) add("U2", file);
     }
   }

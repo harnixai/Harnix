@@ -10,6 +10,9 @@
  *   back, the model; **usage** (this run's figures, with the way into the trajectory); and
  *   **output**, one tab per background command or monitor, opened from the tool's row, with the way
  *   to stop it while it runs (`observability.tasks.stop`).
+ * - The request envelope (`conversation.follower`, `flow.block`, `details.panel`): what the model was
+ *   sent minus the messages, read into the open conversation as a row each time it changes
+ *   (`observability.calls`), the full text in the details pane.
  * - A person's message's menu (`session.action` at `message`): rewrite it, or take it out of the
  *   context (`observability.messages.edit`, `.drop`).
  * - Two blocks of the home page (`harnix-app.home.panels`), where the product has the Harnix app:
@@ -30,6 +33,7 @@ import { isCommandTool } from "@harnix/core";
 import { t, type ActionTarget, type HostApi, type Registry } from "@harnix/react";
 
 import { ContextTab } from "./context.tsx";
+import { registerEnvelope } from "./envelope.tsx";
 import { EXTLOG, ExtensionLogView } from "./extlog.tsx";
 import { GlobalStats, HOME_PANELS, type HomeContext } from "./home.tsx";
 import { registerMessageActions } from "./messages.tsx";
@@ -140,4 +144,6 @@ export function register(r: Registry, host: HostApi): void {
     extension,
   );
   registerMessageActions(r, host, extension);
+  // The request envelope: read into the open conversation, drawn in the flow and in the details pane.
+  registerEnvelope(r, observed, extension);
 }

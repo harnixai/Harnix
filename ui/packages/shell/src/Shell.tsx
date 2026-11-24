@@ -27,12 +27,11 @@ import {
 import { errorText, type SessionReasoning } from "@harnix/core";
 import type { PermissionModeSet } from "@harnix/core/protocol";
 import type { BlockOf, SessionController, SessionState } from "@harnix/core/state";
-import { CONVERSATION_VIEW, ChatComposer, ChatPanel, ContextRing, Contributed, listenForLayers, modalUp, ringValue, t, useLayer, useRegistry, useT, ComposerNote, ModelSetupNote, askedTool, rowTitle, toolAsks, type Attached, type ChatIds, type ComposerApi, type MentionItem, type ModelOption, type ReasoningChange, type SpaceContribution, type SpaceSecondary, type ToolRowContribution, Glyph, useDisplay, useStrings, explainError } from "@harnix/react";
+import { CONVERSATION_VIEW, ChatComposer, ChatPanel, ContextRing, Contributed, listenForLayers, modalUp, ringValue, t, useLayer, useRegistry, useT, ComposerNote, ModelSetupNote, askedTool, rowTitle, toolAsks, type Attached, type ChatIds, type ComposerApi, type FollowHandle, type MentionItem, type ModelOption, type ReasoningChange, type SpaceContribution, type SpaceSecondary, type ToolRowContribution, Glyph, useDisplay, useStrings, explainError } from "@harnix/react";
 
 import { ask, detailsWidthOf, keyOf, later, secondaryWidthOf, type App, type OpenModal, type ShellState, type Widths } from "./app.ts";
 import { useBrand } from "./brand.ts";
 import { referencesIn, sessionMentions, useCommands, withContributed } from "./commands.ts";
-import { followEnvelopes } from "./envelope.tsx";
 import { sessionMenu } from "./dialogs.tsx";
 import { MenuHost, menuBelow } from "./Menu.tsx";
 import { openSettingsFor } from "./settings.tsx";
@@ -868,7 +867,41 @@ function Conversation({ app, s, onController, hidden = false }: { app: App; s: S
     [app, onController],
   );
   const bindComposer = useBindComposer(app, keyOf(current.instance, current.sessionId));
-  useEffect(() => (controller ? followEnvelopes(app, controller) : undefined), [app, controller]);
+  // Whatever follows an open conversation (`conversation.follower`) starts with it and ends with it;
+  // one registered while it is open joins without the others starting over.
+  useEffect(() => {
+    if (!controller) return undefined;
+    const handle: FollowHandle = {
+      instance: controller.instance,
+      sessionId: controller.sessionId,
+      insert: (type, data) => controller.insert(type, data),
+      subscribe: (fn) => controller.subscribe(fn),
+      isLoading: () => controller.getSnapshot().loading,
+    };
+    const running = new Map<string, () => void>();
+    const start = () => {
+      for (const f of app.registry.at("conversation.follower")) {
+        if (running.has(f.id)) continue;
+        try {
+          running.set(f.id, f.follow(handle));
+        } catch {
+          running.set(f.id, () => undefined); // a follower that cannot start is not asked again
+        }
+      }
+    };
+    start();
+    const off = app.registry.subscribe(start);
+    return () => {
+      off();
+      for (const stop of running.values()) {
+        try {
+          stop();
+        } catch {
+          /* the conversation is closing either way */
+        }
+      }
+    };
+  }, [app, controller]);
 
   const sessionKey = keyOf(current.instance, current.sessionId);
   const sessionState = useControllerState(controller);
