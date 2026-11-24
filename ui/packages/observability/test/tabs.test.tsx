@@ -195,6 +195,21 @@ describe("the usage tab", () => {
     expect(s.opened).toEqual([]);
   });
 
+  it("splits the last turn that ended three ways, as the engine split it", async () => {
+    const s = scripted((method) => (method === "observability.usage" ? usage : method === "observability.turns" ? turns : NOT_DECLARED), { current: session });
+    const { container } = drawn(s.host, "usage");
+    await act(tick);
+    expect(container.querySelector('[data-testid="usage-last-turn"]')).toBeNull();
+    await act(async () => {
+      s.event("other", { kind: "turn_complete", usage_breakdown: { own: { input_tokens: 9 } } });
+      s.event("s1", { kind: "turn_complete", stop_reason: "end_turn", usage_breakdown: { own: { input_tokens: 100, output_tokens: 20 }, side: { input_tokens: 5 }, delegates: { input_tokens: 30, cache_read_input_tokens: 70 } } });
+    });
+    const part = (p: string) => container.querySelector(`[data-testid="usage-last-turn"] [data-part="${p}"]`)?.textContent;
+    expect(part("own")).toContain("120");
+    expect(part("side")).toContain("5");
+    expect(part("delegates")).toContain("100");
+  });
+
   it("with no recording says so, and opens another session's trajectory where it belongs", async () => {
     const s = scripted((method) => (method === "observability.usage" ? { sessions: {} } : method === "observability.turns" ? { turns: [] } : NOT_DECLARED), { current: { instance: "main", sessionId: "other" } });
     const { container } = drawn(s.host, "usage");

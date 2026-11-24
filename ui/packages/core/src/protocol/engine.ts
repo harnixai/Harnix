@@ -91,6 +91,16 @@ export interface Usage {
   cache_creation_input_tokens?: number;
 }
 
+/**
+ * 一轮用量的三份拆分（`turn_complete.usage_breakdown`），各是四项用量：`own` 是这一轮主循环自己的调用，
+ * `side` 是它在旁边发的（压缩、记忆、`WebSearch` / `WebFetch` 的抽取），`delegates` 是这一轮起的子 Agent 与团队成员的。
+ */
+export interface TurnUsageBreakdown {
+  own?: Usage;
+  side?: Usage;
+  delegates?: Usage;
+}
+
 /** 一个会话的目标（`engine.session.goal`；`harnix.instances.sessions` 行里的 `goal`）：引擎为它不断开新轮的一个目的。 */
 export interface Goal {
   objective: string;
@@ -300,6 +310,8 @@ export interface TurnCompleteEvent {
   seq?: number;
   /** 本轮所有调用的合计。 */
   usage?: Usage;
+  /** `usage` 的三份拆分，三份相加等于 `usage`（引擎的 ping 能力位 `usage_breakdown`；老引擎没有这个键）。 */
+  usage_breakdown?: TurnUsageBreakdown;
   /** 本轮最后一次调用的用量。 */
   last_call_usage?: Usage;
   context?: ContextUsage;
