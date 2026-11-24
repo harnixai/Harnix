@@ -1,34 +1,30 @@
 // `templates/app` builds, offline, as a fresh application would.
 //
-// The template is copied into a scratch directory with `harnix/` beside it
-// (a link to this checkout, which brings the engine as `harnix/agix`), the
-// dependency block is generated, and the application is built with
+// `scripts/new-app.mjs` makes the application in a scratch directory, with
+// `harnix/` a link to this checkout (which brings the engine as
+// `harnix/agix`) and Harnix's lock file as its start; the application is built with
 // `--offline`: a layout that needed the network to resolve the engine (a git
 // dependency, even one patched to a path) fails here rather than in
 // someone's CI. Then the binary is asked its versions, and the lock file is
 // compared with Harnix's.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, symlinkSync, copyFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const app = mkdtempSync(join(tmpdir(), "harnix-app-"));
+const scratch = mkdtempSync(join(tmpdir(), "harnix-app-"));
+const app = join(scratch, "myapp");
 const run = (cmd, args, cwd = app) =>
   execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 
 try {
-  cpSync(join(root, "templates", "app"), app, { recursive: true });
-  symlinkSync(root, join(app, "harnix"));
-  // Start from Harnix's lock, as an application that just added the
-  // submodules would after its first `cargo generate-lockfile` — and so the
-  // build needs nothing the registry cache does not already have.
-  copyFileSync(join(root, "Cargo.lock"), join(app, "Cargo.lock"));
-
-  console.log(run("node", [join(root, "scripts", "sync-app-deps.mjs"), app]).trim());
-  console.log(run("node", [join(root, "scripts", "sync-app-deps.mjs"), app, "--check"]).trim());
+  // `--offline-lock`: start from Harnix's lock, as an application that just added the
+  // submodules would after its first `cargo generate-lockfile` — and so the build needs
+  // nothing the registry cache does not already have.
+  console.log(run("node", [join(root, "scripts", "new-app.mjs"), "myapp", app, "--link-harnix", "--offline-lock"], root).trim());
   execFileSync("cargo", ["build", "--offline", "-p", "myapp"], {
     cwd: app,
     stdio: "inherit",
@@ -44,5 +40,5 @@ try {
   console.log(run("node", [join(root, "scripts", "check-lock.mjs"), app]).trim());
   console.log("\nAPP TEMPLATE PASSED");
 } finally {
-  rmSync(app, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true });
 }

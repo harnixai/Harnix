@@ -59,6 +59,7 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 - **扩展包对载体中立。** 同一个 `.hxext` 在各个产品、两种载体下都能装。商店只有一种包，作者只写一遍。
 - **缺省是模式 2。** Harnix 自己的二进制是它，推荐给要装扩展包的产品方的也是它；模式 3 是一个产品为了安全有意选的，不是升级路线。
   `templates/app` 起步时不开载体，是模式 1，要装扩展包时再开 feature。
+  新建应用用 `node scripts/new-app.mjs <name> <dir>`（`--link-harnix` 把 `harnix/` 链到当前检出、`--offline-lock` 以 Harnix 的 `Cargo.lock` 起步：`tests/app-template.mjs` 就是这样建的）：它复制模板、改名、写 `[brand]`、生成依赖块，有 `harnix/` 时再跑 `check-pins`，没有就打印加子模块的命令（[原生扩展指南](harnix-ext.md) §4）。
   模板的 workspace 把 Harnix 的 crate 收作成员（它们要按应用的依赖表解析），但 `default-members = ["app"]`：在应用里直接 `cargo build` / `cargo test` 只动应用自己，不会把 Harnix 的全部 crate 一起编、一起测。
 
 ## 3. 资源使用

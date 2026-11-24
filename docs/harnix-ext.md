@@ -156,9 +156,10 @@ Cargo 这边要知道三件事：
 
 ## 4. 起步：从模板建一个应用
 
-1. 复制 `harnix/templates/app` 到新仓库；`git submodule add` 加上 `harnix/`，再
-   `git submodule update --init --recursive`。
-2. 跑 `node harnix/scripts/sync-app-deps.mjs .`，再跑 `node harnix/scripts/check-pins.mjs .`。
+1. 在 Harnix 的检出里跑 `node scripts/new-app.mjs <name> <dir>`：复制 `templates/app`、把 `myapp` 改成 <name>、写好 profile 的 `[brand]`、生成依赖块，并打印接下来要敲的命令；
+   然后在 <dir> 里 `git init`、`git submodule add` 加上 `harnix/`、`git submodule update --init --recursive`。
+   （手工的做法：复制 `harnix/templates/app`、自己改名。）
+2. 加上 `harnix/` 之后跑 `node harnix/scripts/check-pins.mjs .`；换了 Harnix 的版本就再跑一次 `node harnix/scripts/sync-app-deps.mjs .`。
 3. `scripts/build.sh`，然后 `./target/release/<app> --profile profiles/<app>.toml`。
 4. 打开启动链接，看到的是你在 `main.rs` 里列进去的第一方扩展的界面：模板列的是 `harnix::first_party::standard()`——
    Harnix app 的首页、会话、项目三个 space（[Harnix app](harnix-app.md)），头像即设置。
