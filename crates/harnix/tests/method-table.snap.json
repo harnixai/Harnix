@@ -1102,6 +1102,24 @@
     },
     {
       "access": {
+        "consequential": true,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [
+          "engine.control"
+        ],
+        "scope": "session"
+      },
+      "kind": "method",
+      "name": "engine.session.startAgent",
+      "owner": "engine"
+    },
+    {
+      "access": {
         "consequential": false,
         "device": false,
         "extensions": [

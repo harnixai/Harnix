@@ -62,8 +62,9 @@ pub const PLUGIN_LIST: &str = "plugin.list";
 /// What a daemon must say it has (`daemon.ping`'s `capabilities`) for a link to take it: the
 /// tools and hooks a connection registers, a session's own `attended`, `skill_dirs` and settings
 /// (`options.settings`: its effort, permission mode and rules, and the scene layer's prompt), its
-/// recorded calls and search, the entries a host appends, a host tool's own `permit`, and a
-/// sub-agent's own provider.
+/// recorded calls and search, the entries a host appends, a host tool's own `permit`, a
+/// sub-agent's own provider, a sub-agent the host starts (`session.startAgent`), and the plugins'
+/// functions a host calls (`plugin.call`).
 pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "host_tool_provider",
     "host_tool_permit",
@@ -76,6 +77,8 @@ pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "session_calls",
     "session_search",
     "extension_entries",
+    "host_agents",
+    "plugin_functions",
 ];
 
 /// The two notifications an engine sends.

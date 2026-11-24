@@ -62,6 +62,9 @@ pub const PASSTHROUGH: &[PassthroughRow] = &[
     PassthroughRow::new("engine.session.goal", Cap(caps::ENGINE_INSPECT, RowScope::Session)).after(After::Goal),
     PassthroughRow::new("engine.session.stopTask", Cap(caps::ENGINE_CONTROL, RowScope::Session)).after(After::Tasks),
     PassthroughRow::new("engine.session.messageTask", Cap(caps::ENGINE_CONTROL, RowScope::Session)),
+    // A sub-agent started under a session by the host, not by its model: it spends on the
+    // session's account and works under its permissions, so every start is kept in the timeline.
+    PassthroughRow::new("engine.session.startAgent", Cap(caps::ENGINE_CONTROL, RowScope::Session)).after(After::Tasks).audited(),
     PassthroughRow::new("engine.session.dropMessages", Cap(caps::ENGINE_CONTROL, RowScope::Session)).after(After::Redrawn).context_request(),
     PassthroughRow::new("engine.session.editMessage", Cap(caps::ENGINE_CONTROL, RowScope::Session)).after(After::Redrawn).context_request(),
     PassthroughRow::new("engine.session.compact", Cap(caps::ENGINE_CONTROL, RowScope::Session)).after(After::Relisted),
@@ -219,8 +222,8 @@ mod tests {
         }
     }
 
-    /// The rows an allow of is put in the timeline: the engine's settings and plugins written, and
-    /// a project trusted — never a read.
+    /// The rows an allow of is put in the timeline: the engine's settings and plugins written, a
+    /// project trusted, and a sub-agent started by the host — never a read.
     #[test]
     fn only_what_changes_settings_plugins_or_trust_is_audited() {
         let audited: BTreeSet<_> = PASSTHROUGH.iter().filter(|r| r.audited).map(|r| r.name).collect();
@@ -236,6 +239,7 @@ mod tests {
             "engine.plugin.reload",
             "engine.plugin.call",
             "engine.project.trust",
+            "engine.session.startAgent",
         ]
         .into_iter()
         .collect();
