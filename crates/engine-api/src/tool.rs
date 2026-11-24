@@ -210,6 +210,7 @@ pub struct ToolCx {
     cwd: Option<PathBuf>,
     depth: u32,
     tool_use_id: String,
+    turn: Option<String>,
     cancel: Cancel,
     progress: Progress,
     chain: Vec<ChainLink>,
@@ -225,6 +226,7 @@ impl ToolCx {
             cwd: None,
             depth: 0,
             tool_use_id: tool_use_id.to_string(),
+            turn: None,
             cancel: Cancel::new(),
             progress: Progress::none(),
             chain: Vec::new(),
@@ -250,6 +252,13 @@ impl ToolCx {
 
     pub fn with_depth(mut self, depth: u32) -> Self {
         self.depth = depth;
+        self
+    }
+
+    /// The turn the call is part of: the root session's, as the host named it when it started
+    /// the turn.
+    pub fn with_turn(mut self, turn_id: &str) -> Self {
+        self.turn = Some(turn_id.to_string());
         self
     }
 
@@ -297,6 +306,13 @@ impl ToolCx {
 
     pub fn tool_use_id(&self) -> &str {
         &self.tool_use_id
+    }
+
+    /// The id of the root session's turn the call is part of — the one the host gave the turn, so
+    /// the engine's recordings and telemetry name it too. `None` when the engine did not say: an
+    /// older engine, or a call made while the root session was idle (a delegate still running).
+    pub fn turn_id(&self) -> Option<&str> {
+        self.turn.as_deref()
     }
 
     /// Fired when the call should stop: its turn was interrupted, or the engine dropped it.

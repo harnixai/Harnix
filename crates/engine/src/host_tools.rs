@@ -47,6 +47,10 @@ pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, tool: Arc<dyn
         Some(cwd) => cx.with_cwd(cwd),
         None => cx,
     };
+    let cx = match &call.turn_id {
+        Some(turn) => cx.with_turn(turn),
+        None => cx,
+    };
     let out = if cancel.is_cancelled() {
         Err(ToolError::Cancelled)
     } else {

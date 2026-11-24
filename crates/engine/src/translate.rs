@@ -994,6 +994,9 @@ pub(crate) enum HostFrame {
 pub(crate) struct HostToolCall {
     /// The root session: what the answer names.
     pub session: String,
+    /// The root session's turn the call is part of; `None` while it is idle (a delegate still
+    /// running) or from an engine that does not say.
+    pub turn_id: Option<String>,
     pub call_id: String,
     pub tool_use_id: String,
     pub name: String,
@@ -1085,6 +1088,7 @@ pub(crate) fn host_frame(frame: &Value) -> Option<HostFrame> {
     match event.get("kind").and_then(Value::as_str)? {
         HOST_TOOL_CALL => Some(HostFrame::ToolCall(HostToolCall {
             session,
+            turn_id: text(params, "turn_id"),
             call_id,
             tool_use_id: text(event, "tool_use_id").unwrap_or_default(),
             name: text(event, "name")?,
@@ -1524,6 +1528,11 @@ mod tests {
             panic!()
         };
         assert_eq!((call.session.as_str(), call.call_id.as_str(), call.name.as_str()), ("s", "c", "n"));
+        assert_eq!(call.turn_id.as_deref(), Some("t"));
+        // A call made while the root session is idle names no turn.
+        let idle = json!({"jsonrpc": "2.0", "method": SESSION_EVENT, "params": {"session_id": "s", "turn_id": null, "event": {"kind": "host_tool_call", "call_id": "c", "name": "n"}}});
+        let Some(HostFrame::ToolCall(idle)) = host_frame(&idle) else { panic!() };
+        assert_eq!(idle.turn_id, None);
         assert_eq!((call.input.clone(), call.agent_session.as_deref()), (json!({"a": 1}), Some("sub")));
         assert_eq!((call.cwd.as_deref(), call.depth), (Some(std::path::Path::new("/w/.harnix/worktrees/x")), Some(2)));
         assert!(matches!(
