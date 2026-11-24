@@ -139,6 +139,11 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
   第一方扩展也一样，没有「内建」这种特权。
 - 要装扩展包时开 feature `wasm`（模式 2）或 `proc`（模式 3），链上 `packages` 并授予它 `extensions.manage`（`harnix::first_party::standard_with(packages())` 连同它的授予）；profile 的 `[ext.packages]` 照 [扩展包](harnix-ext-package.md) 配。
 - 产品可以给自己的商店换公钥与地址（`[ext.packages] store`、受信发布者），也可以不开商店，只用 `installFile` 装本地文件（签了名的照样验签，未签名的只在开发模式）。
+- **看 profile 解析成了什么：`<app> dev profile [--profile p]`。** 离线，不起进程、不碰状态目录：读 profile 文件、叠上命令行的旗标
+  （`--port`、`--scene`、`--model`、`--launch-link`、`--ui-dir` 写在 `dev` 前面，和起服务时一样），按节打印：`from`（`file` 文件写了这一节、
+  `product default` 没点名 profile 时产品给的 `[engine]`、`default` 什么都没写）、`flags`（盖在这一节上的旗标）、`value`（解析后的值）。
+  键名像密钥的字符串值（`key`、`token`、`secret`、`password`）打印成 `<redacted>`，`*_env`、`*_file` 这类只说密钥在哪的照常打印。
+  引擎设置（settings 各层）的「为什么」不在这里，在设置页的 `config.explain`。
 
 ## 8. 扩展包：两种载体共用的写法
 

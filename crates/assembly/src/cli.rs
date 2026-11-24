@@ -14,6 +14,9 @@ pub(crate) enum Command {
     /// Work with the interface this binary carries.
     #[command(subcommand)]
     Ui(UiCommand),
+    /// For the person developing a product: what this binary would do, said without starting it.
+    #[command(subcommand)]
+    Dev(DevCommand),
     /// Serve one Agix engine on a unix socket, as a daemon instance.
     ///
     /// What a `spawn` instance runs: this binary links Agix already, so the
@@ -104,6 +107,20 @@ impl DaemonCommand {
             names,
         })
     }
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum DevCommand {
+    /// Print the profile this binary would run on, resolved offline: each section, where it came
+    /// from (the file, the command line, the product's default, or nothing written), and its value.
+    ///
+    /// Flags before `dev` (`--port`, `--scene`, …) count as they do when serving. Nothing starts and
+    /// nothing is read but the file; a value that looks like a secret is printed as `<redacted>`.
+    Profile {
+        /// The profile to read (the same as the flag before `dev`).
+        #[arg(long)]
+        profile: Option<PathBuf>,
+    },
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -280,7 +297,17 @@ pub(crate) fn parse(app: &str, app_version: &str, args: Option<Vec<OsString>>) -
 /// given, so an unmentioned flag does not quietly reset a profile line to its
 /// own default.
 pub(crate) fn resolve_profile(cli: &Cli, default_engine: Option<&EngineProfile>, model_switch: bool) -> anyhow::Result<Profile> {
-    let mut profile = match &cli.profile {
+    resolve_profile_at(cli, cli.profile.as_deref(), default_engine, model_switch)
+}
+
+/// [`resolve_profile`] with the profile file given: `dev profile --profile`.
+fn resolve_profile_at(
+    cli: &Cli,
+    path: Option<&std::path::Path>,
+    default_engine: Option<&EngineProfile>,
+    model_switch: bool,
+) -> anyhow::Result<Profile> {
+    let mut profile = match path {
         Some(path) => Profile::load(path)?,
         None => {
             let mut profile = Profile::default();
@@ -313,6 +340,93 @@ pub(crate) fn resolve_profile(cli: &Cli, default_engine: Option<&EngineProfile>,
         profile.transport.launch_link = true;
     }
     Ok(profile)
+}
+
+/// `dev profile`: the resolved profile, section by section, with where each came from. Offline: the
+/// profile file is read, the flags applied, and nothing started.
+pub(crate) fn dev_profile(
+    cli: &Cli,
+    file: Option<&std::path::Path>,
+    default_engine: Option<&EngineProfile>,
+    model_switch: bool,
+) -> anyhow::Result<String> {
+    use serde_json::{json, Map, Value};
+
+    let path = file.or(cli.profile.as_deref());
+    let profile = resolve_profile_at(cli, path, default_engine, model_switch)?;
+    // Which sections the file writes: read again as plain TOML, as the parser read it.
+    let written: Vec<String> = match path {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("profile {}: {e}", path.display()))?;
+            toml::from_str::<toml::Table>(&text)?.keys().cloned().collect()
+        }
+        None => Vec::new(),
+    };
+    let in_file = |section: &str| written.iter().any(|w| w == section);
+    // The flags given, by the section each adjusts.
+    let flags = |section: &str| -> Vec<&'static str> {
+        let given: &[(&'static str, bool)] = match section {
+            "engine" => &[("--scene", cli.scene.is_some()), ("--scenes", !cli.scenes.is_empty()), ("--model", cli.model.is_some())],
+            "transport" => &[("--port", cli.port.is_some()), ("--host", cli.host.is_some()), ("--launch-link", cli.launch_link)],
+            "ui" => &[("--ui-dir", cli.ui_dir.is_some())],
+            _ => &[],
+        };
+        given.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect()
+    };
+    fn to<T: Serialize>(v: &T) -> Value {
+        serde_json::to_value(v).unwrap_or(Value::Null)
+    }
+    let sections: Vec<(&str, Value)> = vec![
+        ("engine", to(&profile.instances.engine)),
+        ("instances", to(&profile.instances.instances)),
+        ("instance_templates", to(&profile.instances.instance_templates)),
+        ("transport", to(&profile.transport)),
+        ("brand", to(&profile.brand)),
+        ("shell", to(&profile.shell)),
+        ("ui", to(&profile.ui)),
+        ("extensions", to(&profile.extensions)),
+        ("ext", json!(profile.ext)),
+    ];
+    let mut out = Map::new();
+    for (name, value) in sections {
+        let flags = flags(name);
+        // A flag on top of a section is said alongside the section's own origin.
+        let from = if in_file(name) {
+            "file"
+        } else if name == "engine" && path.is_none() && default_engine.is_some() {
+            "product default"
+        } else if name == "shell" && model_switch {
+            "product default (model_switch)"
+        } else {
+            "default"
+        };
+        out.insert(name.to_string(), json!({"from": from, "flags": flags, "value": redacted(value)}));
+    }
+    let shown = json!({"profile": path.map(|p| p.display().to_string()), "sections": out});
+    Ok(serde_json::to_string_pretty(&shown)?)
+}
+
+use serde::Serialize;
+
+/// A value whose key says it is a secret is not printed.
+fn redacted(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    const SECRET: &[&str] = &["key", "token", "secret", "password", "credential"];
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| {
+                    let lower = k.to_ascii_lowercase();
+                    // `*_env` and `*_file` name where a secret is, not the secret.
+                    let names_a_place = lower.ends_with("_env") || lower.ends_with("_file") || lower.ends_with("_path");
+                    let secret = SECRET.iter().any(|s| lower.contains(s)) && !names_a_place && v.is_string();
+                    (k, if secret { Value::String("<redacted>".into()) } else { redacted(v) })
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(redacted).collect()),
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -403,6 +517,57 @@ mod profile_tests {
         assert!(!named(&unwritten, false));
         assert!(!named(&off, true), "a product's default does not reopen what its profile closed");
         assert!(named(&on, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod dev_tests {
+    use super::*;
+
+    fn cli(argv: &[&str]) -> Cli {
+        Cli::try_parse_from(argv).unwrap()
+    }
+
+    #[test]
+    fn dev_profile_parses_with_its_own_profile_flag() {
+        let c = cli(&["harnix", "--port", "9", "dev", "profile", "--profile", "p.toml"]);
+        assert_eq!(c.port, Some(9));
+        let Some(Command::Dev(DevCommand::Profile { profile })) = c.command else { panic!("not dev profile") };
+        assert_eq!(profile.as_deref(), Some(std::path::Path::new("p.toml")));
+        assert!(is_subcommand("dev"));
+    }
+
+    #[test]
+    fn each_section_says_where_it_came_from() {
+        let dir = std::env::temp_dir().join(format!("harnix-dev-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.toml");
+        std::fs::write(&path, "[transport]\nport = 4000\n\n[ext.acme]\napi_key = \"sk-1\"\nkey_env = \"ACME_KEY\"\n").unwrap();
+        let engine = EngineProfile::new().scenes(["code"]);
+        let c = cli(&["harnix", "--port", "4100", "--model", "m1"]);
+        let shown = dev_profile(&c, Some(&path), Some(&engine), false).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&shown).unwrap();
+        let s = &v["sections"];
+        // The file wrote [transport], and the flag went on top of it.
+        assert_eq!((s["transport"]["from"].as_str(), s["transport"]["value"]["port"].as_u64()), (Some("file"), Some(4100)));
+        assert_eq!(s["transport"]["flags"], serde_json::json!(["--port"]));
+        // Not written, and a profile named: the library's engine, with a flag on it.
+        assert_eq!(s["engine"]["from"], "default");
+        assert_eq!(s["engine"]["flags"], serde_json::json!(["--model"]));
+        assert_eq!(s["engine"]["value"]["model"], "m1");
+        // No profile named: the product's engine.
+        let bare = dev_profile(&cli(&["harnix"]), None, Some(&engine), false).unwrap();
+        let bare: serde_json::Value = serde_json::from_str(&bare).unwrap();
+        assert_eq!(bare["sections"]["engine"]["from"], "product default");
+        assert_eq!(bare["sections"]["engine"]["value"]["scenes"], serde_json::json!(["code"]));
+        assert_eq!(bare["profile"], serde_json::Value::Null);
+        assert_eq!(s["brand"]["from"], "default");
+        // Secrets are not printed; where one is kept is.
+        assert_eq!(s["ext"]["from"], "file");
+        assert_eq!(s["ext"]["value"]["acme"]["api_key"], "<redacted>");
+        assert_eq!(s["ext"]["value"]["acme"]["key_env"], "ACME_KEY");
+        assert_eq!(v["profile"], path.display().to_string());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
