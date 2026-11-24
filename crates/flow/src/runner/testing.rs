@@ -210,9 +210,9 @@ impl ScriptedHost {
         g.settle_agent(task, AgentStatus::Done, output, None);
     }
 
-    /// The host forgets its sub-agents, as an engine that restarted does: none is found again.
-    pub fn forget_agents(&self) {
-        self.lock().agents.clear();
+    /// The host forgets sub-agent `task`, as an engine that restarted does: it is not found again.
+    pub fn forget_agent(&self, task: &str) {
+        self.lock().agents.retain(|a| a.task.task != task);
     }
 
     /// Called with each message sent, before its turn: what the session does about it besides.
@@ -728,8 +728,10 @@ mod tests {
         assert_eq!(h.agents_running(), 1);
         h.stop_agent(&parent, &again.task).await.unwrap();
         assert_eq!(h.agent_task(&parent, tag).await.unwrap().unwrap().status, AgentStatus::Stopped);
-        assert_eq!(h.agent_stops(), [(parent.clone(), again.task)]);
-        h.forget_agents();
+        assert_eq!(h.agent_stops(), [(parent.clone(), again.task.clone())]);
+        h.forget_agent(&again.task);
+        assert_eq!(h.agent_task(&parent, tag).await.unwrap().unwrap().task, started.task, "the older one now");
+        h.forget_agent(&started.task);
         assert_eq!(h.agent_task(&parent, tag).await.unwrap(), None);
     }
 

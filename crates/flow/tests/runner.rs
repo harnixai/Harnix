@@ -14,6 +14,11 @@ const T0: u64 = 1_794_787_200_000;
 
 /// The runner over the example pack (`packs/examples`), with `packs` over it when given.
 fn runner(host: Arc<ScriptedHost>, extra: Option<MemPacks>, data: &Path) -> (Arc<Runner>, Arc<Engine>) {
+    runner_with(host, extra, data, false)
+}
+
+/// [`runner`], the host starting sub-agents when `host_agents`.
+fn runner_with(host: Arc<ScriptedHost>, extra: Option<MemPacks>, data: &Path, host_agents: bool) -> (Arc<Runner>, Arc<Engine>) {
     let cfg = RunnerConfig {
         profiles: vec!["flow-harnix".into(), "flow-code".into()],
         submit_profiles: ["flow-harnix".to_string(), "flow-code".to_string()].into(),
@@ -39,7 +44,8 @@ fn runner(host: Arc<ScriptedHost>, extra: Option<MemPacks>, data: &Path) -> (Arc
             .with_main_scene("flow-harnix")
             .with_guarded(cfg.guarded.clone())
             .with_workspaces(data.join("workspaces"))
-            .with_layout(layout),
+            .with_layout(layout)
+            .with_host_agents(host_agents),
     );
     (Runner::new(engine.clone(), host, cfg), engine)
 }
@@ -480,4 +486,263 @@ async fn a_run_of_no_projects_own_directory_goes_unless_it_holds_its_deliverable
     assert_eq!(whats(&d.kept), ["workspace", "output_dir"]);
     assert!(d.kept[0].why.as_deref().unwrap().contains("deliverables"));
     assert!(out.join("report.md").is_file());
+}
+
+// ── sub-agents the host starts ──────────────────────────────────────────────────────────────
+
+/// A sub-agent station over the items, then a person.
+const FAN: &str = "{name: fan, inputs: {items: {schema: {type: array}}}, stations: [\
+    {id: check, foreach: '${inputs.items}', executor: {kind: agent, agent_type: reviewer, model: small}, skill: report, \
+     permissions: [{effect: allow, tools: [Write]}], output: {type: object, required: [ok]}, exit: [{kind: output}]},\
+    {id: sign, exit: [{kind: confirm}]}]}";
+
+fn fan_packs() -> MemPacks {
+    MemPacks::new().skill("report", "Report what you found.").flow(FAN)
+}
+
+async fn start_fan(rn: &Arc<Runner>, items: Value) -> String {
+    let input = CreateIn { flow: "fan".into(), subject: "the repo".into(), inputs: json!({"items": items}), ..Default::default() };
+    let o = rn.start_run(input, Actor::device("d")).await.unwrap();
+    let run = o.value["run"].as_str().unwrap().to_string();
+    rn.apply(o).await;
+    run
+}
+
+/// Wait until `ok` holds, the clock running.
+async fn until<F: Fn() -> bool>(what: &str, ok: F) {
+    tokio::time::timeout(Duration::from_secs(600), async {
+        while !ok() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what}"));
+}
+
+async fn station_is(engine: &Engine, run: &str, station: &str, status: StationStatus) -> RunRecord {
+    let deadline = tokio::time::timeout(Duration::from_secs(600), async {
+        loop {
+            let rec = engine.record(run).await.unwrap();
+            if rec.stations.get(station).is_some_and(|s| s.status == status) {
+                return rec;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    deadline.await.unwrap_or_else(|_| panic!("station {station} of {run} never {status:?}"))
+}
+
+/// The host starts each item's sub-agent under the run's main session, at most `agents_per_run`
+/// at once; none takes a turn of the main session, and each hands in by structured output.
+#[tokio::test(start_paused = true)]
+async fn sub_agents_the_host_starts_run_side_by_side_at_most_so_many_at_once() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.agent("check", vec![runner::AgentScript::Runs, runner::AgentScript::Runs, runner::AgentScript::Runs]);
+    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    rn.set_agents_per_run(2);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a", "b", "c"])).await;
+    until("two sub-agents started", || host.agents_running() == 2).await;
+    tokio::time::sleep(Duration::from_secs(90)).await;
+    assert_eq!(host.agents_started().len(), 2, "the third waits for a slot, its claim renewed");
+    let rec = engine.record(&run).await.unwrap();
+    assert!(rec.stations["check"].tasks.iter().all(|t| t.status == TaskStatus::Claimed), "{:?}", rec.stations["check"].tasks);
+
+    let main = main_of(&engine, &run).await;
+    assert!(host.sent_to(&main).is_empty(), "no turn of the main session");
+    let spec = &host.agents_started()[0];
+    assert_eq!(spec.parent, main);
+    assert!(spec.tag.starts_with(&format!("flow:{run}/check/")) && spec.tag.contains('@'), "{}", spec.tag);
+    assert_eq!(spec.agent_type.as_deref(), Some("reviewer"));
+    assert_eq!(spec.model.as_deref(), Some("small"));
+    assert_eq!(spec.disallowed_tools, [TOOL_SUBMIT]);
+    assert_eq!(spec.output_schema, Some(json!({"type": "object", "required": ["ok"]})));
+    assert!(spec.prompt.contains("You are a sub-agent of this run's main agent") && spec.prompt.contains("Report what you found."), "{}", spec.prompt);
+    // Its own session is the task's, recorded on it.
+    let first = host.agent_tasks()[0].clone();
+    let task_of = |rec: &RunRecord| rec.stations["check"].tasks.iter().find(|t| t.session == first.agent).cloned();
+    assert!(task_of(&rec).is_some(), "{:?}", rec.stations["check"].tasks);
+
+    // One is over: the third takes its slot.
+    host.finish_agent(&first.task, Some(json!({"ok": true})));
+    until("the third started", || host.agents_started().len() == 3).await;
+    assert_eq!(host.agents_running(), 2);
+    for t in host.agent_tasks().into_iter().filter(|t| !t.status.is_over()) {
+        host.finish_agent(&t.task, Some(json!({"ok": true})));
+    }
+    let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
+    assert!(rec.stations["check"].tasks.iter().all(|t| t.output == Some(json!({"ok": true})) && t.attempt == 1));
+    let agents = rn.agents_of(&run);
+    assert_eq!(agents.len(), 3, "{agents:#?}");
+    assert!(agents.iter().all(|a| a["status"] == "done" && a["flow"]["station"] == "check" && a["agent_type"] == "reviewer"), "{agents:#?}");
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
+/// A busy host is asked again later, which is no failed attempt; the sub-agent's question is
+/// judged by its task's permissions; what it spent is counted on its task.
+#[tokio::test(start_paused = true)]
+async fn a_busy_host_is_asked_again_and_a_sub_agents_question_is_judged_by_its_task() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    let usage = Usage { input_tokens: 120, output_tokens: 30, ..Default::default() };
+    host.agent(
+        "check",
+        vec![
+            runner::AgentScript::Busy,
+            runner::AgentScript::Busy,
+            runner::AgentScript::Asks {
+                tool: "Write".into(),
+                paths: vec![],
+                input: json!({"file_path": "notes.md"}),
+                then: Box::new(runner::AgentScript::Hands { output: json!({"ok": true}), usage: Some(usage) }),
+            },
+        ],
+    );
+    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a"])).await;
+    let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
+    let t = &rec.stations["check"].tasks[0];
+    assert_eq!((t.attempt, t.output.clone()), (1, Some(json!({"ok": true}))), "busy twice, then started: one attempt");
+    assert_eq!(t.usage.input_tokens, 120);
+    assert_eq!(t.usage.output_tokens, 30);
+    assert_eq!(host.agents_started().len(), 3);
+    let main = main_of(&engine, &run).await;
+    let answers = host.answers();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert_eq!((answers[0].0.as_str(), &answers[0].2), (main.as_str(), &Decision::Allow), "on the parent session");
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
+/// An output the flow does not take starts another sub-agent with what was wrong; a second one
+/// that is right passes.
+#[tokio::test(start_paused = true)]
+async fn a_sub_agents_output_the_flow_refuses_is_fixed_by_another() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.agent(
+        "check",
+        vec![
+            runner::AgentScript::Hands { output: json!({"nothing": 1}), usage: None },
+            runner::AgentScript::Hands { output: json!({"ok": true}), usage: None },
+        ],
+    );
+    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a"])).await;
+    let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
+    assert_eq!(rec.stations["check"].tasks[0].attempt, 1);
+    let started = host.agents_started();
+    assert_eq!(started.len(), 2);
+    assert_eq!(started[0].tag, started[1].tag, "the same claim's");
+    let p = &started[1].prompt;
+    assert!(p.starts_with(&started[0].prompt), "the task as before");
+    assert!(p.contains("\"nothing\": 1") && p.contains("The flow did not take it"), "{p}");
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
+/// After a restart the claim's sub-agent is asked for by its tag: one over is taken as it ended,
+/// one still running is waited for, one the host no longer knows is started again — all under the
+/// same claims.
+#[tokio::test(start_paused = true)]
+async fn a_restart_finds_each_claims_sub_agent_by_its_tag() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.agent("check", vec![runner::AgentScript::Runs, runner::AgentScript::Runs, runner::AgentScript::Runs]);
+    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a", "b", "c"])).await;
+    until("three sub-agents started", || host.agents_running() == 3).await;
+    assert!(rn.stop(Duration::from_secs(5)).await);
+    let tasks = host.agent_tasks();
+    // While nobody watches: one is over, one runs on, the host forgets the third.
+    host.finish_agent(&tasks[0].task, Some(json!({"ok": true})));
+    host.forget_agent(&tasks[2].task);
+    let before = engine.record(&run).await.unwrap();
+    let tokens: Vec<String> = before.stations["check"].tasks.iter().map(|t| t.lease.clone().unwrap().token).collect();
+
+    let again = Runner::new(engine.clone(), host.clone(), RunnerConfig { lease_ms: 60_000, ..Default::default() });
+    again.start().await;
+    until("the forgotten one started again", || host.agents_started().len() == 4).await;
+    let restarted = host.agents_started()[3].clone();
+    assert_eq!(restarted.tag, host.agents_started()[2].tag, "under the same claim");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let rec = engine.record(&run).await.unwrap();
+    let done: Vec<&TaskRec> = rec.stations["check"].tasks.iter().filter(|t| t.status == TaskStatus::Submitted).collect();
+    assert_eq!(done.len(), 1, "the one over was taken: {:?}", rec.stations["check"].tasks);
+    assert_eq!(host.agents_started().len(), 4, "the one running was not started again");
+    for t in host.agent_tasks().into_iter().filter(|t| !t.status.is_over()) {
+        host.finish_agent(&t.task, Some(json!({"ok": true})));
+    }
+    let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
+    let after: Vec<u32> = rec.stations["check"].tasks.iter().map(|t| t.attempt).collect();
+    assert_eq!(after, [1, 1, 1], "no attempt failed");
+    assert_eq!(tokens.len(), 3);
+    assert!(again.stop(Duration::from_secs(5)).await);
+}
+
+/// A run cancelled while its sub-agent works stops it.
+#[tokio::test(start_paused = true)]
+async fn cancelling_a_run_stops_its_sub_agents() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.agent("check", vec![runner::AgentScript::Runs]);
+    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a"])).await;
+    until("the sub-agent started", || host.agents_running() == 1).await;
+    let o = engine.cancel(&run, "enough", Actor::device("d")).await.unwrap();
+    rn.apply(o).await;
+    until("the sub-agent was stopped", || !host.agent_stops().is_empty()).await;
+    let main = main_of(&engine, &run).await;
+    assert_eq!(host.agent_stops(), [(main, host.agent_tasks()[0].task.clone())]);
+    assert_eq!(host.agents_running(), 0);
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
+/// A host that starts no sub-agents under an engine built to have it start them fails the task
+/// and says why.
+#[tokio::test(start_paused = true)]
+async fn a_host_that_starts_no_sub_agents_fails_the_task_with_why() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a"])).await;
+    let failed = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let rec = engine.record(&run).await.unwrap();
+            if let Some(e) = rec.stations["check"].tasks[0].error.clone() {
+                return e;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the task failed");
+    assert!(failed.contains("starts no sub-agents"), "{failed}");
+    assert!(host.agents_started().is_empty());
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
+/// Frames of the parent were dropped: the task waiting for its sub-agent asks the host, and one
+/// the host no longer knows is started again under the same claim.
+#[tokio::test(start_paused = true)]
+async fn after_dropped_frames_the_host_is_asked_for_the_sub_agent() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.agent("check", vec![runner::AgentScript::Runs, runner::AgentScript::Hands { output: json!({"ok": true}), usage: None }]);
+    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a"])).await;
+    until("the sub-agent started", || host.agents_running() == 1).await;
+    let main = main_of(&engine, &run).await;
+    host.forget_agent(&host.agent_tasks()[0].task);
+    host.push(&main, runner::Frame::Lagged);
+    let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
+    assert_eq!(rec.stations["check"].tasks[0].attempt, 1);
+    let started = host.agents_started();
+    assert_eq!((started.len(), started[0].tag == started[1].tag), (2, true));
+    assert!(rn.stop(Duration::from_secs(5)).await);
 }

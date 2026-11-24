@@ -88,7 +88,7 @@ pub const NUDGE_STRUCTURED: &str = "Your flow task is not handed in yet. Call th
      above. If you cannot do the task, say why.";
 
 /// How many times an output the station still judges unmet is sent back to be fixed.
-const CORRECTIONS: u32 = 2;
+pub(crate) const CORRECTIONS: u32 = 2;
 
 /// How a turn ended, as the loop reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -345,7 +345,7 @@ where
 
 /// The station's failed checks that are this task's output to fix: `None` when nothing failed
 /// that the session can fix (it waits for a gate, a person or other tasks, or it passed).
-async fn failed_checks(rn: &Runner, key: &TaskKey) -> Option<String> {
+pub(crate) async fn failed_checks(rn: &Runner, key: &TaskKey) -> Option<String> {
     let v = rn.engine().get(&key.run).await.ok()?;
     corrections_for(&v, &key.station, &key.task)
 }

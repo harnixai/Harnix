@@ -368,8 +368,21 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
 /// The protocol layer, the rules, then the skill (`${output_dir}` in it put in), from the packs
 /// of the run's project.
 fn task_message_of(job: &SessionJob, packs: &dyn crate::kernel::host::Packs, output_dir: Option<&str>) -> String {
+    let skill = job.skill.as_ref().map(|s| (s.as_str(), job.skill_digest.as_deref()));
+    task_message_from(&job.protocol, &job.rules, skill, packs, output_dir)
+}
+
+/// [`task_message_of`] from its parts: the protocol layer, the rules with their pinned digests,
+/// the skill with its own.
+pub(crate) fn task_message_from(
+    protocol: &str,
+    rules_pinned: &[(String, Option<String>)],
+    skill_pinned: Option<(&str, Option<&str>)>,
+    packs: &dyn crate::kernel::host::Packs,
+    output_dir: Option<&str>,
+) -> String {
     let mut rules = vec![];
-    for (name, pinned) in &job.rules {
+    for (name, pinned) in rules_pinned {
         match packs.rule(name) {
             Some((text, digest)) => {
                 if pinned.as_ref().is_some_and(|d| *d != digest) {
@@ -381,18 +394,18 @@ fn task_message_of(job: &SessionJob, packs: &dyn crate::kernel::host::Packs, out
         }
     }
     let mut skill = None;
-    if let Some(name) = &job.skill {
+    if let Some((name, pinned)) = skill_pinned {
         match packs.skill(name) {
             Some((body, digest)) => {
-                if job.skill_digest.as_ref().is_some_and(|d| *d != digest) {
+                if pinned.is_some_and(|d| d != digest) {
                     tracing::warn!(skill = name, "the skill changed since the station was entered");
                 }
-                skill = Some((name.clone(), skill_with_output_dir(&body, output_dir)));
+                skill = Some((name.to_string(), skill_with_output_dir(&body, output_dir)));
             }
             None => tracing::warn!(skill = name, "skill not found"),
         }
     }
-    task_message(&job.protocol, &rules, skill.as_ref().map(|(n, b)| (n.as_str(), b.as_str())))
+    task_message(protocol, &rules, skill.as_ref().map(|(n, b)| (n.as_str(), b.as_str())))
 }
 
 #[cfg(test)]

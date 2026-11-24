@@ -12,7 +12,10 @@
 //! station's limit so holds in a session that every station shares. A turn that works on no task
 //! (a person talking to the main Agent) is asked of the person as ever. The main session's watch
 //! also counts each turn's tokens on the task it worked on, or on the run (`Engine::account`), and
-//! notes the sub-agents it starts.
+//! notes the sub-agents it starts. The sub-agents the runner has the host start under it
+//! (`agent.rs`) report on its frames, part of no turn: what becomes of each goes to the task
+//! waiting for it, and its questions are judged by that task's permissions — a question the host
+//! could not put down to one of them is a person's.
 
 use std::sync::Arc;
 
@@ -20,7 +23,7 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 
 use super::dispatch::settle_quiet;
-use super::host::{Decision, Frame, OpenSpec, SessionId, Watch};
+use super::host::{AgentStatus, Decision, Frame, OpenSpec, SessionId, Watch};
 use super::session::{asks_of, session_root};
 use super::state::Binding;
 use super::Runner;
@@ -168,10 +171,13 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
     let mut turns: std::collections::HashMap<String, Option<Binding>> = std::collections::HashMap::new();
     // `Agent` calls of the main Agent: the call → what it named the sub-agent.
     let mut agent_calls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    // Tool calls, newest last — (call, tool, input): what a question about a call is judged on.
-    let mut inputs: std::collections::VecDeque<(String, String, Value)> = Default::default();
+    // Tool calls, newest last — (call, tool, input, the sub-agent's session when one's): what a
+    // question about a call is judged on.
+    let mut inputs: std::collections::VecDeque<(String, String, Value, Option<SessionId>)> = Default::default();
     // Questions held for a person: the call (the question's id when it names none) → the task.
     let mut held: std::collections::HashMap<String, Binding> = Default::default();
+    // The same for the sub-agents the runner started: by tag, until the sub-agent works again.
+    let mut agent_held: std::collections::HashMap<String, Binding> = Default::default();
     loop {
         let frame = tokio::select! {
             f = watching.frames.next() => f,
@@ -201,12 +207,12 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
                     count(rn, run, task, u).await;
                 }
             }
-            Frame::ToolCall { call, tool, input, .. } => {
+            Frame::ToolCall { call, tool, input, agent, .. } => {
                 if main && tool == "Agent" {
                     let d = input.get("description").and_then(Value::as_str).unwrap_or_default();
                     agent_calls.insert(call.clone(), d.to_string());
                 }
-                inputs.push_back((call, tool, input));
+                inputs.push_back((call, tool, input, agent));
                 if inputs.len() > CALLS_KEPT {
                     inputs.pop_front();
                 }
@@ -228,10 +234,10 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
                 };
                 // By the call; a sub-agent's question names none — its latest call of the tool.
                 let input = match &call {
-                    Some(id) => inputs.iter().rev().find(|(k, _, _)| k == id),
-                    None => inputs.iter().rev().find(|(_, t, _)| *t == tool),
+                    Some(id) => inputs.iter().rev().find(|(k, _, _, _)| k == id),
+                    None => inputs.iter().rev().find(|(_, t, _, _)| *t == tool),
                 }
-                .map(|(_, _, v)| v.clone());
+                .map(|(_, _, v, _)| v.clone());
                 if let Some(b) = owner {
                     let question = Question { ask: &ask, tool: &tool, paths: &paths };
                     let asked_person = answer(rn, s, &question, input.as_ref(), &judging, &b).await;
@@ -258,6 +264,38 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
             Frame::AgentEnded { agent, ok, .. } if main => {
                 rn.state.note_agent(run, json!({"agent": agent, "status": if ok { "done" } else { "failed" }}));
             }
+            // A sub-agent the runner started: its news to the task waiting for it, which then
+            // works again if it waited for a person.
+            Frame::AgentTask(t) if main => {
+                if let Some((tag, _)) = rn.state.agent_news(s, &t) {
+                    if t.status != AgentStatus::Waiting {
+                        if let Some(b) = agent_held.remove(&tag) {
+                            unhold(rn, &b).await;
+                        }
+                    }
+                }
+            }
+            Frame::AgentAsked { task, agent, ask, call, tool, paths } if main => {
+                if !answers(&judging, &asked, &tool) {
+                    continue;
+                }
+                let Some((tag, b)) = rn.state.agent_binding(s, task.as_deref(), agent.as_deref()) else {
+                    tracing::info!(run, tool, "a sub-agent's question no task of the run's is known for: a person's");
+                    continue;
+                };
+                // By the call; else the sub-agent's latest call of the tool.
+                let input = match &call {
+                    Some(id) => inputs.iter().rev().find(|(k, _, _, _)| k == id),
+                    None => inputs.iter().rev().find(|(_, t, _, a)| *t == tool && (agent.is_none() || *a == agent)),
+                }
+                .map(|(_, _, v, _)| v.clone());
+                let question = Question { ask: &ask, tool: &tool, paths: &paths };
+                if answer(rn, s, &question, input.as_ref(), &judging, &b).await {
+                    agent_held.insert(tag, b);
+                }
+            }
+            // Frames were dropped: the tasks waiting for sub-agents under it ask the host.
+            Frame::Lagged if main => rn.state.agents_lagged(s),
             _ => {}
         }
     }
