@@ -226,6 +226,80 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
 
 type Done = (Option<String>, Option<String>, Option<&'static str>);
 
+/// What became of a run's worktree and branch when the run was deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Tidied {
+    /// Nothing to do: no worktree of its own, or merged or discarded already.
+    Nothing,
+    /// Taken away: the worktree when it was still there, the branch when it was.
+    Removed { worktree: Option<String>, branch: Option<String> },
+    /// Left, and why — as the engine says of a sub-agent's: `uncommitted changes`, `<n> commit(s)
+    /// not merged`, `a state git could not read`.
+    Kept { worktree: Option<String>, branch: String, why: String },
+    /// git refused to take it away.
+    Failed { worktree: Option<String>, branch: String, why: String },
+}
+
+/// Take away a deleted run's worktree and its branch, when nothing would be lost: no work left
+/// uncommitted (nor files git ignores in its output directory), and no commit on the branch the
+/// project's `HEAD` lacks. Otherwise both are left, and why. A child run's is its parent's.
+pub(crate) async fn tidy(engine: &Engine, rec: &RunRecord) -> Tidied {
+    let Some(w) = rec.worktree.clone().filter(|_| rec.workspace == crate::kernel::run::Workspace::Worktree) else {
+        return Tidied::Nothing;
+    };
+    if rec.parent.is_some() || w.settled() {
+        return Tidied::Nothing;
+    }
+    let Some(root) = rec.project_root.clone() else {
+        return Tidied::Nothing;
+    };
+    let own = engine.layout().map(|l| l.dir.clone());
+    let ours = engine.layout().map(|l| l.worktrees_root.clone());
+    let out = rec
+        .output_dir
+        .as_deref()
+        .and_then(|o| Path::new(o).strip_prefix(&w.path).ok())
+        .map(|r| r.to_string_lossy().into_owned())
+        .filter(|r| !r.is_empty());
+    let r = blocking(move || {
+        let (project, path) = (PathBuf::from(&root), PathBuf::from(&w.path));
+        let there = path.exists().then(|| w.path.clone());
+        let keep = |why: String| Tidied::Kept { worktree: there.clone(), branch: w.branch.clone(), why };
+        const UNREAD: &str = "a state git could not read";
+        if there.is_some() {
+            let wkts = ours.as_deref().and_then(|r| root_in_repo(&project, &w.prefix, r));
+            match git::dirty(&path, own.as_deref(), wkts.as_deref()) {
+                Ok(true) => return keep("uncommitted changes".into()),
+                Ok(false) => {}
+                Err(_) => return keep(UNREAD.into()),
+            }
+            match out.as_deref().map(|o| git::holds_ignored(&path, o)) {
+                Some(Ok(true)) => return keep("files git ignores in its output directory".into()),
+                Some(Err(_)) => return keep(UNREAD.into()),
+                _ => {}
+            }
+        }
+        match git::unmerged(&project, &w.branch) {
+            Ok(0) => {}
+            Ok(n) => return keep(format!("{n} commit(s) not merged")),
+            Err(_) => return keep(UNREAD.into()),
+        }
+        let had_branch = git::has_branch(&project, &w.branch).unwrap_or(true);
+        let fail = |why: String| Tidied::Failed { worktree: there.clone(), branch: w.branch.clone(), why };
+        if there.is_some() {
+            if let Err(e) = git::remove_worktree(&project, &path, ours.as_deref()) {
+                return fail(e);
+            }
+        }
+        if let Err(e) = git::delete_branch(&project, &w.branch, true) {
+            return fail(e);
+        }
+        Tidied::Removed { worktree: there.clone(), branch: had_branch.then(|| w.branch.clone()) }
+    })
+    .await;
+    r.unwrap_or_else(|e| Tidied::Failed { worktree: None, branch: String::new(), why: e })
+}
+
 /// The worktrees root's place in the project's repository (`.wkts`), when it is inside it.
 fn root_in_repo(project: &Path, prefix: &str, root: &Path) -> Option<String> {
     let mut top = project.canonicalize().ok()?;
@@ -629,6 +703,60 @@ mod tests {
             assert!(git::remove_worktree(p, &root.join("f-2"), Some(&root)).is_err());
             assert!(elsewhere.path().is_dir());
         }
+    }
+
+    /// Deleted, a run's worktree and branch go when nothing would be lost; one holding work not
+    /// committed, or commits the project lacks, stays — and the deletion says why.
+    #[tokio::test]
+    async fn a_deleted_runs_worktree_goes_only_when_it_holds_nothing_the_project_lacks() {
+        if !have_git() {
+            return;
+        }
+        let r = repo();
+        let p = r.path();
+        let data = tempfile::tempdir().unwrap();
+        let e = engine(data.path());
+        let rn = Runner::for_tests(e.clone(), ScriptedHost::new());
+        let what = |items: &[crate::runner::Item]| items.iter().map(|i| i.what.clone()).collect::<Vec<_>>();
+
+        // Clean: nothing written, nothing committed.
+        let run = started(&e, "f", p, Some(Workspace::Worktree)).await.unwrap();
+        let wt = PathBuf::from(e.record(&run).await.unwrap().worktree.unwrap().path);
+        e.cancel(&run, "done", by()).await.unwrap();
+        let d = rn.delete_run(&run, by()).await.unwrap().runs.remove(0);
+        assert!(d.deleted, "{d:?}");
+        assert!(what(&d.removed).contains(&"worktree".into()) && what(&d.removed).contains(&"branch".into()), "{d:?}");
+        assert!(!wt.exists());
+        assert_eq!(git_out(p, &["branch", "--list", "harnix/*"]), "");
+
+        // Work left uncommitted: kept, the run deleted all the same.
+        let (run, wt) = finished_with(&e, p, "b.txt", "b\n").await;
+        let d = rn.delete_run(&run, by()).await.unwrap().runs.remove(0);
+        assert!(d.deleted, "{d:?}");
+        let kept = d.kept.iter().find(|i| i.what == "worktree").expect("the worktree is kept");
+        assert_eq!((kept.why.as_deref(), kept.path.as_deref()), (Some("uncommitted changes"), wt.to_str()));
+        assert_eq!(kept.branch.as_deref(), Some(format!("harnix/flow/{run}").as_str()));
+        assert!(wt.join("b.txt").is_file());
+
+        // Committed on the branch, not merged: kept.
+        let run = started(&e, "f", p, Some(Workspace::Worktree)).await.unwrap();
+        let wt = PathBuf::from(e.record(&run).await.unwrap().worktree.unwrap().path);
+        std::fs::write(wt.join("c.txt"), "c\n").unwrap();
+        commit_all(&wt, "c");
+        e.cancel(&run, "done", by()).await.unwrap();
+        let d = rn.delete_run(&run, by()).await.unwrap().runs.remove(0);
+        let kept = d.kept.iter().find(|i| i.what == "worktree").expect("the worktree is kept");
+        assert_eq!(kept.why.as_deref(), Some("1 commit(s) not merged"));
+        assert!(wt.is_dir() && !git_out(p, &["branch", "--list", &format!("harnix/flow/{run}")]).is_empty());
+
+        // Kept as a branch earlier, merged since: the branch goes.
+        let (run, _) = finished_with(&e, p, "d.txt", "d\n").await;
+        end(&e, &run, WorktreeEnd::Kept, by()).await.unwrap();
+        let branch = format!("harnix/flow/{run}");
+        git_out(p, &["merge", "-q", "--ff-only", &branch]);
+        let d = rn.delete_run(&run, by()).await.unwrap().runs.remove(0);
+        assert_eq!(what(&d.removed).iter().filter(|w| *w == "worktree" || *w == "branch").count(), 1, "{d:?}");
+        assert_eq!(git_out(p, &["branch", "--list", &branch]), "");
     }
 
     #[tokio::test]

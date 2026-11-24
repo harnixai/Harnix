@@ -127,8 +127,9 @@ events are broadcast (`events()`), the runs it touched are projected into their 
 directories and told to the host (`changes()` → `Changed { runs, substantive }`, for a host that
 publishes them), the hooks are told, and each work item is started on a task of the runner's own.
 `start_run(input, by)` starts a run as the runner does (trust heard, worktree made, output
-directory claimed); `end_worktree`, `ensure_main`, `hook_status`, `agents_of`, `run_of_session`,
-`set_trust`, `hear` are the rest a host's methods call.
+directory claimed); `delete_run(run, by)` deletes one that is over (§3); `end_worktree`,
+`ensure_main`, `hook_status`, `agents_of`, `run_of_session`, `set_trust`, `hear` are the rest a
+host's methods call.
 
 `RunnerConfig` is what the host offers sessions and hands in: `profiles` (the scene names
 definitions write, which the catalog offers), `submit_profiles` (those whose sessions hand in with
@@ -156,6 +157,7 @@ runner keeps in run records:
 | `note(id, Note)` | a card for people in the session's record (`flow_propose`'s proposal) |
 | `project_trusted(root)` | whether the project is trusted (Harnix asks its engine) |
 | `run_over(run)` | the run is over: what the host made for it alone can go (default: nothing) |
+| `run_deleted(run, sessions)` | the run is being deleted: its sessions (main, keyed, the tasks' own) can go, and what else the host keeps for it; asked again when a deletion goes on, so a session gone already is fine (default: nothing) |
 
 `OpenSpec` carries the `key` (`flow:<run>/<station>/<task>@<token>` for a task's own session,
 `flow:<run>#<key>` for a shared one, `flow:<run>@main` for the main session), the `run`, `main`,
@@ -277,7 +279,15 @@ session. `opened_with` is the host's own JSON; the kernel only keeps it.
   operation and left out of `list` unless `RunQuery::deleting` asks for them alone.
   `Engine::forget(run)` then takes the record and history away (`RunStore::delete`, event
   `run.deleted`), children first. The kernel touches no file: a runner host calls
-  `Runner::delete_run`, which does both and takes away what the run left in between.
+  `Runner::delete_run(run, by)`, which does both and in between, run by run, takes away what the
+  run left — what the runner holds for it, its sessions (`SessionHost::run_deleted`), its process
+  directory, a run of no project's own directory, its worktree and branch. A worktree holding
+  uncommitted changes (or files git ignores in its output directory), or a branch with commits the
+  project's `HEAD` lacks, is kept, and so is a run of no project's directory holding its
+  deliverables; output directories are never deleted. It answers `Deleted { runs: [DeletedRun {
+  run, deleted, removed, kept, failed }] }`, each `Item { what, path, branch, why }`. Anything in
+  `failed` leaves that run marked (`deleted: false`): deleting it again goes on, every step finding
+  done what was done.
 - **Packs**: a `Packs` — `DirPacks::new([dirs…])` reads `flows/*.yaml`, `skills/<name>/SKILL.md`,
   `rules/*.md`, `policies/*.yaml`, `gates/*.yaml`, `hooks/*.yaml` from layered directories
   (`with_writable` for one that is saved into, `with_builtin` for a `MemPacks` underneath,
@@ -504,7 +514,9 @@ Added since, additions only (`FLOW_API_VERSION` stays 1):
   `FileStore` and `Hooked` delete), `RunRecord::deleting` with `DeleteRec { by, at }` (new, at the
   root), `RunSummary::deleting`, `RunQuery::ended_before` and `RunQuery::deleting`,
   `Engine::mark_deleted` and `Engine::forget`, `Op::DeleteRun`, the event `run.deleted`. A host that
-  builds `RunRecord` as a struct literal adds the field.
+  builds `RunRecord` as a struct literal adds the field. In the runner: `Runner::delete_run`,
+  `Deleted`, `DeletedRun` and `Item` (`#[non_exhaustive]`), `SessionHost::run_deleted` (default:
+  nothing), `ScriptedHost::deleted`.
 
 Migration: a host that used the kernel from `harnix-ext-flow` keeps `harnix_ext_flow::X` (it
 re-exports the whole library); one that depends on the library directly writes `harnix_flow::X`.

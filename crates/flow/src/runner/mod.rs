@@ -19,6 +19,7 @@
 //! hooks.rs     webhooks: queues, retries, signatures; the transport a host may replace
 //! project.rs   a run's output directory and process directory in its project; starting a run
 //! worktree.rs  a run in a worktree of its project: made at start, merged, kept or discarded after
+//! delete.rs    deleting a run that is over, with what it left: sessions, directories, worktree
 //! git.rs       the git command line worktree.rs works through
 //! trust.rs     a project's own packs: whether the project is trusted, as the host says
 //! tools.rs     the flow's three tools: flow_state, flow_submit, flow_propose
@@ -33,6 +34,7 @@
 pub mod host;
 pub mod testing;
 
+mod delete;
 mod dispatch;
 mod gate;
 mod git;
@@ -66,6 +68,7 @@ use crate::packs::{MemPacks, ProjectPacks, ProjectTrust};
 pub use host::{
     Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId, SessionInfo, ToolSpec, TurnEnd, Watch,
 };
+pub use delete::{Deleted, DeletedRun, Item};
 pub use hooks::{HookTransport, QUEUE_KEPT};
 pub use state::{Binding, TaskKey};
 pub use testing::{ScriptedHost, Turn};
@@ -265,6 +268,17 @@ impl Runner {
         worktree::end(&self.engine, run, how, by).await
     }
 
+    /// Delete a run that is over, and every run under it (children first): refused while any of
+    /// them is still going. Each is marked first, then what it left is taken away — its sessions
+    /// (`SessionHost::run_deleted`), its process directory, its own directory when it had no
+    /// project, its worktree and branch unless they hold work not merged into the project's
+    /// `HEAD` — and its record last. Output directories are kept. What could not be taken away
+    /// leaves the run marked, said in `failed`; deleting it again goes on from there. The host is
+    /// told the runs changed.
+    pub async fn delete_run(self: &Arc<Self>, run: &str, by: Actor) -> crate::Result<Deleted> {
+        delete::delete(self, run, by).await
+    }
+
     /// Open the run's main session if it has none (or the one it had is gone), and watch it.
     pub async fn ensure_main(self: &Arc<Self>, run: &str) -> Result<SessionId, String> {
         main::ensure_main(self, run).await
@@ -364,7 +378,8 @@ impl Runner {
         for run in &runs {
             if let Ok(rec) = self.engine.record(run).await {
                 self.state.prune_bindings(run, |b| state::binding_current(&rec, b));
-                if substantive {
+                // A run being deleted has its process directory taken away, not written again.
+                if substantive && rec.deleting.is_none() {
                     project::project_run(&self.engine, &rec);
                 }
             }

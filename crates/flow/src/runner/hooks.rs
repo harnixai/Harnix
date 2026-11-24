@@ -146,6 +146,12 @@ impl Hooks {
 
 /// Tell the hooks that want them about `events` (already committed).
 pub(crate) async fn notify(rn: &Arc<Runner>, events: &[Event]) {
+    notify_with(rn, events, None).await;
+}
+
+/// [`notify`], with the record of a run that is not in the store any more (one just deleted):
+/// its events are told as the run was.
+pub(crate) async fn notify_with(rn: &Arc<Runner>, events: &[Event], gone: Option<&crate::kernel::run::RunRecord>) {
     if events.is_empty() || rn.stopping() {
         return;
     }
@@ -157,7 +163,11 @@ pub(crate) async fn notify(rn: &Arc<Runner>, events: &[Event]) {
     let mut runs: HashMap<String, Option<(Value, Vec<HookDef>)>> = HashMap::new();
     for e in events {
         if !runs.contains_key(&e.run) {
-            let seen = engine.record(&e.run).await.ok().and_then(|r| {
+            let known = match gone.filter(|r| r.id == e.run) {
+                Some(r) => Some(r.clone()),
+                None => engine.record(&e.run).await.ok(),
+            };
+            let seen = known.and_then(|r| {
                 let hooks = engine.packs_for(r.project_root.as_deref()).hooks();
                 let summary = serde_json::to_value(r.summary()).ok()?;
                 Some((summary, hooks))

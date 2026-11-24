@@ -189,6 +189,37 @@ impl State {
     pub fn agents(&self, run: &str) -> Vec<Value> {
         lock(&self.agents).get(run).map(|(_, l)| l.clone()).unwrap_or_default()
     }
+
+    /// Forget everything held for `run`, a run being deleted: its sessions' bindings, the claims
+    /// in hand, its main session's watch and what was sent to it, its sub-agents, and the locks of
+    /// its sessions nobody holds.
+    pub fn forget_run(&self, run: &str) {
+        lock(&self.bindings).retain(|_, b| b.run != run);
+        lock(&self.active).retain(|k, _| k.run != run);
+        let watched: Vec<SessionId> = {
+            let mut g = lock(&self.watched);
+            let ids = g.iter().filter(|(_, r)| r.as_str() == run).map(|(s, _)| s.clone()).collect();
+            g.retain(|_, r| r != run);
+            ids
+        };
+        let mut sent = lock(&self.sent);
+        for id in &watched {
+            sent.remove(id);
+        }
+        sent.retain(|_, list| {
+            list.retain(|(_, b)| b.run != run);
+            !list.is_empty()
+        });
+        drop(sent);
+        lock(&self.agents).remove(run);
+        // A session's lock is named `flow:<run>` and then `#`, `/` or `@` (`session_key_of`).
+        let ours = |key: &str| {
+            key.strip_prefix("flow:")
+                .and_then(|k| k.strip_prefix(run))
+                .is_some_and(|rest| rest.starts_with(['#', '/', '@']))
+        };
+        lock(&self.session_locks).retain(|k, l| !(ours(k) && Arc::strong_count(l) == 1));
+    }
 }
 
 /// Whether a binding's claim still counts: its station open, its task claimed or handed in under
@@ -265,6 +296,31 @@ mod tests {
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0], json!({"agent": "s/a1", "call": "c1", "status": "done"}));
         assert!(st.agents("other").is_empty());
+    }
+
+    #[test]
+    fn forgetting_a_run_leaves_every_other_runs_state() {
+        let st = State::default();
+        let of = |run: &str| Binding { run: run.into(), ..binding("t") };
+        st.bind("s1", of("r-1"));
+        st.bind("s2", of("r-10"));
+        st.begin(&key(1), "t");
+        st.watch("main-1", "r-1");
+        st.watch("main-10", "r-10");
+        st.note_sent("main-1", "go", of("r-1"));
+        st.note_sent("main-10", "go", of("r-10"));
+        st.note_agent("r-1", json!({"agent": "a"}));
+        let held = st.session_lock("flow:r-1#run");
+        drop(st.session_lock("flow:r-1/a/a@t"));
+        drop(st.session_lock("flow:r-10#run"));
+        st.forget_run("r-1");
+        assert!(st.binding("s1").is_none() && st.binding("s2").is_some());
+        assert!(st.begin(&key(1), "t"), "the claim in hand is forgotten");
+        assert!(st.watched_run("main-1").is_none() && st.watched_run("main-10").is_some());
+        assert!(st.take_sent("main-1", "go").is_none() && st.take_sent("main-10", "go").is_some());
+        assert!(st.agents("r-1").is_empty());
+        assert_eq!(st.session_locks(), 2, "a lock still held, and the other run's, stay");
+        drop(held);
     }
 
     #[test]

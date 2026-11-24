@@ -105,8 +105,9 @@ Feature：
 开起来或重新看住，再去找过期的租约；`stop(grace)` 让它的任务不再等（运行不取消——下次启动会接着做）。引擎每次调用的结果都经
 `apply`（结果没点名运行时用 `apply_for(run, ..)`，整个 Result 用 `settle(result)`）：事件广播出去（`events()`），碰到的运行投影进
 过程目录并告诉宿主（`changes()` → `Changed { runs, substantive }`，给要发主题的宿主），钩子得到通知，每个工作项起在派工器自己
-的任务上。`start_run(input, by)` 照派工器的做法启动一个运行（先问信任、建 worktree、占输出目录）；`end_worktree`、
-`ensure_main`、`hook_status`、`agents_of`、`run_of_session`、`set_trust`、`hear` 是宿主的方法会用到的其余几个。
+的任务上。`start_run(input, by)` 照派工器的做法启动一个运行（先问信任、建 worktree、占输出目录）；`delete_run(run, by)`
+删一个已结束的运行（§3）；`end_worktree`、`ensure_main`、`hook_status`、`agents_of`、`run_of_session`、`set_trust`、`hear`
+是宿主的方法会用到的其余几个。
 
 `RunnerConfig` 是宿主提供给会话的和交进来的东西：`profiles`（定义里写的场景名，目录会列出来）、`submit_profiles`（其中用
 `flow_submit` 交付的）、`main_profile`、`project_profiles`（其会话需要项目的：没有项目的运行在自己的目录里做）、`guarded`
@@ -129,6 +130,7 @@ Feature：
 | `note(id, Note)` | 往会话记录里写一张给人看的卡片（`flow_propose` 的提案） |
 | `project_trusted(root)` | 项目是否受信（Harnix 问它的引擎） |
 | `run_over(run)` | 运行结束了：宿主专为它做的东西可以收回（缺省什么都不做） |
+| `run_deleted(run, sessions)` | 运行在删除：它的会话（主会话、按键共用的、任务自己的）和宿主专为它留的东西可以删；续删时会再问一次，会话已经没了不算错（缺省什么都不做） |
 
 `OpenSpec` 带 `key`（任务自己的会话 `flow:<运行>/<站>/<任务>@<token>`，共享的 `flow:<运行>#<键>`，主会话 `flow:<运行>@main`）、
 `run`、`main`、`profile`、主会话的 `title`、`project_root`、`Placement`（模型、provider、`effort`，以及 `instance`/`template`/
@@ -209,7 +211,11 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
 - **删除已结束的运行**：`Engine::mark_deleted(run, by)` 在一次提交里把它和它下面所有运行标成删除中（`RunRecord::deleting`）——
   其中有还在跑的就拒绝，消息里写明是哪个、在什么阶段——按先子后父交回；标了的运行其他操作一律拒绝，`list` 也不列，除非
   `RunQuery::deleting` 只要它们。之后 `Engine::forget(run)` 删掉记录与历史（`RunStore::delete`，事件 `run.deleted`），先子后父。
-  内核不碰文件：用派工器的宿主调 `Runner::delete_run`，它做这两步，中间收拾运行留下的东西。
+  内核不碰文件：用派工器的宿主调 `Runner::delete_run(run, by)`，它做这两步，中间一个运行一个运行地收拾它留下的东西——派工器
+  为它记着的、它的会话（`SessionHost::run_deleted`）、过程目录、没有项目的运行自己的目录、worktree 与分支。worktree 有没提交的
+  改动（或输出目录里有 git 忽略的文件）、分支上有项目 `HEAD` 里没有的提交，就留下；没有项目的运行的目录里有交付物也留下；输出
+  目录从来不删。交回 `Deleted { runs: [DeletedRun { run, deleted, removed, kept, failed }] }`，每项是 `Item { what, path, branch, why }`。
+  `failed` 里有东西，这个运行就保持标记（`deleted: false`）：再删一次接着做，做过的每一步都已是做完的样子。
 - **流程包**：一个 `Packs`——`DirPacks::new([dirs…])` 从分层目录读 `flows/*.yaml`、`skills/<name>/SKILL.md`、`rules/*.md`、
   `policies/*.yaml`、`gates/*.yaml`、`hooks/*.yaml`（`with_writable` 指定可写的一层，`with_builtin` 垫一个 `MemPacks`，
   `with_plugin` 挂插件的只读一层，`with_catalog` 给宿主认识的名字）；派工器用 `CatalogPacks` 再包一层。
@@ -370,6 +376,8 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 - **已结束的运行可以删**：`RunStore::delete`（缺省拒绝；`MemStore`、`FileStore`、`Hooked` 都实现了）、`RunRecord::deleting` 与
   `DeleteRec { by, at }`（新，在根上）、`RunSummary::deleting`、`RunQuery::ended_before` 与 `RunQuery::deleting`、
   `Engine::mark_deleted` 与 `Engine::forget`、`Op::DeleteRun`、事件 `run.deleted`。用结构体字面量建 `RunRecord` 的宿主补上这个字段。
+  派工器里：`Runner::delete_run`，`Deleted`、`DeletedRun`、`Item`（`#[non_exhaustive]`），`SessionHost::run_deleted`（缺省什么都不做），
+  `ScriptedHost::deleted`。
 
 迁移：从 `harnix-ext-flow` 用过来的宿主，`harnix_ext_flow::X` 仍然可用（它转出了整个库）；直接依赖本库的写 `harnix_flow::X`。
 这些改动之前写下的运行状态不再读：`show_in_space` 和光秃秃的会话 id 没有了，没有 `FORMAT` 的存储目录会被拒——清掉，或自己迁。
