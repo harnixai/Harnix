@@ -126,7 +126,7 @@ Harnix 自己发布的二进制 `harnix`（`crates/cli`）链进全部第一方�
 一个项目自己的设置（`<项目>/.harnix/` 下的设置、agent 类型、hook 脚本，项目里的 skill）是仓库内容。引擎缺省**不信任**项目：
 没受信的项目只能收紧设置，它自己的 hook、MCP 服务器、比下面几层更宽的权限与沙箱、自己的 provider 与模型端点、遥测去向、
 更宽的插件、替换同名类型的 agent、带命令的 skill 都被扣下，不生效。信任是**项目根**的属性，引擎记在全局层的
-`settings.local.json`（`project_trust.trusted`）里，和场景无关。
+`app.trusted_projects` 里，和场景无关。
 
 - **项目菜单「信任这个项目…」**：先重读这个项目的状态，在对话框里按类列出信任之后会开始生效的东西（每类后面是它点名的
   MCP 服务器、agent 类型、规则……），确认了才写。已受信的项目菜单里是「不再信任这个项目」，不用确认：它只删指向这个目录的那一条；
@@ -314,12 +314,13 @@ r.register("harnix-app.project.items", {
   `[shell] model_switch`，profile 不写时是产品自己的缺省（`AppBuilder::model_switch`，[Harnix 扩展](harnix-ext.md) §17.1）：`harnix` 二进制缺省开着，
   写 `model_switch = false` 关掉；库的缺省是关，应用不说就把换模型留给设置页。
   同一个菜单下面是这个会话的推理强度（`low` … `max`）与思考开关（`auto` / `off` / `on`），「随设置」是没有会话自己的值；
-  新会话的输入框里选的，建会话时经 `options.effort`、`options.thinking_mode` 给。
+  新会话的输入框里选的，建会话时经会话自己的设置层 `options.settings.model.effort`、`options.settings.model.thinking` 给。
+  改推理强度或思考开关要引擎重建会话：这一轮还在跑、或有后台任务时引擎拒绝（`SESSION_BUSY`），页面说明原因，等它停下再改。
 - **权限模式**：输入框里模型前面的权限按钮显示会话此刻所在的模式（询问、自动接受编辑、规划：只读、不询问、完全放行），菜单里换一个
   经 `harnix.session.setPermissionMode` **立即生效**，正在跑的一轮后面的工具调用也照新模式判，只对前台 space 的会话。设置不允许那么宽时
   引擎把它夹到设置允许的最宽处：页面说一句「设置只允许这个会话到……」，按钮与菜单也标出来，直到模式再变。显示的模式跟着引擎的变化走，
   模型自己进出 plan（`EnterPlanMode` / `ExitPlanMode`）、别的页面换的都一样。新会话的输入框里也有它，「随设置」是不另给，选了的建会话时经
-  `options.permission_mode` 给。
+  `options.settings.permissions.mode` 给。
 
 ### 4.1 首次运行
 
@@ -327,9 +328,9 @@ r.register("harnix-app.project.items", {
 
 | 卡（`home.card` 的 id） | 谁的 | 什么时候算做完 | 没做完时 |
 |---|---|---|---|
-| 模型（`settings.setup.model`，`order` 10） | `@harnix/settings` | `harnix.hello` 说有模型可用：配了 provider，或引擎启动时带着 `ANTHROPIC_*` 的密钥（同输入框上的「配置模型」提示；读不到 provider 时算有）。卡画出来时读一次，此后每关一次对话框（设置页就是在对话框里配的）再读 | 说还没有模型，「打开模型设置」到设置 · 模型与凭据 |
+| 模型（`settings.setup.model`，`order` 10） | `@harnix/settings` | `harnix.hello` 说有模型可用：引擎路由里的第一个 provider（`model.order` 的第一个；没配 provider 时是引擎自带的 `anthropic`）拿得到密钥（同输入框上的「配置模型」提示）。卡画出来时读一次，此后每关一次对话框（设置页就是在对话框里配的）再读 | 说还没有模型，「打开模型设置」到设置 · 模型与凭据 |
 | 项目（`harnix-app.setup.project`，20） | `@harnix/harnix-app` | `harnix-app.workspaces.list` 里有项目 | 说会话可以跑在一个项目（目录）里，「新建或选择项目…」打开添加项目的对话框（§3）；做完了是「打开项目」：到项目 space 并展开它 |
-| 场景与权限（`harnix-app.setup.scene`，30） | `@harnix/harnix-app` | 没有可读的完成状态：读过、点「知道了」或关掉就算 | 各一行：新会话缺省的场景（`hello.engine.scene` 和它的说明），缺省的权限模式（引擎设置的 `permission_mode`，经 `settings.describe` 按缺省场景读，读不到是 `default`）和它意味着什么。`code` 在、又不是缺省场景时，加一行推荐它，「用 code 新建会话…」打开停在 `code` 上的新会话对话框；「选场景与权限新建…」打开新会话对话框；「更改缺省…」到设置的权限一节 |
+| 场景与权限（`harnix-app.setup.scene`，30） | `@harnix/harnix-app` | 没有可读的完成状态：读过、点「知道了」或关掉就算 | 各一行：新会话缺省的场景（`hello.engine.scene` 和它的说明），缺省的权限模式（引擎设置的 `permissions.mode`，经 `settings.describe` 按缺省场景读，读不到是 `default`）和它意味着什么。`code` 在、又不是缺省场景时，加一行推荐它，「用 code 新建会话…」打开停在 `code` 上的新会话对话框；「选场景与权限新建…」打开新会话对话框；「更改缺省…」到设置的权限一节 |
 
 - **做完的一步**：这一页看着它从没做完变成做完的，画成做完（一个勾，模型那步写出新会话用的模型）；页面起来时就已经做完的，不画。
 - **关掉**：每张卡右上角的「不再显示」。关掉的记在这个浏览器的 `localStorage`（`harnix.setup.dismissed`，卡的 id 的数组），以后不再画。
@@ -601,6 +602,11 @@ product_id = "harnix"     # 程序自己的目录 ~/.<product_id>，也是项目
 Harnix app 的项目在项目根 `projects_dir`（`--data-dir`，缺省 `$HARNIX_DATA_DIR`，再缺省 `~/Documents`）里，工作区登记、归档、偏好在 `~/.<product_id>/ext/harnix-app/data/state.json`，会话标题在引擎里，
 对话在 `main` 的引擎目录（`~/.<product_id>/engine/`）里。
 
+模型 provider 的密钥不在任何设置文件里：设置页「模型与凭据」把它存进产品的密钥库，引擎给一个 provider 建客户端时，它的
+`api_key_env` 指的环境变量里没有，就向密钥库要。密钥库在 macOS 上是登录钥匙串（服务名「`<产品名> model providers`」，账户是
+provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）；状态目录被 `HARNIX_STATE_DIR` 挪走时（测试、第二份副本）
+一律用那份文件，不读写这个人自己的钥匙串。页面只知道存没存（`key_saved`）与引擎有没有拿到（`credential_present`），从不读回密钥。
+
 ### 7.3 `harnix.hello` 里的 `shell`
 
 外壳不读 profile，读握手之后 `harnix.hello` 的 `shell`：`brand {name, icon, product_id, project_dir}`、`runtime_modules`、`new_session`、
@@ -631,9 +637,9 @@ Harnix app 的项目在项目根 `projects_dir`（`--data-dir`，缺省 `$HARNIX
 由人用自己的编辑器或文件管理器打开。
 
 **隐私**：遥测是引擎对自己做了什么的记录，每个会话一个 JSONL，有项目的会话写在项目的 `.harnix/state/telemetry/` 下（随 `state/` 不进仓库），没有项目的写在引擎数据目录的 `telemetry/` 下，不含提示词、消息文本和工具的输入输出
-（`agix/docs/telemetry.md`）。字段 `telemetry_enabled` 与 `telemetry_url`（OTLP 端点，只有带导出支持的引擎才用）只写全局层，项目没有发言权。
+（`agix/docs/telemetry.md`）。字段 `telemetry.enabled` 与 `telemetry.otlp_endpoint`（OTLP 端点，只有带导出支持的引擎才用）只写全局层，项目没有发言权。
 引擎自己的缺省是开；**Harnix 的缺省是关**：实例建起来（非 attach 的承载方式，主实例 `main` 也在内）时，`harnix-instance` 在该实例全局层的 `settings.json`
-里缺 `telemetry_enabled` 就写 `false`（`crates/instance/src/defaults.rs`），已有值（开或关）不动，其余内容不动。
+里缺 `telemetry.enabled` 就写 `false`（`harnix_engine::tiers`），已有值（开或关）不动，其余内容不动。
 人在设置页里「清除」这一项后，下次启动会再写一次 `false`。
 
 **高级**：压缩（`compaction`）、执行参数（`execution`）、hooks（`hooks_config`）、团队（`team`）、检查点（`checkpoints`）的当前值，
