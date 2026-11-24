@@ -149,7 +149,7 @@ defineSuite("settings-models", { feature: "settings" }, {
 // Whether the engine has a key for a provider is its own word (`credential_present`), from what is
 // stored or the variable named. The engine builds a provider's client without its key and asks for
 // the key when a turn uses it, so a provider with none is written and routes; it says it has no key,
-// and a turn on it fails `no_credentials` (daemon_rpc_protocol.md, `config.setProvider`). What is
+// and a turn on it fails `no_credentials` (agix/docs/daemon_rpc_protocol.md, its provider settings). What is
 // checked here is the engine saying "missing" for a variable that is not set and "present" for one
 // that is, and the key's value never coming back.
 test("a provider's key from a variable is present as the engine says, and one whose variable is not set is missing", { tag: ["@feature:settings", "@layer:api"] }, async () => {
