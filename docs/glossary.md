@@ -126,7 +126,7 @@
 | **外壳核心** | `@harnix/shell` | 每个产品都要的那部分界面：外框、space 切换、对话区、会话菜单、设置面板的框、扩展包界面的运行时。不认识任何第一方 UI 包 |
 | **面** | surface，`[[surface]]` | 外壳的一块区域，扩展包的页面画在里面的一个隔离 iframe 里 |
 | **行内点** | `[inline]` | 扩展包在外壳自己的视图里声明的样子：工具行、流块卡片、命令、侧栏分组。外壳照声明画，不跑包里的代码 |
-| **桥** | `harnix-ui-bridge@2`，`@harnix/ext-sdk` | 扩展包的 iframe 与外壳之间的协议：一个 `MessageChannel` 端口上的请求、应答与事件。iframe 只能经它请外壳去做；它的调用在服务端可辨 |
+| **桥** | `harnix-ui-bridge@3`，`@harnix/ext-sdk` | 扩展包的 iframe 与外壳之间的协议：一个 `MessageChannel` 端口上的请求、应答与事件。iframe 只能经它请外壳去做；它的调用在服务端可辨 |
 | **space** | `space` | 总称：一块产品面。分两半，各有各的声明，用同一个 id 对上；单说 space 时看上下文是哪一半，要分清就说下面两个词 |
 | **界面 space** | 贡献点 `space` | 外壳里的那块：左栏 + 中区（缺省是对话）+ 右栏，原子注册 |
 | **后端 space** | `SpaceDecl`、清单的 `[[space]]`、`harnix.spaces.list`、`SPACE_MISMATCH` | 会话的归属：在它里面建的会话落在哪台实例、用哪个场景，会话永远属于建它的 space。由扩展声明，内核不认识任何 space id |

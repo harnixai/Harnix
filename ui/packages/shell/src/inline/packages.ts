@@ -7,7 +7,7 @@
  * Also the reader's choice of whether the mark is drawn, kept in this browser.
  */
 
-import type { Button, Command, Field, FlowBlock, Inline, PackagesList, SidebarGroup, ToolRow } from "@harnix/core";
+import type { Button, Command, Field, FlowBlock, Inline, PackagesList, SessionAction, Shortcut, SidebarGroup, ToolRow } from "@harnix/core";
 
 import type { App } from "../app.ts";
 
@@ -19,6 +19,8 @@ export type ButtonDecl = Button;
 export type FlowBlockDecl = FlowBlock;
 export type CommandDecl = Command;
 export type GroupDecl = SidebarGroup;
+export type SessionActionDecl = SessionAction;
+export type ShortcutDecl = Shortcut;
 
 /** One installed package, as the shell draws for it. */
 export interface RuntimePackage {

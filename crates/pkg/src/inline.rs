@@ -35,6 +35,22 @@
 //! by = "method"                 # `scene`, `field` (with `field = "<the session row's key>"`), or
 //! method = "sessions.group"     #   `method`: <id>.<method> {space, sessions} → {groups}
 //! other = "Everything else"     # the group for what no rule places
+//!
+//! [[inline.session_action]]     # an entry in a session's menu (and title bar): calls one of its methods
+//! id = "archive"                #   with the session: `{instance, session_id, space}`
+//! title = "Archive notes"
+//! icon = "file"                 # a shell glyph
+//! method = "notes.archive"      # one of its own, callable by a device (the `<id>.` is not written)
+//! at = ["menu"]                 # `header` (the title bar), `menu` (the session menu; the default)
+//! confirm = "Archive them?"     # the shell asks first
+//!
+//! [[inline.shortcut]]           # a key that runs one of its methods or opens one of its surfaces
+//! id = "open-board"
+//! title = "Open the board"      # what Settings → Shortcuts lists it as
+//! keys = "Mod+Shift+B"          # or { mac = "Meta+Alt+B", other = "Ctrl+Alt+B" }
+//! scope = "global"              # `global` (the default), `composer`, `sidebar`
+//! surface = "sidebar.tab:board" # a `modal:<id>` or `sidebar.tab:<id>` surface of its own, or
+//! # method = "notes.sync"       #   `method`: one of its own, called with `{space, session}`
 //! ```
 //!
 //! Every text is a string or a table of them by locale (`{ en = "…", zh-CN = "…" }`). Each point is
@@ -50,7 +66,23 @@ use serde_json::Value;
 use crate::manifest::{toml_to_json, Manifest, MANIFEST};
 
 /// The points `[inline]` may declare.
-pub const POINTS: &[&str] = &["tool_row", "flow_block", "command", "sidebar_group"];
+pub const POINTS: &[&str] = &[
+    "tool_row",
+    "flow_block",
+    "command",
+    "sidebar_group",
+    "session_action",
+    "shortcut",
+];
+
+/// Where a declared session action is asked: the title bar, the session's menu.
+pub const ACTION_AT: &[&str] = &["header", "menu"];
+
+/// Where a declared shortcut is in force.
+pub const SHORTCUT_SCOPES: &[&str] = &["global", "composer", "sidebar"];
+
+/// The surfaces a shortcut may open: a dialog, a tab of the right sidebar.
+pub const SHORTCUT_SURFACES: &[&str] = &["modal", "sidebar.tab"];
 
 /// The locales a text may be given in: the shell's.
 pub const LOCALES: &[&str] = &["en", "zh-CN"];
@@ -76,6 +108,10 @@ pub struct Inline {
     pub command: Vec<Command>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sidebar_group: Vec<SidebarGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub session_action: Vec<SessionAction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shortcut: Vec<Shortcut>,
 }
 
 /// A string, or one per locale.
@@ -185,6 +221,52 @@ pub struct SidebarGroup {
     pub other: Option<Text>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SessionAction {
+    /// Unique among the package's actions; the shell's id for it is `<package id>.<id>`.
+    pub id: String,
+    pub title: Text,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// One of the package's own `[[method]]`s, without the `<id>.` it is called by.
+    pub method: String,
+    /// Where it is asked (`ACTION_AT`); the session menu when absent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<Text>,
+}
+
+/// A key as written (`Mod+K`): the same on every platform, or one per platform (`mac`, `other`).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum Keys {
+    One(String),
+    ByPlatform(BTreeMap<String, String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Shortcut {
+    /// Unique among the package's shortcuts; the shell's name for it is `<package id>.<id>`.
+    pub id: String,
+    pub title: Text,
+    pub keys: Keys,
+    /// Where it is in force (`SHORTCUT_SCOPES`); everywhere when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// One of the package's own `[[method]]`s: called with `{space, session}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// One of its own surfaces, `<point>:<id>`, opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+}
+
 impl Inline {
     /// `[inline]` as the manifest has it: every point named, every field known.
     pub fn read(value: &toml::Value) -> Result<Self, String> {
@@ -224,8 +306,10 @@ impl Inline {
             || self.flow_block.len() > 16
             || self.command.len() > 8
             || self.sidebar_group.len() > 8
+            || self.session_action.len() > 8
+            || self.shortcut.len() > 8
         {
-            return refuse("`[inline]` declares more than a manifest may (32 tool rows, 16 blocks, 8 commands, 8 groupings)".into());
+            return refuse("`[inline]` declares more than a manifest may (32 tool rows, 16 blocks, 8 commands, 8 groupings, 8 session actions, 8 shortcuts)".into());
         }
         if !self.tool_row.is_empty() && manifest.component.is_none() {
             return refuse("a `tool_row` draws a call of one of its component's tools, and it has no component".into());
@@ -377,6 +461,86 @@ impl Inline {
                 text(other, &at, "other", MAX_TEXT, &[])?;
             }
         }
+        for action in &self.session_action {
+            let at = format!("the session action `{}`", action.id);
+            if !crate::manifest::valid_name(&action.id)
+                || !seen.insert(format!("session action {}", action.id))
+            {
+                return refuse(format!(
+                    "{at}: `id` is lowercase letters, digits and `-`, once"
+                ));
+            }
+            text(&action.title, &at, "title", MAX_TEXT, &[])?;
+            icon(action.icon.as_deref(), &at)?;
+            if let Some(confirm) = &action.confirm {
+                text(confirm, &at, "confirm", MAX_TEXT, &[])?;
+            }
+            if let Some(bad) = action.at.iter().find(|a| !ACTION_AT.contains(&a.as_str())) {
+                return refuse(format!(
+                    "{at}: `at` lists {}, not `{bad}`",
+                    ACTION_AT.join(" or ")
+                ));
+            }
+            if action.at.iter().collect::<BTreeSet<_>>().len() != action.at.len() {
+                return refuse(format!("{at}: `at` names a place twice"));
+            }
+            if !Self::device_method(manifest, &action.method) {
+                return refuse(format!(
+                    "{at}: it calls `{}`, which is not one of the package's `[[method]]`s a device may call",
+                    action.method
+                ));
+            }
+        }
+        for shortcut in &self.shortcut {
+            let at = format!("the shortcut `{}`", shortcut.id);
+            if !crate::manifest::valid_name(&shortcut.id)
+                || !seen.insert(format!("shortcut {}", shortcut.id))
+            {
+                return refuse(format!(
+                    "{at}: `id` is lowercase letters, digits and `-`, once"
+                ));
+            }
+            text(&shortcut.title, &at, "title", MAX_TEXT, &[])?;
+            if let Some(scope) = &shortcut.scope {
+                if !SHORTCUT_SCOPES.contains(&scope.as_str()) {
+                    return refuse(format!(
+                        "{at}: `scope` is one of {}, not `{scope}`",
+                        SHORTCUT_SCOPES.join(", ")
+                    ));
+                }
+            }
+            if let Err(why) = shortcut_keys(&shortcut.keys) {
+                return refuse(format!("{at}: {why}"));
+            }
+            match (&shortcut.method, &shortcut.surface) {
+                (Some(method), None) => {
+                    if !Self::device_method(manifest, method) {
+                        return refuse(format!(
+                            "{at}: it calls `{method}`, which is not one of the package's `[[method]]`s a device may call"
+                        ));
+                    }
+                }
+                (None, Some(surface)) => {
+                    let found = surface.split_once(':').is_some_and(|(point, sid)| {
+                        SHORTCUT_SURFACES.contains(&point)
+                            && manifest
+                                .surfaces
+                                .iter()
+                                .any(|s| s.point == point && s.id() == sid)
+                    });
+                    if !found {
+                        return refuse(format!(
+                            "{at}: `surface` is `modal:<id>` or `sidebar.tab:<id>` of a surface the package declares, not `{surface}`"
+                        ));
+                    }
+                }
+                _ => {
+                    return refuse(format!(
+                        "{at}: it takes a `method` to call or a `surface` to open, one of them"
+                    ))
+                }
+            }
+        }
         Ok(())
     }
 
@@ -405,6 +569,139 @@ impl Inline {
         );
         out
     }
+}
+
+/// A key's name as the shell writes it, read back as the physical key's `code`: a letter, a digit,
+/// a punctuation mark, an arrow or an editing key, `F1`–`F24`, or the code itself (`KeyK`).
+fn key_code(name: &str) -> Option<String> {
+    const PUNCTUATION: &[(&str, &str)] = &[
+        ("/", "Slash"),
+        ("\\", "Backslash"),
+        (",", "Comma"),
+        (".", "Period"),
+        (";", "Semicolon"),
+        ("'", "Quote"),
+        ("[", "BracketLeft"),
+        ("]", "BracketRight"),
+        ("-", "Minus"),
+        ("=", "Equal"),
+        ("`", "Backquote"),
+    ];
+    const NAMED: &[&str] = &[
+        "Enter", "Escape", "Space", "Tab", "Backspace", "Delete", "ArrowUp", "ArrowDown",
+        "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown",
+    ];
+    const ALIASES: &[(&str, &str)] = &[
+        ("esc", "Escape"),
+        ("up", "ArrowUp"),
+        ("down", "ArrowDown"),
+        ("left", "ArrowLeft"),
+        ("right", "ArrowRight"),
+        ("del", "Delete"),
+        ("return", "Enter"),
+        (" ", "Space"),
+    ];
+    let function = |n: &str| {
+        n.strip_prefix(['f', 'F'])
+            .and_then(|d| d.parse::<u8>().ok())
+            .is_some_and(|d| (1..=24).contains(&d) && !n.contains('+') && !n[1..].starts_with('0'))
+    };
+    let mut chars = name.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        if c.is_ascii_alphabetic() {
+            return Some(format!("Key{}", c.to_ascii_uppercase()));
+        }
+        if c.is_ascii_digit() {
+            return Some(format!("Digit{c}"));
+        }
+    }
+    if let Some((_, code)) = PUNCTUATION.iter().find(|(k, _)| *k == name) {
+        return Some((*code).to_string());
+    }
+    let lower = name.to_ascii_lowercase();
+    if let Some((_, code)) = ALIASES.iter().find(|(k, _)| *k == lower) {
+        return Some((*code).to_string());
+    }
+    if let Some(code) = NAMED.iter().find(|n| n.to_ascii_lowercase() == lower) {
+        return Some((*code).to_string());
+    }
+    if function(name) {
+        return Some(name.to_ascii_uppercase());
+    }
+    let known = (name.len() == 4
+        && name.starts_with("Key")
+        && name.as_bytes()[3].is_ascii_uppercase())
+        || (name.len() == 6
+            && name.starts_with("Digit")
+            && name.as_bytes()[5].is_ascii_digit())
+        || PUNCTUATION.iter().any(|(_, code)| *code == name)
+        || NAMED.contains(&name);
+    known.then(|| name.to_string())
+}
+
+/// A key as written (`Mod+Shift+K`) read for one platform: its modifiers `[ctrl, alt, shift, meta]`
+/// and the physical key; none when a modifier is unknown or repeated, or the key is not one.
+fn parse_chord(text: &str, mac: bool) -> Option<([bool; 4], String)> {
+    let mut parts: Vec<&str> = text.split('+').collect();
+    let key = parts.pop().filter(|k| !k.is_empty())?;
+    let mut held = [false; 4];
+    for raw in parts {
+        let slot = match raw.trim().to_ascii_lowercase().as_str() {
+            "mod" if mac => 3,
+            "mod" => 0,
+            "ctrl" | "control" => 0,
+            "alt" | "option" | "opt" => 1,
+            "shift" => 2,
+            "meta" | "cmd" | "command" => 3,
+            _ => return None,
+        };
+        if std::mem::replace(&mut held[slot], true) {
+            return None;
+        }
+    }
+    let trimmed = key.trim();
+    key_code(if trimmed.is_empty() { key } else { trimmed }).map(|code| (held, code))
+}
+
+/// Keys the page leaves to the browser or to editing text, whoever asks (the shell's own list).
+const RESERVED_KEYS: &[&str] = &[
+    "Mod+C", "Mod+V", "Mod+X", "Mod+A", "Mod+Z", "Mod+Shift+Z", "Mod+Y", "Mod+W", "Mod+T", "Mod+N",
+    "Mod+Q", "Mod+R", "Mod+L",
+];
+
+/// Why a declared key cannot be a command's, on each platform: written wrong, a key the page keeps
+/// for typing and the browser (a bare letter, Escape, copy and paste…).
+fn shortcut_keys(keys: &Keys) -> Result<(), String> {
+    let per: Vec<(bool, &str)> = match keys {
+        Keys::One(k) => vec![(true, k.as_str()), (false, k.as_str())],
+        Keys::ByPlatform(m) => {
+            if m.is_empty() || m.keys().any(|k| k != "mac" && k != "other") {
+                return Err("`keys` is a key, or a table of `mac` and `other` keys".into());
+            }
+            m.iter().map(|(p, k)| (p == "mac", k.as_str())).collect()
+        }
+    };
+    for (mac, written) in per {
+        let (held, code) = parse_chord(written, mac).ok_or_else(|| {
+            format!("`{written}` is not a key (written like \"Mod+K\": modifiers, then one key)")
+        })?;
+        let function = code.starts_with('F') && code[1..].chars().all(|c| c.is_ascii_digit());
+        if code == "Escape" || (!held[0] && !held[1] && !held[3] && !function) {
+            return Err(format!(
+                "`{written}` needs Ctrl, Alt or Meta (or is a function key): a bare key is taken from whoever is typing, and Escape is the shell's"
+            ));
+        }
+        if RESERVED_KEYS
+            .iter()
+            .filter_map(|r| parse_chord(r, mac))
+            .any(|r| r == (held, code.clone()))
+        {
+            return Err(format!(
+                "`{written}` is a key the page leaves to the browser and to editing text"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn tool_name(name: &str) -> bool {
@@ -774,5 +1071,80 @@ page = "side.html"
         );
         let m = parse(&format!("{BASE}{elsewhere}{frames}")).unwrap();
         assert_eq!(m.inline.sidebar_group.len(), 1);
+    }
+    const ACTIONS: &str = r#"
+[[inline.session_action]]
+id = "archive"
+title = { en = "Archive notes", zh-CN = "归档笔记" }
+icon = "file"
+method = "notes.add"
+at = ["header", "menu"]
+confirm = "Archive them?"
+
+[[inline.shortcut]]
+id = "open-board"
+title = "Open the board"
+keys = "Mod+Shift+B"
+scope = "sidebar"
+surface = "sidebar.tab:board"
+
+[[inline.shortcut]]
+id = "add"
+title = "Add a note"
+keys = { mac = "Meta+Alt+N", other = "Ctrl+Alt+N" }
+method = "notes.add"
+
+[[surface]]
+point = "sidebar.tab"
+id = "board"
+page = "board.html"
+"#;
+
+    #[test]
+    fn a_session_action_and_a_shortcut_read_and_check() {
+        let m = parse(&format!("{BASE}{ACTIONS}")).unwrap();
+        assert_eq!(m.inline.session_action[0].at, ["header", "menu"]);
+        assert_eq!(m.inline.shortcut.len(), 2);
+        let json = serde_json::to_value(&m.inline).unwrap();
+        assert_eq!(json["shortcut"][1]["keys"]["other"], serde_json::json!("Ctrl+Alt+N"));
+        assert_eq!(json["session_action"][0]["method"], serde_json::json!("notes.add"));
+    }
+
+    #[test]
+    fn a_session_action_and_a_shortcut_that_do_not_hold_together_are_refused_by_name() {
+        let cases: Vec<(String, &str)> = vec![
+            (ACTIONS.replace("method = \"notes.add\"\nat", "method = \"inside\"\nat"), "`inside`"),
+            (ACTIONS.replace("at = [\"header\", \"menu\"]", "at = [\"tool\"]"), "`at` lists header or menu"),
+            (ACTIONS.replace("id = \"archive\"", "id = \"Archive\""), "lowercase"),
+            (ACTIONS.replace("title = { en = \"Archive notes\", zh-CN", "title = { fr = \"x\", zh-CN"), "the locale `fr`"),
+            (ACTIONS.replace("\"Mod+Shift+B\"", "\"Mod+Shift+Nope\""), "is not a key"),
+            (ACTIONS.replace("\"Mod+Shift+B\"", "\"Mod+Mod+B\""), "is not a key"),
+            (ACTIONS.replace("\"Mod+Shift+B\"", "\"B\""), "needs Ctrl, Alt or Meta"),
+            (ACTIONS.replace("\"Mod+Shift+B\"", "\"Mod+C\""), "leaves to the browser"),
+            (ACTIONS.replace("mac = \"Meta+Alt+N\"", "linux = \"Meta+Alt+N\""), "`mac` and `other`"),
+            (ACTIONS.replace("scope = \"sidebar\"", "scope = \"everywhere\""), "`scope` is one of"),
+            (ACTIONS.replace("surface = \"sidebar.tab:board\"", "surface = \"sidebar.tab:nope\""), "`surface`"),
+            (ACTIONS.replace("surface = \"sidebar.tab:board\"", "surface = \"space:board\""), "`surface`"),
+            (ACTIONS.replace("surface = \"sidebar.tab:board\"", "surface = \"sidebar.tab:board\"\nmethod = \"notes.add\""), "one of them"),
+            (ACTIONS.replace("surface = \"sidebar.tab:board\"", ""), "one of them"),
+            (ACTIONS.replace("id = \"add\"", "id = \"open-board\""), "once"),
+        ];
+        for (inline, wanted) in cases {
+            let err = parse(&format!("{BASE}{inline}")).unwrap_err();
+            assert!(err.contains(wanted), "{wanted}: {err}");
+        }
+    }
+
+    #[test]
+    fn keys_are_read_as_the_shell_reads_them() {
+        for good in ["Mod+K", "Ctrl+Alt+ArrowUp", "Mod+Shift+\\", "Alt+/", "F5", "Meta+Digit1", "Ctrl+KeyK", "mod+k", "Alt+f12"] {
+            assert!(shortcut_keys(&Keys::One(good.into())).is_ok(), "{good}");
+        }
+        for bad in ["", "Mod+", "K", "Shift+K", "Escape", "Mod+Escape", "Mod+Mod+K", "Hyper+K", "Mod+F25", "Alt+F0", "Mod+Z", "Ctrl+C"] {
+            assert!(shortcut_keys(&Keys::One(bad.into())).is_err(), "{bad}");
+        }
+        // `Mod` is Ctrl or Meta by platform: a second Ctrl beside it is a repeat only where they meet.
+        assert!(parse_chord("Mod+Ctrl+K", true).is_some());
+        assert!(parse_chord("Mod+Ctrl+K", false).is_none());
     }
 }

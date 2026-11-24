@@ -11,7 +11,12 @@
  *   `<id>.complete` answers; a `/` candidate may name one of its methods, which choosing it
  *   runs. The menus are the shell's, as they are for every command;
  * - `sidebar.group` — not a registration: one of its spaces' left column, grouped as declared
- *   (`Grouping.tsx`). The product's own lists keep their grouping.
+ *   (`Grouping.tsx`). The product's own lists keep their grouping;
+ * - `session.action` — an entry in a session's menu or title bar that calls one of its methods with
+ *   the session (`{instance, session_id, space}`), after the shell's own confirmation if it says so;
+ * - `shortcut` — a key that calls one of its methods (`{space, session}`) or opens one of its own
+ *   surfaces (a dialog, a sidebar tab). The key is checked at install and again by the registry, and
+ *   the person can change it in Settings like any other.
  *
  * Followed from `packages.list`: a package that starts has its points drawn, one that stops or
  * is updated has them taken back (and registered afresh), without the page being reloaded.
@@ -19,12 +24,14 @@
 
 import type { Block, BlockOf } from "@harnix/core/state";
 import { useSyncExternalStore } from "react";
-import { t, type CommandCandidate, type CommandContext, type Contributions, type Point } from "@harnix/react";
+import { t, type ActionPlace, type ActionTarget, type CommandCandidate, type CommandContext, type Contributions, type Point, type ShortcutContext } from "@harnix/react";
 
 import type { App } from "../app.ts";
 import { APPS_LIST, APPS_TOPIC } from "../constants.ts";
 import { topicsOf } from "../topics.ts";
-import { packagesOf, toolNames, type CommandDecl, type RuntimePackage } from "./packages.ts";
+import { hostDialogs } from "../host-dialogs.tsx";
+import { openSurface } from "../surfaces/register.tsx";
+import { packagesOf, toolNames, type CommandDecl, type RuntimePackage, type SessionActionDecl, type ShortcutDecl } from "./packages.ts";
 import { InlineCard, type Entry } from "./Card.tsx";
 import { localized, words, type Text } from "./template.ts";
 import { InlineToolRow, inlineTitle } from "./ToolRow.tsx";
@@ -51,7 +58,7 @@ export function startInline(app: App): void {
         made.delete(id);
       }
       for (const a of running.values()) {
-        if (!made.has(a.id)) made.set(a.id, { key: declared(a), ids: register(app, a) });
+        if (!made.has(a.id)) made.set(a.id, { key: declared(a), ids: registerInline(app, a) });
       }
     });
   };
@@ -65,7 +72,7 @@ function declared(a: RuntimePackage): string {
 }
 
 /** Register what `a` declares; answers what was registered. */
-function register(app: App, a: RuntimePackage): [Point, string][] {
+export function registerInline(app: App, a: RuntimePackage): [Point, string][] {
   const r = app.registry;
   const made: [Point, string][] = [];
   const rows = new Map((a.inline.tool_row ?? []).flatMap((decl) => toolNames(a.id, decl.tool).map((name) => [name, decl] as const)));
@@ -102,7 +109,51 @@ function register(app: App, a: RuntimePackage): [Point, string][] {
     const contribution = command(app, a, decl);
     if (r.register("command", contribution, a.id)) made.push(["command", contribution.id]);
   }
+  for (const decl of a.inline.session_action ?? []) {
+    const contribution = sessionAction(app, a, decl);
+    if (r.register("session.action", contribution, a.id)) made.push(["session.action", contribution.id]);
+  }
+  for (const decl of a.inline.shortcut ?? []) {
+    const contribution = shortcut(app, a, decl);
+    if (r.register("shortcut", contribution, a.id)) made.push(["shortcut", contribution.id]);
+  }
   return made;
+}
+
+/** One declared session action: shown for a session (not for a tool call or a message), it calls the package's method with that session. */
+function sessionAction(app: App, a: RuntimePackage, decl: SessionActionDecl): Contributions["session.action"] {
+  const label = () => localized(decl.title);
+  return {
+    id: `${a.id}.${decl.id}`,
+    at: (decl.at?.length ? decl.at : ["menu"]) as ActionPlace[],
+    ...(decl.icon ? { icon: decl.icon } : {}),
+    label,
+    match: (target: ActionTarget) => target.kind === "session",
+    async run(target: ActionTarget) {
+      if (target.kind !== "session") return;
+      if (decl.confirm && !(await hostDialogs(app).confirm(localized(decl.confirm), { confirm: label() }))) return;
+      await app.call(`${a.id}.${decl.method}`, { instance: target.session.instance, session_id: target.session.sessionId, space: target.space });
+      app.notice(t("packages.command.done", { command: label() }));
+    },
+  };
+}
+
+/** One declared shortcut: a method of the package called with where the key was pressed, or one of its surfaces opened. */
+function shortcut(app: App, a: RuntimePackage, decl: ShortcutDecl): Contributions["shortcut"] {
+  return {
+    id: `${a.id}.${decl.id}`,
+    title: () => localized(decl.title),
+    keys: decl.keys,
+    ...(decl.scope ? { scope: decl.scope as ShortcutContext["scope"] } : {}),
+    async run(ctx: ShortcutContext) {
+      if (decl.surface) {
+        if (!openSurface(app, a.id, decl.surface)) app.notice(t("packages.shortcut.noSurface", { name: a.title, surface: decl.surface }), "error");
+        return;
+      }
+      if (!decl.method) return;
+      await app.call(`${a.id}.${decl.method}`, { space: ctx.space, session: ctx.session ? { instance: ctx.session.instance, session_id: ctx.session.sessionId } : null });
+    },
+  };
 }
 
 interface Candidate {

@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { BridgeError, PROTOCOL, admits, connect, inDialog, shellKey, type HarnixExt } from "../src/index.ts";
+import { BridgeError, PROTOCOL, admits, connect, inDialog, shellKey, sizedToContent, type HarnixExt } from "../src/index.ts";
 import { createMockHost, type MockHost } from "../src/mock.ts";
 
 let open: { host: MockHost; ext: HarnixExt }[] = [];
@@ -31,7 +31,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 describe("the bridge", () => {
   it("says hello and learns what it is", async () => {
     const { host, ext } = await connected({ ext: "acme.notes", point: "home.card", autoHeight: true, env: { theme: "dark", locale: "zh-CN" } });
-    expect(PROTOCOL).toBe("harnix-ui-bridge@2");
+    expect(PROTOCOL).toBe("harnix-ui-bridge@3");
     expect(host.requests[0]).toEqual({ method: "hello", params: { sdk: "0.1.0" } });
     expect(ext.surface).toMatchObject({ ext: "acme.notes", point: "home.card", autoHeight: true });
     expect(ext.env).toMatchObject({ theme: "dark", locale: "zh-CN", visible: true, modal: false });
@@ -247,5 +247,30 @@ describe("the auto-height reporter", () => {
     const { host } = await connected({ point: "home.card", autoHeight: true });
     const reported = (await host.next("resize")) as { height: number };
     expect(typeof reported.height).toBe("number");
+  });
+});
+
+describe("the right sidebar", () => {
+  it("opens a resource or a tab by the shell's request, and answers the tab", async () => {
+    const { host, ext } = await connected();
+    expect(await ext.sidebar.openResource("harnix-resource://file/a.md", { params: { line: 3 } })).toBe("tab-1");
+    expect(await ext.sidebar.openTab("acme.notes.board", { revealIfOpened: false })).toBe("tab-1");
+    const sent = host.requests.filter((r) => r.method.startsWith("sidebar."));
+    expect(sent).toEqual([
+      { method: "sidebar.openResource", params: { address: "harnix-resource://file/a.md", options: { params: { line: 3 } } } },
+      { method: "sidebar.openTab", params: { kind: "acme.notes.board", options: { revealIfOpened: false } } },
+    ]);
+  });
+
+  it("has no details.open or details.show any more", async () => {
+    const { ext } = await connected();
+    expect("details" in ext).toBe(false);
+  });
+});
+
+describe("where a frame is sized to its content", () => {
+  it("is a card, a section, a dialog and a panel on another extension's page; a place's own is filled", () => {
+    for (const point of ["home.card", "settings.section", "modal", "harnix-app.home.panels"]) expect(sizedToContent(point)).toBe(true);
+    for (const point of ["space", "space.tab", "details.panel", "sidebar.tab", "conversation.view"]) expect(sizedToContent(point)).toBe(false);
   });
 });

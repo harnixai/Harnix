@@ -106,7 +106,7 @@ test.describe("unsigned, under [ext.packages] dev", () => {
     expect(page.headers.get("referrer-policy")).toBe("no-referrer");
     const script = await fetch(`${base(backend)}/ext/${SHOWCASE_ID}/ui/frame/vendor/harnix-ext-sdk.js`);
     expect(script.headers.get("content-type")).toContain("javascript");
-    expect(await script.text()).toContain("harnix-ui-bridge@2");
+    expect(await script.text()).toContain("harnix-ui-bridge@3");
     expect((await fetch(`${base(backend)}/ext/${SHOWCASE_ID}/ui/../harnix-ext.toml`)).status).toBe(404);
     const shell = await fetch(`${base(backend)}/`);
     const pageCsp = shell.headers.get("content-security-policy") ?? "";

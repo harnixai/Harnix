@@ -104,6 +104,7 @@ export {
   type ActionPlace,
   type ActionTarget,
   type Badge,
+  type Declared,
   type Dispose,
   type PointSpec,
   type RegisterOptions,

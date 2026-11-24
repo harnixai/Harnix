@@ -2,7 +2,7 @@
 //!
 //! A surface is a region of the shell a package's page fills, in a sandboxed frame of its
 //! own (`/ext/<id>/ui/<page>`): an opaque origin, no network (`connect-src 'none'`), and only the
-//! shell's bridge to talk through (`harnix-ui-bridge@2`, `@harnix/ext-sdk`). The shell owns the
+//! shell's bridge to talk through (`harnix-ui-bridge@3`, `@harnix/ext-sdk`). The shell owns the
 //! frame around it — its title, loading, failure and reload — and everything the page asks for is
 //! done by the shell, filtered by what is written here.
 //!
@@ -22,6 +22,11 @@
 //! icon = "file"                  # the space's entry; a shell glyph
 //! order = 60
 //! center = "hidden"              # hidden | minimized | chat (no page: the conversation)
+//!
+//! [[surface]]
+//! point = "harnix-app.home.panels"   # a point another extension defines, by its full name:
+//! id = "notes"                       #   only if its definer takes surfaces (`accepts`)
+//! page = "frame/panel.html"
 //! ```
 //!
 //! # How the interface runs
@@ -49,6 +54,8 @@ use crate::signature::Trust;
 /// | `details.panel` | the right column's details, for items of `kinds` | an item is shown | another is |
 /// | `settings.section` | a section of Settings | Settings opens on it | Settings closes |
 /// | `home.card` | a card under a new conversation's composer (auto height) | the page shows it | it is left |
+/// | `sidebar.tab` | a tab type of the right sidebar (opened by `sidebar.openTab`, or from the guide page) | first opened | when the package stops |
+/// | `conversation.view` | a view of the centre beside the conversation, in the package's own spaces | chosen | another is chosen |
 /// | `modal` | a dialog the shell draws (`openModal`) | opened | closed |
 pub const POINTS: &[&str] = &[
     "space",
@@ -58,8 +65,31 @@ pub const POINTS: &[&str] = &[
     "details.panel",
     "settings.section",
     "home.card",
+    "sidebar.tab",
+    "conversation.view",
     "modal",
 ];
+
+/// Kernel points that are drawn from the manifest's `[inline]` or nothing a surface fills: a
+/// surface naming one gets this said, not the generic "unknown point".
+const NOT_SURFACES: &[&str] = &[
+    "tool.row",
+    "flow.block",
+    "sidebar.group",
+    "command",
+    "session.action",
+    "shortcut",
+];
+
+/// Whether `point` is written like one another extension defines (`<extension>.<name>`) rather
+/// than one of the kernel's. Whether it exists, and takes surfaces, is the shell's to say: the
+/// definer is code that runs in the page, so the manifest cannot know it.
+pub fn is_extension_point(point: &str) -> bool {
+    valid_dotted(point)
+        && point.contains('.')
+        && !POINTS.contains(&point)
+        && !NOT_SURFACES.contains(&point)
+}
 
 /// Shell-side methods a frame is never given, whatever its `calls` says: installing and configuring
 /// this Harnix, its devices and its other instances, uploading (the bridge proxies uploads), and
@@ -200,9 +230,11 @@ pub fn check(id: &str, interface: &Interface, surfaces: &[Surface]) -> Result<()
     let mut spaces = BTreeSet::new();
     for s in surfaces {
         let at = format!("the {} surface `{}`", s.point, s.id());
-        if !POINTS.contains(&s.point.as_str()) {
+        let foreign = is_extension_point(&s.point);
+        if !POINTS.contains(&s.point.as_str()) && !foreign {
             return Err(format!(
-                "{MANIFEST}: a surface's `point` is one of {}, not `{}`",
+                "{MANIFEST}: a surface's `point` is one of {}, or a point another extension \
+                 defines (`<extension>.<name>`), not `{}`",
                 POINTS.join(", "),
                 s.point
             ));
@@ -214,7 +246,13 @@ pub fn check(id: &str, interface: &Interface, surfaces: &[Surface]) -> Result<()
                 ));
             }
         }
-        if matches!(s.point.as_str(), "space.tab" | "settings.section" | "modal") && s.id.is_none()
+        // A tab's id is its kind, a panel's is one of several on another extension's page.
+        if (foreign
+            || matches!(
+                s.point.as_str(),
+                "space.tab" | "settings.section" | "modal" | "sidebar.tab"
+            ))
+            && s.id.is_none()
         {
             return Err(format!("{MANIFEST}: a {} surface needs an `id`", s.point));
         }
@@ -244,9 +282,10 @@ pub fn check(id: &str, interface: &Interface, surfaces: &[Surface]) -> Result<()
                     "{MANIFEST}: {at}: `center` is hidden, minimized or chat, not `{center}`"
                 ));
             }
-        } else if s.center.is_some() || s.icon.is_some() {
+        } else if s.center.is_some() || (s.icon.is_some() && s.point != "sidebar.tab") {
             return Err(format!(
-                "{MANIFEST}: {at}: `center` and `icon` are a space's (`point = \"space\"`)"
+                "{MANIFEST}: {at}: `center` is a space's (`point = \"space\"`), and `icon` a \
+                 space's or a sidebar tab's"
             ));
         }
         match (&s.page, s.point == "space" && center == "chat") {
@@ -300,8 +339,10 @@ pub fn check(id: &str, interface: &Interface, surfaces: &[Surface]) -> Result<()
         } else if !s.kinds.is_empty() {
             return Err(format!("{MANIFEST}: {at}: `kinds` are a details panel's"));
         }
-        if s.wide && s.point != "modal" {
-            return Err(format!("{MANIFEST}: {at}: `wide` is a modal's"));
+        if s.wide && s.point != "modal" && !foreign {
+            return Err(format!(
+                "{MANIFEST}: {at}: `wide` is a modal's, or a panel's on another extension's page"
+            ));
         }
         let scope = s.space.as_deref().unwrap_or("");
         if !seen.insert((s.point.clone(), scope.to_string(), s.id().to_string())) {
@@ -316,6 +357,13 @@ pub fn check(id: &str, interface: &Interface, surfaces: &[Surface]) -> Result<()
         if s.point == "space" {
             spaces.insert(scope.to_string());
         }
+    }
+    // A view of the centre is drawn for the package's own spaces only: its frame reaches no other.
+    if surfaces.iter().any(|s| s.point == "conversation.view") && spaces.is_empty() {
+        return Err(format!(
+            "{MANIFEST}: a `conversation.view` surface is drawn beside the conversation of the \
+             package's own spaces, and it has no `point = \"space\"` surface"
+        ));
     }
     for s in surfaces.iter().filter(|s| s.point.starts_with("space.")) {
         let space = s.space.as_deref().unwrap_or("");
@@ -386,6 +434,9 @@ mod tests {
             surface("point = \"settings.section\"\nid = \"notes\"\npage = \"settings.html\""),
             surface("point = \"home.card\"\npage = \"card.html\""),
             surface("point = \"modal\"\nid = \"edit\"\npage = \"edit.html\"\nwide = true"),
+            surface("point = \"sidebar.tab\"\nid = \"board\"\npage = \"tab.html\"\nicon = \"file\"\norder = 5"),
+            surface("point = \"conversation.view\"\npage = \"view.html\""),
+            surface("point = \"harnix-app.home.panels\"\nid = \"notes\"\npage = \"panel.html\"\nwide = true"),
         ];
         check(
             ID,
@@ -396,6 +447,25 @@ mod tests {
             &surfaces,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_surface_may_name_a_point_another_extension_defines() {
+        assert!(is_extension_point("harnix-app.home.panels"));
+        assert!(is_extension_point("flow.task.badge"));
+        // The kernel's own, and a name that is not one.
+        assert!(!is_extension_point("home.card"));
+        assert!(!is_extension_point("flow.block"));
+        assert!(!is_extension_point("panels"));
+        assert!(!is_extension_point("a..b"));
+        let one = |toml: &str| check(ID, &Interface::default(), &[surface(toml)]).unwrap_err();
+        assert!(one("point = \"harnix-app.home.panels\"\npage = \"a.html\"").contains("needs an `id`"));
+        assert!(one("point = \"harnix-app.home.panels\"\nid = \"a\"").contains("no `page`"));
+        assert!(one("point = \"harnix-app.home.panels\"\nid = \"a\"\npage = \"a.html\"\nicon = \"file\"").contains("`icon`"));
+        assert!(one("point = \"harnix-app.home.panels\"\nid = \"a\"\npage = \"a.html\"\nspace = \"acme.notes\"").contains("only a space's"));
+        assert!(one("point = \"session.action\"\npage = \"a.html\"").contains("one of"));
+        assert!(one("point = \"sidebar.tab\"\npage = \"a.html\"").contains("needs an `id`"));
+        assert!(one("point = \"conversation.view\"\npage = \"a.html\"").contains("no `point = \"space\"` surface"));
     }
 
     #[test]

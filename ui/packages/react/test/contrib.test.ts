@@ -184,6 +184,42 @@ describe("contribution API 3", () => {
     expect(r.refusals()).toEqual([]);
   });
 
+  it("takes a package's declared surface only where the definer said it accepts surfaces", () => {
+    const r = new Registry();
+    const panel = { id: "acme.notes.panel", title: () => "Notes", render: () => null };
+    // Declared before its point is defined, and again after: both kept, for a point that accepts.
+    r.register("harnix-app.home.panels", panel, "acme.notes", { declared: "surface" });
+    r.register("harnix-app.inbox", { id: "acme.notes.early" }, "acme.notes", { declared: "surface" });
+    r.activate("harnix-app", () => {
+      r.definePoint("harnix-app.home.panels", { kind: "render", accepts: { surface: true } });
+      r.definePoint("harnix-app.inbox", { kind: "register" });
+    });
+    expect(r.list("harnix-app.home.panels").map((c) => c.id)).toEqual(["acme.notes.panel"]);
+    expect(r.register("harnix-app.home.panels", { ...panel, id: "acme.notes.two" }, "acme.notes", { declared: "surface" })).toBe(true);
+    // A point that did not opt in refuses it, whether it came first or last; code registers there as before.
+    expect(r.list("harnix-app.inbox")).toEqual([]);
+    expect(r.register("harnix-app.inbox", { id: "acme.notes.late" }, "acme.notes", { declared: "surface" })).toBe(false);
+    expect(r.register("harnix-app.inbox", { id: "flow.source" }, "flow")).toBe(true);
+    expect(r.refusals().map((x) => [x.point, x.id])).toEqual([
+      ["harnix-app.inbox", "acme.notes.early"],
+      ["harnix-app.inbox", "acme.notes.late"],
+    ]);
+    expect(r.refusals()[0]!.reason).toContain("`accepts`");
+    expect(r.definitions().find((d) => d.name === "harnix-app.home.panels")?.accepts).toEqual({ surface: true });
+  });
+
+  it("refuses an `accepts` that is not `{ surface?: true }`, and a declared surface on a point nobody defines", () => {
+    const r = new Registry();
+    r.activate("system", () => {
+      expect(r.definePoint("system.a", { kind: "render", accepts: { inline: "action" } as never })).toBe(false);
+      expect(r.definePoint("system.b", { kind: "render", accepts: { surface: false } as never })).toBe(false);
+      expect(r.definePoint("system.c", { kind: "render", accepts: {} })).toBe(true);
+    });
+    r.register("nobody.point", { id: "x" }, "acme.notes", { declared: "surface" });
+    r.settle();
+    expect(r.refusals().map((x) => x.reason)).toEqual(["a point's `accepts` is `{ surface?: true }`", "a point's `accepts` is `{ surface?: true }`", "no one defines the point `nobody.point`"]);
+  });
+
   it("refuses a point outside the definer's name, a kernel point's name, and one defined twice", () => {
     const r = new Registry();
     r.activate("system", () => {

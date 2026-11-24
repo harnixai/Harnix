@@ -206,14 +206,14 @@ fn readers(cfg: &Config) -> Generated {
 /// `harnix-ext-packages`: `packages.list`'s rows, with the manifest's `[inline]` they carry.
 fn packages(cfg: &Config) -> Generated {
     use harnix_ext_packages::wire::*;
-    use harnix_pkg::inline::{Button, Command, Field, FlowBlock, Inline, SidebarGroup, Text, ToolRow};
+    use harnix_pkg::inline::{Button, Command, Field, FlowBlock, Inline, Keys, SessionAction, Shortcut, SidebarGroup, Text, ToolRow};
     Generated {
         path: "core/src/protocol/generated/packages.ts",
         text: joined(
             header(""),
             declarations![cfg;
                 // The manifest's `[inline]`: what the shell draws for a package from its declaration alone.
-                Text, Inline, ToolRow, FlowBlock, Field, Button, Command, SidebarGroup,
+                Text, Inline, ToolRow, FlowBlock, Field, Button, Command, SidebarGroup, SessionAction, Keys, Shortcut,
                 // The list.
                 PackagesList, Unreadable, PackagesRuntime, Sandbox, PackageRow, PackageRuntime, CallStats, Refusal,
                 RecentError, PackageHealth, ProcessFacts, PackageDescribed, CapabilityLine, UiModuleDecl,

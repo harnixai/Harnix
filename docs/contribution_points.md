@@ -62,6 +62,11 @@ Agix 插件的 `[[x-harnix-ui]]` 段是几个预编译的 ES 模块，Harnix 把
 
 第一方扩展定义的点：定义者的 UI 包 `definePoint`，后端在 `UiDecl` 里声明同一个点；别的包往里注册，没人定义时注册丢掉、
 进诊断，给了 `orElse` 的改调它（`@harnix/flow` 没有项目 space 时它的「任务」条目悄悄不注册）。
+这些点默认只给编进外壳的 UI 包与受信模块用代码注册；扩展包要在清单里往里放一个面，得定义者在 `definePoint` 时明说
+`accepts: { surface: true }`——那样点上的每条贡献就必须是 `{id, title(), order?, wide?, render(context)}` 的形状，外壳代包注册一条
+`render` 画它的 iframe（`context` 里能过 JSON 的部分作为框架的 `params`，函数不过去；这样的框架按内容定高）。没说的点，包的声明被拒、进诊断。
+目前只有 `harnix-app.home.panels` 这样做了；`harnix-app.project.items` 没有：一个条目要 `rows(root)`、`subscribe`、`open` 三样代码，
+清单里没有一种行内形状能承载它，硬拿 `accepts.inline` 凑一个等于新开一个只有它用的行内点。`accepts` 将来可以再加行内的一项，现在不留没人用的空位。
 `harnix-app` 的点的形状见 [Harnix app](harnix-app.md) §3.2、§3.3；`flow` 的两个点（任务行的标记、另一种起法）见同一篇 §3.2、§9.1。
 
 <!-- BEGIN GENERATED EXTENSION TABLE — see harnix_ext::catalog::render_extension_markdown -->
@@ -70,7 +75,7 @@ Agix 插件的 `[[x-harnix-ui]]` 段是几个预编译的 ES 模块，Harnix 把
 |---|---|---|---|---|---|
 | `harnix-app.project.items` | `harnix-app` | 注册 | 项目树里会话之外的一种条目（`{id, title(), rows(root), subscribe(fn), render(row), open(row), menu?(row), create?, projectMenu?(context)}`）：流程的任务 | 项目 space 的树画出时、条目的 `subscribe` 说变了时 | 每次交互(10⁰–10¹ 量级) |
 | `harnix-app.project.panels` | `harnix-app` | 呈现 | 项目概况页的一个区块（`{id, title(), order?, render(context)}`） | 项目的概况页画出时 | 每次交互(10⁰–10¹ 量级) |
-| `harnix-app.home.panels` | `harnix-app` | 呈现 | 首页的一个区块（`{id, title(), order?, wide?, render(context)}`）：全局统计、待我处理、最近会话、最近任务、定时、用量 | 首页画出时 | 每次交互(10⁰–10¹ 量级) |
+| `harnix-app.home.panels` | `harnix-app` | 呈现 | 首页的一个区块（`{id, title(), order?, wide?, render(context)}`）：全局统计、待我处理、最近会话、最近任务、定时、用量；扩展包也可以在清单里 `[[surface]] point = "harnix-app.home.panels"` 放一个面（`accepts: { surface: true }`） | 首页画出时 | 每次交互(10⁰–10¹ 量级) |
 | `harnix-app.inbox` | `harnix-app` | 注册 | 待我处理的一个来源（`{id, items(), subscribe(fn), open(item)}`）：中枢的提问、流程的确认、hold、外部工作项 | 来源的 `subscribe` 说变了时、点一项时 | 每次交互(10⁰–10¹ 量级) |
 | `harnix-app.session.badge` | `harnix-app` | 呈现 | 左栏会话行上的一个标记（`{id, render(session)}`）：定时的时钟 | 会话行画出时 | 每次交互(10⁰–10¹ 量级) |
 | `flow.task.badge` | `flow` | 呈现 | 任务行上的一个标记（`{id, render(run)}`）：定时的下一次时间 | 任务行画出时 | 每次交互(10⁰–10¹ 量级) |
@@ -126,6 +131,9 @@ Agix 插件的 `[[x-harnix-ui]]` 段是几个预编译的 ES 模块，Harnix 把
 | 清单写 `details.panel` | `details.panel`，只认它自己 `kinds` 的项 |
 | 清单写 `settings.section` | `settings.section` |
 | 清单写 `home.card` | `home.card`（自动高度） |
+| 清单写 `sidebar.tab`（要 `id`，是页签的 `kind`：`<扩展 id>.<id>`） | `sidebar.tab`：右栏的一种页签类型，页签体是包的框架，`params` 是 `{address, params, session}`；它的 `guide` 条目让人在引导页里打开，框架里 `sidebar.openTab(kind)` 也能打开 |
+| 清单写 `conversation.view` | `conversation.view`：中间区对话旁的一种视图，`params` 是会话；只在包自己的 space 在前台时给出（框架碰不到别的 space 的会话），所以清单里要有 `point = "space"` 的面 |
+| 清单写另一个扩展定义的点的全名（如 `harnix-app.home.panels`，要 `id`） | 那个点，只在定义者 `accepts: { surface: true }` 时（见上）；框架按内容定高，`order`、`wide` 照给 |
 | 清单写 `modal` | 不是贡献点：外壳的对话框，页面经桥的 `openModal` 打开 |
 
 **行内点**（`[inline]`，外壳用自己的组件照声明画，不跑包的代码）：
@@ -136,6 +144,8 @@ Agix 插件的 `[[x-harnix-ui]]` 段是几个预编译的 ES 模块，Harnix 把
 | 清单写 `flow_block` | `flow.block`：它写的某种扩展条目画成卡片，按钮调它的方法 |
 | 清单写 `command` | `command`：候选来自它的后端方法 `complete` |
 | 清单写 `sidebar_group` | `sidebar.group`：只分组它自己 space 的会话列表 |
+| 清单写 `session_action` | `session.action`：标题栏（`header`）或会话菜单（`menu`，缺省）里的一项，只对会话（不对工具行、消息）出现，点它调包自己的一个方法，参数 `{instance, session_id, space}`；`confirm` 让外壳先问 |
+| 清单写 `shortcut` | `shortcut`：一个键（`keys` 一个写法或按 `mac`/`other`，要 Ctrl/Alt/Meta 或功能键，不占复制粘贴一类，装包时就查）加标题，调包自己的一个方法（参数 `{space, session}`），或打开它自己的 `modal:<id>` / `sidebar.tab:<id>` 面；设置的「快捷键」里照常列出、可改键 |
 
 受信发布者的扩展包另可以带进页面的 `[[ui]]` 模块，和 Agix 插件的界面模块一样直接注册。
 

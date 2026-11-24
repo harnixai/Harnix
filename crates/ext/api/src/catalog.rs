@@ -226,7 +226,7 @@ pub const EXTENSION_POINTS: &[ExtensionPoint] = &[
         owner: "harnix-app",
         id: "harnix-app.home.panels",
         kind: PointKind::Render,
-        what: "首页的一个区块（`{id, title(), order?, wide?, render(context)}`）：全局统计、待我处理、最近会话、最近任务、定时、用量",
+        what: "首页的一个区块（`{id, title(), order?, wide?, render(context)}`）：全局统计、待我处理、最近会话、最近任务、定时、用量；扩展包也可以在清单里 `[[surface]] point = \"harnix-app.home.panels\"` 放一个面（`accepts: { surface: true }`）",
         when: "首页画出时",
         frequency: Frequency::PerInteraction,
     },

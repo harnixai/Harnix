@@ -1424,6 +1424,10 @@ export function register(r: Registry, host: HostApi): Dispose | void
   不写 `extension` 的入口（应用自己的）总是调。
 - **扩展定义的贡献点**：`r.definePoint(name, spec)`，名字必须是 `<自己的扩展 id>.<名>`；别的包 `r.register(name, c, owner)`；注册进还没定义的点先挂着，
   全部注册完还没人定义就丢掉并记进诊断。定义者用 `r.list(name)` / `useContributions(name)` 读；后端在 `UiDecl.points` 里声明同一个点，进生成的目录。
+  `spec.accepts` 是定义者给扩展包留的口子：写 `{ surface: true }`，包的清单就能用 `[[surface]] point = "<这个点的全名>"` 往里放一个面，外壳代包
+  注册一条 `{ id, title(), order?, wide?, render(context) }`（`render` 画包的 iframe，`context` 里过得了 JSON 的部分给框架当 `params`）；
+  所以这样的点读它的贡献时只许用这四样。没写 `accepts` 的点，包的声明被拒、进诊断——包不能往一个没邀请它的点里放东西，
+  不论定义者先后。模块里的 `registry` 没有 `definePoint`（包不定义点，服务端也拒）。
 - **接不上就自己来**：`r.register(point, c, owner, { orElse: () => … })`——点在全部注册结束时还没定义就调 `orElse`。
 
 ### 22.3 十二个贡献点
@@ -1577,7 +1581,7 @@ api_version = 4
   `import { useHost } from "@harnix/react"`。页面的内联 import map 把 `react`、`react-dom`、
   `react-dom/client`、`react/jsx-runtime`、`@harnix/react` 指到外壳自己用的那几份，页面上只有一个 React。
 - 导出 `register(registry, host)`；`registry.register(point, c)`、`registry.tokens(t)`、
-  `registry.strings(locale, d)`，`owner` 一律是包名。
+  `registry.strings(locale, d)`，`owner` 一律是包名。给包的 `registry` 没有 `definePoint`：包往别人定义的点里注册，不自己定义点。
 - import map 是页面里唯一的内联脚本，服务端出页面时按它的 `sha256` 写进 CSP；没有 `unsafe-inline`、
   `unsafe-eval`。
 - `api_version` 不等于贡献点 API（§16，现在 4；没写按 v1 算）：这一条报「这一条不生效」并写明原因，包的其余部分照常。
@@ -1652,6 +1656,13 @@ r.register("sidebar.tab", {
 本版的页签由各自的 UI 包注册：`@harnix/observability` 的上下文、用量，`@harnix/harnix-app` 的文件、预览、改动（[Harnix app](harnix-app.md) §6），`@harnix/flow` 的流程，`@harnix/observability` 的输出（`kind: "output"`，`multiple` 且 `keepMounted`，地址 `harnix-resource://output/<实例>/<会话>/<任务>`，由 Bash、Monitor 工具行的 `session.action`「查看输出」打开）；上下文页签 `pinned`，在每个会话的页签栏末尾常驻。
 外壳只有引导页。
 
+**扩展包的 iframe 也能注册页签类型，也能开页签。** 清单里 `[[surface]] point = "sidebar.tab"`（`id` 就是它的 `kind` 的后半：`<扩展 id>.<id>`）由外壳代注册
+一个页面型的类型，页签体是包的框架，`params` 是 `{ address, params, session }`；它带一条引导页入口（`title`、`icon`、`order`），人从引导页打开它。
+框架经桥（`harnix-ui-bridge@3`）的 `sidebar.openResource(address, { params?, revealIfOpened?, kind? })` 与 `sidebar.openTab(kind, { params?, revealIfOpened? })`
+走 `host.sidebar`：`openResource` 开认领这个 `harnix-resource://` 地址的类型（`kind` 只许是包自己的页签），`openTab` 的 `kind` 只许是包自己的 `sidebar.tab` 面，
+或它自己的 space 在前台时那个 space 的页签 id（选中它）；别的 `kind` 被拒并记进诊断。桥的这两个请求取代了 0.4.x 的 `details.open` / `details.show`，没有别名。
+`conversation.view` 面同理：中区里对话旁的一种视图，`params` 是会话，只在包自己的 space 在前台时出现。
+
 ### 22.8 快捷键：`shortcut`
 
 一个键是一条**命令**的：内核点 `shortcut` 的一条注册。外壳一个监听器按键找命令、跑它；设置的「快捷键」一节列出全部命令，人可以改键
@@ -1688,6 +1699,12 @@ r.register("shortcut", {
 不用外壳的页面自己调。它们是全局的，读着对话、焦点不在输入框里时也能用；焦点在有字的文字框里时让给文字框（Mac 上 ⌥↑ / ⌥↓ 是按段移光标），
 空的输入框不算。作用在焦点所在的那个对话的轮次轨上，焦点不在任何对话里时是最后打开的那个。扩展包的页面（iframe）里按下的全局键交给外壳：外壳在环境的 `keys` 里说它们现在是哪些
 （[扩展包](harnix-ext-package.md)）。
+
+**扩展包不跑代码也能声明一条。** 清单的 `[[inline.shortcut]]`（`id`、`title`、`keys`、可选的 `scope`，再加 `method` 或 `surface` 二选一）由外壳代注册成一条
+`shortcut`：`method` 是包自己的、设备可调的方法，按键时以 `{ space, session }` 调它；`surface` 是 `modal:<id>` 或 `sidebar.tab:<id>`，打开包自己的面。
+键的写法与这里一样，装包时就查：要 Ctrl、Alt、Meta 或是功能键，不占 Escape 与复制粘贴一类。同理 `[[inline.session_action]]`（`id`、`title`、`icon?`、`method`、
+`at`：`header`/`menu`、`confirm?`）注册成只对会话出现的 `session.action`，点它以 `{ instance, session_id, space }` 调包的方法（[贡献点](contribution_points.md)）。
+
 
 ### 22.9 MCP 服务器：`settings.mcp.*`
 

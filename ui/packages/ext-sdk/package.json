@@ -2,7 +2,7 @@
   "name": "@harnix/ext-sdk",
   "version": "0.1.0",
   "private": true,
-  "description": "An application's page in the shell's isolated frame: the bridge to the shell (harnix-ui-bridge@2), typed, without React; a mock host for its tests.",
+  "description": "An application's page in the shell's isolated frame: the bridge to the shell (harnix-ui-bridge@3), typed, without React; a mock host for its tests.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

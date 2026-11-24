@@ -2,8 +2,11 @@
  * The packages whose interface runs in isolated frames, put on the page: each surface its
  * package declares becomes the contribution the shell already knows how to place — a space
  * (its entry, centre, left column, tabs, second panel), a `home.card`, a `settings.section`, a
- * `details.panel` — whose drawing is a frame (`frame.tsx`), registered under the package's id
- * like an installed module's. Modals open through the shell's dialog when a frame asks.
+ * `details.panel`, a `sidebar.tab`, a `conversation.view` — whose drawing is a frame (`frame.tsx`),
+ * registered under the package's id like an installed module's. A surface on a point another
+ * extension defines (`harnix-app.home.panels`) is registered there as `{ id, title(), order?,
+ * wide?, render(context) }`, marked `declared: "surface"` so the registry refuses it unless the
+ * definer said the point `accepts` surfaces. Modals open through the shell's dialog when a frame asks.
  *
  * When each is made and gone (harnix-ext-package.md §6.2): a space's centre and left column when the space
  * is first entered, its tabs when first selected — kept, hidden, while away (`keeper.tsx`) — and
@@ -17,7 +20,8 @@
 import { createRoot } from "react-dom/client";
 import type { PackagesList, UiView } from "@harnix/core";
 import type { ReactNode } from "react";
-import type { SpaceSecondary, SpaceTab } from "@harnix/react";
+import { useTabInfo, type SpaceSecondary, type SpaceTab } from "@harnix/react";
+import type { SidebarTabParams } from "@harnix/ext-sdk/protocol";
 
 import type { App } from "../app.ts";
 import { Body } from "../dialogs.tsx";
@@ -25,6 +29,7 @@ import { topicsOf } from "../topics.ts";
 import { QuestionLayer } from "./confirm.tsx";
 import { SurfaceView, type SurfaceActions } from "./frame.tsx";
 import { KeeperLayer, KeptSlot, keeper } from "./keeper.tsx";
+import { openTab } from "../sidebar/controller.ts";
 import { interfacesOf, titleOf, type PackageInterface, type SurfaceDecl } from "./model.ts";
 import { surfaces } from "./store.ts";
 
@@ -216,6 +221,99 @@ function register(app: App, iface: PackageInterface): void {
       owner,
     );
   }
+  for (const tab of of("sidebar.tab")) {
+    reg.register(
+      "sidebar.tab",
+      {
+        id: `${owner}.${tab.id}`,
+        kind: tabKind(owner, tab),
+        title: () => titleOf(iface, tab),
+        // The guide page is how a person reaches a tab no address claims.
+        guide: [{ id: tab.id, title: () => titleOf(iface, tab), ...(tab.icon ? { icon: tab.icon } : {}), ...(tab.order !== null ? { order: tab.order } : {}) }],
+        render: () => <SidebarFrame app={app} iface={iface} decl={tab} actions={elsewhere} />,
+      },
+      owner,
+    );
+  }
+  // The package's own spaces: its frame can reach nothing in another, so the view is not offered there.
+  const own = new Set(of("space").map((s) => s.space));
+  for (const view of of("conversation.view")) {
+    reg.register(
+      "conversation.view",
+      {
+        id: `${owner}.${view.id}`,
+        order: view.order ?? 100,
+        title: () => titleOf(iface, view),
+        match: () => own.has(app.snapshot.space),
+        render: (session) => <SurfaceView app={app} iface={iface} decl={view} actions={elsewhere} params={session} />,
+      },
+      owner,
+    );
+  }
+  // A point another extension defines: its definer reads `{ id, title(), order?, wide?, render(context) }`.
+  for (const panel of iface.surfaces.filter((s) => !KERNEL.has(s.point))) {
+    reg.register(
+      panel.point,
+      {
+        id: `${owner}.${panel.id}`,
+        title: () => titleOf(iface, panel),
+        ...(panel.order !== null ? { order: panel.order } : {}),
+        ...(panel.wide ? { wide: true } : {}),
+        render: (context: unknown) => <SurfaceView app={app} iface={iface} decl={panel} actions={elsewhere} params={dataOf(context)} />,
+      },
+      owner,
+      { declared: "surface" },
+    );
+  }
+}
+
+/** The points the shell itself places surfaces on; any other name is another extension's. */
+const KERNEL = new Set(["space", "space.sidebar", "space.tab", "space.secondary", "details.panel", "settings.section", "home.card", "sidebar.tab", "conversation.view", "modal"]);
+
+/** The data part of what a page hands its panels: what survives JSON, so no function reaches a frame. */
+function dataOf(context: unknown): unknown {
+  if (context === undefined) return null;
+  try {
+    return JSON.parse(JSON.stringify(context ?? null));
+  } catch {
+    return null;
+  }
+}
+
+/** A sidebar tab surface's kind. */
+function tabKind(owner: string, decl: SurfaceDecl): string {
+  return `${owner}.${decl.id}`;
+}
+
+/** A sidebar tab's body: the package's frame, told what the tab was opened for and in which session. */
+function SidebarFrame({ app, iface, decl, actions }: { app: App; iface: PackageInterface; decl: SurfaceDecl; actions: SurfaceActions }) {
+  const { tab } = useTabInfo();
+  const params: SidebarTabParams = { address: tab.address, params: tab.navigation.params, session: tab.session };
+  return <SurfaceView app={app} iface={iface} decl={decl} actions={actions} params={params} visible={tab.visible} />;
+}
+
+/** Each page's packages in frames, by id: what a shortcut that opens a surface looks one up in. */
+const known = new WeakMap<App, Map<string, PackageInterface>>();
+
+/**
+ * Open one of a package's surfaces by the manifest's `<point>:<id>` — a dialog, or a tab of the
+ * right sidebar — as a shortcut declared there asks. False when the package is not in frames here
+ * or has no such surface (the manifest was checked, but a package can be stopped or updated).
+ */
+export function openSurface(app: App, owner: string, ref: string): boolean {
+  const iface = known.get(app)?.get(owner);
+  const [point, id] = ref.split(/:(.*)/s, 2);
+  const decl = iface?.surfaces.find((s) => s.point === point && s.id === id);
+  if (!iface || !decl) return false;
+  if (decl.point === "modal") {
+    void openModal(app, iface, decl.id, null);
+    return true;
+  }
+  if (decl.point === "sidebar.tab") {
+    openTab(app, tabKind(owner, decl));
+    return true;
+  }
+  return false;
 }
 
 /** Follow the packages' state: frames go with a stopped package, reload with a changed `ui/`. */
@@ -248,6 +346,7 @@ const placed = new WeakMap<App, { ids: Set<string>; declared: Map<string, string
  */
 export async function followSurfaces(app: App, view: Pick<UiView, "contributions">): Promise<void> {
   const { packages, refused } = interfacesOf(view);
+  known.set(app, new Map(packages.map((iface) => [iface.id, iface])));
   for (const r of refused) app.registry.note({ point: r.point, owner: r.app, id: r.module, reason: r.reason });
   let state = placed.get(app);
   if (!state) {

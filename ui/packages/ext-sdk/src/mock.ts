@@ -156,11 +156,12 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
           }
         }
         // What the shell does without saying anything back: a notification, a badge, a switch.
-        if (["notify", "badge", "copy", "spaces.switch", "details.open", "details.show", "secondary.open", "secondary.close", "settings.open", "composer.insert", "session.open"].includes(method)) {
+        if (["notify", "badge", "copy", "spaces.switch", "secondary.open", "secondary.close", "settings.open", "composer.insert", "session.open"].includes(method)) {
           return { result: null };
         }
         if (method === "confirm" || method === "openLink") return { result: false };
         if (method === "openModal") return { result: null };
+        if (method === "sidebar.openResource" || method === "sidebar.openTab") return { result: { tab: "tab-1" } };
         return { error: { code: "unknown", message: `no request \`${method}\`` } };
       }
     }

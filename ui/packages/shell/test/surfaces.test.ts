@@ -77,11 +77,11 @@ let client: Client;
 let outcome: { ready: number; failed: string[]; closed: unknown[] };
 let bridges: FrameBridge[] = [];
 
-function bridgeFor(d: SurfaceDecl) {
+function bridgeFor(d: SurfaceDecl, iface: PackageInterface = IFACE) {
   const f = fakeFrame();
   const host: FrameHost = {
     app,
-    iface: IFACE,
+    iface,
     decl: d,
     space: "acme.notes",
     params: { n: 1 },
@@ -156,6 +156,31 @@ describe("a frame's bridge", () => {
     expect((await frame.ask("openLink", { url: "https://example.com/" })).error?.code).toBe("refused");
   });
 
+  it("opens the sidebar the way the page does: its own tabs by kind, a resource by address, nothing else's", async () => {
+    const iface: PackageInterface = { ...IFACE, surfaces: [decl("sidebar.tab", "board")] };
+    app.registry.register("sidebar.tab", { id: "acme.notes.board", kind: "acme.notes.board", title: () => "Board", render: () => null }, "acme.notes");
+    app.registry.register("sidebar.tab", { id: "other.page", kind: "other.page", title: () => "Other", render: () => null }, "other");
+    app.registry.register("sidebar.tab", { id: "preview", kind: "preview", priority: "builtin", patterns: ["harnix-resource://file/**"], title: () => "Preview", render: () => null }, "test");
+    app.open({ instance: "main", sessionId: "s1" });
+    const f = bridgeFor(decl("sidebar.tab", "board"), iface);
+    f.load();
+    const frame = framePort(f.handed[0]!.port);
+    await frame.ask("hello");
+    const own = await frame.ask("sidebar.openTab", { kind: "acme.notes.board", options: { params: { n: 2 } } });
+    expect(own.result).toEqual({ tab: "tab-1" });
+    expect(app.sidebar.tab({ instance: "main", sessionId: "s1" }, "tab-1")).toMatchObject({ kind: "acme.notes.board" });
+    expect(app.sidebar.navigation({ instance: "main", sessionId: "s1" }, "tab-1")).toEqual({ params: { n: 2 }, revision: 1 });
+    expect((await frame.ask("sidebar.openResource", { address: "harnix-resource://file/a.md" })).result).toEqual({ tab: "tab-2" });
+    // Another extension's tab is not the package's to open, by kind or as the type that draws a resource.
+    expect((await frame.ask("sidebar.openTab", { kind: "other.page" })).error?.code).toBe("refused");
+    expect((await frame.ask("sidebar.openResource", { address: "harnix-resource://file/a.md", options: { kind: "other.page" } })).error?.code).toBe("refused");
+    expect((await frame.ask("sidebar.openTab", { kind: 7 })).error?.code).toBe("invalid");
+    expect((await frame.ask("sidebar.openTab", { kind: "acme.notes.board", options: { params: [1] } })).error?.code).toBe("invalid");
+    // What 0.4 called these.
+    expect((await frame.ask("details.open", {})).error?.code).toBe("unknown");
+    expect((await frame.ask("details.show", { item: { kind: "acme.notes.note" } })).error?.code).toBe("unknown");
+  });
+
   it("puts a notice under the application's name", async () => {
     const f = bridgeFor(decl("space"));
     f.load();
@@ -228,6 +253,14 @@ describe("the page's record of its frames", () => {
 });
 
 describe("what hello says", () => {
+  it("lists the new kernel points and a point another extension defines, and no kernel point that is not a surface's", () => {
+    const entry = (point: string) => ({ plugin: "acme.notes", point, frame: "/ext/acme.notes/ui/a.html", surface: { id: "x" }, interface: {} });
+    const { packages } = interfacesOf({
+      contributions: [entry("sidebar.tab"), entry("conversation.view"), entry("harnix-app.home.panels"), entry("tool.row"), entry("session.action"), entry("shortcut"), entry("panels")],
+    });
+    expect(packages[0]!.surfaces.map((x) => x.point)).toEqual(["sidebar.tab", "conversation.view", "harnix-app.home.panels"]);
+  });
+
   it("is read into each application's surfaces; a frame outside its own files is dropped", () => {
     const { packages, refused } = interfacesOf({
       contributions: [

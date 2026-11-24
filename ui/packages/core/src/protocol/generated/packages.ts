@@ -6,7 +6,7 @@
  */
 export type Text = string | { [key in string]: string };
 
-export type Inline = { tool_row?: Array<ToolRow>, flow_block?: Array<FlowBlock>, command?: Array<Command>, sidebar_group?: Array<SidebarGroup>, };
+export type Inline = { tool_row?: Array<ToolRow>, flow_block?: Array<FlowBlock>, command?: Array<Command>, sidebar_group?: Array<SidebarGroup>, session_action?: Array<SessionAction>, shortcut?: Array<Shortcut>, };
 
 export type ToolRow = { tool: string, icon?: string | null, title?: Text | null, summary?: string | null, collapsed: boolean, };
 
@@ -31,6 +31,43 @@ export type SidebarGroup = {
  * One of its `[[space]]`s; the package's id when absent.
  */
 space?: string | null, by: string, field?: string | null, method?: string | null, other?: Text | null, };
+
+export type SessionAction = { 
+/**
+ * Unique among the package's actions; the shell's id for it is `<package id>.<id>`.
+ */
+id: string, title: Text, icon?: string | null, 
+/**
+ * One of the package's own `[[method]]`s, without the `<id>.` it is called by.
+ */
+method: string, 
+/**
+ * Where it is asked (`ACTION_AT`); the session menu when absent.
+ */
+at?: Array<string>, confirm?: Text | null, };
+
+/**
+ * A key as written (`Mod+K`): the same on every platform, or one per platform (`mac`, `other`).
+ */
+export type Keys = string | { [key in string]: string };
+
+export type Shortcut = { 
+/**
+ * Unique among the package's shortcuts; the shell's name for it is `<package id>.<id>`.
+ */
+id: string, title: Text, keys: Keys, 
+/**
+ * Where it is in force (`SHORTCUT_SCOPES`); everywhere when absent.
+ */
+scope?: string | null, 
+/**
+ * One of the package's own `[[method]]`s: called with `{space, session}`.
+ */
+method?: string | null, 
+/**
+ * One of its own surfaces, `<point>:<id>`, opened.
+ */
+surface?: string | null, };
 
 /**
  * `packages.list`'s answer, and the topic of the same name's value.

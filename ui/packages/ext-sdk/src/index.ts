@@ -29,7 +29,7 @@ import {
   inDialog,
   pressChord,
   shellKey,
-  type DetailItem,
+  type SidebarOpenOptions,
   type Environment,
   type ErrorCode,
   type ErrorData,
@@ -225,9 +225,10 @@ export class HarnixExt {
     switch: (space: string): Promise<void> => this.request("spaces.switch", { space }).then(() => undefined),
   };
 
-  readonly details = {
-    open: (tab?: string): Promise<void> => this.request("details.open", { tab }).then(() => undefined),
-    show: (item: DetailItem): Promise<void> => this.request("details.show", { item }).then(() => undefined),
+  /** The right sidebar: answers the id of the tab it landed on. */
+  readonly sidebar = {
+    openResource: (address: string, options?: SidebarOpenOptions & { kind?: string }): Promise<string> => this.request("sidebar.openResource", { address, options }).then((r) => r.tab),
+    openTab: (kind: string, options?: SidebarOpenOptions): Promise<string> => this.request("sidebar.openTab", { kind, options }).then((r) => r.tab),
   };
 
   readonly secondary = {
