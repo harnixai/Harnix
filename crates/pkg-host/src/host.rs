@@ -701,9 +701,12 @@ impl Control for Host {
         if self.kernel.withdraw(meta.child(id, false), id.clone()).await.is_ok() {
             tracing::debug!(package = %id, "registration withdrawn");
         }
-        lock(&self.bridges).remove(id);
+        let bridge = lock(&self.bridges).remove(id);
         if let Some(vm) = &package.vm {
             vm.stop().await;
+        }
+        if let Some(bridge) = bridge {
+            bridge.unwatch_turns().await;
         }
         placement::switch(self.agent.as_ref(), id, &stop.parts, false)
             .await

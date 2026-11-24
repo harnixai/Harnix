@@ -228,6 +228,9 @@ pub struct Bridge {
     /// The topics the backend itself subscribed to: a status value the host watches for turns is
     /// the backend's only when it did.
     backend_topics: Mutex<BTreeSet<String>>,
+    /// The last session status the hub gave, while either holds it: the backend and the host's
+    /// watch for turns share one subscription, and whichever comes second starts from this.
+    last_status: Mutex<Option<Value>>,
 }
 
 impl Bridge {
@@ -288,6 +291,7 @@ impl Bridge {
             vm: Mutex::new(None),
             turns: Mutex::new(None),
             backend_topics: Mutex::new(BTreeSet::new()),
+            last_status: Mutex::new(None),
         })
     }
 
@@ -342,6 +346,7 @@ impl Bridge {
     /// for turn events is read for them, and goes on to the backend only if it subscribed too.
     pub fn deliver(self: &Arc<Self>, topic: String, value: Value) {
         if topic == STATUS_TOPIC {
+            *lock(&self.last_status) = Some(value.clone());
             let events = lock(&self.turns).as_mut().map(|turns| turns.observe(&value));
             if let Some(events) = events {
                 for event in events {
@@ -386,21 +391,50 @@ impl Bridge {
     async fn subscribe_turns(&self, wants: Vec<String>) -> Result<mpsc::Receiver<TurnEvent>, String> {
         let (tx, rx) = mpsc::channel::<TurnEvent>(QUEUE);
         let mut turns = Turns::new(wants);
-        // Claiming no space: the product holds a package's subscription to its own.
-        let outcome = self
+        let held = lock(&self.backend_topics).contains(STATUS_TOPIC);
+        let value = if held {
+            // The backend's subscription already carries it: one is enough.
+            lock(&self.last_status).clone().unwrap_or(Value::Null)
+        } else {
+            // Claiming no space: the product holds a package's subscription to its own.
+            let outcome = self
+                .kernel
+                .subscribe(self.made_within(None), Subscription {
+                    package: self.package.clone(),
+                    topic: STATUS_TOPIC.to_string(),
+                    params: json!({}),
+                })
+                .await;
+            self.stats.hub(&format!("topic:{STATUS_TOPIC}"), &outcome);
+            let answer = outcome.map_err(|e| e.message)?;
+            *lock(&self.last_status) = Some(answer["value"].clone());
+            answer["value"].clone()
+        };
+        turns.seed(&value);
+        *lock(&self.events) = Some(tx);
+        *lock(&self.turns) = Some(turns);
+        Ok(rx)
+    }
+
+    /// The package stopped: its watch for turns ends, and the session status it held is given back
+    /// to the hub. The backend letting go of the same topic was not passed on while the watch held
+    /// it, so this is the one unsubscribe.
+    pub async fn unwatch_turns(&self) {
+        let watched = lock(&self.turns).take().is_some();
+        *lock(&self.events) = None;
+        // The backend still holding it keeps the subscription.
+        if !watched || lock(&self.backend_topics).contains(STATUS_TOPIC) {
+            return;
+        }
+        *lock(&self.last_status) = None;
+        let _ = self
             .kernel
-            .subscribe(self.made_within(None), Subscription {
+            .unsubscribe(CallMeta::default(), Subscription {
                 package: self.package.clone(),
                 topic: STATUS_TOPIC.to_string(),
                 params: json!({}),
             })
             .await;
-        self.stats.hub(&format!("topic:{STATUS_TOPIC}"), &outcome);
-        let answer = outcome.map_err(|e| e.message)?;
-        turns.seed(&answer["value"]);
-        *lock(&self.events) = Some(tx);
-        *lock(&self.turns) = Some(turns);
-        Ok(rx)
     }
 
     fn fire(&self, event: TurnEvent) {
@@ -529,6 +563,16 @@ impl VmHost for Bridge {
     }
 
     async fn subscribe(&self, _package: &str, topic: &str, params: &Value) -> Result<(), String> {
+        // The host's watch for turns holds the session status already: the backend shares it, and
+        // starts from the last value it brought.
+        if topic == STATUS_TOPIC && lock(&self.turns).is_some() {
+            lock(&self.backend_topics).insert(topic.to_string());
+            let value = lock(&self.last_status).clone();
+            if let Some(value) = value.filter(|v| !v.is_null()) {
+                self.queue_value(topic.to_string(), value);
+            }
+            return Ok(());
+        }
         let outcome = self
             .kernel
             .subscribe(self.made_within(None), Subscription {
@@ -540,6 +584,9 @@ impl VmHost for Bridge {
         self.stats.hub(&format!("topic:{topic}"), &outcome);
         let answer = outcome.map_err(|e| e.message)?;
         lock(&self.backend_topics).insert(topic.to_string());
+        if topic == STATUS_TOPIC {
+            *lock(&self.last_status) = Some(answer["value"].clone());
+        }
         // The value now, as any subscriber is given it; every later one comes from the kernel.
         let value = &answer["value"];
         if !value.is_null() {
@@ -720,6 +767,7 @@ mod tests {
     struct Rec {
         functions: Mutex<Vec<(CallMeta, CallFunction)>>,
         subscribed: Mutex<Vec<Subscription>>,
+        unsubscribed: Mutex<Vec<Subscription>>,
     }
 
     #[async_trait]
@@ -740,8 +788,9 @@ mod tests {
             lock(&self.subscribed).push(s);
             Ok(json!({"value": {"sessions": [{"instance": "main", "session_id": "old", "turn_id": "t0"}]}}))
         }
-        async fn unsubscribe(&self, _: CallMeta, _: Subscription) -> Result<(), RpcError> {
-            unreachable!()
+        async fn unsubscribe(&self, _: CallMeta, s: Subscription) -> Result<(), RpcError> {
+            lock(&self.unsubscribed).push(s);
+            Ok(())
         }
         async fn fetch(&self, _: CallMeta, _: harnix_pkg_port::Fetch) -> Result<harnix_pkg_port::Fetched, RpcError> {
             unreachable!()
@@ -881,6 +930,36 @@ mod tests {
         VmHost::delivering(&*bridge, "acme.notes", None);
         assert!(!bridge.holds_backend("delivery-1"));
         assert_eq!(bridge.made_within(Some("delivery-1")), CallMeta::default());
+    }
+
+    #[tokio::test]
+    async fn the_backend_and_the_turn_watch_share_one_status_subscription() {
+        let counts = |k: &Rec| (lock(&k.subscribed).len(), lock(&k.unsubscribed).len());
+        // The backend first, then the watch: subscribed once, given back once both let go.
+        let kernel = Arc::new(Rec::default());
+        let bridge = Bridge::new("acme.notes", [], BTreeMap::new(), kernel.clone(), Default::default());
+        VmHost::subscribe(&*bridge, "acme.notes", STATUS_TOPIC, &json!({})).await.unwrap();
+        let mut events = bridge.subscribe_turns(vec!["turn.settled".into()]).await.unwrap();
+        assert_eq!(counts(&kernel), (1, 0));
+        // Seeded from the value the backend's subscription brought: its turn settling is told.
+        bridge.deliver(STATUS_TOPIC.into(), status(&[]));
+        assert_eq!(events.try_recv().unwrap().payload["turn_id"], json!("t0"));
+        bridge.unwatch_turns().await;
+        assert_eq!(counts(&kernel), (1, 0), "the backend still holds it");
+        VmHost::unsubscribe(&*bridge, "acme.notes", STATUS_TOPIC, &json!({})).await;
+        assert_eq!(counts(&kernel), (1, 1));
+
+        // The watch first, then the backend, which starts from the last value; stopped as a
+        // package stops: the backend lets go, then the watch.
+        let kernel = Arc::new(Rec::default());
+        let bridge = Bridge::new("acme.notes", [], BTreeMap::new(), kernel.clone(), Default::default());
+        let _events = bridge.subscribe_turns(vec!["turn.settled".into()]).await.unwrap();
+        VmHost::subscribe(&*bridge, "acme.notes", STATUS_TOPIC, &json!({})).await.unwrap();
+        assert_eq!(counts(&kernel), (1, 0));
+        VmHost::unsubscribe(&*bridge, "acme.notes", STATUS_TOPIC, &json!({})).await;
+        assert_eq!(counts(&kernel), (1, 0), "the watch still holds it");
+        bridge.unwatch_turns().await;
+        assert_eq!(counts(&kernel), (1, 1));
     }
 
     #[tokio::test]
