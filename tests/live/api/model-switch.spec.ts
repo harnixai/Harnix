@@ -45,7 +45,8 @@ test("with model_switch, a space changes its own session's model", TAGS, async (
 test("a space changes its own session's effort and thinking, and gives them back to the settings", TAGS, async () => {
   const api = await connect(backend);
   try {
-    const created = await api.call("harnix.session.create", { space: "fleet", options: { effort: "low" } });
+    // The session's own layer of settings: Agix 0.4 takes effort there, not as an option of its own.
+    const created = await api.call("harnix.session.create", { space: "fleet", options: { settings: { model: { effort: "low" } } } });
     const session = { instance: created.instance, session_id: created.session_id, space: "fleet" };
     // Given when it was made: the session's own.
     const made = await api.call("engine.session.get", session).catch(() => null);
