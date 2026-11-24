@@ -28,12 +28,12 @@ scripts/prune.sh                 # 清构建缓存：增量缓存全删，超过
 | 层 | 跑什么 | 要什么 |
 |---|---|---|
 | `build` | `pnpm install --frozen-lockfile`、外壳构建；`harnix-cli`（缺省带两种载体 `wasm`、`proc`）与 `harnix-testapp` 的发布构建；打包工具 `harnix-pack`（并照 `harnix-pack new` 起一个脚手架、`build` 一遍）、带 `wasm,proc` 的 `harnix-testapp`，编在 `target/packages`；`examples/hello-app` 照应用的方式构建 | — |
-| `rust` | Harnix 各 crate 的 `cargo test`；`harnix-pkg-port` 带 `socket`、`harnix-pkg-vm`、`harnix-pkg-host` 带 `compile` 各再跑一遍；`harnix-testapp` 带 `proc` 跑 `ext_proc`（它自己重新执行成扩展进程）。契约、层次规则、方法表快照、沙箱的探针都在这一层（§2.1） | — |
+| `rust` | Harnix 各 crate 的 `cargo test`；`harnix-pkg-port` 带 `socket`、`harnix-pkg-vm`、`harnix-pkg-host` 带 `compile` 各再跑一遍；`harnix-testapp` 带 `proc` 跑 `ext_proc`（它自己重新执行成扩展进程）；`scripts/check-flow-copy.sh` 把流程库拷进一个单独的 workspace 再编、再测。契约、层次规则、方法表快照、沙箱的探针都在这一层（§2.1） | — |
 | `clippy` | 同样的 crate 与 feature（含两个载体与 `socket`、`proc`），`-D warnings`、`--no-deps` | — |
 | `offline` | `tests/crate-metadata.mjs`（版本、许可、Agix 钉，以及 `docs/harnix-ext.md` 版本表写的数）、`app-scripts`、`style-lint`、`readme-pairing`、`recordings`（录像名两头都对得上，§6）、`ui-layering`；桌面壳的 `check-no-ipc`、`check-rename` | — |
 | `frontend` | 各包的 typecheck（含 `tests/live`，与各包一样 `strict`）与 Vitest；协议类型对着 Rust 重新生成再比；覆盖表 `--check`；扩展包带的 SDK 与 ui-kit 是否最新（`tests/app-ui-vendored.mjs`） | — |
 | `api` | LIVE 的 `api` project，回放，两种拓扑；`HARNIX_COVERAGE_GATE=1`（§7）；真录的录像在其中严格回放（`strict-replay.spec.ts`，§3）；扩展包的套件在 `--carrier process` 下再跑一遍（`single_duplex`，§3）；方法表快照（§2.1） | — |
-| `template` | 把 `templates/app` 拷出去，当一个新应用离线构建（`target/template`） | — |
+| `template` | `tests/app-template.mjs`：用 `scripts/new-app.mjs` 从 `templates/app` 建一个新应用（`--link-harnix --offline-lock`），离线构建，查 `--version` 的每一行（`target/template`） | — |
 | `live` | `api` project 连真模型，两种拓扑 | `.env` 里有模型凭据 |
 | `browser` | LIVE 的 `ui` project，两种拓扑（后端只给这一种，页面得自己走过去）；扩展包的套件在 `--carrier process` 下再跑一遍（`single_duplex`） | chromium（`pnpm install:browser`） |
 | `interface` | 起一个同时给两种拓扑的后端，`tests/topology-parity.mjs` 逐条比两边的答 | 模型 |
