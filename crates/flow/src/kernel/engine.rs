@@ -20,7 +20,7 @@ use super::host::{
     SystemClock, Tools,
 };
 use super::run::{
-    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, DeleteRec, ForcedRec, History, ParentRef, RunQuery, RunRecord,
+    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, Correlation, DeleteRec, ForcedRec, History, ParentRef, RunQuery, RunRecord,
     RunStatus, RunSummary, RunView, StationStatus, TaskStatus, Trigger, Workspace, WorktreeOutcome,
     WorktreeRec,
 };
@@ -809,7 +809,19 @@ impl Engine {
         task: Option<(&str, &str)>,
         usage: super::run::Usage,
     ) -> Result<Outcome> {
+        self.account_from(run, task, usage, &Correlation::default()).await
+    }
+
+    /// [`Engine::account`], for what `from` spent: what it leaves in the history says so.
+    pub async fn account_from(
+        &self,
+        run: &str,
+        task: Option<(&str, &str)>,
+        usage: super::run::Usage,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, Actor::flow("dispatch"), |t| {
+            t.keyed(run, task, from);
             t.load(run).await?;
             let mut m = t.m(run);
             let mut over = None;
@@ -1158,7 +1170,23 @@ impl Engine {
         output: Value,
         by: Actor,
     ) -> Result<Outcome> {
+        self.submit_from(run, station, task, token, output, by, &Correlation::default()).await
+    }
+
+    /// [`Engine::submit`], handed in from `from`: the history says so.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn submit_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        output: Value,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
+            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);
@@ -1204,7 +1232,23 @@ impl Engine {
         error: &str,
         by: Actor,
     ) -> Result<Outcome> {
+        self.fail_from(run, station, task, token, error, by, &Correlation::default()).await
+    }
+
+    /// [`Engine::fail`], for an attempt `from` failed: the history says so.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn fail_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        error: &str,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
+            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);
@@ -1242,7 +1286,27 @@ impl Engine {
         opened_with: &Value,
         by: Actor,
     ) -> Result<Outcome> {
+        self.attach_session_from(run, station, task, token, session, session_key, opened_with, by, &Correlation::default())
+            .await
+    }
+
+    /// [`Engine::attach_session`], for a session `from` names (the sub-agent the host started for
+    /// the task): the history says so.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn attach_session_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        session: &str,
+        session_key: Option<&str>,
+        opened_with: &Value,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
+            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);

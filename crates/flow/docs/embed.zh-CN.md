@@ -408,6 +408,11 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
   `Engine::account` 管：手上的任务用到这一站的预算就失败、不再重试，运行用到流程的预算就暂停一次（`PauseRec { by: flow:budget }`，
   `run.paused` 带 `{reason: "budget", used, budget}`），`RunRecord::budget_paused_at`；`OpenSpec::token_budget`，以及设成任务还剩多少的
   `AgentSpec::token_budget`。用结构体字面量构造 `RunRecord` 的宿主要补上这个字段。
+- **历史记下一条从哪来**：`History::turn`（服务这个任务的会话的那一轮，在主会话里做的任务就是主会话的）、`History::agent_task` 与
+  `History::agent_session`（宿主为这个任务起的子 Agent），都可选，不知道就不写（`RUN_FORMAT` 不变）；`Correlation`（新，在根上），
+  以及写下它们的 `Engine::submit_from`、`fail_from`、`attach_session_from`、`account_from`，原来的方法什么都不写。轮次写在这一步所属运行的
+  每一条上，子 Agent 只写在它那个任务的条目上。派工器从一轮的帧和它起的子 Agent 填上它们；`FlowTools::call_in` 带上工具调用所在的那一轮
+  （`call` 不带）。加上会话的 id，它们就是按轮次、按任务的账本拿来关联的键。用结构体字面量构造 `History` 的宿主要补上这几个字段。
 
 ### `FLOW_API_VERSION = 1`
 

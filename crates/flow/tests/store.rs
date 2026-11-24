@@ -52,6 +52,9 @@ fn hist(run: &str, seq: u64, op: &str) -> History {
         station: None,
         task: None,
         detail: Value::Null,
+        turn: None,
+        agent_task: None,
+        agent_session: None,
     }
 }
 

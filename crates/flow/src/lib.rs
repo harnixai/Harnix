@@ -80,7 +80,7 @@ pub use kernel::parts::{
 };
 pub use kernel::protocol::{agent_tag, ask_rules, skill_body, STRUCTURED_OUTPUT_TOOL};
 pub use kernel::run::{
-    run_schema, Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, DeleteRec, ForcedRec, History, Lease, ParentRef,
+    run_schema, Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, Correlation, DeleteRec, ForcedRec, History, Lease, ParentRef,
     AskRec, PauseRec, Phase, RunQuery, RunRecord, RunStatus, RunSummary, RunView, StationRec,
     StationStatus, TaskRec, TaskStatus, Trigger, Usage, Workspace, WorktreeEnd, WorktreeOutcome,
     WorktreeRec, AGENT_KIND, DEVICE_KIND, FLOW_KIND,

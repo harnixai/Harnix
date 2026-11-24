@@ -710,7 +710,21 @@ export type History = { run: string,
 /**
  * 1, 2, … within the run.
  */
-seq: number, at: number, by: Actor, op: string, station?: string | null, task?: string | null, detail?: unknown, };
+seq: number, at: number, by: Actor, op: string, station?: string | null, task?: string | null, detail?: unknown, 
+/**
+ * The turn it came from, of the session serving the task (the run's main session for a task
+ * worked there), when the host said: with that session's id, the key a ledger of turns is
+ * read by.
+ */
+turn?: string | null, 
+/**
+ * The host's task of the sub-agent it started for the entry's task (`SessionHost::start_agent`).
+ */
+agent_task?: string | null, 
+/**
+ * That sub-agent's own session.
+ */
+agent_session?: string | null, };
 
 /**
  * A run for a list.

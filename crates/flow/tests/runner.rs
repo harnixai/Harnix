@@ -127,6 +127,14 @@ async fn the_example_pack_runs_from_start_to_finish_in_the_main_session() {
     assert!(sent[0].contains("review-honest") && sent[0].contains("flow_submit"), "{}", sent[0]);
     assert_eq!(waiting.stations["review"].status, StationStatus::Passed);
     assert_eq!(waiting.stations["review"].task("review").unwrap().output.as_ref().unwrap()["summary"], "one thing");
+    // The hand-in came from the main session's turn, and its history says which; what the
+    // runner did before any turn says none.
+    let history = engine.history(&run).await.unwrap();
+    let submitted = history.iter().find(|h| h.op == "submit").expect("a submit entry");
+    assert!(submitted.turn.as_deref().is_some_and(|t| !t.is_empty()), "{submitted:?}");
+    assert!(history.iter().filter(|h| h.seq > submitted.seq && h.turn.is_some()).all(|h| h.turn == submitted.turn));
+    assert!(history.iter().filter(|h| h.op == "create" || h.op == "attach_main").all(|h| h.turn.is_none()), "{history:#?}");
+    assert!(history.iter().all(|h| h.agent_task.is_none() && h.agent_session.is_none()));
 
     // A person sends it back: the main session is told again, then approves.
     let by = Actor::device("d");
@@ -576,6 +584,20 @@ async fn sub_agents_the_host_starts_run_side_by_side_at_most_so_many_at_once() {
     let agents = rn.agents_of(&run);
     assert_eq!(agents.len(), 3, "{agents:#?}");
     assert!(agents.iter().all(|a| a["status"] == "done" && a["flow"]["station"] == "check" && a["agent_type"] == "reviewer"), "{agents:#?}");
+    // Each task's history names its sub-agent, by the host's task and its own session: part of
+    // no turn. The station's own entries name none.
+    let history = engine.history(&run).await.unwrap();
+    for t in &rec.stations["check"].tasks {
+        let theirs: Vec<_> = history.iter().filter(|h| h.task.as_deref() == Some(t.id.as_str())).collect();
+        let agent = host.agent_tasks().into_iter().find(|a| a.agent == t.session).expect("its sub-agent");
+        for op in ["attach_session", "submit"] {
+            let h = theirs.iter().find(|h| h.op == op).unwrap_or_else(|| panic!("{op} of {}: {theirs:#?}", t.id));
+            assert_eq!(h.agent_task.as_deref(), Some(agent.task.as_str()), "{h:?}");
+            assert_eq!(h.agent_session, agent.agent, "{h:?}");
+            assert_eq!(h.turn, None, "{h:?}");
+        }
+    }
+    assert!(history.iter().filter(|h| h.task.is_none()).all(|h| h.agent_task.is_none() && h.agent_session.is_none()), "{history:#?}");
     assert!(rn.stop(Duration::from_secs(5)).await);
 }
 

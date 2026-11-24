@@ -19,7 +19,7 @@ use super::state::TaskKey;
 use super::Runner;
 use crate::kernel::def::{Executor, MAIN_SESSION_KEY};
 use crate::kernel::host::{Delivery, Outcome, WorkItem};
-use crate::kernel::run::{Actor, RunQuery, RunStatus};
+use crate::kernel::run::{Actor, Correlation, RunQuery, RunStatus};
 use crate::kernel::FlowError;
 
 pub(crate) fn dispatcher() -> Actor {
@@ -300,7 +300,12 @@ async fn program_task(rn: &Arc<Runner>, key: &TaskKey, token: &str, step: &str, 
 }
 
 pub(crate) async fn fail(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str) {
-    let r = rn.engine().fail(&key.run, &key.station, &key.task, token, error, dispatcher()).await;
+    fail_from(rn, key, token, error, &Correlation::default()).await;
+}
+
+/// [`fail`], for an attempt `from` failed (a turn, a sub-agent the host started).
+pub(crate) async fn fail_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
+    let r = rn.engine().fail_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
     settle(rn, &key.run, "fail", r).await;
 }
 

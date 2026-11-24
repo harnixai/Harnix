@@ -30,7 +30,7 @@ use super::Runner;
 use crate::kernel::def::Guard;
 use crate::kernel::def::MAIN_SESSION_KEY;
 use crate::kernel::parts::{judge_under, Call, Effect, Verdict};
-use crate::kernel::run::{RunRecord, Usage};
+use crate::kernel::run::{Correlation, RunRecord, Usage};
 
 /// The key the main session is opened under, and the lock its turns take (the shared-session
 /// lock of the `@main` key).
@@ -204,7 +204,7 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
                     unhold(rn, &b).await;
                 }
                 if let (true, Some(u)) = (main, usage) {
-                    count(rn, run, task, u).await;
+                    count(rn, run, task, u, &turn).await;
                 }
             }
             Frame::ToolCall { call, tool, input, agent, .. } => {
@@ -305,9 +305,9 @@ async fn run_active(rn: &Runner, run: &str) -> bool {
     rn.engine().record(run).await.is_ok_and(|r| r.is_active())
 }
 
-async fn count(rn: &Arc<Runner>, run: &str, task: Option<(String, String)>, u: Usage) {
+async fn count(rn: &Arc<Runner>, run: &str, task: Option<(String, String)>, u: Usage, turn: &str) {
     let task = task.as_ref().map(|(st, t)| (st.as_str(), t.as_str()));
-    let r = rn.engine().account(run, task, u).await;
+    let r = rn.engine().account_from(run, task, u, &Correlation::turn(turn)).await;
     settle_quiet(rn, run, r).await;
 }
 

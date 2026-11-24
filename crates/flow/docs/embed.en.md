@@ -578,6 +578,16 @@ added while the number was still 1 (after Harnix 0.4.7):
   `run.paused` with `{reason: "budget", used, budget}`), `RunRecord::budget_paused_at`;
   `OpenSpec::token_budget`, and `AgentSpec::token_budget` set to what the task has left. A host
   that builds `RunRecord` as a struct literal adds the field.
+- **The history names what an entry came from**: `History::turn` (the turn of the session serving
+  the task, the main session's for a task worked there), `History::agent_task` and
+  `History::agent_session` (the sub-agent the host started for the task), all optional and left
+  out when unknown (`RUN_FORMAT` unchanged), with `Correlation` (new, at the root) and
+  `Engine::submit_from`, `fail_from`, `attach_session_from` and `account_from`, which write it
+  down; the plain methods write none. The turn goes on every entry of the run the step is about,
+  the sub-agent only on its task's. The runner fills them from a turn's frames and from the
+  sub-agents it starts; `FlowTools::call_in` takes the turn a tool call is made in (`call` gives
+  none). With the session's id they are what a ledger of turns and tasks is joined by. A host that
+  builds `History` as a struct literal adds the fields.
 
 ### `FLOW_API_VERSION = 1`
 

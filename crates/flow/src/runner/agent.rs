@@ -22,7 +22,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::dispatch::{apply, dispatcher, fail, renew, renew_every, settle, settle_quiet};
+use super::dispatch::{apply, dispatcher, fail, fail_from, renew, renew_every, settle, settle_quiet};
 use super::host::{AgentError, AgentSpec, AgentStatus, AgentTask, SessionId};
 use super::session::{standing, standing_of, task_message_from, Standing};
 use super::state::{AgentNews, Binding, TaskKey};
@@ -31,6 +31,7 @@ use super::turns::{failed_checks, CORRECTIONS};
 use super::Runner;
 use crate::kernel::host::Placement;
 use crate::kernel::protocol::{agent_tag, STRUCTURED_OUTPUT_TOOL};
+use crate::kernel::run::Correlation;
 use crate::kernel::FlowError;
 
 /// How many sub-agents of one run the runner has started at once, unless told otherwise: fewer
@@ -172,6 +173,7 @@ impl Agent<'_> {
                 },
             };
             self.attach(&t).await;
+            let from = self.from(&t);
             let over = if t.status.is_over() {
                 t
             } else {
@@ -187,38 +189,39 @@ impl Agent<'_> {
                         continue;
                     }
                     Waited::Lost => {
-                        fail(rn, key, self.token(), "the host no longer knows the task's sub-agent").await;
+                        fail_from(rn, key, self.token(), "the host no longer knows the task's sub-agent", &from).await;
                         return;
                     }
                 }
             };
             self.note(&over);
+            let from = self.from(&over);
             // What the sub-agent's own calls spent, on the task.
             if let Some(u) = over.usage {
-                let r = engine.account(&key.run, Some((&key.station, &key.task)), u).await;
+                let r = engine.account_from(&key.run, Some((&key.station, &key.task)), u, &from).await;
                 settle_quiet(rn, &key.run, r).await;
             }
             let output = match over.status {
                 AgentStatus::Done => over.output.clone().filter(|v| !v.is_null()),
                 AgentStatus::Failed => {
                     let why = over.error.as_deref().unwrap_or("no reason given");
-                    fail(rn, key, self.token(), &format!("the sub-agent failed: {why}")).await;
+                    fail_from(rn, key, self.token(), &format!("the sub-agent failed: {why}"), &from).await;
                     return;
                 }
                 _ => {
                     if standing(rn, key, self.token()).await == Standing::Claimed {
-                        fail(rn, key, self.token(), "the sub-agent was stopped").await;
+                        fail_from(rn, key, self.token(), "the sub-agent was stopped", &from).await;
                     }
                     return;
                 }
             };
             let Some(output) = output else {
                 let why = format!("the sub-agent ended without handing its output in with `{STRUCTURED_OUTPUT_TOOL}`");
-                fail(rn, key, self.token(), &why).await;
+                fail_from(rn, key, self.token(), &why, &from).await;
                 return;
             };
             let mut problem = None;
-            match engine.submit(&key.run, &key.station, &key.task, self.token(), output.clone(), dispatcher()).await {
+            match engine.submit_from(&key.run, &key.station, &key.task, self.token(), output.clone(), dispatcher(), &from).await {
                 Ok(o) => apply(rn, Some(&key.run), o).await,
                 Err(FlowError::Contract(m)) => problem = Some(m),
                 Err(e) => {
@@ -239,7 +242,7 @@ impl Agent<'_> {
             };
             if corrections >= CORRECTIONS || !renew(rn, key, self.token()).await {
                 if standing(rn, key, self.token()).await == Standing::Claimed {
-                    fail(rn, key, self.token(), &format!("the sub-agent's output was not right: {wrong}")).await;
+                    fail_from(rn, key, self.token(), &format!("the sub-agent's output was not right: {wrong}"), &from).await;
                 }
                 return;
             }
@@ -341,9 +344,10 @@ impl Agent<'_> {
         rn.state.agent_started(self.tag, &t.task, &side);
         rn.state.bind(&side, self.binding.clone());
         let with = json!({"parent": self.parent, "agent_task": t.task});
+        let from = Correlation::agent(&t.task, Some(side.to_string()));
         let r = rn
             .engine()
-            .attach_session(&key.run, &key.station, &key.task, self.token(), &side, None, &with, dispatcher())
+            .attach_session_from(&key.run, &key.station, &key.task, self.token(), &side, None, &with, dispatcher(), &from)
             .await;
         settle_quiet(rn, &key.run, r).await;
         rn.state.note_agent(
@@ -354,6 +358,12 @@ impl Agent<'_> {
                 "status": Value::Null,
             }),
         );
+    }
+
+    /// What a step of the task's came from: the host's task of the sub-agent, and its session.
+    fn from(&self, t: &AgentTask) -> Correlation {
+        let side = t.agent.clone().or_else(|| self.rn.state.agent_of(self.tag));
+        Correlation::agent(&t.task, side.map(|s| s.to_string()))
     }
 
     /// What became of it, among the run's sub-agents.
