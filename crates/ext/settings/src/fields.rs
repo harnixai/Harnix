@@ -27,11 +27,8 @@ pub(crate) enum Type {
     Secret,
     /// Strings, each not blank.
     List,
-    /// Rows of the columns; a column marked required must be in every row, no other key may be.
-    Rules(&'static [Column]),
-    /// Where a task's model calls go: a provider's id (its default model), or
-    /// `{"provider": id, "model": name}` — the two forms a `task_models` entry takes.
-    Route,
+    /// Strings, each not blank and of the shape the cell names: a permission list's rules.
+    Checked(Cell),
     /// Any JSON, shown and never written: the page says where a value stands and where its file
     /// is. A field of it is declared with no writable tier.
     Json,
@@ -40,44 +37,11 @@ pub(crate) enum Type {
     Counts,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Column {
-    pub key: &'static str,
-    /// `None`: text that is not blank. `Some`: one of the options; an optional one left out is its
-    /// first.
-    pub options: Option<&'static [&'static str]>,
-    pub required: bool,
-    /// The text key of its heading; the key itself when none.
-    pub label: Option<&'static str>,
-    /// What a text cell must be, beyond not blank.
-    pub check: Option<Cell>,
-}
-
-/// A text cell's own shape, checked the same way on the page.
+/// A string's own shape, checked the same way on the page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Cell {
-    /// A permission rule's tool: `Name` or `Name(content)`, the name `__`-separated segments.
+    /// A permission rule: `Name` or `Name(content)`, the name `__`-separated segments.
     Tool,
-}
-
-impl Column {
-    /// Text that is not blank, optional.
-    pub(crate) const fn text(key: &'static str) -> Self {
-        Column { key, options: None, required: false, label: None, check: None }
-    }
-    /// One of the options, optional.
-    pub(crate) const fn select(key: &'static str, options: &'static [&'static str]) -> Self {
-        Column { options: Some(options), ..Column::text(key) }
-    }
-    pub(crate) const fn required(self) -> Self {
-        Column { required: true, ..self }
-    }
-    pub(crate) const fn label(self, label: &'static str) -> Self {
-        Column { label: Some(label), ..self }
-    }
-    pub(crate) const fn check(self, check: Cell) -> Self {
-        Column { check: Some(check), ..self }
-    }
 }
 
 /// What a field is when no tier writes it, as far as the page is told. `None` when it depends on
@@ -100,15 +64,6 @@ pub(crate) struct Risk {
     pub message: &'static str,
 }
 
-/// Values the page offers for a field that only the configured providers know: `describe` fills
-/// them in for the (project, scene) it reads. An offer, not a limit: a name not offered is accepted.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Offer {
-    None,
-    /// Every model a provider names, its default and its allowed ones.
-    Models,
-}
-
 pub(crate) const TIERS: &[&str] = &["global", "scene", "project"];
 
 #[derive(Debug, Clone, Copy)]
@@ -125,11 +80,10 @@ pub(crate) struct Field {
     pub label: Option<&'static str>,
     pub hint: Option<&'static str>,
     pub risk: Option<Risk>,
-    pub offer: Offer,
     /// The prefix of its options' text keys (`<prefix>.<option>`); `None`: shown as they are.
     pub option_labels: Option<&'static str>,
     /// Every tier's value applies side by side instead of the highest one standing for the rest:
-    /// a tier's own rows are what it edits, and the engine's value is all of them together.
+    /// a tier's own entries are what it edits, and the engine's value is all of them together.
     pub additive: bool,
 }
 
@@ -147,7 +101,6 @@ impl Field {
             risk: None,
             option_labels: None,
             additive: false,
-            offer: Offer::None,
         }
     }
     pub(crate) const fn default(self, default: Default) -> Self {
@@ -161,9 +114,6 @@ impl Field {
     }
     pub(crate) const fn risk(self, values: &'static [&'static str], message: &'static str) -> Self {
         Field { risk: Some(Risk { values, message }), ..self }
-    }
-    pub(crate) const fn offer(self, offer: Offer) -> Self {
-        Field { offer, ..self }
     }
     pub(crate) const fn option_labels(self, prefix: &'static str) -> Self {
         Field { option_labels: Some(prefix), ..self }
@@ -182,87 +132,97 @@ const READ_ONLY: &[&str] = &[];
 /// The settings a person changes from the page. Every entry is a promise that writing it does
 /// something predictable; the order is the order a section draws them in.
 pub(crate) const FIELDS: &[Field] = &[
-    Field::new("memory_enabled", Type::Toggle, "engine").default(Default::Bool(true)),
-    Field::new("model.model_name", Type::Text, "models").offer(Offer::Models),
+    Field::new("memory.enabled", Type::Toggle, "engine").default(Default::Bool(true)),
     Field::new("model.max_tokens", Type::Number { min: 1, max: 1_000_000 }, "models"),
-    // models: the engine's own keys (agix/docs/schemas/settings.schema.json). Its defaults depend
-    // on how it was started, so none is said here; unset, `effort` is the endpoint's to choose.
-    // Effort and thinking apply to every session: the engine takes neither per session.
+    // The engine's own keys (agix/docs/settings.md). Its defaults depend on how it was started, so
+    // none is said here; unset, `effort` is the endpoint's to choose. Effort and thinking are
+    // read per session, so a conversation can set its own from the model menu.
     Field::new("model.effort", Type::Select(&["low", "medium", "high", "xhigh", "max"]), "models")
         .hint("settings.hint.model.effort"),
-    Field::new("model.thinking_mode", Type::Select(&["auto", "off", "on"]), "models")
-        .hint("settings.hint.model.thinking_mode"),
-    Field::new("model.max_output_tokens", Type::Number { min: 1, max: 1_000_000 }, "models")
-        .hint("settings.hint.model.max_output_tokens"),
-    Field::new("model.fallback_model", Type::Text, "models")
-        .offer(Offer::Models)
-        .hint("settings.hint.model.fallback_model"),
-    // Every `task_models` route is here, the web's two included. `main` is the conversation's own:
-    // what a session's turns go to unless the composer switched that session to another.
-    Field::new("task_models.main", Type::Route, "task-models").hint("settings.hint.task_models.main"),
-    Field::new("task_models.subagent", Type::Route, "task-models").hint("settings.hint.task_models"),
-    Field::new("task_models.compact", Type::Route, "task-models").hint("settings.hint.task_models"),
-    Field::new("task_models.memory", Type::Route, "task-models").hint("settings.hint.task_models"),
-    Field::new("task_models.title", Type::Route, "task-models").hint("settings.hint.task_models"),
-    // Unset, these two are not the default provider's: search is the session's own model, and a
-    // fetched page is read by no model at all.
-    Field::new("task_models.web_search", Type::Route, "task-models").hint("settings.hint.task_models.web_search"),
-    Field::new("task_models.web_fetch", Type::Route, "task-models").hint("settings.hint.task_models.web_fetch"),
+    Field::new("model.thinking", Type::Select(&["auto", "on", "off"]), "models").hint("settings.hint.model.thinking"),
+    // What each kind of model call asks of a provider is a tier, not a model: the provider's own
+    // `tiers` say which model fills it.
+    Field::new("model.tasks.main", Type::Select(TASK_TIERS), "task-models")
+        .default(Default::Str("strong"))
+        .option_labels("settings.option.model.tier")
+        .hint("settings.hint.model.tasks.main"),
+    Field::new("model.tasks.subagent", Type::Select(TASK_TIERS), "task-models")
+        .default(Default::Str("balanced"))
+        .option_labels("settings.option.model.tier")
+        .hint("settings.hint.model.tasks"),
+    Field::new("model.tasks.compact", Type::Select(TASK_TIERS), "task-models")
+        .default(Default::Str("fast"))
+        .option_labels("settings.option.model.tier")
+        .hint("settings.hint.model.tasks"),
+    Field::new("model.tasks.memory", Type::Select(TASK_TIERS), "task-models")
+        .default(Default::Str("fast"))
+        .option_labels("settings.option.model.tier")
+        .hint("settings.hint.model.tasks"),
+    Field::new("model.tasks.title", Type::Select(TASK_TIERS), "task-models")
+        .default(Default::Str("fast"))
+        .option_labels("settings.option.model.tier")
+        .hint("settings.hint.model.tasks"),
+    // Unset, `web_fetch` is no model at all: a fetched page comes back as its text.
+    Field::new("model.tasks.web_search", Type::Select(TASK_TIERS), "task-models")
+        .default(Default::Str("fast"))
+        .option_labels("settings.option.model.tier")
+        .hint("settings.hint.model.tasks"),
+    Field::new("model.tasks.web_fetch", Type::Select(TASK_TIERS), "task-models")
+        .option_labels("settings.option.model.tier")
+        .hint("settings.hint.model.tasks.web_fetch"),
     // permissions, sandbox, network
-    Field::new("permission_mode", Type::Select(&["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"]), "permissions")
+    Field::new("permissions.mode", Type::Select(&["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"]), "permissions")
         .default(Default::Str("default"))
-        .option_labels("settings.option.permission_mode")
-        .hint("settings.hint.permission_mode")
+        .option_labels("settings.option.permissions.mode")
+        .hint("settings.hint.permissions.mode")
         .risk(&["bypassPermissions"], "settings.risk.bypassPermissions"),
-    Field::new("allow_client_permission_override", Type::Toggle, "permissions").default(Default::Bool(false)),
-    // Every tier's rules apply together, and a project's `allow` counts only once it is trusted.
-    Field::new("permission_rules", Type::Rules(PERMISSION_RULE), "permissions")
-        .additive()
-        .hint("settings.hint.permission_rules"),
-    Field::new("sandbox.network_mode", Type::Select(&["unrestricted", "deny_all", "allowlist", "proxy"]), "sandbox")
+    Field::new("permissions.client_may_loosen", Type::Toggle, "permissions").default(Default::Bool(false)),
+    // Every tier's rules apply together (deny beats ask beats allow), and a project's allow rules
+    // count only once it is trusted. A rule is `Tool` or `Tool(content)`; `allow_exact` reads the
+    // content as it is written instead of as a pattern, which is what "allow every time" keeps.
+    Field::new("permissions.allow", Type::Checked(Cell::Tool), "permissions").additive().hint("settings.hint.permissions.rules"),
+    Field::new("permissions.allow_exact", Type::Checked(Cell::Tool), "permissions").additive().hint("settings.hint.permissions.allow_exact"),
+    Field::new("permissions.ask", Type::Checked(Cell::Tool), "permissions").additive().hint("settings.hint.permissions.rules"),
+    Field::new("permissions.deny", Type::Checked(Cell::Tool), "permissions").additive().hint("settings.hint.permissions.rules"),
+    Field::new("sandbox.network.mode", Type::Select(&["unrestricted", "deny_all", "allowlist", "proxy"]), "sandbox")
         .default(Default::Str("unrestricted"))
-        .option_labels("settings.option.sandbox.network_mode")
-        .hint("settings.hint.sandbox.network_mode"),
+        .option_labels("settings.option.sandbox.network.mode")
+        .hint("settings.hint.sandbox.network.mode"),
     // The string form only (`127.0.0.1:3128`); one with `socks` or `no_proxy` is written in the file.
-    Field::new("sandbox.egress_proxy", Type::Text, "sandbox").hint("settings.hint.sandbox.egress_proxy"),
-    Field::new("sandbox.additional_directories", Type::List, "sandbox").hint("settings.hint.sandbox.additional_directories"),
-    Field::new("sandbox.read_directories", Type::List, "sandbox").hint("settings.hint.sandbox.read_directories"),
-    Field::new("sandbox.require_enforcement", Type::Toggle, "sandbox")
+    Field::new("sandbox.network.proxy", Type::Text, "sandbox").hint("settings.hint.sandbox.network.proxy"),
+    Field::new("files.extra_dirs", Type::List, "sandbox").hint("settings.hint.files.extra_dirs"),
+    Field::new("files.read_dirs", Type::List, "sandbox").hint("settings.hint.files.read_dirs"),
+    Field::new("sandbox.require", Type::Toggle, "sandbox")
         .default(Default::Bool(false))
-        .hint("settings.hint.sandbox.require_enforcement"),
+        .hint("settings.hint.sandbox.require"),
     // The engine reads it from the global tier only, at start.
-    Field::new("network.use_system_proxy", Type::Toggle, "network")
+    Field::new("app.system_proxy", Type::Toggle, "network")
         .default(Default::Bool(true))
         .tiers(GLOBAL)
-        .hint("settings.hint.network.use_system_proxy"),
-    Field::new("sandbox.allowed_domains", Type::List, "network").hint("settings.hint.sandbox.allowed_domains"),
+        .hint("settings.hint.app.system_proxy"),
+    Field::new("web.allowed_domains", Type::List, "network").hint("settings.hint.web.allowed_domains"),
     // general & display
     // What the engine answers in; the shell's language choice writes it (`auto` gives it back).
-    Field::new("language", Type::Text, "general").tiers(GLOBAL),
+    Field::new("prompt.language", Type::Text, "general").tiers(GLOBAL),
     // privacy & advanced
     // Harnix's instances, `main` among them, start with it off in the global tier
     // (docs/harnix-app.md, settings); the engine's own default is on, so a cleared value reads as on
     // until the next start.
-    Field::new("telemetry_enabled", Type::Toggle, "privacy")
+    Field::new("telemetry.enabled", Type::Toggle, "privacy")
         .default(Default::Bool(false))
         .tiers(GLOBAL)
-        .hint("settings.hint.telemetry_enabled"),
-    Field::new("telemetry_url", Type::Text, "privacy").tiers(GLOBAL).hint("settings.hint.telemetry_url"),
+        .hint("settings.hint.telemetry.enabled"),
+    Field::new("telemetry.otlp_endpoint", Type::Text, "privacy").tiers(GLOBAL).hint("settings.hint.telemetry.otlp_endpoint"),
     Field::new("compaction", Type::Json, "advanced").tiers(READ_ONLY),
-    Field::new("execution", Type::Json, "advanced").tiers(READ_ONLY),
-    Field::new("hooks_config", Type::Counts, "advanced").tiers(READ_ONLY),
+    Field::new("turn", Type::Json, "advanced").tiers(READ_ONLY),
+    Field::new("agents", Type::Json, "advanced").tiers(READ_ONLY),
+    Field::new("hooks", Type::Counts, "advanced").tiers(READ_ONLY),
     Field::new("team", Type::Json, "advanced").tiers(READ_ONLY),
     Field::new("checkpoints", Type::Json, "advanced").tiers(READ_ONLY),
 ];
 
-/// A `permission_rules` entry as the engine reads it: `{tool, action, match?}`, the path, command
-/// or URL pattern inside the tool's parentheses (`Bash(git push:*)`, `Edit(src/**)`).
-const PERMISSION_RULE: &[Column] = &[
-    Column::text("tool").required().label("settings.column.permission_rules.tool").check(Cell::Tool),
-    Column::select("action", &["allow", "ask", "deny"]).required().label("settings.column.permission_rules.action"),
-    // `exact`: what "allow every time" keeps; the engine reads it on an allow only.
-    Column::select("match", &["pattern", "exact"]).label("settings.column.permission_rules.match"),
-];
+/// The tiers of model a kind of call may ask a provider for.
+const TASK_TIERS: &[&str] = &["strong", "balanced", "fast"];
 
 pub(crate) fn find(key: &str) -> Option<&'static Field> {
     FIELDS.iter().find(|f| f.key == key)
@@ -286,115 +246,22 @@ pub(crate) fn check(ty: Type, value: &Value) -> Result<(), String> {
             _ => Err("a list of text, none of it blank".into()),
         },
         Type::Json | Type::Counts => Err("not written from here: edit the settings file".into()),
-        Type::Rules(columns) => {
-            let Some(rows) = value.as_array() else { return Err("a list of rows".into()) };
-            for (i, row) in rows.iter().enumerate() {
-                let Some(row) = row.as_object() else { return Err(format!("row {}: not a row", i + 1)) };
-                if let Some(extra) = row.keys().find(|k| !columns.iter().any(|c| c.key == k.as_str())) {
-                    return Err(format!("row {}: `{extra}` is not a column", i + 1));
+        Type::Checked(Cell::Tool) => match value.as_array() {
+            Some(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    let Some(text) = item.as_str().filter(|s| !s.trim().is_empty()) else {
+                        return Err("a list of rules, none of them blank".into());
+                    };
+                    tool_pattern(text).map_err(|why| format!("rule {}: `{}` {why}", i + 1, text.trim()))?;
                 }
-                for column in columns {
-                    match row.get(column.key) {
-                        None | Some(Value::Null) if column.required => {
-                            return Err(format!("row {}: `{}` is required", i + 1, column.key))
-                        }
-                        None | Some(Value::Null) => {}
-                        Some(cell) => {
-                            let fits = match column.options {
-                                Some(options) => cell.as_str().is_some_and(|s| options.contains(&s)),
-                                None => not_blank(cell),
-                            };
-                            if !fits {
-                                return Err(format!("row {}: `{}` does not accept that", i + 1, column.key));
-                            }
-                            if let (Some(Cell::Tool), Some(text)) = (column.check, cell.as_str()) {
-                                tool_pattern(text).map_err(|why| format!("row {}: `{}` {why}", i + 1, column.key))?;
-                            }
-                        }
-                    }
-                }
+                Ok(())
             }
-            Ok(())
-        }
-        Type::Route => match value {
-            Value::String(_) if not_blank(value) => Ok(()),
-            Value::Object(route) => {
-                let provider_named = route.get("provider").is_some_and(not_blank);
-                let model_fits = route.get("model").is_none_or(|m| m.is_null() || not_blank(m));
-                let only_these = route.keys().all(|k| k == "provider" || k == "model");
-                if provider_named && model_fits && only_these {
-                    Ok(())
-                } else {
-                    Err("a provider, and optionally one of its models".into())
-                }
-            }
-            _ => Err("a provider, and optionally one of its models".into()),
+            None => Err("a list of rules".into()),
         },
     }
 }
 
-/// The provider a route sends to, when it names one.
-pub(crate) fn route_provider(value: &Value) -> Option<&str> {
-    match value {
-        Value::String(s) => Some(s.as_str()),
-        Value::Object(route) => route.get("provider").and_then(Value::as_str),
-        _ => None,
-    }
-}
-
-/// What the page offers for `field`, from the providers `engine.config.getProvider` answered: the
-/// models they name (`suggestions`) for a field that offers them, the providers and their models
-/// (`routes`) for a route. Empty for any other field.
-pub(crate) fn offers(field: &Field, providers: &Value) -> Map<String, Value> {
-    let configured = providers.get("providers").and_then(Value::as_object);
-    let models_of = |provider: &Value| -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let named = provider.get("default_model").into_iter().chain(provider.get("models").and_then(Value::as_array).into_iter().flatten());
-        // A `models` entry is an id, or an object with its id and the model's limits.
-        let ids = named.filter_map(|m| m.as_str().or_else(|| m.get("id")?.as_str()));
-        for model in ids.filter(|m| !m.trim().is_empty()) {
-            if !out.iter().any(|m| m == model) {
-                out.push(model.to_string());
-            }
-        }
-        out
-    };
-    let mut out = Map::new();
-    if field.ty == Type::Route {
-        let routes: Vec<Value> = configured
-            .into_iter()
-            .flatten()
-            .map(|(id, provider)| json!({"provider": id, "default_model": provider.get("default_model").cloned().unwrap_or(Value::Null), "models": models_of(provider)}))
-            .collect();
-        out.insert("routes".into(), json!(routes));
-    }
-    if field.offer == Offer::Models {
-        let mut all: Vec<String> = Vec::new();
-        for model in configured.into_iter().flatten().flat_map(|(_, provider)| models_of(provider)) {
-            if !all.contains(&model) {
-                all.push(model);
-            }
-        }
-        out.insert("suggestions".into(), json!(all));
-    }
-    out
-}
-
-/// Whether two rows of the columns say the same: an optional select left out is its first option,
-/// which is how the engine writes a default back (a rule's `match` is `pattern` unless it says not).
-pub(crate) fn same_row(columns: &[Column], a: &Value, b: &Value) -> bool {
-    let cell = |row: &Value, column: &Column| match (row.get(column.key), column.options) {
-        (None | Some(Value::Null), Some(options)) if !column.required => options.first().map(|o| json!(o)),
-        (cell, _) => cell.filter(|c| !c.is_null()).cloned(),
-    };
-    let known = |row: &Value| row.as_object().is_some_and(|o| o.keys().all(|k| columns.iter().any(|c| c.key == k.as_str())));
-    if !known(a) || !known(b) {
-        return a == b;
-    }
-    columns.iter().all(|column| cell(a, column) == cell(b, column))
-}
-
-/// Whether `text` is a tool the engine's rules can name: `Name` or `Name(content)`, the name one
+/// Whether `text` is a rule the engine can read: `Name` or `Name(content)`, the name one
 /// or more `__`-separated segments (`mcp__github` covers that server's tools). A name has no
 /// wildcard: a rule names a prefix, and `mcp__github__*` would match no tool at all.
 pub(crate) fn tool_pattern(text: &str) -> Result<(), String> {
@@ -427,9 +294,7 @@ fn type_name(ty: Type) -> &'static str {
         Type::Number { .. } => "number",
         Type::Text => "text",
         Type::Secret => "secret",
-        Type::List => "list",
-        Type::Rules(_) => "rules",
-        Type::Route => "route",
+        Type::List | Type::Checked(_) => "list",
         Type::Json | Type::Counts => "json",
     }
 }
@@ -491,26 +356,8 @@ pub(crate) fn declaration(field: &Field) -> Map<String, Value> {
         out.insert("min".into(), json!(min));
         out.insert("max".into(), json!(max));
     }
-    if let Type::Rules(columns) = field.ty {
-        let columns: Vec<Value> = columns
-            .iter()
-            .map(|c| {
-                let mut column = json!({
-                    "key": c.key,
-                    "type": if c.options.is_some() { "select" } else { "text" },
-                    "options": c.options,
-                    "required": c.required,
-                });
-                if let Some(label) = c.label {
-                    column["label"] = json!(label);
-                }
-                if let Some(Cell::Tool) = c.check {
-                    column["check"] = json!("tool");
-                }
-                column
-            })
-            .collect();
-        out.insert("columns".into(), json!(columns));
+    if let Type::Checked(Cell::Tool) = field.ty {
+        out.insert("check".into(), json!("tool"));
     }
     if field.default != Default::None {
         out.insert("default".into(), default_value(field.default));
@@ -549,12 +396,6 @@ pub(crate) fn redact(value: &Value) -> Value {
 mod tests {
     use super::*;
 
-    const RULES: Type = Type::Rules(&[
-        Column::text("tool").required(),
-        Column::select("action", &["allow", "deny", "ask"]).required(),
-        Column::select("match", &["exact"]),
-    ]);
-
     #[test]
     fn every_type_refuses_what_it_does_not_mean() {
         assert!(check(Type::Toggle, &json!(true)).is_ok());
@@ -573,28 +414,28 @@ mod tests {
         assert!(check(Type::List, &json!(["a", "b"])).is_ok());
         assert!(check(Type::List, &json!(["a", " "])).is_err());
         assert!(check(Type::List, &json!("a")).is_err());
-        assert!(check(RULES, &json!([{"tool": "Bash(git status)", "action": "allow"}])).is_ok());
-        assert!(check(RULES, &json!([{"tool": "Bash", "action": "allow", "match": "exact"}])).is_ok());
-        assert!(check(RULES, &json!([{"tool": "Bash", "action": "maybe"}])).is_err());
-        assert!(check(RULES, &json!([{"action": "deny"}])).is_err());
-        assert!(check(RULES, &json!([{"tool": "Bash", "action": "ask", "shell": "x"}])).is_err());
+        let rules = Type::Checked(Cell::Tool);
+        assert!(check(rules, &json!(["Bash(git status:*)", "Read"])).is_ok());
+        assert!(check(rules, &json!([])).is_ok());
+        assert!(check(rules, &json!(["Bash", " "])).is_err());
+        assert!(check(rules, &json!("Bash")).is_err());
+        assert!(check(rules, &json!([{"tool": "Bash", "action": "allow"}])).is_err(), "the 0.3 row shape is gone");
     }
 
     #[test]
     fn a_declaration_says_what_the_page_draws() {
-        let mode = declaration(find("permission_mode").unwrap());
+        let mode = declaration(find("permissions.mode").unwrap());
         assert_eq!(mode["type"], json!("select"));
         assert_eq!(mode["kind"], json!("choice"));
         assert_eq!(mode["default"], json!("default"));
         assert_eq!(mode["writable"], json!(["global", "scene", "project"]));
-        assert_eq!(mode["label"], json!("settings.field.permission_mode"));
+        assert_eq!(mode["label"], json!("settings.field.permissions.mode"));
         assert_eq!(mode["risk"]["values"], json!(["bypassPermissions"]));
         let tokens = declaration(find("model.max_tokens").unwrap());
         assert_eq!((&tokens["type"], &tokens["kind"], &tokens["min"]), (&json!("number"), &json!("count"), &json!(1)));
         assert!(tokens.get("default").is_none(), "the engine's start-up budget is not the page's to say");
-        let rules = declaration(&Field::new("permission_rules", RULES, "permissions").tiers(&["global"]).hint("h"));
-        assert_eq!(rules["columns"][1]["options"], json!(["allow", "deny", "ask"]));
-        assert_eq!((&rules["writable"], &rules["hint"]), (&json!(["global"]), &json!("h")));
+        let allow = declaration(find("permissions.allow").unwrap());
+        assert_eq!((&allow["type"], &allow["check"], &allow["additive"]), (&json!("list"), &json!("tool"), &json!(true)));
     }
 
     #[test]
@@ -604,8 +445,12 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), all, "a key declared twice");
-        for key in ["permission_mode", "memory_enabled", "allow_client_permission_override", "model.model_name", "model.max_tokens"] {
+        for key in ["permissions.mode", "memory.enabled", "permissions.client_may_loosen", "model.tasks.main", "model.max_tokens"] {
             assert_eq!(find(key).map(|f| f.tiers), Some(TIERS), "{key}");
+        }
+        // The 0.3 names are not keys of this engine: it would ignore them.
+        for old in ["permission_mode", "memory_enabled", "permission_rules", "task_models.main", "model.model_name", "model.thinking_mode", "language"] {
+            assert!(find(old).is_none(), "{old}");
         }
     }
 
@@ -620,111 +465,62 @@ mod tests {
     }
 
     #[test]
-    fn permission_rules_take_the_engine_s_shape_and_refuse_a_tool_it_cannot_match() {
-        let rules = find("permission_rules").unwrap();
-        assert!(check(rules.ty, &json!([{"tool": "Bash(git push:*)", "action": "deny"}, {"tool": "Edit(src/**)", "action": "allow", "match": "pattern"}])).is_ok());
-        assert!(check(rules.ty, &json!([{"tool": "Bash(ls)", "action": "allow", "match": "exact"}])).is_ok());
-        let e = check(rules.ty, &json!([{"tool": "Bash", "action": "allow"}, {"tool": "mcp__x__*", "action": "deny"}])).unwrap_err();
-        assert!(e.starts_with("row 2: `tool`") && e.contains("wildcard"), "{e}");
-        assert!(check(rules.ty, &json!([{"tool": "Bash", "effect": "allow"}])).is_err(), "the engine's key is `action`");
-        assert!(check(rules.ty, &json!([{"tool": "Bash", "action": "maybe"}])).is_err());
-        let view = declaration(rules);
-        assert_eq!(view["additive"], json!(true));
-        assert_eq!(view["columns"][0]["check"], json!("tool"));
-        assert_eq!(view["columns"][1]["options"], json!(["allow", "ask", "deny"]));
-        assert_eq!(view["columns"][1]["label"], json!("settings.column.permission_rules.action"));
-        assert!(view["columns"][2].get("check").is_none());
-    }
-
-    #[test]
-    fn a_row_left_at_an_optional_select_s_first_option_is_the_same_row() {
-        let Type::Rules(columns) = find("permission_rules").unwrap().ty else { panic!() };
-        let bare = json!({"tool": "Bash(ls)", "action": "allow"});
-        assert!(same_row(columns, &bare, &json!({"tool": "Bash(ls)", "action": "allow", "match": "pattern"})));
-        assert!(!same_row(columns, &bare, &json!({"tool": "Bash(ls)", "action": "allow", "match": "exact"})));
-        assert!(!same_row(columns, &bare, &json!({"tool": "Bash(ls)", "action": "deny"})));
-    }
-
-    #[test]
-    fn a_route_is_a_provider_or_a_provider_and_its_model() {
-        assert!(check(Type::Route, &json!("deepseek")).is_ok());
-        assert!(check(Type::Route, &json!({"provider": "deepseek"})).is_ok());
-        assert!(check(Type::Route, &json!({"provider": "deepseek", "model": "deepseek-chat"})).is_ok());
-        assert!(check(Type::Route, &json!({"provider": "deepseek", "model": null})).is_ok());
-        assert!(check(Type::Route, &json!(" ")).is_err());
-        assert!(check(Type::Route, &json!({"model": "m"})).is_err());
-        assert!(check(Type::Route, &json!({"provider": "a", "model": ""})).is_err());
-        assert!(check(Type::Route, &json!({"provider": "a", "model": " "})).is_err());
-        assert!(check(Type::Route, &json!({"provider": "a", "base_url": "http://x"})).is_err());
-        assert!(check(Type::Route, &json!(3)).is_err());
-        assert_eq!(route_provider(&json!({"provider": "a", "model": "m"})), Some("a"));
-        assert_eq!(route_provider(&json!("b")), Some("b"));
+    fn the_four_permission_lists_take_rule_strings_and_refuse_a_tool_it_cannot_match() {
+        for list in ["allow", "allow_exact", "ask", "deny"] {
+            let field = find(&format!("permissions.{list}")).unwrap();
+            assert_eq!((field.ty, field.additive, field.section), (Type::Checked(Cell::Tool), true, "permissions"), "{list}");
+            assert!(check(field.ty, &json!(["Bash(git push:*)", "Edit(src/**)"])).is_ok());
+            let e = check(field.ty, &json!(["Bash", "mcp__x__*"])).unwrap_err();
+            assert!(e.starts_with("rule 2: `mcp__x__*`") && e.contains("wildcard"), "{e}");
+        }
     }
 
     #[test]
     fn the_model_fields_are_the_engines_keys() {
-        // Each one a key the engine reads (agix/docs/schemas/settings.schema.json), none of them
-        // with a default the page could know.
-        for key in ["model.effort", "model.thinking_mode", "model.max_output_tokens", "model.fallback_model"] {
+        // Each one a key the engine reads (agix/docs/settings.md), none of them with a default the
+        // page could know.
+        for key in ["model.effort", "model.thinking"] {
             let field = find(key).unwrap_or_else(|| panic!("{key} is not declared"));
             assert_eq!((field.section, field.default), ("models", Default::None), "{key}");
         }
         assert_eq!(find("model.effort").unwrap().ty, Type::Select(&["low", "medium", "high", "xhigh", "max"]));
-        // Every route in one section, the web's two included.
+        assert_eq!(find("model.thinking").unwrap().ty, Type::Select(&["auto", "on", "off"]));
+        // Every kind of call in one section, the web's two included, each a tier of model.
         for task in ["main", "subagent", "compact", "memory", "title", "web_search", "web_fetch"] {
-            let field = find(&format!("task_models.{task}")).unwrap_or_else(|| panic!("{task} is not routed"));
-            assert_eq!((field.ty, field.section), (Type::Route, "task-models"));
+            let field = find(&format!("model.tasks.{task}")).unwrap_or_else(|| panic!("{task} is not a task"));
+            assert_eq!((field.ty, field.section), (Type::Select(TASK_TIERS), "task-models"));
         }
-        assert_eq!(find("task_models.main").unwrap().hint, Some("settings.hint.task_models.main"));
-        assert!(check(Type::Select(&["auto", "off", "on"]), &json!("on")).is_ok());
-    }
-
-    #[test]
-    fn the_configured_models_are_offered() {
-        let providers = json!({"providers": {
-            "a": {"default_model": "a-1", "models": ["a-1", "a-2"]},
-            "b": {"default_model": null, "models": ["a-2", {"id": "b-1", "context_window": 128000}]},
-        }});
-        let fallback = offers(find("model.fallback_model").unwrap(), &providers);
-        assert_eq!(fallback["suggestions"], json!(["a-1", "a-2", "b-1"]));
-        assert!(fallback.get("routes").is_none());
-        let title = offers(find("task_models.title").unwrap(), &providers);
-        assert_eq!(title["routes"], json!([
-            {"provider": "a", "default_model": "a-1", "models": ["a-1", "a-2"]},
-            {"provider": "b", "default_model": null, "models": ["a-2", "b-1"]},
-        ]));
-        // Nothing configured: nothing offered, and the field still takes a name typed in.
-        assert_eq!(offers(find("model.fallback_model").unwrap(), &json!({}))["suggestions"], json!([]));
-        assert!(offers(find("memory_enabled").unwrap(), &providers).is_empty());
-        let route = declaration(find("task_models.web_fetch").unwrap());
-        assert_eq!((&route["type"], &route["hint"]), (&json!("route"), &json!("settings.hint.task_models.web_fetch")));
+        assert_eq!(declaration(find("model.tasks.main").unwrap())["default"], json!("strong"));
+        assert!(declaration(find("model.tasks.web_fetch").unwrap()).get("default").is_none());
+        assert!(check(find("model.tasks.title").unwrap().ty, &json!("balanced")).is_ok());
+        assert!(check(find("model.tasks.title").unwrap().ty, &json!("deepseek")).is_err(), "a task asks for a tier, not a provider");
     }
 
     #[test]
     fn the_permissions_sandbox_and_network_fields_are_the_engine_s_keys() {
-        let mode = declaration(find("permission_mode").unwrap());
+        let mode = declaration(find("permissions.mode").unwrap());
         assert_eq!(mode["section"], json!("permissions"));
         assert!(mode["options"].as_array().unwrap().contains(&json!("dontAsk")));
-        assert_eq!(mode["optionLabels"]["bypassPermissions"], json!("settings.option.permission_mode.bypassPermissions"));
-        assert_eq!(find("allow_client_permission_override").unwrap().section, "permissions");
-        assert_eq!(declaration(find("sandbox.network_mode").unwrap())["default"], json!("unrestricted"));
-        assert_eq!(declaration(find("network.use_system_proxy").unwrap())["writable"], json!(["global"]));
-        for key in ["sandbox.additional_directories", "sandbox.read_directories", "sandbox.allowed_domains"] {
+        assert_eq!(mode["optionLabels"]["bypassPermissions"], json!("settings.option.permissions.mode.bypassPermissions"));
+        assert_eq!(find("permissions.client_may_loosen").unwrap().section, "permissions");
+        assert_eq!(declaration(find("sandbox.network.mode").unwrap())["default"], json!("unrestricted"));
+        assert_eq!(declaration(find("app.system_proxy").unwrap())["writable"], json!(["global"]));
+        for key in ["files.extra_dirs", "files.read_dirs", "web.allowed_domains"] {
             assert_eq!(declaration(find(key).unwrap())["type"], json!("list"), "{key}");
         }
-        assert!(check(find("sandbox.network_mode").unwrap().ty, &json!("allowlist")).is_ok());
-        assert!(check(find("sandbox.network_mode").unwrap().ty, &json!("none")).is_err());
+        assert!(check(find("sandbox.network.mode").unwrap().ty, &json!("allowlist")).is_ok());
+        assert!(check(find("sandbox.network.mode").unwrap().ty, &json!("none")).is_err());
     }
 
     #[test]
     fn general_and_privacy_fields_are_global_and_advanced_ones_are_read_only() {
-        let language = find("language").unwrap();
+        let language = find("prompt.language").unwrap();
         assert_eq!((language.section, language.tiers), ("general", GLOBAL));
-        let telemetry = declaration(find("telemetry_enabled").unwrap());
+        let telemetry = declaration(find("telemetry.enabled").unwrap());
         assert_eq!((&telemetry["section"], &telemetry["default"]), (&json!("privacy"), &json!(false)));
-        assert_eq!(telemetry["hint"], json!("settings.hint.telemetry_enabled"));
-        assert!(check(find("telemetry_url").unwrap().ty, &json!("http://localhost:4318")).is_ok());
-        for key in ["compaction", "execution", "hooks_config", "team", "checkpoints"] {
+        assert_eq!(telemetry["hint"], json!("settings.hint.telemetry.enabled"));
+        assert!(check(find("telemetry.otlp_endpoint").unwrap().ty, &json!("http://localhost:4318")).is_ok());
+        for key in ["compaction", "turn", "agents", "hooks", "team", "checkpoints"] {
             let field = find(key).unwrap();
             assert_eq!((field.section, field.tiers), ("advanced", READ_ONLY), "{key}");
             let declared = declaration(field);
@@ -739,8 +535,8 @@ mod tests {
         let shown = shown(Type::Counts, &hooks);
         assert_eq!(shown, json!({"PreToolUse": 2, "SessionStart": 0}));
         assert!(!shown.to_string().contains("abc"));
-        let execution = json!({"max_agent_depth": 3});
-        assert_eq!(super::shown(Type::Json, &execution), execution);
+        let turn = json!({"max_model_calls": 25});
+        assert_eq!(super::shown(Type::Json, &turn), turn);
     }
 
     #[test]

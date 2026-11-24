@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { HarnixClient } from "@harnix/core";
 import { HarnixUiProvider, Registry, en, resetSetupSteps, setLocale, type HostApi } from "@harnix/react";
 
-import { MODEL_STEP, ModelStep, apiTypeOf, engineStore, extension, maskedKey, modelEntries, modelIds, modelRows, register } from "../src/index.tsx";
+import { MODEL_STEP, ModelStep, apiOf, engineStore, extension, modelEntries, modelIds, modelRows, register } from "../src/index.tsx";
 
 afterEach(cleanup);
 
@@ -61,7 +61,7 @@ describe("@harnix/settings", () => {
   });
 
   it("says when the project tier wrote a setting the engine does not use", async () => {
-    const field = { key: "permission_mode", type: "select", kind: "choice", section: "permissions", options: ["default", "plan"], effective: "default", source: "project", withheld: true, tiers: { global: "default", scene: null, project: "bypassPermissions" } };
+    const field = { key: "permissions.mode", type: "select", kind: "choice", section: "permissions", options: ["default", "plan"], effective: "default", source: "project", withheld: true, tiers: { global: "default", scene: null, project: "bypassPermissions" } };
     const host = {
       call: async () => ({ paths: { global: "/g", project: "/p" }, fields: [field] }),
       session: { current: () => null, context: () => null },
@@ -78,8 +78,8 @@ describe("@harnix/settings", () => {
 
   it("draws a section's engine fields from their declarations and writes one into the chosen tier, at the revision read", async () => {
     const fields = [
-      { key: "permission_mode", type: "select", section: "permissions", options: ["default", "plan"], default: "default", writable: ["global", "scene", "project"], effective: "default", source: null, withheld: false, tiers: { global: null, scene: null, project: null } },
-      { key: "memory_enabled", type: "toggle", section: "engine", default: true, writable: ["global", "scene", "project"], effective: true, source: null, withheld: false, tiers: { global: null, scene: null, project: null } },
+      { key: "permissions.mode", type: "select", section: "permissions", options: ["default", "plan"], default: "default", writable: ["global", "scene", "project"], effective: "default", source: null, withheld: false, tiers: { global: null, scene: null, project: null } },
+      { key: "memory.enabled", type: "toggle", section: "engine", default: true, writable: ["global", "scene", "project"], effective: true, source: null, withheld: false, tiers: { global: null, scene: null, project: null } },
       { key: "model.max_tokens", type: "number", section: "models", min: 1, max: 1000000, writable: ["global", "scene", "project"], effective: 8000, source: "global", withheld: false, tiers: { global: 8000, scene: null, project: null } },
     ];
     const calls: [string, Record<string, unknown>][] = [];
@@ -98,21 +98,21 @@ describe("@harnix/settings", () => {
     const client = { status: "closed", detail: undefined, onStatus: () => () => undefined, call: async () => ({}) } as unknown as HarnixClient;
     render(<HarnixUiProvider client={client} strings={en}>{engine.render()}</HarnixUiProvider>);
     // The engine section's own, not the permissions section's or the models section's.
-    expect(await screen.findByTestId("settings-memory_enabled")).toBeTruthy();
-    expect(screen.queryByTestId("settings-permission_mode")).toBeNull();
+    expect(await screen.findByTestId("settings-memory.enabled")).toBeTruthy();
+    expect(screen.queryByTestId("settings-permissions.mode")).toBeNull();
     expect(screen.queryByTestId("settings-model.max_tokens")).toBeNull();
     // The scene tier, then a write there.
     fireEvent.change(screen.getByTestId("settings-tier"), { target: { value: "scene" } });
-    fireEvent.click(screen.getByTestId("settings-memory_enabled"));
+    fireEvent.click(screen.getByTestId("settings-memory.enabled"));
     await waitFor(() => expect(calls.some(([m]) => m === "settings.write")).toBe(true));
     const [, params] = calls.find(([m]) => m === "settings.write")!;
-    expect(params).toMatchObject({ tier: "scene", changes: { memory_enabled: false }, revision: "rev-1" });
+    expect(params).toMatchObject({ tier: "scene", changes: { "memory.enabled": false }, revision: "rev-1" });
   });
 
-  it("sends a reader from the network section to the web's routes, which are set with the other routes", async () => {
+  it("sends a reader from the network section to the web's tasks, which are set with the other tasks", async () => {
     const fields = [
-      { key: "sandbox.allowed_domains", type: "list", section: "network", writable: ["global", "scene", "project"], effective: null, source: null, withheld: false, tiers: { global: null, scene: null, project: null } },
-      { key: "task_models.web_search", type: "route", section: "task-models", routes: [], writable: ["global", "scene", "project"], effective: null, source: null, withheld: false, tiers: { global: null, scene: null, project: null } },
+      { key: "web.allowed_domains", type: "list", section: "network", writable: ["global", "scene", "project"], effective: null, source: null, withheld: false, tiers: { global: null, scene: null, project: null } },
+      { key: "model.tasks.web_search", type: "select", section: "task-models", options: ["strong", "balanced", "fast"], writable: ["global", "scene", "project"], effective: null, source: null, withheld: false, tiers: { global: null, scene: null, project: null } },
     ];
     const opened: (string | undefined)[] = [];
     const host = {
@@ -127,8 +127,8 @@ describe("@harnix/settings", () => {
     const network = r.at("settings.section").find((s) => s.id === "network")!;
     const client = { status: "closed", detail: undefined, onStatus: () => () => undefined, call: async () => ({}) } as unknown as HarnixClient;
     render(<HarnixUiProvider client={client} strings={en}>{network.render()}</HarnixUiProvider>);
-    expect(await screen.findByTestId("settings-sandbox.allowed_domains")).toBeTruthy();
-    expect(screen.queryByTestId("settings-task_models.web_search")).toBeNull();
+    expect(await screen.findByTestId("settings-web.allowed_domains")).toBeTruthy();
+    expect(screen.queryByTestId("settings-model.tasks.web_search")).toBeNull();
     fireEvent.click(screen.getByTestId("settings-web-routes"));
     expect(opened).toEqual(["task-models"]);
   });
@@ -138,10 +138,10 @@ describe("@harnix/settings", () => {
     const host = { call: async (method: string, params: unknown) => (calls.push([method, params]), { fields: [] }) } as unknown as HostApi;
     const store = engineStore(host, { scene: "code", project_root: "/p" }, "project");
     await store.load();
-    await store.save({ memory_enabled: null });
+    await store.save({ "memory.enabled": null });
     expect(calls).toEqual([
       ["settings.describe", { scene: "code", project_root: "/p" }],
-      ["settings.write", { scene: "code", project_root: "/p", tier: "project", changes: { memory_enabled: null } }],
+      ["settings.write", { scene: "code", project_root: "/p", tier: "project", changes: { "memory.enabled": null } }],
     ]);
   });
 
@@ -162,8 +162,8 @@ describe("@harnix/settings", () => {
     setLocale("en");
     setLocale("auto");
     expect(calls.filter(([m]) => m === "settings.write")).toEqual([
-      ["settings.write", { tier: "global", changes: { language: "en" } }],
-      ["settings.write", { tier: "global", changes: { language: null } }],
+      ["settings.write", { tier: "global", changes: { "prompt.language": "en" } }],
+      ["settings.write", { tier: "global", changes: { "prompt.language": null } }],
     ]);
     // Registered again, it still writes once a choice.
     r.activate(extension, () => register(r, host));
@@ -173,7 +173,7 @@ describe("@harnix/settings", () => {
     setLocale("auto");
   });
 
-  const flag = { key: "telemetry_enabled", type: "toggle", section: "privacy", default: false, writable: ["global"], hint: "settings.hint.telemetry_enabled", effective: true, source: "global", withheld: false, tiers: { global: true, scene: null, project: null } };
+  const flag = { key: "telemetry.enabled", type: "toggle", section: "privacy", default: false, writable: ["global"], hint: "settings.hint.telemetry.enabled", effective: true, source: "global", withheld: false, tiers: { global: true, scene: null, project: null } };
 
   it("says what telemetry records and writes the switch into the global tier whichever tier was last chosen", async () => {
     const calls: [string, Record<string, unknown>][] = [];
@@ -183,55 +183,46 @@ describe("@harnix/settings", () => {
     const privacy = r.at("settings.section").find((s) => s.id === "privacy")!;
     render(<HarnixUiProvider client={client} strings={en}>{privacy.render()}</HarnixUiProvider>);
     expect(screen.getByTestId("privacy-explain").textContent).toMatch(/no prompts, no message text/);
-    expect(await screen.findByTestId("settings-telemetry_enabled")).toBeTruthy();
+    expect(await screen.findByTestId("settings-telemetry.enabled")).toBeTruthy();
     expect(screen.queryByTestId("settings-tier")).toBeNull();
     expect(screen.getByTestId("settings-file-global").textContent).toBe("/g/settings.json");
     expect(screen.queryByTestId("settings-file-scene")).toBeNull();
-    fireEvent.click(screen.getByTestId("settings-telemetry_enabled"));
+    fireEvent.click(screen.getByTestId("settings-telemetry.enabled"));
     await waitFor(() => expect(calls.some(([m]) => m === "settings.write")).toBe(true));
-    expect(calls.find(([m]) => m === "settings.write")![1]).toMatchObject({ tier: "global", changes: { telemetry_enabled: false }, revision: "r1" });
+    expect(calls.find(([m]) => m === "settings.write")![1]).toMatchObject({ tier: "global", changes: { "telemetry.enabled": false }, revision: "r1" });
   });
 
   it("shows the advanced values with the tier that set them and the file to edit, and offers no control", async () => {
     const advanced = (key: string, effective: unknown, source: string | null) => ({ key, type: "json", section: "advanced", writable: [], effective, source, tiers: { global: source === "global" ? effective : null, scene: null, project: null } });
-    const fields = [advanced("execution", { max_agent_depth: 3 }, "global"), advanced("hooks_config", { PreToolUse: 2 }, "project"), advanced("team", null, null), flag];
+    const fields = [advanced("turn", { max_model_calls: 25 }, "global"), advanced("hooks", { PreToolUse: 2 }, "project"), advanced("team", null, null), flag];
     const host = hostOf((method) => (method === "settings.describe" ? { paths: { global: "/g/settings.json", project: "/p/.harnix/settings.json" }, fields, revision: "r1" } : {}));
     const r = new Registry();
     r.activate(extension, () => register(r, host));
     const section = r.at("settings.section").find((s) => s.id === "advanced")!;
     render(<HarnixUiProvider client={client} strings={en}>{section.render()}</HarnixUiProvider>);
-    expect((await screen.findByTestId("settings-execution")).textContent).toBe('{"max_agent_depth":3}');
-    expect(screen.getByTestId("settings-execution").dataset.source).toBe("global");
-    expect(screen.getByTestId("settings-hooks_config").textContent).toBe('{"PreToolUse":2}');
-    expect(screen.getByTestId("settings-hooks_config").dataset.source).toBe("project");
+    expect((await screen.findByTestId("settings-turn")).textContent).toBe('{"max_model_calls":25}');
+    expect(screen.getByTestId("settings-turn").dataset.source).toBe("global");
+    expect(screen.getByTestId("settings-hooks").textContent).toBe('{"PreToolUse":2}');
+    expect(screen.getByTestId("settings-hooks").dataset.source).toBe("project");
     expect(screen.getByTestId("settings-team").textContent).toBe("not set");
     // Only the advanced fields; no input to change one; a path for each tier that has a file.
-    expect(screen.queryByTestId("settings-telemetry_enabled")).toBeNull();
+    expect(screen.queryByTestId("settings-telemetry.enabled")).toBeNull();
     expect(document.querySelector("[data-testid=advanced] input, [data-testid=advanced] select")).toBeNull();
     expect(screen.getByTestId("settings-file-global").textContent).toBe("/g/settings.json");
     expect(screen.getByTestId("settings-file-project").textContent).toBe("/p/.harnix/settings.json");
     expect(screen.getByTestId("settings-file-copy-project")).toBeTruthy();
   });
 
-  it("a provider's type is kept as it is: a known one, a new one, and one the table lacks", () => {
-    expect(apiTypeOf({ api_type: "openai_responses" }).id).toBe("openai_responses");
-    expect(apiTypeOf({ api_type: "anthropic" }).id).toBe("anthropic");
-    expect(apiTypeOf({}).id).toBe("anthropic");
-    expect(apiTypeOf({ api_type: "mystery" })).toMatchObject({ id: "mystery", label: "" });
+  it("a provider's protocol is kept as it is: a known one, a new one, and one the table lacks", () => {
+    expect(apiOf({ api: "openai_responses" }).id).toBe("openai_responses");
+    expect(apiOf({ api: "openai_chat" }).id).toBe("openai_chat");
+    expect(apiOf({ api: "anthropic" }).id).toBe("anthropic");
+    expect(apiOf({}).id).toBe("anthropic");
+    expect(apiOf({ api: "mystery" })).toMatchObject({ id: "mystery", label: "" });
   });
 
-  it("a stored key is shown as its last four at most, whatever it is handed", () => {
-    expect(maskedKey("***abcd")).toBe("***abcd");
-    expect(maskedKey("***")).toBe("***");
-    expect(maskedKey("sk-0123456789abcd")).toBe("***abcd");
-    expect(maskedKey("short")).toBe("***");
-    expect(maskedKey("***0123456789abcd")).toBe("***abcd");
-    expect(maskedKey(null)).toBeNull();
-    expect(maskedKey("")).toBeNull();
-  });
-
-  /** The models section, over providers given here; `calls` is what it asked. */
-  function models(providers: Record<string, unknown>, calls: [string, Record<string, unknown>][] = [], served: unknown = { models: [] }) {
+  /** The models section, over providers given here (in the engine's order); `calls` is what it asked. */
+  function models(providers: Record<string, unknown>[], calls: [string, Record<string, unknown>][] = [], served: unknown = { models: [] }, notices: string[] = []) {
     const host = {
       call: async (method: string, params: Record<string, unknown>) => {
         calls.push([method, params]);
@@ -239,10 +230,10 @@ describe("@harnix/settings", () => {
           if (served instanceof Error) throw served;
           return served;
         }
-        return method === "settings.describe" ? { paths: { global: "/g/settings.json" }, fields: [], providers: { providers, default_provider: Object.keys(providers)[0] } } : {};
+        return method === "settings.describe" ? { paths: { global: "/g/settings.json" }, fields: [], providers: { providers, order: providers.map((p) => p.id) } } : {};
       },
       session: { current: () => null, context: () => null },
-      shell: { notice: () => undefined },
+      shell: { notice: (message: string) => void notices.push(message) },
       dialogs: { confirm: async () => false },
     } as unknown as HostApi;
     const r = new Registry();
@@ -252,56 +243,135 @@ describe("@harnix/settings", () => {
     return render(<HarnixUiProvider client={client} strings={en}>{section.render()}</HarnixUiProvider>);
   }
 
-  it("a provider's key is shown masked, or as the environment variable it is read from", async () => {
-    const { container } = models({
-      stored: { api_type: "anthropic", api_key: "***wxyz" },
-      env: { api_type: "openai_compatible", api_key: null, api_key_env: "DEEPSEEK_API_KEY", base_url: "https://api.deepseek.com" },
-      none: { api_type: "anthropic", api_key: null },
-    });
+  it("a provider's key is shown as saved, or as the environment variable it is read from, never as a value", async () => {
+    const { container } = models([
+      { id: "stored", api: "anthropic", key_saved: true },
+      { id: "env", api: "openai_chat", api_key_env: "DEEPSEEK_API_KEY", base_url: "https://api.deepseek.com" },
+      { id: "none", api: "anthropic" },
+    ]);
     await screen.findByTestId("providers");
     const key = (id: string) => container.querySelector(`[data-provider="${id}"] [data-testid="provider-key"]`)!;
     expect(key("stored").getAttribute("data-state")).toBe("stored");
-    expect(key("stored").textContent).toBe("key ***wxyz");
+    expect(key("stored").textContent).toBe("key saved");
     expect(key("env").getAttribute("data-state")).toBe("env");
     expect(key("env").textContent).toBe("key from $DEEPSEEK_API_KEY");
     expect(key("none").getAttribute("data-state")).toBe("missing");
   });
 
   it("a provider's key is detected or missing as the engine says, with where it comes from", async () => {
-    const { container } = models({
-      stored: { api_type: "anthropic", api_key: "***wxyz", credential_present: true },
-      env: { api_type: "openai_compatible", api_key: null, api_key_env: "DEEPSEEK_API_KEY", base_url: "https://api.deepseek.com", credential_present: false },
-    });
+    const { container } = models([
+      { id: "stored", api: "anthropic", key_saved: true, credential_present: true },
+      { id: "env", api: "openai_chat", api_key_env: "DEEPSEEK_API_KEY", base_url: "https://api.deepseek.com", credential_present: false },
+    ]);
     await screen.findByTestId("providers");
     const key = (id: string) => container.querySelector(`[data-provider="${id}"] [data-testid="provider-key"]`)!;
     expect([key("stored").getAttribute("data-state"), key("stored").getAttribute("data-source"), key("stored").textContent]).toEqual(["present", "stored", "key detected"]);
-    expect(key("stored").getAttribute("title")).toContain("***wxyz");
+    expect(key("stored").getAttribute("title")).toBe("A key is saved for it");
     expect([key("env").getAttribute("data-state"), key("env").textContent]).toEqual(["missing", "key missing"]);
     expect(key("env").getAttribute("title")).toContain("DEEPSEEK_API_KEY");
   });
 
-  it("an OpenAI-compatible provider's thinking switch and its key's variable are written with it", async () => {
+  it("the first of the order is the default provider, and another is made the default by name", async () => {
     const calls: [string, Record<string, unknown>][] = [];
-    const { container } = models({ ds: { api_type: "openai_compatible", base_url: "https://api.deepseek.com", api_key: "***abcd", default_model: "deepseek-chat" } }, calls);
+    const { container } = models([{ id: "a", api: "anthropic" }, { id: "b", api: "openai_chat", base_url: "https://x" }], calls);
+    await screen.findByTestId("providers");
+    expect(container.querySelector('[data-provider="a"]')!.getAttribute("data-state")).toBe("default");
+    expect(container.querySelector('[data-provider="b"]')!.getAttribute("data-state")).toBeNull();
+    fireEvent.click(container.querySelector('[data-provider="b"] [data-testid="provider-default"]')!);
+    await waitFor(() => expect(calls.some(([m]) => m === "settings.setProvider")).toBe(true));
+    expect(calls.find(([m]) => m === "settings.setProvider")![1]).toEqual({ provider_id: "b", default_provider: "b" });
+  });
+
+  it("an engine's own provider can be edited into a definition but not deleted", async () => {
+    const { container } = models([{ id: "anthropic", api: "anthropic", builtin: true }]);
+    await screen.findByTestId("providers");
+    expect(container.querySelector('[data-provider="anthropic"] [data-testid="provider-edit"]')).toBeTruthy();
+    expect(container.querySelector('[data-provider="anthropic"] [data-testid="provider-delete"]')).toBeNull();
+  });
+
+  it("a provider's vendor, tiers, quota and key variable are written with it, and a saved key is left alone", async () => {
+    const calls: [string, Record<string, unknown>][] = [];
+    const { container } = models([{ id: "ds", vendor: "deepseek", api: "openai_chat", base_url: "https://api.deepseek.com", key_saved: true, models: ["deepseek-chat"], tiers: { strong: "deepseek-chat" } }], calls);
     await screen.findByTestId("providers");
     fireEvent.click(container.querySelector('[data-provider="ds"] [data-testid="provider-edit"]')!);
     const form = await screen.findByTestId("provider-form");
-    // The stored key is not shown, only its last four.
-    expect((form.querySelector('[data-testid="provider-api_key"]') as HTMLInputElement).placeholder).toContain("***abcd");
-    fireEvent.change(form.querySelector('[data-testid="provider-thinking_toggle"]')!, { target: { value: "deepseek" } });
-    fireEvent.click(form.querySelector('[data-testid="provider-reasoning_passback"]')!);
+    // The saved key is not shown, only that there is one.
+    const key = form.querySelector('[data-testid="provider-api_key"]') as HTMLInputElement;
+    expect([key.value, key.placeholder]).toEqual(["", "A key is saved: type to replace it"]);
+    expect(form.querySelector('[data-testid="provider-key-saved"]')!.textContent).toBe("key saved");
+    expect((form.querySelector('[data-testid="provider-vendor"]') as HTMLSelectElement).value).toBe("deepseek");
+    expect((form.querySelector('[data-testid="provider-strong"]') as HTMLInputElement).value).toBe("deepseek-chat");
+    fireEvent.change(form.querySelector('[data-testid="provider-vendor"]')!, { target: { value: "generic" } });
+    fireEvent.change(form.querySelector('[data-testid="provider-fast"]')!, { target: { value: "deepseek-lite" } });
+    fireEvent.change(form.querySelector('[data-testid="provider-quota-day"]')!, { target: { value: "5000000" } });
     fireEvent.change(form.querySelector('[data-testid="provider-api_key_env"]')!, { target: { value: "DEEPSEEK_API_KEY" } });
     fireEvent.click(form.querySelector('[data-testid="provider-save"]')!);
     await waitFor(() => expect(calls.some(([m]) => m === "settings.setProvider")).toBe(true));
     const [, params] = calls.find(([m]) => m === "settings.setProvider")!;
-    expect(params).toMatchObject({ provider_id: "ds", config: { thinking_toggle: "deepseek", reasoning_passback: true, api_key_env: "DEEPSEEK_API_KEY" } });
-    expect((params.config as Record<string, unknown>).api_key).toBeUndefined();
+    expect(params).toMatchObject({
+      provider_id: "ds",
+      config: {
+        vendor: "generic",
+        api: "openai_chat",
+        api_key_env: "DEEPSEEK_API_KEY",
+        tiers: { strong: "deepseek-chat", balanced: "", fast: "deepseek-lite" },
+        quota: { day: 5000000, week: null, month: null },
+      },
+    });
+    expect("api_key" in (params.config as Record<string, unknown>)).toBe(false);
+    // The 0.3 settings of a provider are gone.
+    for (const gone of ["api_type", "default_model", "thinking_toggle", "reasoning_passback"]) expect(gone in (params.config as Record<string, unknown>)).toBe(false);
+  });
+
+  it("a key typed is sent, and the saved one is given up only when asked", async () => {
+    const calls: [string, Record<string, unknown>][] = [];
+    const { container } = models([{ id: "a", api: "anthropic", key_saved: true }], calls);
+    await screen.findByTestId("providers");
+    const open = async () => {
+      fireEvent.click(container.querySelector('[data-provider="a"] [data-testid="provider-edit"]')!);
+      return screen.findByTestId("provider-form");
+    };
+    let form = await open();
+    fireEvent.change(form.querySelector('[data-testid="provider-api_key"]')!, { target: { value: "sk-new" } });
+    fireEvent.click(form.querySelector('[data-testid="provider-save"]')!);
+    await waitFor(() => expect(calls.filter(([m]) => m === "settings.setProvider").length).toBe(1));
+    expect((calls.find(([m]) => m === "settings.setProvider")![1].config as Record<string, unknown>).api_key).toBe("sk-new");
+    // Forgetting it sends null.
+    cleanup();
+    calls.length = 0;
+    const again = models([{ id: "a", api: "anthropic", key_saved: true }], calls);
+    await screen.findByTestId("providers");
+    fireEvent.click(again.container.querySelector('[data-provider="a"] [data-testid="provider-edit"]')!);
+    form = await screen.findByTestId("provider-form");
+    fireEvent.click(form.querySelector('[data-testid="provider-key-forget"]')!);
+    expect(form.querySelector('[data-testid="provider-key-saved"]')!.getAttribute("data-state")).toBe("forgotten");
+    fireEvent.click(form.querySelector('[data-testid="provider-save"]')!);
+    await waitFor(() => expect(calls.some(([m]) => m === "settings.setProvider")).toBe(true));
+    expect((calls.find(([m]) => m === "settings.setProvider")![1].config as Record<string, unknown>).api_key).toBeNull();
+  });
+
+  it("a tier given without the strong model, or a quota that is not a whole number, is not sent", async () => {
+    const calls: [string, Record<string, unknown>][] = [];
+    const notices: string[] = [];
+    const { container } = models([{ id: "a", api: "anthropic" }], calls, { models: [] }, notices);
+    await screen.findByTestId("providers");
+    fireEvent.click(container.querySelector('[data-provider="a"] [data-testid="provider-edit"]')!);
+    const form = await screen.findByTestId("provider-form");
+    fireEvent.change(form.querySelector('[data-testid="provider-fast"]')!, { target: { value: "small" } });
+    fireEvent.click(form.querySelector('[data-testid="provider-save"]')!);
+    await waitFor(() => expect(notices).toEqual(["Name the strong model first: it is required once a tier is given"]));
+    fireEvent.change(form.querySelector('[data-testid="provider-fast"]')!, { target: { value: "" } });
+    fireEvent.change(form.querySelector('[data-testid="provider-quota-day"]')!, { target: { value: "1.5" } });
+    // The browser's own check of the number input would stop a click: submit the form itself.
+    fireEvent.submit(form);
+    await waitFor(() => expect(notices[1]).toBe("A token limit is a whole number"));
+    expect(calls.some(([m]) => m === "settings.setProvider")).toBe(false);
   });
 
   it("a provider's models are rows with what the engine is told of each, and an object keeps what the page does not edit", async () => {
     const calls: [string, Record<string, unknown>][] = [];
     const big = { id: "m-big", max_output: 8192, reasoning_levels: ["low", "high"] };
-    const { container } = models({ a: { api_type: "anthropic", api_key: "***abcd", default_model: "m", models: ["m", big] } }, calls, { models: [{ id: "m" }, { id: "m-served", display_name: "M" }] });
+    const { container } = models([{ id: "a", api: "anthropic", key_saved: true, tiers: { strong: "m" }, models: ["m", big] }], calls, { models: [{ id: "m" }, { id: "m-served", display_name: "M" }] });
     await screen.findByTestId("providers");
     expect(container.querySelector('[data-provider="a"] .pc-meta')!.textContent).toContain("m · m-big");
     fireEvent.click(container.querySelector('[data-provider="a"] [data-testid="provider-edit"]')!);
@@ -325,7 +395,7 @@ describe("@harnix/settings", () => {
 
   it("a provider's models are typed in when the endpoint cannot be asked", async () => {
     const calls: [string, Record<string, unknown>][] = [];
-    const { container } = models({ a: { api_type: "anthropic", api_key: "***abcd", default_model: "m" } }, calls, Object.assign(new Error("the endpoint does not list models"), { code: -32027 }));
+    const { container } = models([{ id: "a", api: "anthropic", key_saved: true }], calls, Object.assign(new Error("the endpoint does not list models"), { code: -32027 }));
     await screen.findByTestId("providers");
     fireEvent.click(container.querySelector('[data-provider="a"] [data-testid="provider-edit"]')!);
     const form = await screen.findByTestId("provider-form");
@@ -343,20 +413,6 @@ describe("@harnix/settings", () => {
     expect(modelEntries([...rows, { id: " ", max_output: "", context_window: "", rest: {} }, { id: "a", max_output: "x", context_window: "", rest: {} }])).toEqual(["a", { id: "b", context_window: 1000, input_types: ["text"] }]);
     expect(modelEntries([{ id: "c", max_output: "1.5", context_window: "-3", rest: {} }])).toEqual(["c"]);
     expect(modelIds({ models: [{ id: "x" }, { id: "x" }, { id: "" }, "y", 3] })).toEqual(["x", "y"]);
-  });
-
-  it("an Anthropic provider is not sent the OpenAI-compatible thinking fields", async () => {
-    const calls: [string, Record<string, unknown>][] = [];
-    const { container } = models({ a: { api_type: "anthropic", api_key: "***abcd", default_model: "m" } }, calls);
-    await screen.findByTestId("providers");
-    fireEvent.click(container.querySelector('[data-provider="a"] [data-testid="provider-edit"]')!);
-    const form = await screen.findByTestId("provider-form");
-    expect(form.querySelector('[data-testid="provider-thinking_toggle"]')).toBeNull();
-    fireEvent.click(form.querySelector('[data-testid="provider-save"]')!);
-    await waitFor(() => expect(calls.some(([m]) => m === "settings.setProvider")).toBe(true));
-    const config = calls.find(([m]) => m === "settings.setProvider")![1].config as Record<string, unknown>;
-    expect("thinking_toggle" in config || "reasoning_passback" in config).toBe(false);
-    expect(config.api_key_env).toBe("");
   });
 });
 

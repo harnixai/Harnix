@@ -18,8 +18,10 @@ use serde_json::{json, Map, Value};
 
 use crate::wire::{McpAuthStatus, McpOAuth, McpServer, McpStatus, McpValue};
 
-/// The key every tier's servers are under.
-pub(crate) const SERVERS: &str = "mcp_servers";
+/// Where every tier's servers are: `servers` inside the `mcp` block.
+pub(crate) fn servers_of(doc: &Value) -> Option<&Map<String, Value>> {
+    doc.get("mcp")?.get("servers")?.as_object()
+}
 
 /// What a form sets; every other key of a server already written (its `oauth` block, its time
 /// limits) is kept as it is.
@@ -312,7 +314,7 @@ pub(crate) fn status_of(entry: &Value) -> McpStatus {
 pub(crate) fn declared(settings: Option<&Value>, local: Option<&Value>) -> BTreeMap<String, Map<String, Value>> {
     let mut out: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     for doc in [settings, local].into_iter().flatten() {
-        let Some(servers) = doc.get(SERVERS).and_then(Value::as_object) else { continue };
+        let Some(servers) = servers_of(doc) else { continue };
         for (name, server) in servers {
             let Some(server) = server.as_object() else { continue };
             let merged = out.entry(name.clone()).or_default();
@@ -321,6 +323,8 @@ pub(crate) fn declared(settings: Option<&Value>, local: Option<&Value>) -> BTree
             }
         }
     }
+    // An entry with only its switch declares nothing: it is the switch of a server declared elsewhere.
+    out.retain(|_, server| !server.keys().all(|k| k == "enabled"));
     out
 }
 
@@ -430,8 +434,8 @@ mod tests {
 
     #[test]
     fn a_tiers_servers_are_its_two_halves_merged() {
-        let settings = json!({"model": {"max_tokens": 10}, "mcp_servers": {"fs": {"type": "stdio", "command": "fs-server"}, "old": {"type": "stdio", "command": "o"}}});
-        let local = json!({"providers": {"p": {"api_key": "k"}}, "mcp_servers": {"fs": {"env": {"T": "v"}}, "only-secret": {"headers": {"A": "b"}}}});
+        let settings = json!({"model": {"max_tokens": 10}, "mcp": {"servers": {"fs": {"type": "stdio", "command": "fs-server"}, "old": {"type": "stdio", "command": "o"}, "switch-only": {"enabled": false}}}});
+        let local = json!({"providers": [{"id": "p"}], "mcp": {"servers": {"fs": {"env": {"T": "v"}}, "only-secret": {"headers": {"A": "b"}}}}});
         let servers = declared(Some(&settings), Some(&local));
         assert_eq!(servers.keys().map(String::as_str).collect::<Vec<_>>(), ["fs", "old", "only-secret"]);
         assert_eq!(Value::Object(servers["fs"].clone()), json!({"type": "stdio", "command": "fs-server", "env": {"T": "v"}}));

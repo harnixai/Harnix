@@ -4,7 +4,7 @@
 //! Every one through the engine, holding `engine.mcp`: `engine.mcp.addServer`, `updateServer`,
 //! `removeServer` and `setEnabled` write the tier they are told (global, scene or project) under its
 //! directory lock — the server's `env` and `headers` into its `settings.local.json`, the rest into
-//! its `settings.json`, a switched-off server as `mcp_enabled.<name>: false` beside it — and settle
+//! its `settings.json`, a switched-off server as `enabled: false` in its entry — and settle
 //! that one server's connection; `engine.mcp.reconnect` connects one again; `engine.mcp.status`
 //! says what each is doing for the (project, scene) asked about, without starting a pair that has
 //! not connected yet. A tier's servers are read with `engine.config.get`.
@@ -161,15 +161,16 @@ async fn declared(call: &Call, at: &At, tier: &str) -> Rpc<Option<BTreeMap<Strin
     }
 }
 
-/// Which servers are switched on for this (project, scene): `mcp_enabled` as the engine merged it
-/// over the tiers, by name; a name it does not say is on.
+/// Which servers are switched on for this (project, scene): each entry's `enabled` as the engine
+/// merged it over the tiers, by name; a server that does not say is on.
 async fn switches(call: &Call, at: &At) -> Map<String, Value> {
     let mut request = at.locate();
     request["tier"] = json!("effective");
     call.call("engine.config.get", request)
         .await
         .ok()
-        .and_then(|read| read.get("settings")?.get("mcp_enabled")?.as_object().cloned())
+        .and_then(|read| servers::servers_of(read.get("settings")?).cloned())
+        .map(|servers| servers.into_iter().filter_map(|(name, server)| Some((name, server.get("enabled")?.clone()))).collect())
         .unwrap_or_default()
 }
 
@@ -289,7 +290,7 @@ async fn remove(call: &Call, params: Value) -> Rpc<Value> {
     changed(call, &at, done).await
 }
 
-/// `mcp.enable {enabled}`: the server's switch in the tier, `mcp_enabled.<name>`.
+/// `mcp.enable {enabled}`: the server's switch in the tier, `mcp.servers.<name>.enabled`.
 async fn enable(call: &Call, params: Value) -> Rpc<Value> {
     let at = At::of(call, &params)?;
     let tier = at.tier(&params)?;

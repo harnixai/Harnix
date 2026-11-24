@@ -388,7 +388,7 @@ describe("the form", () => {
       key: "permission_mode",
       type: "select",
       options: ["default", "bypassPermissions"],
-      optionLabels: { default: "settings.option.permission_mode.default", bypassPermissions: "settings.option.permission_mode.bypassPermissions" },
+      optionLabels: { default: "settings.option.permissions.mode.default", bypassPermissions: "settings.option.permissions.mode.bypassPermissions" },
       effective: "default",
     };
     render(<FieldForm store={memory({ fields: [mode] }).store} />);

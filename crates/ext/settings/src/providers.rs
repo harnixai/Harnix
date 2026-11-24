@@ -1,29 +1,34 @@
 //! Providers, written through the engine: `engine.config.setProvider` with `tier: "global"`, tried
 //! first with `dry_run` and written only when the engine says the result routes.
 //!
-//! The engine writes the global tier's `settings.json` under its own directory lock, and the key
-//! into the `settings.local.json` beside it (0600, never committed). What stays here is what the
-//! settings page promises beyond the engine's patch:
+//! The engine writes the global tier's `settings.json` under its own directory lock. A provider
+//! is an entry of the `providers` list there, and no key is ever in it: the engine takes a key
+//! from the variable `api_key_env` names or from the product, which keeps them
+//! ([`ProviderKeyring`]). What stays here is what the settings page promises beyond the engine's
+//! patch:
 //!
 //! - **Which keys a page may write**: the ones in [`PROVIDER_KEYS`].
+//! - **A key goes to the product's store, never to the engine**: the page may still send
+//!   `api_key` with the rest; it is taken out of the patch, a text is saved and a blank or `null`
+//!   is forgotten, and the engine is told to reload so it builds the provider's client with it.
 //! - **Blank is "remove"**: a blank string or `null` gives the key up. The engine merges a patch
 //!   key by key and would keep `""` as a value (an empty `base_url` is not "the default one"), so
 //!   blank goes to it as `null`, which the engine reads as unset; `models`, a list there, as `[]`,
 //!   which is the same "no filter".
-//! - **There is always a default while there are providers**: a router with providers and no
-//!   default has nothing to send a turn to. Deleting the default hands it to the first left; with
-//!   no default (or one that is gone) the first becomes it. The engine changes `default_provider`
-//!   only when told, so it is told.
-//! - **A key is never read back**: the engine answers `api_key` as `***` and its last four
-//!   characters; what goes on to the page is redacted again here ([`redacted`]), so a key the
-//!   engine let through whole would still not reach it. Whether the engine has a key for a provider
-//!   at all, from what is stored or the variable named, it says itself (`credential_present`).
+//! - **There is always a default while there are providers**: the default is the first id of
+//!   `model.order`, and a router with providers and no order has to guess. Deleting the default
+//!   hands it to the first left; with no default (or one that is gone) the first becomes it. The
+//!   engine changes `model.order` only when told, so it is told.
+//! - **A key is never read back**: the engine answers `credential_present`, and the product's
+//!   store says `key_saved`; nothing else about a key reaches the page ([`page_view`]), and
+//!   [`redacted`] holds even if an engine let a key through.
 //! - **A model is an id, or an object**: `{id, max_output?, context_window?, …}`, which the engine
 //!   applies to that model's calls; the page edits the two numbers and keeps the rest.
 
 use std::collections::BTreeSet;
 
 use harnix_ext::{Rpc, RpcError};
+use harnix_host_api::ProviderKeyring;
 use serde_json::{json, Map, Value};
 
 /// What the provider writes need of the engine: its calls, so a test can stand in for it.
@@ -39,27 +44,48 @@ impl Engine for harnix_ext::Call {
     }
 }
 
-pub(crate) const PROVIDER_KEYS: &[&str] = &[
-    "api_type",
-    "base_url",
-    "api_key",
-    "api_key_env",
-    "default_model",
-    "models",
-    // OpenAI-compatible endpoints' thinking: how it is switched, and whether its reasoning is
-    // sent back within a tool loop (DeepSeek's thinking mode needs it).
-    "thinking_toggle",
-    "reasoning_passback",
-];
+pub(crate) const PROVIDER_KEYS: &[&str] = &["vendor", "api", "base_url", "api_key_env", "models", "tiers", "quota"];
 
-/// The fields an OpenAI-compatible endpoint is told to switch thinking by.
-pub(crate) const THINKING_TOGGLES: &[&str] = &["deepseek", "enable_thinking", "chat_template_kwargs"];
+/// What a provider's `vendor` says of the endpoint: how thinking is switched, whether reasoning is
+/// sent back, how effort is written.
+pub(crate) const VENDORS: &[&str] = &["anthropic", "openai", "deepseek", "qwen", "vllm", "sglang", "generic"];
 
+/// The protocols the page offers; the engine also takes ones a host registers.
+pub(crate) const APIS: &[&str] = &["anthropic", "openai_chat", "openai_responses"];
+
+const TIER_KEYS: &[&str] = &["strong", "balanced", "fast"];
+const QUOTA_KEYS: &[&str] = &["day", "week", "month"];
+
+/// What a provider's id may be: the engine ignores any other.
 pub(crate) fn valid_provider_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
 }
 
-/// The page's patch as the engine takes it: only provider keys, blank as `null` (`[]` for `models`).
+/// What the page asked to do with the provider's key.
+#[derive(Debug, PartialEq)]
+pub(crate) enum KeyChange {
+    Save(String),
+    Forget,
+}
+
+/// The page's patch without `api_key`, and what it said of the key: `None` when it did not say
+/// (an edit keeps the stored key).
+pub(crate) fn split_key(config: &Value) -> Rpc<(Value, Option<KeyChange>)> {
+    let Some(patch) = config.as_object() else {
+        return Err(RpcError::invalid_params("config must be an object"));
+    };
+    let mut rest = patch.clone();
+    let change = match rest.remove("api_key") {
+        None => None,
+        Some(Value::Null) => Some(KeyChange::Forget),
+        Some(Value::String(key)) if key.trim().is_empty() => Some(KeyChange::Forget),
+        Some(Value::String(key)) => Some(KeyChange::Save(key)),
+        Some(_) => return Err(RpcError::invalid_params("config.api_key: text, or blank to forget it")),
+    };
+    Ok((Value::Object(rest), change))
+}
+
+/// The patch as the engine takes it: only provider keys, blank as `null` (`[]` for `models`).
 pub(crate) fn engine_config(config: &Value) -> Rpc<Value> {
     let Some(patch) = config.as_object() else {
         return Err(RpcError::invalid_params("config must be an object"));
@@ -72,19 +98,15 @@ pub(crate) fn engine_config(config: &Value) -> Rpc<Value> {
         let blank = value.is_null() || value.as_str().is_some_and(|s| s.trim().is_empty());
         let value = match (blank, key.as_str()) {
             (true, "models") => json!([]),
-            // A flag the engine reads as `false` when it is not there.
-            (true, "reasoning_passback") => json!(false),
             (true, _) => Value::Null,
-            (false, "reasoning_passback") if !value.is_boolean() => {
-                return Err(RpcError::invalid_params("config.reasoning_passback: true or false"));
-            }
-            (false, "thinking_toggle") if !value.as_str().is_some_and(|s| THINKING_TOGGLES.contains(&s)) => {
-                return Err(RpcError::invalid_params(format!("config.thinking_toggle: one of {}", THINKING_TOGGLES.join(", "))));
-            }
+            (false, "vendor") => one_of(key, value, VENDORS)?,
+            (false, "api") => one_of(key, value, APIS)?,
             (false, "models") => {
                 check_models(value)?;
                 value.clone()
             }
+            (false, "tiers") => tiers(value)?,
+            (false, "quota") => quota(value)?,
             (false, _) => value.clone(),
         };
         out.insert(key.clone(), value);
@@ -92,13 +114,84 @@ pub(crate) fn engine_config(config: &Value) -> Rpc<Value> {
     Ok(Value::Object(out))
 }
 
-/// `engine.config.getProvider`'s answer with every provider's `api_key` as the page may see it:
-/// `***` and the last four characters at most.
+fn one_of(key: &str, value: &Value, options: &[&str]) -> Rpc<Value> {
+    if value.as_str().is_some_and(|s| options.contains(&s)) {
+        Ok(value.clone())
+    } else {
+        Err(RpcError::invalid_params(format!("config.{key}: one of {}", options.join(", "))))
+    }
+}
+
+/// `tiers`: the model that fills each tier. `strong` is required, the others fall back to the
+/// tier above on the engine's side; a blank one is sent as `null` so a merge gives it up.
+fn tiers(value: &Value) -> Rpc<Value> {
+    let Some(given) = value.as_object() else {
+        return Err(RpcError::invalid_params("config.tiers: strong, and optionally balanced and fast"));
+    };
+    if let Some(extra) = given.keys().find(|k| !TIER_KEYS.contains(&k.as_str())) {
+        return Err(RpcError::invalid_params(format!("config.tiers.{extra} is not a tier: strong, balanced or fast")));
+    }
+    let model = |key: &str| match given.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(m)) if m.trim().is_empty() => Ok(None),
+        Some(Value::String(m)) => Ok(Some(m.trim().to_string())),
+        Some(_) => Err(RpcError::invalid_params(format!("config.tiers.{key}: a model's id"))),
+    };
+    if model("strong")?.is_none() {
+        return Err(RpcError::invalid_params("config.tiers.strong is required when tiers are given"));
+    }
+    let mut out = Map::new();
+    for key in TIER_KEYS {
+        out.insert((*key).to_string(), model(key)?.map_or(Value::Null, Value::String));
+    }
+    Ok(Value::Object(out))
+}
+
+/// `quota`: a whole number of tokens per day, week and month; a blank one is no limit for that
+/// period.
+fn quota(value: &Value) -> Rpc<Value> {
+    let Some(given) = value.as_object() else {
+        return Err(RpcError::invalid_params("config.quota: day, week and month, each a whole number of tokens"));
+    };
+    if let Some(extra) = given.keys().find(|k| !QUOTA_KEYS.contains(&k.as_str())) {
+        return Err(RpcError::invalid_params(format!("config.quota.{extra} is not a period: day, week or month")));
+    }
+    let mut out = Map::new();
+    for (key, n) in given {
+        let blank = n.is_null() || n.as_str().is_some_and(|s| s.trim().is_empty());
+        if !blank && n.as_u64().is_none() {
+            return Err(RpcError::invalid_params(format!("config.quota.{key} is a whole number of tokens")));
+        }
+        out.insert(key.clone(), if blank { Value::Null } else { n.clone() });
+    }
+    Ok(Value::Object(out))
+}
+
+/// `engine.config.getProvider`'s answer with every provider's `api_key`, were one there, as the
+/// page may see it: `***` and the last four characters at most.
 pub(crate) fn redacted(mut answer: Value) -> Value {
-    if let Some(providers) = answer.get_mut("providers").and_then(Value::as_object_mut) {
-        for provider in providers.values_mut() {
+    if let Some(providers) = answer.get_mut("providers").and_then(Value::as_array_mut) {
+        for provider in providers {
             if let Some(key) = provider.get_mut("api_key") {
                 *key = crate::fields::redact(key);
+            }
+        }
+    }
+    answer
+}
+
+/// The answer as the page gets it: redacted, and each provider says whether the product holds a
+/// key for it (`key_saved`), next to the engine's own `credential_present`.
+pub(crate) fn page_view(answer: Value, keys: Option<&dyn ProviderKeyring>) -> Value {
+    let mut answer = redacted(answer);
+    if let Some(providers) = answer.get_mut("providers").and_then(Value::as_array_mut) {
+        for provider in providers {
+            let saved = match (keys, provider.get("id").and_then(Value::as_str)) {
+                (Some(keys), Some(id)) => keys.present(id),
+                _ => false,
+            };
+            if let Some(provider) = provider.as_object_mut() {
+                provider.insert("key_saved".into(), json!(saved));
             }
         }
     }
@@ -132,63 +225,74 @@ fn check_models(models: &Value) -> Rpc<()> {
     Ok(())
 }
 
-/// The provider a call names none of goes to, by `engine.config.getProvider`'s answer: the default
-/// one, else the only one.
+/// The provider a call names none of goes to, by `engine.config.getProvider`'s answer: the first of
+/// the routing order, else the only one.
 pub(crate) fn default_of(configured: &Value) -> Option<String> {
-    if let Some(id) = configured.get("default_provider").and_then(Value::as_str) {
+    if let Some(id) = configured.get("order").and_then(Value::as_array).and_then(|o| o.first()).and_then(Value::as_str) {
         return Some(id.to_string());
     }
-    let providers = configured.get("providers").and_then(Value::as_object)?;
-    match providers.keys().collect::<Vec<_>>().as_slice() {
-        [only] => Some((*only).clone()),
+    match configured.get("providers").and_then(Value::as_array)?.as_slice() {
+        [only] => only.get("id").and_then(Value::as_str).map(str::to_string),
         _ => None,
     }
 }
 
-/// The `default_provider` to send with this change, if any: the one asked for, which must be
-/// configured once the change is made; else, when the current default is not (deleted, or never
-/// set), the first provider left. `None` when the current one stands, or none is left.
-pub(crate) fn default_after(
+/// The `model.order` to write with this change, if any: with `asked`, which must be configured
+/// once the change is made, that id first and the others after it; else, when the change takes the
+/// current default away or there is none, the order left, or the first provider left when that is
+/// empty. `None` when the current order stands. An empty list is "no order": write `null`.
+pub(crate) fn order_after(
     configured: &BTreeSet<String>,
-    current: Option<&str>,
+    current: &[String],
     provider_id: &str,
     delete: bool,
     adds: bool,
     asked: Option<&str>,
-) -> Rpc<Option<String>> {
+) -> Rpc<Option<Vec<String>>> {
     let mut after = configured.clone();
     if delete {
         after.remove(provider_id);
     } else if adds {
         after.insert(provider_id.to_string());
     }
+    // An id the engine no longer has cannot stay in the order: it refuses to route one.
+    let kept: Vec<String> = current.iter().filter(|id| !(delete && id.as_str() == provider_id)).cloned().collect();
     if let Some(id) = asked {
         if !after.contains(id) {
             return Err(RpcError::invalid_params(format!("default_provider `{id}` is not configured")));
         }
-        return Ok(Some(id.to_string()));
+        let mut order = vec![id.to_string()];
+        order.extend(kept.into_iter().filter(|k| k != id));
+        return Ok((order != current).then_some(order));
     }
-    match current {
-        Some(id) if after.contains(id) => Ok(None),
-        _ => Ok(after.into_iter().next()),
+    if kept.is_empty() {
+        return Ok(match after.into_iter().next() {
+            Some(first) => Some(vec![first]),
+            None => (!current.is_empty()).then(Vec::new),
+        });
     }
+    Ok((kept.len() != current.len()).then_some(kept))
 }
 
 /// Add, edit or remove a provider in the global tier; `scene` is the one the global tier is read
 /// through (`engine.config.get` asks for one).
-pub(crate) async fn set_provider(engine: &dyn Engine, scene: Option<&str>, params: &Value) -> Rpc<Value> {
+pub(crate) async fn set_provider(engine: &dyn Engine, keys: &dyn ProviderKeyring, scene: Option<&str>, params: &Value) -> Rpc<Value> {
     let provider_id = params
         .get("provider_id")
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::invalid_params("missing provider_id"))?;
     if !valid_provider_id(provider_id) {
-        return Err(RpcError::invalid_params("provider_id: letters, digits, `-`, `_` and `.`"));
+        return Err(RpcError::invalid_params("provider_id: lowercase letters, digits, `-` and `_`, up to 64"));
     }
     let delete = params.get("delete").and_then(Value::as_bool).unwrap_or(false);
-    let config = match params.get("config").filter(|_| !delete) {
-        Some(config) => Some(engine_config(config)?),
-        None => None,
+    let (config, key) = match params.get("config").filter(|_| !delete) {
+        Some(config) => {
+            let (patch, key) = split_key(config)?;
+            (Some(engine_config(&patch)?), key)
+        }
+        None => (None, None),
     };
+    let has_patch = config.as_ref().and_then(Value::as_object).is_some_and(|c| !c.is_empty());
 
     // What the global tier has now: its own file, not the merged view, since that is the one
     // written.
@@ -200,41 +304,84 @@ pub(crate) async fn set_provider(engine: &dyn Engine, scene: Option<&str>, param
     let settings = global.get("settings").cloned().unwrap_or(Value::Null);
     let configured: BTreeSet<String> = settings
         .get("providers")
-        .and_then(Value::as_object)
-        .map(|p| p.keys().cloned().collect())
+        .and_then(Value::as_array)
+        .map(|p| p.iter().filter_map(|e| e.get("id")?.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
-    let current = settings.get("default_provider").and_then(Value::as_str);
-    let default = default_after(
+    let current: Vec<String> = settings
+        .get("model")
+        .and_then(|m| m.get("order"))
+        .and_then(Value::as_array)
+        .map(|o| o.iter().filter_map(|id| id.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let new_provider = !configured.contains(provider_id);
+    let order = order_after(
         &configured,
-        current,
+        &current,
         provider_id,
         delete,
         config.is_some(),
         params.get("default_provider").and_then(Value::as_str),
     )?;
+    let set_order = |order: Vec<String>| {
+        let mut request = json!({"tier": "global", "changes": {"model.order": if order.is_empty() { Value::Null } else { json!(order) }}});
+        if let Some(scene) = scene {
+            request["scene"] = json!(scene);
+        }
+        request
+    };
+    let keep = |e: String| RpcError::new(harnix_ext::codes::INTERNAL_ERROR, format!("the provider's key was not saved: {e}"));
 
-    let mut request = json!({"tier": "global", "provider_id": provider_id});
+    // The key first: the engine asks the product for it when it builds the provider's client, and
+    // the dry run builds it.
+    if let Some(KeyChange::Save(text)) = &key {
+        keys.set(provider_id, Some(text)).map_err(keep)?;
+    }
+    let mut written = Value::Null;
+    let mut wrote_since_key = false;
     if delete {
-        request["delete"] = json!(true);
+        // Out of the order first: the engine refuses to route an id it does not have.
+        if let Some(order) = order {
+            engine.call("engine.config.set", set_order(order)).await?;
+        }
+        let request = json!({"tier": "global", "provider_id": provider_id, "delete": true, "dry_run": false});
+        written = engine.call("engine.config.setProvider", request).await?;
+        keys.set(provider_id, None).map_err(keep)?;
+    } else {
+        if has_patch {
+            let mut request = json!({"tier": "global", "provider_id": provider_id});
+            if let Some(config) = config {
+                request["config"] = config;
+            }
+            // Tried first: the engine merges the change with every tier, builds the clients, and
+            // refuses what would not route, having written nothing.
+            let mut dry = request.clone();
+            dry["dry_run"] = json!(true);
+            if let Err(refused) = engine.call("engine.config.setProvider", dry).await {
+                // A key saved for a provider that was not added would be left behind.
+                if new_provider && matches!(key, Some(KeyChange::Save(_))) {
+                    let _ = keys.set(provider_id, None);
+                }
+                return Err(refused);
+            }
+            request["dry_run"] = json!(false);
+            written = engine.call("engine.config.setProvider", request).await?;
+            wrote_since_key = true;
+        }
+        if let Some(order) = order {
+            engine.call("engine.config.set", set_order(order)).await?;
+            wrote_since_key = true;
+        }
+        if key == Some(KeyChange::Forget) {
+            keys.set(provider_id, None).map_err(keep)?;
+            wrote_since_key = false;
+        }
+        // The engine re-reads its settings after each write above; a key alone changes none.
+        if key.is_some() && !wrote_since_key {
+            engine.call("engine.config.reload", json!({})).await?;
+        }
     }
-    if let Some(config) = config {
-        request["config"] = config;
-    }
-    if let Some(id) = default {
-        request["default_provider"] = json!(id);
-    }
-    // Tried first: the engine merges the change with every tier, builds the clients, and refuses
-    // what would not route, having written nothing. A delete is not tried, as it never was: taking a
-    // provider away is how a configuration that does not route is mended.
-    if !delete {
-        let mut dry = request.clone();
-        dry["dry_run"] = json!(true);
-        engine.call("engine.config.setProvider", dry).await?;
-    }
-    request["dry_run"] = json!(false);
-    let written = engine.call("engine.config.setProvider", request).await?;
 
-    let providers = redacted(engine.call("engine.config.getProvider", json!({})).await.unwrap_or(json!({})));
+    let providers = page_view(engine.call("engine.config.getProvider", json!({})).await.unwrap_or(json!({})), Some(keys));
     // And to every instance whose template inherits `main`'s providers.
     let inherited = match engine.call("harnix.instances.inheritProviders", json!({})).await {
         Ok(answer) => answer.get("reloaded").cloned().unwrap_or(json!([])),
@@ -245,8 +392,6 @@ pub(crate) async fn set_provider(engine: &dyn Engine, scene: Option<&str>, param
     };
     Ok(json!({
         "written": written.get("written_to").cloned().unwrap_or(Value::Null),
-        // The `settings.local.json` the key went to, when one was written.
-        "secrets_written": written.get("secrets_written_to").cloned().unwrap_or(Value::Null),
         // The engine re-reads its own settings as part of the write.
         "reloaded": true,
         "routing": written.get("routing").cloned().unwrap_or(Value::Null),
@@ -258,6 +403,7 @@ pub(crate) async fn set_provider(engine: &dyn Engine, scene: Option<&str>, param
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
 
     /// An engine that answers from what it is given and remembers what it was asked.
@@ -275,6 +421,12 @@ mod tests {
             let calls = self.calls.lock().unwrap();
             calls.iter().filter(|(m, _)| m == "engine.config.setProvider").map(|(_, p)| p.clone()).collect()
         }
+        fn asked(&self, method: &str) -> Vec<Value> {
+            self.calls.lock().unwrap().iter().filter(|(m, _)| m == method).map(|(_, p)| p.clone()).collect()
+        }
+        fn methods(&self) -> Vec<String> {
+            self.calls.lock().unwrap().iter().map(|(m, _)| m.clone()).collect()
+        }
     }
 
     #[async_trait::async_trait]
@@ -290,27 +442,53 @@ mod tests {
                 "engine.config.setProvider" => {
                     Ok(json!({"dry_run": false, "written_to": "/g/settings.json", "routing": {"ok": true}}))
                 }
-                "engine.config.getProvider" => Ok(json!({"providers": {}})),
+                "engine.config.set" => Ok(json!({"written_to": "/g/settings.json"})),
+                "engine.config.reload" => Ok(json!({})),
+                "engine.config.getProvider" => Ok(json!({"providers": [{"id": "a", "credential_present": true}], "order": ["a"], "tasks": {}})),
                 "harnix.instances.inheritProviders" => Ok(json!({"reloaded": ["heir"]})),
                 other => panic!("not an engine call here: {other}"),
             }
         }
     }
 
+    /// The product's key store, in memory.
+    #[derive(Default)]
+    struct Keys(Mutex<BTreeMap<String, String>>);
+
+    impl ProviderKeyring for Keys {
+        fn set(&self, provider: &str, key: Option<&str>) -> Result<(), String> {
+            let mut keys = self.0.lock().unwrap();
+            match key.filter(|k| !k.trim().is_empty()) {
+                Some(key) => keys.insert(provider.to_string(), key.to_string()),
+                None => keys.remove(provider),
+            };
+            Ok(())
+        }
+        fn present(&self, provider: &str) -> bool {
+            self.0.lock().unwrap().contains_key(provider)
+        }
+    }
+
+    fn global(providers: &[&str], order: &[&str]) -> Value {
+        json!({"providers": providers.iter().map(|id| json!({"id": id})).collect::<Vec<_>>(), "model": {"order": order}})
+    }
+
     #[tokio::test]
     async fn a_provider_is_tried_then_written_into_the_global_tier() {
         let engine = Fake::new(Value::Null);
-        let params = json!({"provider_id": "a", "config": {"api_type": "anthropic", "api_key": "k", "default_model": "m"}});
-        let answer = set_provider(&engine, Some("code"), &params).await.unwrap();
+        let keys = Keys::default();
+        let params = json!({"provider_id": "a", "config": {"vendor": "anthropic", "api": "anthropic", "tiers": {"strong": "m"}}});
+        let answer = set_provider(&engine, &keys, Some("code"), &params).await.unwrap();
         let writes = engine.writes();
         assert_eq!(writes.len(), 2);
         assert_eq!((&writes[0]["dry_run"], &writes[1]["dry_run"]), (&json!(true), &json!(false)));
         for write in &writes {
             assert_eq!(write["tier"], json!("global"));
-            assert_eq!(write["config"]["api_key"], json!("k"));
-            // The first provider is the default.
-            assert_eq!(write["default_provider"], json!("a"));
+            assert_eq!(write["config"]["tiers"], json!({"strong": "m", "balanced": null, "fast": null}));
         }
+        // The first provider is the default: the first of the order, written through `config.set`.
+        let order = engine.asked("engine.config.set");
+        assert_eq!(order, [json!({"tier": "global", "scene": "code", "changes": {"model.order": ["a"]}})]);
         assert_eq!(answer["written"], json!("/g/settings.json"));
         assert_eq!(answer["reloaded_instances"], json!(["heir"]));
         // The global tier was read through a scene: the engine asks for one.
@@ -319,75 +497,171 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_the_dry_run_refuses_is_not_written() {
-        let mut engine = Fake::new(json!({"providers": {"a": {}}, "default_provider": "a"}));
-        engine.refuse_dry_run = Some("provider 'b': unrecognized api_type 'gemini'");
-        let e = set_provider(&engine, None, &json!({"provider_id": "b", "config": {"api_type": "gemini"}})).await.unwrap_err();
-        assert!(e.message.contains("api_type"), "{}", e.message);
-        let writes = engine.writes();
-        assert_eq!(writes.len(), 1, "written after a refused dry run");
-        assert_eq!(writes[0]["dry_run"], json!(true));
-        // The current default stands, so none was sent.
-        assert!(writes[0].get("default_provider").is_none());
+    async fn a_key_goes_to_the_store_and_never_to_the_engine() {
+        let engine = Fake::new(Value::Null);
+        let keys = Keys::default();
+        let params = json!({"provider_id": "a", "config": {"api": "anthropic", "api_key": "sk-secret"}});
+        let answer = set_provider(&engine, &keys, None, &params).await.unwrap();
+        assert!(keys.present("a"));
+        assert_eq!(keys.0.lock().unwrap()["a"], "sk-secret");
+        for (method, sent) in engine.calls.lock().unwrap().iter() {
+            assert!(!sent.to_string().contains("sk-secret"), "{method} was sent the key");
+            assert!(sent.get("config").is_none_or(|c| c.get("api_key").is_none()), "{method}");
+        }
+        // The page is told a key is saved, not what it is.
+        assert_eq!(answer["providers"]["providers"][0]["key_saved"], json!(true));
+        assert!(!answer.to_string().contains("sk-secret"));
+
+        // Blank forgets it, and the engine is told to build the client again.
+        let before = engine.methods().len();
+        set_provider(&engine, &keys, None, &json!({"provider_id": "a", "config": {"api_key": ""}})).await.unwrap();
+        assert!(!keys.present("a"));
+        assert_eq!(engine.methods()[before..].iter().filter(|m| *m == "engine.config.reload").count(), 1);
+        assert!(engine.writes().len() == 2, "a key alone writes no provider settings");
     }
 
     #[tokio::test]
-    async fn deleting_the_default_hands_it_on_and_is_not_tried_first() {
-        let engine = Fake::new(json!({"providers": {"a": {}, "b": {}}, "default_provider": "b"}));
-        set_provider(&engine, None, &json!({"provider_id": "b", "delete": true})).await.unwrap();
+    async fn a_key_for_a_provider_the_dry_run_refused_is_not_kept() {
+        let mut engine = Fake::new(Value::Null);
+        engine.refuse_dry_run = Some("provider 'b': openai_chat needs base_url");
+        let keys = Keys::default();
+        let e = set_provider(&engine, &keys, None, &json!({"provider_id": "b", "config": {"api": "openai_chat", "api_key": "k"}})).await.unwrap_err();
+        assert!(e.message.contains("base_url"));
+        assert!(!keys.present("b"));
+        assert!(engine.asked("engine.config.set").is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_the_dry_run_refuses_is_not_written() {
+        let mut engine = Fake::new(global(&["a"], &["a"]));
+        engine.refuse_dry_run = Some("provider 'b': unrecognized api 'gemini'");
+        let e = set_provider(&engine, &Keys::default(), None, &json!({"provider_id": "b", "config": {"api": "openai_chat"}})).await.unwrap_err();
+        assert!(e.message.contains("api"), "{}", e.message);
         let writes = engine.writes();
-        assert_eq!(writes.len(), 1);
-        assert_eq!((&writes[0]["delete"], &writes[0]["default_provider"]), (&json!(true), &json!("a")));
+        assert_eq!(writes.len(), 1, "written after a refused dry run");
+        assert_eq!(writes[0]["dry_run"], json!(true));
+        // The current default stands, so no order was written.
+        assert!(engine.asked("engine.config.set").is_empty());
+    }
+
+    #[tokio::test]
+    async fn deleting_the_default_hands_it_on_before_the_provider_goes_and_forgets_its_key() {
+        let engine = Fake::new(global(&["a", "b"], &["b", "a"]));
+        let keys = Keys::default();
+        keys.set("b", Some("k")).unwrap();
+        set_provider(&engine, &keys, None, &json!({"provider_id": "b", "delete": true})).await.unwrap();
+        let writes = engine.writes();
+        assert_eq!(writes.len(), 1, "a delete is not tried first");
+        assert_eq!((&writes[0]["delete"], &writes[0]["dry_run"]), (&json!(true), &json!(false)));
         assert!(writes[0].get("config").is_none());
+        assert_eq!(engine.asked("engine.config.set"), [json!({"tier": "global", "changes": {"model.order": ["a"]}})]);
+        let methods = engine.methods();
+        let at = |m: &str| methods.iter().position(|x| x == m).unwrap();
+        assert!(at("engine.config.set") < at("engine.config.setProvider"), "the order is mended before the provider goes");
+        assert!(!keys.present("b"));
+    }
+
+    #[tokio::test]
+    async fn making_a_provider_the_default_puts_it_first_in_the_order() {
+        let engine = Fake::new(global(&["a", "b"], &["a", "b"]));
+        set_provider(&engine, &Keys::default(), None, &json!({"provider_id": "b", "default_provider": "b"})).await.unwrap();
+        assert!(engine.writes().is_empty(), "no provider setting changed");
+        assert_eq!(engine.asked("engine.config.set"), [json!({"tier": "global", "changes": {"model.order": ["b", "a"]}})]);
     }
 
     #[tokio::test]
     async fn a_default_that_is_not_configured_is_refused_before_the_engine_is_asked() {
-        let engine = Fake::new(json!({"providers": {"a": {}}}));
-        let e = set_provider(&engine, None, &json!({"provider_id": "a", "default_provider": "zz"})).await.unwrap_err();
+        let engine = Fake::new(global(&["a"], &[]));
+        let keys = Keys::default();
+        let e = set_provider(&engine, &keys, None, &json!({"provider_id": "a", "default_provider": "zz"})).await.unwrap_err();
         assert!(e.message.contains("zz"));
         assert!(engine.writes().is_empty());
-        assert!(set_provider(&engine, None, &json!({"provider_id": "a b"})).await.is_err());
-        let e = set_provider(&engine, None, &json!({"provider_id": "a", "config": {"shell": "x"}})).await.unwrap_err();
+        assert!(set_provider(&engine, &keys, None, &json!({"provider_id": "a b"})).await.is_err());
+        assert!(set_provider(&engine, &keys, None, &json!({"provider_id": "A"})).await.is_err(), "an id is lowercase");
+        let e = set_provider(&engine, &keys, None, &json!({"provider_id": "a", "config": {"shell": "x"}})).await.unwrap_err();
         assert!(e.message.contains("config.shell"));
+        let e = set_provider(&engine, &keys, None, &json!({"provider_id": "a", "config": {"api_type": "anthropic"}})).await.unwrap_err();
+        assert!(e.message.contains("config.api_type"), "the 0.3 name is not a setting");
+    }
+
+    #[test]
+    fn a_provider_id_is_lowercase_letters_digits_dashes_and_underscores() {
+        for good in ["a", "deepseek", "my-llm_2", &"x".repeat(64)] {
+            assert!(valid_provider_id(good), "{good}");
+        }
+        for bad in ["", "A", "a.b", "a b", "ü", &"x".repeat(65)] {
+            assert!(!valid_provider_id(bad), "{bad}");
+        }
     }
 
     #[test]
     fn blank_goes_to_the_engine_as_unset() {
-        let config = engine_config(&json!({"api_type": "anthropic", "base_url": "  ", "api_key_env": null, "models": null, "default_model": "m"})).unwrap();
-        assert_eq!(config, json!({"api_type": "anthropic", "base_url": null, "api_key_env": null, "models": [], "default_model": "m"}));
-        // A key left out is not in the patch, which is how an edit keeps the stored key.
+        let config = engine_config(&json!({"api": "anthropic", "base_url": "  ", "api_key_env": null, "models": null, "vendor": "deepseek", "tiers": null, "quota": ""})).unwrap();
+        assert_eq!(config, json!({"api": "anthropic", "base_url": null, "api_key_env": null, "models": [], "vendor": "deepseek", "tiers": null, "quota": null}));
+        // A key left out is not in the patch, which is how an edit keeps what is there.
         assert!(config.get("api_key").is_none());
     }
 
     #[test]
-    fn thinking_is_switched_by_a_field_the_engine_knows() {
-        let config = engine_config(&json!({"thinking_toggle": "deepseek", "reasoning_passback": true})).unwrap();
-        assert_eq!(config, json!({"thinking_toggle": "deepseek", "reasoning_passback": true}));
-        // Blank gives them up: no toggle sent, the reasoning not passed back.
-        let config = engine_config(&json!({"thinking_toggle": "", "reasoning_passback": null})).unwrap();
-        assert_eq!(config, json!({"thinking_toggle": null, "reasoning_passback": false}));
-        assert!(engine_config(&json!({"thinking_toggle": "always"})).unwrap_err().message.contains("deepseek"));
-        assert!(engine_config(&json!({"reasoning_passback": "yes"})).is_err());
+    fn vendor_and_api_are_the_engines_names() {
+        for vendor in VENDORS {
+            assert!(engine_config(&json!({"vendor": vendor})).is_ok(), "{vendor}");
+        }
+        for api in APIS {
+            assert!(engine_config(&json!({"api": api})).is_ok(), "{api}");
+        }
+        assert!(engine_config(&json!({"vendor": "gemini"})).unwrap_err().message.contains("deepseek"));
+        assert!(engine_config(&json!({"api": "openai_compatible"})).unwrap_err().message.contains("openai_chat"));
+        for gone in ["api_type", "default_model", "thinking_toggle", "reasoning_passback"] {
+            assert!(engine_config(&json!({gone: "x"})).is_err(), "{gone}");
+        }
     }
 
     #[test]
-    fn a_key_goes_to_the_page_as_its_last_four_at_most() {
-        let answer = redacted(json!({"providers": {
-            "whole": {"api_key": "sk-0123456789abcd", "api_key_env": "DEEPSEEK_API_KEY"},
-            "engine": {"api_key": "***wxyz"},
-            "short": {"api_key": "abc"},
-            "env": {"api_key": null, "api_key_env": "OPENAI_API_KEY"},
-        }, "default_provider": "whole"}));
+    fn tiers_need_a_strong_model_and_quota_whole_numbers() {
+        let config = engine_config(&json!({"tiers": {"strong": "big", "fast": " small "}, "quota": {"day": 5_000_000, "week": null}})).unwrap();
+        assert_eq!(config["tiers"], json!({"strong": "big", "balanced": null, "fast": "small"}));
+        assert_eq!(config["quota"], json!({"day": 5_000_000, "week": null}));
+        assert!(engine_config(&json!({"tiers": {"fast": "small"}})).unwrap_err().message.contains("strong"));
+        assert!(engine_config(&json!({"tiers": {"strong": "a", "weak": "b"}})).is_err());
+        assert!(engine_config(&json!({"tiers": "a"})).is_err());
+        assert!(engine_config(&json!({"quota": {"day": 1.5}})).is_err());
+        assert!(engine_config(&json!({"quota": {"year": 1}})).is_err());
+    }
+
+    #[test]
+    fn the_key_is_split_off_the_patch() {
+        let (rest, key) = split_key(&json!({"api": "anthropic", "api_key": "k"})).unwrap();
+        assert_eq!((rest, key), (json!({"api": "anthropic"}), Some(KeyChange::Save("k".into()))));
+        assert_eq!(split_key(&json!({"api_key": null})).unwrap().1, Some(KeyChange::Forget));
+        assert_eq!(split_key(&json!({"api_key": "  "})).unwrap().1, Some(KeyChange::Forget));
+        assert_eq!(split_key(&json!({"api": "anthropic"})).unwrap().1, None);
+        assert!(split_key(&json!({"api_key": 3})).is_err());
+    }
+
+    #[test]
+    fn nothing_but_whether_a_key_is_saved_goes_to_the_page() {
+        let keys = Keys::default();
+        keys.set("env", Some("k")).unwrap();
+        let answer = page_view(
+            json!({"providers": [
+                {"id": "whole", "api_key": "sk-0123456789abcd", "api_key_env": "DEEPSEEK_API_KEY"},
+                {"id": "short", "api_key": "abc"},
+                {"id": "env", "api_key_env": "OPENAI_API_KEY", "credential_present": true},
+            ], "order": ["whole"]}),
+            Some(&keys),
+        );
         let providers = &answer["providers"];
-        assert_eq!(providers["whole"]["api_key"], json!("***abcd"));
-        assert_eq!(providers["engine"]["api_key"], json!("***wxyz"));
-        assert_eq!(providers["short"]["api_key"], json!("***"));
-        assert_eq!(providers["env"]["api_key"], Value::Null);
+        assert_eq!(providers[0]["api_key"], json!("***abcd"));
+        assert_eq!(providers[1]["api_key"], json!("***"));
+        assert_eq!((&providers[0]["key_saved"], &providers[2]["key_saved"]), (&json!(false), &json!(true)));
         // The name of the variable is not a secret: the page says where the key comes from.
-        assert_eq!(providers["env"]["api_key_env"], json!("OPENAI_API_KEY"));
-        assert_eq!(answer["default_provider"], json!("whole"));
+        assert_eq!(providers[2]["api_key_env"], json!("OPENAI_API_KEY"));
+        assert_eq!(providers[2]["credential_present"], json!(true));
+        assert_eq!(answer["order"], json!(["whole"]));
         assert!(!answer.to_string().contains("0123456789"));
+        // No store to ask: nothing is claimed saved.
+        assert_eq!(page_view(json!({"providers": [{"id": "x"}]}), None)["providers"][0]["key_saved"], json!(false));
     }
 
     #[test]
@@ -408,28 +682,37 @@ mod tests {
     }
 
     #[test]
-    fn a_call_naming_no_provider_goes_to_the_default_or_the_only_one() {
-        assert_eq!(default_of(&json!({"providers": {"a": {}, "b": {}}, "default_provider": "b"})).as_deref(), Some("b"));
-        assert_eq!(default_of(&json!({"providers": {"a": {}}, "default_provider": null})).as_deref(), Some("a"));
-        assert_eq!(default_of(&json!({"providers": {"a": {}, "b": {}}})), None);
+    fn a_call_naming_no_provider_goes_to_the_first_of_the_order_or_the_only_one() {
+        assert_eq!(default_of(&json!({"providers": [{"id": "a"}, {"id": "b"}], "order": ["b", "a"]})).as_deref(), Some("b"));
+        assert_eq!(default_of(&json!({"providers": [{"id": "a"}], "order": []})).as_deref(), Some("a"));
+        assert_eq!(default_of(&json!({"providers": [{"id": "a"}, {"id": "b"}]})), None);
         assert_eq!(default_of(&json!({})), None);
     }
 
     #[test]
     fn there_is_a_default_while_there_are_providers() {
         let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        let order = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         // The first one added is the default.
-        assert_eq!(default_after(&ids(&[]), None, "a", false, true, None).unwrap().as_deref(), Some("a"));
-        // An edit leaves the default where it is.
-        assert_eq!(default_after(&ids(&["a", "b"]), Some("a"), "b", false, true, None).unwrap(), None);
-        // A default that is gone is replaced by the first.
-        assert_eq!(default_after(&ids(&["a", "b"]), Some("x"), "b", false, true, None).unwrap().as_deref(), Some("a"));
-        // The last one deleted leaves nothing to name.
-        assert_eq!(default_after(&ids(&["a"]), Some("a"), "a", true, false, None).unwrap(), None);
+        assert_eq!(order_after(&ids(&[]), &[], "a", false, true, None).unwrap(), Some(order(&["a"])));
+        // An edit leaves the order where it is.
+        assert_eq!(order_after(&ids(&["a", "b"]), &order(&["a", "b"]), "b", false, true, None).unwrap(), None);
+        // No order yet, providers there: the first becomes the default.
+        assert_eq!(order_after(&ids(&["a", "b"]), &[], "b", false, true, None).unwrap(), Some(order(&["a"])));
+        // A deleted default leaves the rest of the order, in its order.
+        assert_eq!(order_after(&ids(&["a", "b", "c"]), &order(&["b", "c", "a"]), "b", true, false, None).unwrap(), Some(order(&["c", "a"])));
+        // A deleted one that was not first leaves the default alone but still leaves the order.
+        assert_eq!(order_after(&ids(&["a", "b"]), &order(&["a", "b"]), "b", true, false, None).unwrap(), Some(order(&["a"])));
+        // Its order emptied by the delete, the first left is the default.
+        assert_eq!(order_after(&ids(&["a", "b"]), &order(&["b"]), "b", true, false, None).unwrap(), Some(order(&["a"])));
+        // The last one deleted leaves nothing to name: the order is given up.
+        assert_eq!(order_after(&ids(&["a"]), &order(&["a"]), "a", true, false, None).unwrap(), Some(vec![]));
+        assert_eq!(order_after(&ids(&["a"]), &[], "a", true, false, None).unwrap(), None);
         // Asking for one that is being deleted is refused.
-        assert!(default_after(&ids(&["a", "b"]), Some("a"), "b", true, false, Some("b")).is_err());
-        // Making one the default without a config: it must be there already.
-        assert_eq!(default_after(&ids(&["a", "b"]), Some("a"), "b", false, false, Some("b")).unwrap().as_deref(), Some("b"));
-        assert!(default_after(&ids(&["a"]), Some("a"), "c", false, false, Some("c")).is_err());
+        assert!(order_after(&ids(&["a", "b"]), &order(&["a"]), "b", true, false, Some("b")).is_err());
+        // Making one the default without a config: it must be there already, and goes first.
+        assert_eq!(order_after(&ids(&["a", "b"]), &order(&["a", "b"]), "b", false, false, Some("b")).unwrap(), Some(order(&["b", "a"])));
+        assert_eq!(order_after(&ids(&["a", "b"]), &order(&["a", "b"]), "a", false, false, Some("a")).unwrap(), None);
+        assert!(order_after(&ids(&["a"]), &order(&["a"]), "c", false, false, Some("c")).is_err());
     }
 }
