@@ -1,6 +1,11 @@
 /**
  * hello-app's interface: two spaces and a HOME card, registered through the same points Harnix's
  * own use. Compiled into the application's interface by the shell build (`virtual:harnix-modules`).
+ * It is the greeter extension's frontend part; its backend is `app/`, its Agent part `agent/`.
+ *
+ * The greeter's tab reaches the Agent part only through the backend: "Ask its plugin" calls
+ * `greeter.phrase`, which calls the plugin's `phrase` function in the open session. The plugin's
+ * `greet` command needs no button: `/greet en Ada` in the composer runs it.
  *
  * The greeter's tab also shows the channels for what a call and a topic do not fit: a long job and
  * its progress topic, whose result lands in the conversation as a card (an entry, drawn by the
@@ -169,9 +174,32 @@ function GreetTab() {
       <button type="button" className="btn sm outline" data-testid="greet-insert" onClick={() => nest.composer.insert(`Say hello to ${name}.`)}>
         Ask the Agent
       </button>
+      <AgentPart name={name} />
       <Job />
       <OwnLink />
       <RequestApproval />
+    </div>
+  );
+}
+
+/** The Agent part, through the backend: its plugin's `phrase` function, run in the open session. */
+function AgentPart({ name }: { name: string }) {
+  const nest = useHost();
+  const [said, setSaid] = useState<string | null>(null);
+  const ask = () => {
+    const session = nest.session.current();
+    if (!session) return setSaid("open a conversation first");
+    nest
+      .call<{ phrase: string }>("greeter.phrase", { instance: session.instance, session_id: session.sessionId, name })
+      .then((r) => setSaid(r.phrase))
+      .catch((e: Error) => setSaid(e.message));
+  };
+  return (
+    <div data-testid="agent-part">
+      <button type="button" className="btn sm outline" data-testid="phrase" onClick={ask}>
+        Ask its plugin
+      </button>
+      {said ? <div data-testid="phrase-said">{said}</div> : null}
     </div>
   );
 }

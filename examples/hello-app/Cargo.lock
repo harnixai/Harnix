@@ -19,7 +19,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agents"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "agix"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "assembly",
  "base",
@@ -185,7 +185,7 @@ checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 
 [[package]]
 name = "assembly"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "agents",
  "anyhow",
@@ -202,6 +202,10 @@ dependencies = [
  "memory",
  "model",
  "notify",
+ "opentelemetry",
+ "opentelemetry-http",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
  "packages",
  "permissions",
  "platform",
@@ -221,6 +225,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
+ "tonic",
  "tools",
  "tracing",
  "tracing-subscriber",
@@ -286,11 +291,38 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "axum"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edca88bc138befd0323b20752846e6587272d3b03b0343c8ea28a6f819e6e71f"
+dependencies = [
+ "async-trait",
+ "axum-core 0.4.5",
+ "bytes",
+ "futures-util",
+ "http",
+ "http-body",
+ "http-body-util",
+ "itoa",
+ "matchit 0.7.3",
+ "memchr",
+ "mime",
+ "percent-encoding",
+ "pin-project-lite",
+ "rustversion",
+ "serde",
+ "sync_wrapper",
+ "tower 0.5.3",
+ "tower-layer",
+ "tower-service",
+]
+
+[[package]]
+name = "axum"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
- "axum-core",
+ "axum-core 0.5.6",
  "base64 0.22.1",
  "bytes",
  "form_urlencoded",
@@ -301,7 +333,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "itoa",
- "matchit",
+ "matchit 0.8.4",
  "memchr",
  "mime",
  "percent-encoding",
@@ -314,10 +346,30 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-tungstenite",
- "tower",
+ "tower 0.5.3",
  "tower-layer",
  "tower-service",
  "tracing",
+]
+
+[[package]]
+name = "axum-core"
+version = "0.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09f2bd6146b97ae3359fa0cc6d6b376d9539582c7b4220f041a33ec24c226199"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "http",
+ "http-body",
+ "http-body-util",
+ "mime",
+ "pin-project-lite",
+ "rustversion",
+ "sync_wrapper",
+ "tower-layer",
+ "tower-service",
 ]
 
 [[package]]
@@ -363,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "base"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -642,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "compaction"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -1369,9 +1421,15 @@ checksum = "0bf7f043f89559805f8c7cacc432749b2fa0d0a0a9ee46ce47164ed5ba7f126c"
 dependencies = [
  "fnv",
  "hashbrown 0.16.1",
- "indexmap",
+ "indexmap 2.14.0",
  "stable_deref_trait",
 ]
+
+[[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "globset"
@@ -1398,7 +1456,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "http",
- "indexmap",
+ "indexmap 2.14.0",
  "slab",
  "tokio",
  "tokio-util",
@@ -1411,23 +1469,25 @@ version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
  "async-trait",
- "axum",
+ "axum 0.8.9",
  "harnix-assembly",
+ "harnix-carrier-inproc",
  "harnix-carrier-proc",
- "harnix-carrier-wasm",
  "harnix-contract",
  "harnix-ext",
  "harnix-ext-devices",
+ "harnix-ext-devtools",
  "harnix-ext-flow",
  "harnix-ext-harnix-app",
+ "harnix-ext-metrics",
  "harnix-ext-observability",
  "harnix-ext-packages",
  "harnix-ext-plugins",
  "harnix-ext-schedule",
  "harnix-ext-settings",
  "harnix-flow",
- "harnix-package",
- "harnix-proc",
+ "harnix-pkg",
+ "harnix-pkg-proc",
  "serde",
  "serde_json",
  "ts-rs",
@@ -1439,12 +1499,10 @@ version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
  "async-trait",
- "axum",
  "clap",
  "harnix-authz",
  "harnix-contract",
  "harnix-engine",
- "harnix-engine-api",
  "harnix-engine-link",
  "harnix-ext",
  "harnix-ext-devices",
@@ -1453,14 +1511,13 @@ dependencies = [
  "harnix-ext-observability",
  "harnix-ext-plugins",
  "harnix-ext-settings",
+ "harnix-host",
  "harnix-host-api",
  "harnix-hub",
  "harnix-instance",
  "harnix-kernel",
  "harnix-router",
- "harnix-supervise",
  "harnix-transport",
- "http-body-util",
  "libc",
  "serde",
  "serde_json",
@@ -1488,6 +1545,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "harnix-carrier-inproc"
+version = "0.4.7-2026111901"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "harnix-carrier-shared",
+ "harnix-ext",
+ "harnix-host-api",
+ "harnix-pkg",
+ "harnix-pkg-host",
+ "harnix-pkg-port",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "harnix-carrier-proc"
 version = "0.4.7-2026111901"
 dependencies = [
@@ -1496,8 +1573,8 @@ dependencies = [
  "harnix-carrier-shared",
  "harnix-ext",
  "harnix-host-api",
- "harnix-package",
- "harnix-wasm-port",
+ "harnix-pkg",
+ "harnix-pkg-port",
  "serde_json",
  "tokio",
  "tracing",
@@ -1510,32 +1587,12 @@ version = "0.4.7-2026111901"
 dependencies = [
  "async-trait",
  "harnix-ext",
- "harnix-package",
- "harnix-wasm-port",
+ "harnix-pkg",
+ "harnix-pkg-port",
  "http",
  "serde_json",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "harnix-carrier-wasm"
-version = "0.4.7-2026111901"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "harnix-carrier-shared",
- "harnix-ext",
- "harnix-host-api",
- "harnix-package",
- "harnix-wasm-host",
- "harnix-wasm-port",
- "serde_json",
- "tokio",
- "tokio-util",
- "toml",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -1544,7 +1601,6 @@ version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
  "harnix",
- "harnix-ext-flow",
  "serde_json",
 ]
 
@@ -1562,7 +1618,6 @@ name = "harnix-contract"
 version = "0.4.7-2026111901"
 dependencies = [
  "async-trait",
- "libc",
  "serde",
  "serde_json",
  "ts-rs",
@@ -1579,6 +1634,7 @@ dependencies = [
  "harnix-contract",
  "harnix-engine-api",
  "harnix-engine-link",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -1619,7 +1675,7 @@ version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
  "async-trait",
- "axum",
+ "axum 0.8.9",
  "bytes",
  "harnix-contract",
  "harnix-engine-api",
@@ -1629,7 +1685,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tower",
+ "tower 0.5.3",
  "tracing",
 ]
 
@@ -1640,6 +1696,19 @@ dependencies = [
  "async-trait",
  "harnix-ext",
  "serde_json",
+]
+
+[[package]]
+name = "harnix-ext-devtools"
+version = "0.4.7-2026111901"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "harnix-ext",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1659,6 +1728,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-util",
+ "toml",
  "tracing",
  "ts-rs",
  "uuid",
@@ -1681,6 +1751,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "harnix-ext-metrics"
+version = "0.4.7-2026111901"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "harnix-ext",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "harnix-ext-observability"
 version = "0.4.7-2026111901"
 dependencies = [
@@ -1698,7 +1781,7 @@ dependencies = [
  "async-trait",
  "harnix-ext",
  "harnix-host-api",
- "harnix-package",
+ "harnix-pkg",
  "serde",
  "serde_json",
  "tokio",
@@ -1764,7 +1847,6 @@ dependencies = [
  "jsonschema",
  "libc",
  "quote",
- "reqwest 0.12.28",
  "schemars",
  "serde",
  "serde_json",
@@ -1776,6 +1858,34 @@ dependencies = [
  "tokio-util",
  "tracing",
  "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "harnix-host"
+version = "0.4.7-2026111901"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum 0.8.9",
+ "harnix-authz",
+ "harnix-contract",
+ "harnix-engine",
+ "harnix-engine-api",
+ "harnix-ext",
+ "harnix-host-api",
+ "harnix-hub",
+ "harnix-instance",
+ "harnix-kernel",
+ "harnix-router",
+ "harnix-supervise",
+ "harnix-transport",
+ "http-body-util",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -1845,13 +1955,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "harnix-package"
+name = "harnix-pkg"
 version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
  "async-trait",
+ "harnix-client",
  "harnix-contract",
- "harnix-wasm",
+ "harnix-pkg-vm",
  "hex",
  "jsonschema",
  "reqwest 0.12.28",
@@ -1868,7 +1979,38 @@ dependencies = [
 ]
 
 [[package]]
-name = "harnix-proc"
+name = "harnix-pkg-host"
+version = "0.4.7-2026111901"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "harnix-contract",
+ "harnix-pkg",
+ "harnix-pkg-port",
+ "harnix-pkg-vm",
+ "jsonschema",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "harnix-pkg-port"
+version = "0.4.7-2026111901"
+dependencies = [
+ "async-trait",
+ "harnix-contract",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "harnix-pkg-proc"
 version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
@@ -1877,16 +2019,34 @@ dependencies = [
  "harnix-engine",
  "harnix-engine-api",
  "harnix-engine-link",
- "harnix-package",
+ "harnix-pkg",
+ "harnix-pkg-host",
+ "harnix-pkg-port",
  "harnix-supervise",
- "harnix-wasm-host",
- "harnix-wasm-port",
  "libc",
  "serde_json",
  "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "harnix-pkg-vm"
+version = "0.4.7-2026111901"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "wasmtime",
+ "wasmtime-wasi",
 ]
 
 [[package]]
@@ -1917,7 +2077,7 @@ version = "0.4.7-2026111901"
 dependencies = [
  "anyhow",
  "async-trait",
- "axum",
+ "axum 0.8.9",
  "axum-server",
  "base64 0.22.1",
  "bytes",
@@ -1940,53 +2100,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "harnix-wasm"
-version = "0.4.7-2026111901"
-dependencies = [
- "anyhow",
- "async-trait",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "wasmtime",
- "wasmtime-wasi",
-]
-
-[[package]]
-name = "harnix-wasm-host"
-version = "0.4.7-2026111901"
-dependencies = [
- "anyhow",
- "async-trait",
- "harnix-contract",
- "harnix-package",
- "harnix-wasm",
- "harnix-wasm-port",
- "jsonschema",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml",
- "tracing",
-]
-
-[[package]]
-name = "harnix-wasm-port"
-version = "0.4.7-2026111901"
-dependencies = [
- "async-trait",
- "harnix-contract",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
-]
+name = "hashbrown"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888"
 
 [[package]]
 name = "hashbrown"
@@ -2038,7 +2155,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "history"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -2055,7 +2172,7 @@ dependencies = [
 
 [[package]]
 name = "hooks"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -2190,6 +2307,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyper-timeout"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b90d566bffbce6a75bd8b09a05aa8c2cb1fabb6cb348f8840c9e4c90a0d83b0"
+dependencies = [
+ "hyper",
+ "hyper-util",
+ "pin-project-lite",
+ "tokio",
+ "tower-service",
+]
+
+[[package]]
 name = "hyper-util"
 version = "0.1.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2206,7 +2336,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2",
+ "socket2 0.6.5",
  "tokio",
  "tower-service",
  "tracing",
@@ -2379,6 +2509,16 @@ checksum = "7cab85a7ed0bd5f0e76d93846e0147172bed2e2d3f859bcc33a8d9699cad1a75"
 dependencies = [
  "proc-macro2",
  "quote",
+]
+
+[[package]]
+name = "indexmap"
+version = "1.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd070e393353796e801d209ad339e89596eb4c8d430d18ede6a1cced8fafbd99"
+dependencies = [
+ "autocfg",
+ "hashbrown 0.12.3",
 ]
 
 [[package]]
@@ -2567,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "js-lib"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "base",
  "globset",
@@ -2758,6 +2898,12 @@ dependencies = [
 
 [[package]]
 name = "matchit"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
+
+[[package]]
+name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
@@ -2770,7 +2916,7 @@ checksum = "4facc753ae494aeb6e3c22f839b158aebd4f9270f55cd3c79906c45476c47ab4"
 
 [[package]]
 name = "mcp"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2817,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "memory"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -2882,7 +3028,7 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3075,7 +3221,7 @@ checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
 dependencies = [
  "crc32fast",
  "hashbrown 0.17.1",
- "indexmap",
+ "indexmap 2.14.0",
  "memchr",
 ]
 
@@ -3098,6 +3244,82 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
+name = "opentelemetry"
+version = "0.27.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab70038c28ed37b97d8ed414b6429d343a8bbf44c9f79ec854f3a643029ba6d7"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+ "js-sys",
+ "pin-project-lite",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "opentelemetry-http"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a8a7f5f6ba7c1b286c2fbca0454eaba116f63bbe69ed250b642d36fbb04d80"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "http",
+ "opentelemetry",
+]
+
+[[package]]
+name = "opentelemetry-otlp"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91cf61a1868dacc576bf2b2a1c3e9ab150af7272909e80085c3173384fe11f76"
+dependencies = [
+ "async-trait",
+ "futures-core",
+ "http",
+ "opentelemetry",
+ "opentelemetry-http",
+ "opentelemetry-proto",
+ "opentelemetry_sdk",
+ "prost",
+ "thiserror 1.0.69",
+ "tokio",
+ "tonic",
+]
+
+[[package]]
+name = "opentelemetry-proto"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6e05acbfada5ec79023c85368af14abd0b307c015e9064d249b2a950ef459a6"
+dependencies = [
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "prost",
+ "tonic",
+]
+
+[[package]]
+name = "opentelemetry_sdk"
+version = "0.27.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "231e9d6ceef9b0b2546ddf52335785ce41252bc7474ee8ba05bfad277be13ab8"
+dependencies = [
+ "async-trait",
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "glob",
+ "opentelemetry",
+ "percent-encoding",
+ "rand 0.8.7",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-stream",
+]
+
+[[package]]
 name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3105,7 +3327,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
 name = "packages"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "base",
  "hex",
@@ -3157,7 +3379,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "permissions"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -3228,6 +3450,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "pin-project"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9"
+dependencies = [
+ "pin-project-internal",
+]
+
+[[package]]
+name = "pin-project-internal"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.3",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3235,7 +3477,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "platform"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -3326,7 +3568,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f21b97672d2dc848e7b25701ab4535618b92f4861c13cc3f7f7bed52ad3c8da"
 dependencies = [
  "futures",
- "indexmap",
+ "indexmap 2.14.0",
  "nix",
  "tokio",
  "tracing",
@@ -3335,7 +3577,7 @@ dependencies = [
 
 [[package]]
 name = "prompt-files"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "base",
  "tokio",
@@ -3343,8 +3585,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "prost"
+version = "0.13.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2796faa41db3ec313a31f7624d9286acf277b52de526150b7e69f3debf891ee5"
+dependencies = [
+ "bytes",
+ "prost-derive",
+]
+
+[[package]]
+name = "prost-derive"
+version = "0.13.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
+dependencies = [
+ "anyhow",
+ "itertools",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "ptc"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -3398,7 +3663,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2",
+ "socket2 0.6.5",
  "thiserror 2.0.20",
  "tokio",
  "tracing",
@@ -3436,7 +3701,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2",
+ "socket2 0.6.5",
  "tracing",
  "windows-sys 0.52.0",
 ]
@@ -3696,7 +3961,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "tower",
+ "tower 0.5.3",
  "tower-http",
  "tower-service",
  "url",
@@ -3737,7 +4002,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "tower",
+ "tower 0.5.3",
  "tower-http",
  "tower-service",
  "url",
@@ -3773,7 +4038,7 @@ dependencies = [
  "chrono",
  "futures",
  "http",
- "indexmap",
+ "indexmap 2.14.0",
  "libc",
  "oauth2",
  "pin-project-lite",
@@ -3823,7 +4088,7 @@ dependencies = [
 
 [[package]]
 name = "runtime"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -4014,7 +4279,7 @@ dependencies = [
 
 [[package]]
 name = "scene"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "base",
  "serde",
@@ -4064,7 +4329,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "script-host"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -4202,7 +4467,7 @@ version = "0.9.34+deprecated"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.0",
  "itoa",
  "ryu",
  "serde",
@@ -4211,7 +4476,7 @@ dependencies = [
 
 [[package]]
 name = "session"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "base",
  "history",
@@ -4223,7 +4488,7 @@ dependencies = [
 
 [[package]]
 name = "session-state"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "base",
  "serde",
@@ -4234,14 +4499,16 @@ dependencies = [
 
 [[package]]
 name = "settings"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "base",
  "globset",
+ "libc",
  "schemars",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tracing",
 ]
@@ -4352,7 +4619,7 @@ checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
 
 [[package]]
 name = "skills"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -4380,6 +4647,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "socket2"
+version = "0.5.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e22376abed350d73dd1cd119b57ffccad95b4e585a7cda43e286245ce23c0678"
+dependencies = [
+ "libc",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4530,7 +4807,7 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
 name = "team"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4549,7 +4826,7 @@ dependencies = [
 
 [[package]]
 name = "telemetry"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "async-trait",
  "base",
@@ -4717,7 +4994,7 @@ dependencies = [
  "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
- "socket2",
+ "socket2 0.6.5",
  "tokio-macros",
  "windows-sys 0.61.2",
 ]
@@ -4815,7 +5092,7 @@ version = "0.22.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.0",
  "serde",
  "serde_spanned",
  "toml_datetime",
@@ -4830,8 +5107,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
+name = "tonic"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "877c5b330756d856ffcc4553ab34a5684481ade925ecc54bcd1bf02b1d0d4d52"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "axum 0.7.9",
+ "base64 0.22.1",
+ "bytes",
+ "h2",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-timeout",
+ "hyper-util",
+ "percent-encoding",
+ "pin-project",
+ "prost",
+ "socket2 0.5.10",
+ "tokio",
+ "tokio-stream",
+ "tower 0.4.13",
+ "tower-layer",
+ "tower-service",
+ "tracing",
+]
+
+[[package]]
 name = "tools"
-version = "0.3.20-2026111802"
+version = "0.4.2-2026112401"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4856,6 +5163,26 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "tower"
+version = "0.4.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8fa9be0de6cf49e536ce1851f987bd21a43b771b09473c3549a6c853db37c1c"
+dependencies = [
+ "futures-core",
+ "futures-util",
+ "indexmap 1.9.3",
+ "pin-project",
+ "pin-project-lite",
+ "rand 0.8.7",
+ "slab",
+ "tokio",
+ "tokio-util",
+ "tower-layer",
+ "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -4886,7 +5213,7 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
- "tower",
+ "tower 0.5.3",
  "tower-layer",
  "tower-service",
  "url",
@@ -5275,7 +5602,7 @@ checksum = "d3eb099dcadcde5be9eef55e3a337128efd4e44b4c93122487e4d2e4e1c6627c"
 dependencies = [
  "bitflags 2.13.1",
  "hashbrown 0.17.1",
- "indexmap",
+ "indexmap 2.14.0",
  "semver",
  "serde",
 ]
@@ -5347,7 +5674,7 @@ dependencies = [
  "cranelift-entity",
  "gimli",
  "hashbrown 0.17.1",
- "indexmap",
+ "indexmap 2.14.0",
  "log",
  "object",
  "postcard",
@@ -5495,7 +5822,7 @@ dependencies = [
  "anyhow",
  "bitflags 2.13.1",
  "heck",
- "indexmap",
+ "indexmap 2.14.0",
  "wit-parser",
 ]
 
@@ -5885,7 +6212,7 @@ dependencies = [
  "anyhow",
  "hashbrown 0.17.1",
  "id-arena",
- "indexmap",
+ "indexmap 2.14.0",
  "log",
  "semver",
  "serde",
@@ -6026,7 +6353,7 @@ dependencies = [
  "crossbeam-utils",
  "displaydoc",
  "flate2",
- "indexmap",
+ "indexmap 2.14.0",
  "memchr",
  "thiserror 2.0.20",
  "zopfli",
