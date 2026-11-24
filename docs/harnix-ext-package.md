@@ -138,7 +138,7 @@ spawn 出来的 daemon 实例不起虚拟机：这个包的工具由主进程在
 | Agent 用包的工具 | 模型调 `ext__<id>__<tool>` → 引擎的权限（一律先问人）→ 新建调用实例；spawn 的实例同样，工具由父进程在 socket 上提供 | 权限照常；宿主函数按能力查 |
 | 包听引擎的动静 | `host.subscribe("harnix.sessions.status")` → `backend.on-topic`；要否决工具调用，用 `events` | 可订的主题按 `calls`；`events` 缺省只看到自己工具的调用（`[events]`） |
 | 包调自己 Agent 部分的函数 | `host.call-function("describe", …)` → 产品（`packages` 持 `engine.functions`）→ `engine.plugin.call` `<插件名>.describe` → 引擎跑 `[[function]]` | 只够得着自己插件的函数；会话必须是自己 space 的；不传 `permission_rules`；调用进记录 |
-| 包听自己会话的轮次 | `[events] on` → 宿主以包的名义订 `harnix.sessions.status` → `events.on-event("turn.settled", …)` | 只有自己 space 的会话；通知，答案不读 |
+| 包听自己会话的轮次 | `[events] on` → 宿主以包的名义订 `harnix.sessions.status`（开始）、`packages` 转来中枢对这一轮的记录（结束与 `outcome`）→ `events.on-event("turn.settled", …)` | 只有自己 space 的会话；通知，答案不读 |
 
 **会话不直接调 `<id>.*`。** Agent 用的是包的工具；工具要后端的状态，就 `host.call` 自己的方法。
 
@@ -840,11 +840,15 @@ interface host {
 | `event` | 什么时候 | `payload-json` | 答 |
 |---|---|---|---|
 | `turn.started` | 自己 space 的一个会话开始了一轮 | `{instance, session_id, turn_id}` | 通知：答案不读 |
-| `turn.settled` | 那一轮结束了（好、坏或被打断都算） | `{instance, session_id, turn_id, outcome}`；`outcome` 现在恒为 `null`（会话状态不带这一轮怎么收的） | 同上 |
+| `turn.settled` | 那一轮结束了（好、坏或被打断都算） | `{instance, session_id, turn_id, outcome}`；`outcome` 是 `{stop_reason, usage, usage_breakdown, api_calls, tool_calls}`（`tool_calls` 是次数；中枢没听到的项为 `null`），没拿到这一轮的记录时整个为 `null`（下） | 同上 |
 
-宿主以包的名义订 `harnix.sessions.status`（中枢按包自己的 space 裁剪，`on` 非空时清单必须在 `calls` 里列 `topic:harnix.sessions.status`，否则拒装），
-看一个会话带的 `turn_id` 出现、消失来认轮次：包起来时已经在跑的轮不报 `turn.started`；一轮在中枢重算状态那一小会儿里开始又结束，看不到；同一会话
-下一轮顶替上一轮时先报 `turn.settled` 再报 `turn.started`。事件一个一个按序进 `on-event`（每次一个调用 Store），错误只记日志，不影响别的。
+**开始**：宿主以包的名义订 `harnix.sessions.status`（中枢按包自己的 space 裁剪，`on` 非空时清单必须在 `calls` 里列 `topic:harnix.sessions.status`，否则拒装），
+看一个会话带的 `turn_id` 出现来认：包起来时已经在跑的轮不报 `turn.started`；一轮在中枢重算状态那一小会儿里开始又结束，看不到它开始。
+
+**结束**：中枢每一轮收尾时记一条无内容的记录（名字、次数、用量、耗时）；`packages` 被授予 `sessions.observe`（`PACKAGES_GRANTS` 里有），
+把 space 是这个包 id 的那些轮经载体交给包的宿主，宿主据此报 `turn.settled`，带 `outcome`。记录早于中枢重算状态，所以先到；太短、没看到开始的一轮
+也照样报结束。没等到记录、会话状态里这一轮已经没了的（产品没授予 `packages` 这项能力、借给这个 space 的别处会话、记录在路上丢了），这时报，`outcome`
+为 `null`。一轮只报一次结束；同一会话下一轮顶替上一轮时先报 `turn.settled` 再报 `turn.started`。只有这五项过线：这一轮的步骤、工具、项目路径留在产品里。事件一个一个按序进 `on-event`（每次一个调用 Store），错误只记日志，不影响别的。
 这个订阅和后端自己对同一主题的 `subscribe` 互不影响：状态值只在后端自己订过时才进 `on-topic`。
 
 以后加的事件名照样列在这里，所以组件对不认识的事件答 `proceed`。

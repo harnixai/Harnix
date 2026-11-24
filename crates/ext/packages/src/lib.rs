@@ -61,7 +61,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use harnix_ext::{caps, Access, Extension, ExtensionContext, Manifest, PackageCarrier, Registrar};
+use harnix_ext::{caps, Access, Extension, ExtensionContext, FeedItem, Manifest, PackageCarrier, Registrar, SessionRecord, TurnFeed};
 use harnix_host_api::{Carrier, CarrierRegistrar, CarrierSettings, ChildSandbox, HostApi, HostServices, StopReason};
 use harnix_pkg::acquire::Admission;
 use serde::Deserialize;
@@ -209,6 +209,8 @@ pub(crate) struct State {
     /// says of one its carrier never ran (its files did not check out, or were not there).
     failed: Mutex<BTreeMap<String, String>>,
     watcher: Mutex<Option<tokio::task::AbortHandle>>,
+    /// What tells the carrier each turn of a package's space that settled.
+    relay: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl State {
@@ -236,8 +238,9 @@ impl Extension for Packages {
             )
             .requires([caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS])
             // A package calling a function of its own agent package: refused, saying so, when
-            // the product did not grant it.
-            .optional([caps::ENGINE_FUNCTIONS])
+            // the product did not grant it. How each turn of a package's own space ended, for its
+            // `turn.settled`: without it a turn is told settled with no outcome.
+            .optional([caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE])
     }
 
     fn register(&self, r: &mut Registrar<'_, Config>) {
@@ -292,6 +295,7 @@ impl Extension for Packages {
             pushed: Mutex::new(Value::Null),
             failed: Mutex::default(),
             watcher: Mutex::new(None),
+            relay: Mutex::new(None),
         });
         cx.provide_arc(state.clone());
         let _ = self.state.set(state.clone());
@@ -317,12 +321,16 @@ impl Extension for Packages {
         }
         let task = tokio::spawn(snapshot::watch(state.clone()));
         *lock(&state.watcher) = Some(task.abort_handle());
+        match cx.turns() {
+            Ok(feed) => *lock(&state.relay) = Some(tokio::spawn(relay(feed, state.carrier.clone())).abort_handle()),
+            Err(_) => tracing::debug!("not granted sessions.observe: a package's turn.settled carries no outcome"),
+        }
         Ok(())
     }
 
     async fn stop(&self) {
         let Some(state) = self.state.get() else { return };
-        if let Some(task) = lock(&state.watcher).take() {
+        for task in [lock(&state.watcher).take(), lock(&state.relay).take()].into_iter().flatten() {
             task.abort();
         }
         // All at once: each one's process may take its graces to go, and the process's shutdown
@@ -336,6 +344,25 @@ impl Extension for Packages {
             }
         }
         while stopping.join_next().await.is_some() {}
+    }
+}
+
+/// Each turn that settles in a package's own space — a package's space is its id — told to the
+/// carrier, which tells the package's host if it runs: the outcome of its `turn.settled`.
+async fn relay(mut feed: TurnFeed, carrier: Arc<dyn Carrier>) {
+    while let Some(item) = feed.recv().await {
+        let record = match item {
+            FeedItem::Record(record) => record,
+            FeedItem::Dropped(n) => {
+                tracing::warn!(dropped = n, "fell behind the hub's turn records: those turns settle with no outcome");
+                continue;
+            }
+            _ => continue,
+        };
+        let SessionRecord::Turn(turn) = &*record else { continue };
+        if let Ok(id) = harnix_ext::ExtId::package(&turn.space) {
+            carrier.turn_settled(&id, turn);
+        }
     }
 }
 
@@ -418,7 +445,7 @@ mod tests {
     fn it_asks_for_what_registering_and_placing_packages_take() {
         let manifest = Packages::new().manifest();
         assert_eq!(manifest.required(), [caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS]);
-        assert_eq!(manifest.optionals(), [caps::ENGINE_FUNCTIONS]);
+        assert_eq!(manifest.optionals(), [caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE]);
     }
 
     #[test]

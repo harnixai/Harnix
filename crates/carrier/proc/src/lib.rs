@@ -45,7 +45,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use harnix_ext::{codes, ExtId, ExtensionContext, PackageCarrier, Rpc, RpcError};
+use harnix_ext::{codes, ExtId, ExtensionContext, PackageCarrier, Rpc, RpcError, TurnRecord};
 use harnix_host_api::{
     AdoptSpec, Availability, Carrier, CarrierRegistrar, CarrierSettings, ChildRequest, HostApi, HostServices, Installed,
     Running, StopReason,
@@ -473,6 +473,12 @@ impl Carrier for ProcCarrier {
 
     fn changed(&self) -> watch::Receiver<u64> {
         self.0.changes.subscribe()
+    }
+    /// Told to its process while it is up; one asleep reads the status afresh when it wakes.
+    fn turn_settled(&self, id: &ExtId, turn: &TurnRecord) {
+        if let Some(control) = self.0.registry.control(id.as_str()) {
+            control.turn_outcome(harnix_carrier_shared::settled_turn(id, turn));
+        }
     }
 }
 

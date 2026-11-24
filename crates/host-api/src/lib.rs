@@ -20,7 +20,7 @@ use harnix_contract::ChainLink;
 pub use harnix_contract::SkillSource;
 use harnix_engine_api::ToolProvider;
 use harnix_ext::http::RouteHandler;
-use harnix_ext::{ExtensionContext, ExtensionDescriptor, Rpc, Service};
+use harnix_ext::{ExtensionContext, ExtensionDescriptor, Rpc, Service, TurnRecord};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
@@ -809,6 +809,13 @@ pub trait Carrier: Send + Sync + 'static {
 
     /// A generation number: when it changes, the component reads the carriers' status again.
     fn changed(&self) -> watch::Receiver<u64>;
+
+    /// A turn of the running package `id`'s own space settled, as the hub recorded it: what the
+    /// package's `turn.settled` says of how it ended. A notification; a package that is not
+    /// running, or not up, is not told.
+    fn turn_settled(&self, id: &ExtId, turn: &TurnRecord) {
+        let _ = (id, turn);
+    }
 }
 
 /// One installed package, as its component hands it to a carrier: everything checked already.

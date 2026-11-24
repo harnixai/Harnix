@@ -167,7 +167,7 @@ pub(crate) fn start_params(spec: &AgentSpec, parent: &harnix_ext::SessionRef) ->
     p
 }
 
-/// One of the engine's tasks (`session.tasks`, `task_*` frames) as the runner knows a sub-agent,
+/// One of the engine's tasks (`engine.session.tasks`, `task_*` frames) as the runner knows a sub-agent,
 /// its session named on `instance`; `None` for a task that is no sub-agent started for a flow task.
 pub(crate) fn agent_task_of(task: &Value, instance: &str) -> Option<AgentTask> {
     if task.get("kind").and_then(Value::as_str) != Some("agent") {
@@ -191,7 +191,7 @@ pub(crate) fn agent_task_of(task: &Value, instance: &str) -> Option<AgentTask> {
     Some(t)
 }
 
-/// The newest sub-agent tagged `tag` among `session.tasks`' answer.
+/// The newest sub-agent tagged `tag` among `engine.session.tasks`' answer.
 pub(crate) fn newest_tagged(tasks: &Value, tag: &str, instance: &str) -> Option<AgentTask> {
     tasks
         .get("tasks")

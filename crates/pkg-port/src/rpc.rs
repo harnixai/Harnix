@@ -170,6 +170,7 @@ wire!(Control, ControlClient, serve_control, told_control, {
 } notify {
     turn_started(TurnChain);
     turn_settled(TurnRef);
+    turn_outcome(SettledTurn);
 });
 
 #[cfg(any(test, feature = "loopback"))]

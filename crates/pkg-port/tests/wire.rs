@@ -233,6 +233,9 @@ impl Control for Kept {
     fn turn_settled(&self, t: TurnRef) {
         self.note(format!("turn_settled {}", t.session_id));
     }
+    fn turn_outcome(&self, t: SettledTurn) {
+        self.note(format!("turn_outcome {} {} {}", t.package, t.turn_id, t.outcome["stop_reason"]));
+    }
 }
 
 /// A product and an extension process, each end the real one.
@@ -404,6 +407,13 @@ async fn every_port_method_crosses_the_wire_its_own_way() {
     control.cancel(CallMeta::default(), "t-0".into()).await.unwrap();
     control.turn_started(TurnChain { instance: "main".into(), session_id: "s1".into(), chain: vec![ChainLink::new(EXT, "9")] });
     control.turn_settled(turn);
+    control.turn_outcome(SettledTurn {
+        package: EXT.into(),
+        instance: "main".into(),
+        session_id: "s1".into(),
+        turn_id: "t1".into(),
+        outcome: json!({"stop_reason": "end_turn"}),
+    });
     control.shutdown(CallMeta::default(), "bye".into()).await.unwrap();
 
     assert_eq!(
@@ -420,6 +430,7 @@ async fn every_port_method_crosses_the_wire_its_own_way() {
             "cancel t-0",
             "turn_started s1 1",
             "turn_settled s1",
+            "turn_outcome acme.notes t1 \"end_turn\"",
             "shutdown bye",
         ]
     );

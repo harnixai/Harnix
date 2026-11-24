@@ -34,7 +34,7 @@ use async_trait::async_trait;
 use harnix_carrier_shared::sync::lock;
 use harnix_carrier_shared::frames;
 use harnix_carrier_shared::{EventScope, DEFAULT_TIMEOUT};
-use harnix_ext::{ExtId, ExtensionContext, PackageCarrier, Rpc};
+use harnix_ext::{ExtId, ExtensionContext, PackageCarrier, Rpc, TurnRecord};
 use harnix_host_api::{
     Carrier, CarrierRegistrar, CarrierSettings, HostApi, HostServices, Installed, Running, StopReason,
 };
@@ -353,6 +353,11 @@ impl Carrier for WasmCarrier {
 
     fn changed(&self) -> watch::Receiver<u64> {
         self.0.changes.subscribe()
+    }
+    fn turn_settled(&self, id: &ExtId, turn: &TurnRecord) {
+        if let Some(host) = self.0.host.get() {
+            host.turn_outcome(harnix_carrier_shared::settled_turn(id, turn));
+        }
     }
 }
 

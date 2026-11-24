@@ -239,6 +239,18 @@ pub struct TurnChain {
     pub chain: Vec<ChainLink>,
 }
 
+/// One turn of a package's own space that settled, and how it ended: what its `turn.settled`
+/// carries as `outcome` — `stop_reason`, `usage`, `usage_breakdown`, `api_calls`, `tool_calls` —
+/// from the product's record of the turn. Names and counts, nothing anyone said.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettledTurn {
+    pub package: String,
+    pub instance: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub outcome: Value,
+}
+
 /// A tool call's `host.progress`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
@@ -565,4 +577,9 @@ pub trait Control: Send + Sync {
     fn turn_started(&self, turn: TurnChain);
     /// That turn settled. A notification.
     fn turn_settled(&self, turn: TurnRef);
+    /// A turn of the package's own space settled, as the product recorded it: the outcome its
+    /// `turn.settled` carries. A notification; a host that tells no turn events lets it go.
+    fn turn_outcome(&self, turn: SettledTurn) {
+        let _ = turn;
+    }
 }

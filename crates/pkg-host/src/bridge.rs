@@ -37,7 +37,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
-use harnix_pkg_port::{is_function_name, CallAs, CallFunction, CallMeta, Failure, Kernel, Publish, RpcError, Subject, Subscription};
+use harnix_pkg_port::{
+    is_function_name, CallAs, CallFunction, CallMeta, Failure, Kernel, Publish, RpcError, SettledTurn, Subject, Subscription,
+};
 use harnix_pkg_vm::{FunctionCall, VmHost, PackageVm, CallFailure, WeakPackageVm};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
@@ -351,6 +353,17 @@ impl Bridge {
             }
         }
         self.queue_value(topic, value);
+    }
+
+    /// A turn of the package's own space settled, as the product recorded it: told to its
+    /// `events` export with its outcome, if it watches turns and was not told already.
+    pub fn settled(self: &Arc<Self>, turn: SettledTurn) {
+        let events = lock(&self.turns)
+            .as_mut()
+            .map(|turns| turns.settled(&turn.instance, &turn.session_id, &turn.turn_id, turn.outcome));
+        for event in events.into_iter().flatten() {
+            self.fire(event);
+        }
     }
 
     /// Watch the package's own spaces' turns for the events in `wants`: subscribes to the session
@@ -799,6 +812,21 @@ mod tests {
         let settled = events.try_recv().unwrap();
         assert_eq!(settled.event, "turn.settled");
         assert_eq!(settled.payload, json!({"instance": "main", "session_id": "old", "turn_id": "t0", "outcome": null}));
+        // The product's record of a turn settles it with its outcome; the status saying so later
+        // tells nothing more.
+        let outcome = json!({"stop_reason": "end_turn", "usage": {"output_tokens": 2}, "api_calls": 1, "tool_calls": 0});
+        bridge.settled(SettledTurn {
+            package: "acme.notes".into(),
+            instance: "main".into(),
+            session_id: "new".into(),
+            turn_id: "t1".into(),
+            outcome: outcome.clone(),
+        });
+        let settled = events.try_recv().unwrap();
+        assert_eq!(settled.payload, json!({"instance": "main", "session_id": "new", "turn_id": "t1", "outcome": outcome}));
+        bridge.deliver(STATUS_TOPIC.into(), status(&[]));
+        assert!(events.try_recv().is_err());
+        bridge.deliver(STATUS_TOPIC.into(), status(&[("new", "t1")]));
         // Other topics are not turns.
         bridge.deliver("harnix.instances.sessions".into(), status(&[]));
         assert!(events.try_recv().is_err());

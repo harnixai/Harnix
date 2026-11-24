@@ -79,10 +79,11 @@ pub mod first_party {
     pub use harnix_ext_packages::Packages;
 
     /// What the `packages` component is granted: registering packages as extensions, installing
-    /// their agent packages, and calling the functions of those (`host.call-function`).
+    /// their agent packages, calling the functions of those (`host.call-function`), and the hub's
+    /// records of turns, for how each turn of a package's own space ended (its `turn.settled`).
     #[cfg(any(feature = "wasm", feature = "proc"))]
-    pub const PACKAGES_GRANTS: [harnix_ext::Capability; 3] =
-        [caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS, caps::ENGINE_FUNCTIONS];
+    pub const PACKAGES_GRANTS: [harnix_ext::Capability; 4] =
+        [caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS, caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE];
 
     /// The `packages` component, on the carriers this build links: in this process (`wasm`, mode
     /// 2), in processes of their own (`proc`, mode 3), or both, the profile choosing.

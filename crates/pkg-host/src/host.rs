@@ -26,7 +26,7 @@ use harnix_pkg::manifest::{self, toml_to_json, Manifest};
 use harnix_pkg::signature::{sha256, Trust};
 use harnix_pkg_port::{
     Agent, CallMeta, ChainLink, Control, HookCall, HookReply, Kernel, MethodCall, MethodDecl, Offer,
-    Place, Placement, Progress, Registration, RpcError, SpaceDecl, Start, Started, Stop, ToolCall,
+    Place, Placement, Progress, Registration, RpcError, SettledTurn, SpaceDecl, Start, Started, Stop, ToolCall,
     ToolDef, ToolReply, TopicValue, TurnChain, TurnRef, Unplace,
 };
 use harnix_contract::sync::{lock, read, write};
@@ -903,5 +903,12 @@ impl Control for Host {
 
     fn turn_settled(&self, turn: TurnRef) {
         lock(&self.turns).remove(&(turn.instance, turn.session_id));
+    }
+
+    fn turn_outcome(&self, turn: SettledTurn) {
+        let bridge = lock(&self.bridges).get(&turn.package).cloned();
+        if let Some(bridge) = bridge {
+            bridge.settled(turn);
+        }
     }
 }
