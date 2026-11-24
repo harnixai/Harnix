@@ -212,7 +212,8 @@ defineSuite("sessions", { feature: "sessions" }, {
         const e = await client.refused("harnix.session.create", { session_id: created.session_id, options: { settings: { permissions: { mode: "plan" } } } });
         assert(e, "the same id under other options was not refused");
         assert(e.code === -32025, `refused with ${e.code}: ${e.message}`);
-        assert(JSON.stringify(e.data ?? {}).includes("permissions"), `the refusal does not say what differs: ${JSON.stringify(e)}`);
+        // The option that differs, by its top-level name: the permission mode is in `settings`.
+        assert(JSON.stringify(e.data?.options_differ ?? []).includes("settings"), `the refusal does not say what differs: ${JSON.stringify(e)}`);
         await finish(client, created.session_id);
       },
 
