@@ -62,6 +62,12 @@ pub trait RunStore: Send + Sync {
     async fn commit(&self, cs: &ChangeSet) -> Result<(), StoreError>;
     /// A run's history in `seq` order.
     async fn history(&self, run: &str) -> Result<Vec<History>, StoreError>;
+    /// Take a run away, its record and its history, when its stored rev is `rev`: any other rev,
+    /// or no such run, is [`StoreError::Conflict`] and takes nothing. Its id is not handed out
+    /// again. A store that keeps runs for good refuses (the default).
+    async fn delete(&self, _run: &str, _rev: u64) -> Result<(), StoreError> {
+        Err(StoreError::Other("this store does not delete runs".into()))
+    }
 }
 
 // ── packs ────────────────────────────────────────────────────────────────────
@@ -372,6 +378,8 @@ pub enum Op {
     DryRun {
         flow: String,
     },
+    /// Deleting a run that is over, with what it left (asked for it and for each run under it).
+    DeleteRun,
 }
 
 impl Op {
@@ -399,6 +407,7 @@ impl Op {
             Self::ListRuns { .. } => "list_runs",
             Self::ReadRun => "read_run",
             Self::DryRun { .. } => "dry_run",
+            Self::DeleteRun => "delete_run",
         }
     }
 }
@@ -539,6 +548,7 @@ pub const EVENT_KINDS: &[&str] = &[
     "run.resumed",
     "run.finished",
     "run.cancelled",
+    "run.deleted",
     "station.entered",
     "station.held",
     "station.released",

@@ -79,7 +79,7 @@ Feature：
 
 | trait | 做什么 | 库里现成的 |
 |---|---|---|
-| `RunStore` | 运行记录与历史的读写；`commit` 必须原子、按 rev 比较 | `MemStore`、`FileStore::new(dir)`；`Hooked` 包一层，测试里改 id、拦提交 |
+| `RunStore` | 运行记录与历史的读写；`commit` 必须原子、按 rev 比较；`delete(run, rev)` 删掉一个运行（缺省拒绝） | `MemStore`、`FileStore::new(dir)`；`Hooked` 包一层，测试里改 id、拦提交 |
 | `Packs` | 流程包：流程、skill、规则、策略、门禁、钩子，以及目录（`Catalog`：这里认识哪些 scene、程序、门禁、工具……） | `MemPacks`（代码里给）、`DirPacks`（目录分层，`with_builtin`、`with_plugin`、`with_writable`）、`ProjectPacks`（项目自带的流程包，项目受信才读） |
 | `Authorizer` | 谁能做什么（确认、认领、交付、编辑流程……，以及编写工具读什么），`Actor` 由宿主解释 | `AllowAll` |
 | `Tools` | `tool` 门禁调的只读工具 | `NoTools` |
@@ -205,7 +205,11 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
 ## 3. 存储、流程包，以及在项目里写什么
 
 - **运行**：一个 `RunStore`——`FileStore::new(dir)` 在 `dir` 里放 `<id>.json`、`<id>.history.jsonl`、`ids.json` 和 `FORMAT`；
-  `MemStore` 给测试和试运行。
+  `MemStore` 给测试和试运行。`RunQuery` 按流程、状态、主题、父运行、项目和 `ended_before`（毫秒；没结束的运行不匹配）筛。
+- **删除已结束的运行**：`Engine::mark_deleted(run, by)` 在一次提交里把它和它下面所有运行标成删除中（`RunRecord::deleting`）——
+  其中有还在跑的就拒绝，消息里写明是哪个、在什么阶段——按先子后父交回；标了的运行其他操作一律拒绝，`list` 也不列，除非
+  `RunQuery::deleting` 只要它们。之后 `Engine::forget(run)` 删掉记录与历史（`RunStore::delete`，事件 `run.deleted`），先子后父。
+  内核不碰文件：用派工器的宿主调 `Runner::delete_run`，它做这两步，中间收拾运行留下的东西。
 - **流程包**：一个 `Packs`——`DirPacks::new([dirs…])` 从分层目录读 `flows/*.yaml`、`skills/<name>/SKILL.md`、`rules/*.md`、
   `policies/*.yaml`、`gates/*.yaml`、`hooks/*.yaml`（`with_writable` 指定可写的一层，`with_builtin` 垫一个 `MemPacks`，
   `with_plugin` 挂插件的只读一层，`with_catalog` 给宿主认识的名字）；派工器用 `CatalogPacks` 再包一层。
@@ -363,6 +367,9 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 - **插件层可以在运行中换**：`DirPacks::set_plugins(列表)` 整个替换插件层（插件装上、停用、卸载之后重建它，不必重建整个 packs），
   `DirPacks::plugin_list()` 读回现在挂着的；`Packs::set_plugins`（缺省什么都不做）让包着它的 `CatalogPacks` 也转得过去。
   `with_plugin` 照旧。
+- **已结束的运行可以删**：`RunStore::delete`（缺省拒绝；`MemStore`、`FileStore`、`Hooked` 都实现了）、`RunRecord::deleting` 与
+  `DeleteRec { by, at }`（新，在根上）、`RunSummary::deleting`、`RunQuery::ended_before` 与 `RunQuery::deleting`、
+  `Engine::mark_deleted` 与 `Engine::forget`、`Op::DeleteRun`、事件 `run.deleted`。用结构体字面量建 `RunRecord` 的宿主补上这个字段。
 
 迁移：从 `harnix-ext-flow` 用过来的宿主，`harnix_ext_flow::X` 仍然可用（它转出了整个库）；直接依赖本库的写 `harnix_flow::X`。
 这些改动之前写下的运行状态不再读：`show_in_space` 和光秃秃的会话 id 没有了，没有 `FORMAT` 的存储目录会被拒——清掉，或自己迁。

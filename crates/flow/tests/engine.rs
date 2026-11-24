@@ -761,6 +761,100 @@ async fn cancelled_child_fails_the_parent_task() {
     assert_eq!(status(&h, &run, "split").await, StationStatus::Unmet);
 }
 
+// ── deleting runs ────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_run_still_going_is_not_deleted_and_the_refusal_says_what_it_is_doing() {
+    let h = h();
+    let (run, _) = start(&h, "ok").await;
+    let e = h.eng.mark_deleted(&run, me()).await.unwrap_err();
+    assert!(
+        matches!(e, FlowError::Invalid(ref m) if m.contains(&format!("run {run} is active (phase: waiting, confirm)"))),
+        "{e:?}"
+    );
+    let e = h.eng.forget(&run).await.unwrap_err();
+    assert!(matches!(e, FlowError::Invalid(ref m) if m.contains("not being deleted")), "{e:?}");
+    assert!(h.eng.record(&run).await.unwrap().deleting.is_none());
+    assert!(matches!(h.eng.mark_deleted("nope-1", me()).await, Err(FlowError::NotFound(_))));
+}
+
+#[tokio::test]
+async fn a_parent_is_deleted_with_its_children_once_all_of_them_are_over() {
+    let h = h();
+    let (run, o) = start_with(&h, "parent", json!({"items": ["x", "y"]})).await;
+    // One child over, the other still going: refused, naming the one still going.
+    submit(&h, &jobs(&o)[0], json!({"done": "x"})).await;
+    let e = h.eng.mark_deleted(&run, me()).await.unwrap_err();
+    assert!(
+        matches!(e, FlowError::Invalid(ref m) if m.contains(&format!("run child-2 (under run {run}) is active"))),
+        "{e:?}"
+    );
+    assert!(h.eng.record("child-1").await.unwrap().deleting.is_none(), "nothing marked");
+
+    h.clock.advance(5);
+    h.eng.cancel(&run, "done with it", me()).await.unwrap();
+    let ended = h.eng.list(RunQuery { ended_before: Some(T0 + 6), ..Default::default() }).await.unwrap();
+    assert_eq!(ended.len(), 3);
+    assert!(h.eng.list(RunQuery { ended_before: Some(T0), ..Default::default() }).await.unwrap().is_empty());
+
+    // Marked in one commit, children first.
+    let o = h.eng.mark_deleted(&run, me()).await.unwrap();
+    assert_eq!(o.value["runs"], json!(["child-1", "child-2", run]));
+    for id in ["child-1", "child-2", run.as_str()] {
+        let rec = h.eng.record(id).await.unwrap();
+        assert_eq!(rec.deleting.as_ref().map(|d| d.by.clone()), Some(me()), "{id}");
+        assert_eq!(h.eng.history(id).await.unwrap().last().unwrap().op, "delete");
+    }
+    // Out of a list unless asked for; nothing else is done with them.
+    assert!(h.eng.list(RunQuery::default()).await.unwrap().is_empty());
+    let marked = h.eng.list(RunQuery { deleting: true, ..Default::default() }).await.unwrap();
+    assert!(marked.len() == 3 && marked.iter().all(|s| s.deleting));
+    let e = h.eng.evaluate(&run).await.unwrap_err();
+    assert!(matches!(e, FlowError::Invalid(ref m) if m.contains("is being deleted")), "{e:?}");
+    assert!(h.eng.cancel("child-1", "again", me()).await.is_err());
+    assert!(h.eng.get(&run).await.unwrap().record.deleting.is_some(), "still read as it is");
+
+    // Marking again answers the same runs and writes nothing.
+    let seq = h.eng.record(&run).await.unwrap().seq;
+    let again = h.eng.mark_deleted(&run, me()).await.unwrap();
+    assert_eq!(again.value["runs"], o.value["runs"]);
+    assert_eq!(h.eng.record(&run).await.unwrap().seq, seq);
+
+    // Forgotten children first.
+    let e = h.eng.forget(&run).await.unwrap_err();
+    assert!(matches!(e, FlowError::Invalid(ref m) if m.contains("still has child runs: child-1, child-2")), "{e:?}");
+    for id in ["child-1", "child-2", run.as_str()] {
+        let o = h.eng.forget(id).await.unwrap();
+        assert_eq!(kinds(&o), ["run.deleted"]);
+        assert!(matches!(h.eng.get(id).await, Err(FlowError::NotFound(_))));
+    }
+    assert!(h.eng.list(RunQuery { deleting: true, ..Default::default() }).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn deleting_a_run_is_asked_of_the_authorizer_for_it_and_each_run_under_it() {
+    struct NoChildren;
+    impl Authorizer for NoChildren {
+        fn check(&self, op: &Op, _: &Actor, run: Option<&RunRecord>) -> std::result::Result<(), String> {
+            match (op, run) {
+                (Op::DeleteRun, Some(r)) if r.parent.is_some() => Err(format!("{} is a child", r.id)),
+                _ => Ok(()),
+            }
+        }
+    }
+    let store = Arc::new(MemStore::new());
+    let eng = Engine::new(store, Arc::new(all_packs())).with_authorizer(Arc::new(NoChildren));
+    let o = eng
+        .create(CreateIn { flow: "parent".into(), subject: "s".into(), inputs: json!({"items": ["x"]}), ..Default::default() }, me())
+        .await
+        .unwrap();
+    let run = o.value["run"].as_str().unwrap().to_string();
+    eng.cancel(&run, "over", me()).await.unwrap();
+    let e = eng.mark_deleted(&run, me()).await.unwrap_err();
+    assert!(matches!(e, FlowError::Denied(ref m) if m.contains("child-1 is a child")), "{e:?}");
+    assert!(eng.record(&run).await.unwrap().deleting.is_none());
+}
+
 // ── sessions, gates ──────────────────────────────────────────────────────────
 
 #[tokio::test]

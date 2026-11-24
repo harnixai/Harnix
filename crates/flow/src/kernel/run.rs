@@ -492,6 +492,18 @@ pub struct RunRecord {
     /// start, and what became of it once the run was over. A child run holds its parent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeRec>,
+    /// Set once someone asked for the run to be deleted (`Engine::mark_deleted`): what it left is
+    /// being taken away, and nothing else is done with it; the record goes last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleting: Option<DeleteRec>,
+}
+
+/// Who asked for a run to be deleted, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DeleteRec {
+    pub by: Actor,
+    pub at: u64,
 }
 
 /// A run's worktree of its project (`docs/glossary.md`, 项目任务): outside the project, in the
@@ -829,7 +841,7 @@ impl RunRecord {
             trigger: self.trigger.clone(),
             shown_in: self.shown_in.clone(),
             worktree: self.worktree.clone(),
-            deleting: false,
+            deleting: self.deleting.is_some(),
         }
     }
 }
@@ -927,8 +939,8 @@ pub struct RunSummary {
     /// Its worktree, branch and what became of them (`RunRecord::worktree`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeRec>,
-    /// Being deleted: what it left is being taken away. A list leaves it out unless asked
-    /// ([`RunQuery::deleting`]).
+    /// Being deleted (`RunRecord::deleting`): what it left is being taken away. A list leaves it
+    /// out unless asked ([`RunQuery::deleting`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleting: bool,
 }

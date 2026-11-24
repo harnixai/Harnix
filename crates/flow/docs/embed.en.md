@@ -88,7 +88,7 @@ runs: those are the traits in `kernel::host`, and the host hands them in.
 
 | trait | does | ready in the library |
 |---|---|---|
-| `RunStore` | reads and writes run records and their history; `commit` is atomic and compares revs | `MemStore`, `FileStore::new(dir)`; `Hooked` wraps one, to change ids or refuse commits in tests |
+| `RunStore` | reads and writes run records and their history; `commit` is atomic and compares revs; `delete(run, rev)` takes a run away (the default refuses) | `MemStore`, `FileStore::new(dir)`; `Hooked` wraps one, to change ids or refuse commits in tests |
 | `Packs` | the flow pack: flows, skills, rules, policies, gates, hooks, and the catalog (`Catalog`: the scenes, programs, gates, tools… known here) | `MemPacks` (given in code), `DirPacks` (layered directories, `with_builtin`, `with_plugin`, `with_writable`), `ProjectPacks` (a project's own pack, read only when the project is trusted) |
 | `Authorizer` | who may do what (confirm, claim, hand in, edit flows…, and what the authoring tools read); the host interprets `Actor` | `AllowAll` |
 | `Tools` | the read-only tools `tool` gates call | `NoTools` |
@@ -269,7 +269,15 @@ session. `opened_with` is the host's own JSON; the kernel only keeps it.
 ## 3. Storage, packs and what is written for a project
 
 - **Runs**: a `RunStore` — `FileStore::new(dir)` keeps `<id>.json`, `<id>.history.jsonl`,
-  `ids.json` and `FORMAT` in `dir`; `MemStore` for tests and dry runs.
+  `ids.json` and `FORMAT` in `dir`; `MemStore` for tests and dry runs. `RunQuery` filters by flow,
+  status, subject, parent, project and `ended_before` (epoch ms; a run still going never matches).
+- **Deleting a run** that is over: `Engine::mark_deleted(run, by)` marks it and every run under it
+  (`RunRecord::deleting`) in one commit — refused while any of them is active, the message naming it
+  and its phase — and answers them children first; marked runs are refused by every other
+  operation and left out of `list` unless `RunQuery::deleting` asks for them alone.
+  `Engine::forget(run)` then takes the record and history away (`RunStore::delete`, event
+  `run.deleted`), children first. The kernel touches no file: a runner host calls
+  `Runner::delete_run`, which does both and takes away what the run left in between.
 - **Packs**: a `Packs` — `DirPacks::new([dirs…])` reads `flows/*.yaml`, `skills/<name>/SKILL.md`,
   `rules/*.md`, `policies/*.yaml`, `gates/*.yaml`, `hooks/*.yaml` from layered directories
   (`with_writable` for one that is saved into, `with_builtin` for a `MemPacks` underneath,
@@ -492,6 +500,11 @@ Added since, additions only (`FLOW_API_VERSION` stays 1):
   it after a plugin is installed, disabled or removed, without rebuilding the packs), and
   `DirPacks::plugin_list()` reads back what is mounted; `Packs::set_plugins` (a no-op by default)
   lets a `CatalogPacks` wrapping it pass it on. `with_plugin` is as it was.
+- **Runs that are over can be deleted**: `RunStore::delete` (the default refuses; `MemStore`,
+  `FileStore` and `Hooked` delete), `RunRecord::deleting` with `DeleteRec { by, at }` (new, at the
+  root), `RunSummary::deleting`, `RunQuery::ended_before` and `RunQuery::deleting`,
+  `Engine::mark_deleted` and `Engine::forget`, `Op::DeleteRun`, the event `run.deleted`. A host that
+  builds `RunRecord` as a struct literal adds the field.
 
 Migration: a host that used the kernel from `harnix-ext-flow` keeps `harnix_ext_flow::X` (it
 re-exports the whole library); one that depends on the library directly writes `harnix_flow::X`.
