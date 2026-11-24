@@ -7,8 +7,9 @@
  * answers the main session's question each time from the station being worked on.
  *
  * `demo-agent`: a sub-agent station; the main session is on `flow-harnix` in a directory of the
- * run's, and replays `flow-agent` (an `Agent` call named by the task's tag and no type, then
- * `flow_submit`). Nothing is written into that directory for the sub-agent.
+ * run's, and the host starts the task's sub-agent under it (`engine.session.startAgent`), no type
+ * named. The main session calls no model; the sub-agent replays `flow-agent` (`StructuredOutput
+ * {files: [README.md]}`, then a line of text). Nothing is written into that directory for it.
  *
  * Also: pause and resume, each station's time and tokens, a run's sessions, a flow's own
  * conversation and the general one, the guide.
@@ -123,11 +124,6 @@ test("a run has its main session from the start; paused, it lets the work in han
   await until(run, (v) => v.record.status === "finished", "finished");
 });
 
-// RE-RECORD: the host starts this sub-agent itself (`engine.session.startAgent`), so the main
-// session takes no turn for it and `flow-agent` has no `Agent` call any more: the recording is now
-// the main session's own calls (none for this flow) and, as its second session, the sub-agent's —
-// `StructuredOutput {files: [README.md]}`, then a line of text. Until it is remade this case fails
-// on replay (tests/live/fixtures/recordings/README.md, "Re-recording one").
 test("a sub-agent station: the host starts the task's sub-agent under the main session, no turn of it", TAGS, async () => {
   const run = await start("demo-agent");
   expect(run).toBe("demo-agent-1"); // the tag names it
