@@ -9,8 +9,8 @@ Web 服务、应用自己的原生扩展和界面编译在一起。这类产品�
 
 ![Harnix](images/harnix.png)
 
-0.4.4。只有一个概念，**扩展**，有三种载体：原生（编进二进制的 Rust）、产品进程里的 WebAssembly、独立进程里的 WebAssembly。
-从 0.4.4 起扩展接口与协议只增不改；依赖某个版本就钉住它的标签（`Harnix-v<x.y.z>-<日期><n>`）。
+只有一个概念，**扩展**：一个身份，至多三个部分——Agent 部分（一个 Agix 插件）、后端、前端——后端有三种载体：原生（编进二进制的 Rust）、
+产品进程里的 WebAssembly、独立进程里的 WebAssembly。扩展接口与协议在两次升号之间只增不改；依赖某个版本就钉住它的标签（`Harnix-v<x.y.z>-<日期><n>`）。
 
 ## 快速开始
 
@@ -26,7 +26,8 @@ cargo build --release
 落地的首页、会话、项目、左栏底部的流程，还有扩展包的宿主（模式 2，进程内）。
 
 不需要任何环境变量。没配模型也能启动，页面会提示：**配置模型**（或头像 → **设置 → 模型与凭据**）添加 provider——
-Anthropic 或兼容 OpenAI 的 API，其中一个是缺省——存在 `~/.harnix/engine/settings.json`，不会出现在浏览器或日志里。
+Anthropic 或兼容 OpenAI 的 API，其中一个是缺省——provider 存在引擎的设置里（`~/.harnix/engine/settings.json`），
+密钥存在产品自己的密钥库（macOS 上是登录钥匙串，别处是只有你能读的文件），不会出现在浏览器或日志里。
 `ANTHROPIC_AUTH_TOKEN`（可加 `ANTHROPIC_BASE_URL`）也行。
 新对话的空页用三张卡带着走完第一次：模型、一个项目，以及会话从什么开始——`harnix` 场景和缺省的权限模式，
 旁边推荐 `code`（在项目里写代码的 Agent）。每一张做完或关掉就不再出现。
@@ -98,14 +99,15 @@ crates/supervise       子进程：fork + exec、沙箱、收割
 crates/ext/api         harnix-ext，扩展接口（S1）
 crates/host-api        宿主组件的接口（S3）：载体、拉起进程、收养
 crates/ext/<id>        Harnix 自己的扩展：harnix-app、settings、plugins、
-                       observability、devices、flow 与 schedule（可选）、packages
-crates/carrier/*       扩展包的两个X、proc（模式 3），以及它们共用的部分
+                       observability、devices、metrics（用量记账）、flow 与 schedule（可选）、
+                       devtools（开发用的 profile 才有）、packages
+crates/carrier/*       扩展包的两个载体：inproc（模式 2）、proc（模式 3），以及它们共用的部分
 crates/pkg、pkg-port、pkg-host、pkg-vm、pkg-proc
                        扩展包：清单、签名与商店、端口、宿主核心、wasmtime（唯一链它的地方）、扩展进程
 crates/client          应用自己的工具链接的轻量客户端
 crates/flow            harnix-flow，流程库：定义、运行、内核与派工器，会话经 SessionHost；
                        不链 Harnix 也不链 Agix，可以整个拷走
-crates/cli             `harnix` 二进制：全部第一方扩展，带流程与定时
+crates/cli             `harnix` 二进制：全部第一方扩展，带流程、定时与开发工具
 crates/testapp         给测试用的应用
 ui/packages/           @harnix/core（协议、客户端、会话状态）、@harnix/react（宿主 API、贡献注册表、i18n、tokens）、
                        @harnix/shell（外壳核心）、每个第一方扩展一个 UI 包（@harnix/harnix-app、flow……）、
@@ -119,7 +121,8 @@ agix/                  Agix（子模块）
 
 ## 在 Harnix 上二开
 
-复制 `templates/app`，把 `harnix/` 加成唯一的子模块（`git submodule update --init --recursive` 带上 Harnix 依赖的一切），
+在 Harnix 的检出里跑 `node scripts/new-app.mjs <名字> <目录>` 建一个——它复制 `templates/app`、改名、写好 `[brand]`、打印接下来要敲的命令——
+把 `harnix/` 加成唯一的子模块（`git submodule update --init --recursive` 带上 Harnix 依赖的一切），
 照 [原生扩展](harnix-ext.md) 做：前半是指南，后半是它用到的每个接口。应用只认 Harnix——crate `harnix`、
 `@harnix/*` 的包——问题与需求都提 Harnix 的 issue。`examples/hello-app` 是一个完整的应用：两个 space、自己的实例、一个带结果卡片的
 长任务、自己的 HTTP 路由和 WebSocket、一张审批卡片、自己的品牌。

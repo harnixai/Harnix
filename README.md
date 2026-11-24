@@ -13,9 +13,11 @@ sessions and projects spaces) and the flow space among them.
 
 ![Harnix](docs/images/harnix.png)
 
-0.4.4. There is one concept, the **extension**, with three carriers: native (Rust in the binary),
-WebAssembly in the product's process, WebAssembly in a process of its own. The extension interface
-and the protocol only grow from 0.4.4 on; pin a tag (`Harnix-v<x.y.z>-<date><n>`) if you depend on one.
+There is one concept, the **extension**: one identity with up to three parts — an Agent part (an
+Agix plugin), a backend, a frontend — whose backend has three carriers: native (Rust in the binary),
+WebAssembly in the product's process, WebAssembly in a process of its own. Between two of their
+version numbers the extension interface and the protocol only grow; pin a tag
+(`Harnix-v<x.y.z>-<date><n>`) if you depend on one.
 
 ## Quick start
 
@@ -33,8 +35,9 @@ bottom of the left column, and the host for extension packages (mode 2, in-proce
 
 No environment variable is required. With no model configured it still starts and says so:
 **Set up a model** (or the avatar → **Settings → Models & credentials**) adds providers — Anthropic or
-OpenAI-compatible APIs, one of them the default — kept in `~/.harnix/engine/settings.json`, never shown to the
-browser or the logs. `ANTHROPIC_AUTH_TOKEN` (plus an optional `ANTHROPIC_BASE_URL`) works too.
+OpenAI-compatible APIs, one of them the default — kept in the engine's settings (`~/.harnix/engine/settings.json`),
+their keys in the product's own store (the login keychain on macOS, a file only you can read elsewhere), never shown
+to the browser or the logs. `ANTHROPIC_AUTH_TOKEN` (plus an optional `ANTHROPIC_BASE_URL`) works too.
 The empty page of a new conversation walks through the first run in three cards — the model, a
 project to work in, and what a conversation starts with: the `harnix` scene and the default
 permission mode, with `code` (a coding agent in a project) offered beside it. Each goes once it is
@@ -124,7 +127,8 @@ crates/supervise       child processes: fork + exec, sandbox, reaping
 crates/ext/api         harnix-ext, the extension interface (S1)
 crates/host-api        the host-component interface (S3): carriers, spawning, adopting
 crates/ext/<id>        Harnix's own extensions: harnix-app, settings, plugins,
-                       observability, devices, flow and schedule (optional), packages
+                       observability, devices, metrics (the usage ledger), flow and schedule
+                       (optional), devtools (a dev profile's), packages
 crates/carrier/*       the two package carriers: inproc (mode 2), proc (mode 3), and what they share
 crates/pkg, pkg-port, pkg-host, pkg-vm, pkg-proc
                        extension packages: manifest, signatures and store, the port, the host
@@ -132,7 +136,7 @@ crates/pkg, pkg-port, pkg-host, pkg-vm, pkg-proc
 crates/client          the light client an application's own tools link
 crates/flow            harnix-flow, the flow library: definitions, runs, the kernel and the runner,
                        sessions through SessionHost; nothing of Harnix or Agix, copyable whole
-crates/cli             the `harnix` binary: every first-party extension, with flows and schedules
+crates/cli             the `harnix` binary: every first-party extension, with flows, schedules and devtools
 crates/testapp         an application for the tests
 ui/packages/           @harnix/core (protocol, client, session state), @harnix/react (host API,
                        contribution registry, i18n, tokens), @harnix/shell (the shell core),
@@ -148,8 +152,9 @@ agix/                  Agix (submodule)
 
 ## Building on Harnix
 
-Copy `templates/app`, add `harnix/` as its one submodule (`git submodule update --init --recursive` brings
-what Harnix is built on), and follow the [extension guide](docs/harnix-ext.md): a guide, then every interface it uses. An application names only Harnix — the crate `harnix`, the
+Make one with `node scripts/new-app.mjs <name> <dir>` in a Harnix checkout — it copies `templates/app`,
+renames it, writes its `[brand]` and prints what to run next — add `harnix/` as its one submodule
+(`git submodule update --init --recursive` brings what Harnix is built on), and follow the [extension guide](docs/harnix-ext.md): a guide, then every interface it uses. An application names only Harnix — the crate `harnix`, the
 `@harnix/*` packages — and takes its problems and requests to Harnix's issues.
 `examples/hello-app` is a complete application: two spaces, its own instance, a long job with a result
 card, its own HTTP route and WebSocket, an approval card and a brand.
