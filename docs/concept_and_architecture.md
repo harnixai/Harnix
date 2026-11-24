@@ -257,7 +257,7 @@ Harnix 进程
  ┌──────────────────────────────────────────────────────────────────────────┐
  │ @harnix/shell   外壳核心：外框、space 切换、对话区、设置面板的框、扩展包界面的运行时 │
  │ UI 包           @harnix/{harnix-app,settings,plugins,devices,packages,         │
- │                 observability,flow,schedule} 与应用自己的；只依赖 react、core    │
+ │                 observability,flow,schedule,devtools} 与应用自己的；只依赖 react、core │
  │ 扩展包的界面     隔离 iframe 里的页面，经桥（@harnix/ext-sdk）借外壳的手           │
  │ @harnix/react   注册表（13 个内核点 + 扩展定义的点）、HostApi/useHost()、i18n、令牌 │
  │ @harnix/core    协议类型（生成）、客户端、会话状态；唯一认识 Agix 事件形状的解析层   │
@@ -266,8 +266,8 @@ Harnix 进程
  ┌───────────────────────────────▼──────────────────────────────────────────┐
  │ 产品进程（应用的二进制 = App::builder() + 扩展）                                 │
  │  第一方扩展与应用的扩展（原生）   harnix-app · settings · plugins ·                  │
- │                                observability · devices · flow · schedule ·       │
- │                                应用自己的                                        │
+ │                                observability · devices · metrics · flow ·        │
+ │                                schedule · devtools（开发用）· 应用自己的            │
  │  宿主组件                       packages · harnix-carrier-inproc · harnix-carrier-proc│
  │ ─────────────── 扩展接口 harnix-ext · harnix-engine-api ── 宿主组件接口 harnix-host-api │
  │  装配 harnix-assembly    App::builder()、profile、子命令、内核自己的行               │
@@ -309,7 +309,7 @@ Harnix 进程
 
 | 层级 | 包含 | 承诺 |
 |---|---|---|
-| **S1 扩展接口** | Rust：`harnix-ext`、`harnix-engine-api`、`harnix_contract::s1` 的全部公开项（经 `harnix` 门面重导出；门面只依赖前两者）；包：清单、WIT `harnix:ext@3.0.0`、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`；界面：`@harnix/react` 的公开导出 | 只做加法 |
+| **S1 扩展接口** | Rust：`harnix-ext`、`harnix-engine-api`、`harnix_contract::s1` 的全部公开项（经 `harnix` 门面重导出；门面只依赖前两者）；包：清单、WIT `harnix:ext@3`（现在 `3.1.0`）、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`；界面：`@harnix/react` 的公开导出 | 两次升号之间只做加法（Rust 的 `EXT_API_VERSION`、包的 `HARNIX_API`、界面的 `CONTRIB_API_VERSION`，各自什么时候升见 [原生扩展](harnix-ext.md) §16） |
 | **S2 线上协议** | 方法、主题、通知、错误码、握手，**除了**随 Agix 变的两块（§9） | 只做加法；改形状升 `PROTOCOL_VERSION` |
 | **S3 内核内部接口** | `harnix-kernel`、`harnix-engine-link`（引擎链接、操作、事件）、`harnix-host-api`、端口与扩展线 | 骨架与宿主组件之间的契约；本仓库内可改；普通扩展不许依赖 |
 | **U 不稳定** | `harnix::testing`、`harnix_ext::http::axum`、事件负载与 `engine.*` 的答 | 不在任何承诺里，文档首句写明 |
@@ -907,10 +907,13 @@ Harnix 不定义它的包格式、不校验、不解包、不判定能力。第�
 1. **把文件送过去。** 引擎的 `engine.plugin.install` 自己去取 URL，**没有上传通道**——这是引擎的选择，它在包已经躺在
    跑引擎那台机器上时完全够用；而当包在使用者的笔记本上、引擎在另一台机器上时，就没有路可走。那一步是
    宿主的活：`plugins.upload` 换一个一次性 URL（大负载旁路），`plugins.install` 把落盘路径交给引擎。扩展包的 `agent/` 由载体装进实例。
-2. **读包里引擎不关心的那一段**——`[[x-harnix-ui]]`（§5.8）。**包在哪由引擎说**：`engine.plugin.list` 的条目带 `root`，
+2. **读包里引擎不关心的那一段**——`[[x-harnix-ui]]`（§5.8）；`[x-harnix-flows]` 由流程扩展读，它从同一个列表找插件的 `root`（§4.9）。**包在哪由引擎说**：`engine.plugin.list` 的条目带 `root`，
    Harnix 只读那下面的 `plugin.toml`，自己不拼任何路径，引擎的缓存布局因此仍然是引擎的。
    扩展包的 `agent/` 另有一个读者：装包之前，`harnix-pkg` 从它的 `plugin.toml` 读 `[plugin]` 的 `name` 和
    `version`，是要请引擎装成的名字，此外一个键也不读（`layering.rs` 查这两处）。
+
+**原生扩展随二进制带的插件不走 `plugins`。** `EngineContribution::agent_package` 交的是文件：宿主写到实例数据根下的 `host-plugins/<名>/`，
+引擎起来时当宿主的插件装上（`source: "host"`），经协议卸不掉、停不了，随扩展启停。这是一个扩展的 Agent 部分最直接的写法；作用范围同别的插件，是整台实例。
 
 **生命周期走 `plugins.*`，引擎自己那几个名字不对设备开。** 装、卸、启、停都是引擎干的活，`plugins` 不加判断也不发明参数，以自己的身份、
 凭 `engine.plugins` 调引擎；它加的是后面那一步：任何改变「装了什么」的调用之后重读一遍，因为它在服务每个包的 `ui/` 目录、并经 `harnix.ui` 对外公布
@@ -945,13 +948,13 @@ Harnix 不定义它的包格式、不校验、不解包、不判定能力。第�
 
 流程是 Harnix 内置的应用开发工具链：让 Agent 按一套定义好的过程干活，判定只看结构化信号；流程本身也在它自己的对话里由 Agent 编写、试运行。
 它不进骨架，是一个**只用公开扩展接口写的可选第一方扩展**（crate `harnix-ext-flow`，界面 `@harnix/flow`）：产品链它就有，不链什么都不变；
-Harnix 自己的二进制 `harnix` 链了它。它被授予 `engine.inspect` 与 `engine.control`（给它开的会话改名）。它的界面是一个自己的
+Harnix 自己的二进制 `harnix` 链了它。它被授予 `engine.inspect`、`engine.control`（给它开的会话改名、在主会话下起子 Agent 站的子 Agent）与 `engine.functions`（命令门禁）。它的界面是一个自己的
 `flow` space：流程 space，入口在左栏底部（[Harnix app](harnix-app.md) §11）。
 
 流程也在项目里跑：带 `project_root` 的运行是**项目任务**（界面上叫「任务」），主会话在项目（或它的一个 worktree）里干活，
 交付物落在项目的**输出目录**，软件用的过程落在 `<项目>/.harnix/runs/<运行>/`。它从项目的「新任务」、项目里对话的 `/flow`、或一条定时起；
 `flow` 拥有主会话，把它**展示**给发起的 space（§5.4），项目 space 在自己的中区打开它，右栏的「流程」页签跟着它走到哪一站。
-项目还可以带自己的流程（`<项目>/.harnix/flows/`，项目受信才读）。见 [Harnix app](harnix-app.md) §3.2。
+项目还可以带自己的流程（`<项目>/.harnix/flows/`，项目受信才读）；Agix 插件也可以带流程包（`[x-harnix-flows]`，§4.7）。见 [Harnix app](harnix-app.md) §3.2。
 
 ```
  流程包（内置层 + 可写层）     flows · skills · rules · policies · gates · hooks
@@ -960,7 +963,7 @@ Harnix 自己的二进制 `harnix` 链了它。它被授予 `engine.inspect` 与
  内核（库 harnix-flow，纯）   站的有向无环图：进站、派工、租约、出站判定、返工、暂停；
           │                   只经宿主 trait 读写（RunStore、Packs、Authorizer、Tools）
           ▼ 工作项
- 派工器（库 harnix-flow 的 runner）  会话工作项交给会话（主会话 = 主 Agent；子 Agent；独立会话），
+ 派工器（库 harnix-flow 的 runner）  会话工作项交给会话（主会话 = 主 Agent；宿主起的子 Agent；独立会话），
           │                   答流程会话的权限询问，门禁交出去，钩子交出去，开、收 worktree；
           │                   会话只经 trait SessionHost、命令只经 Commands、投递只经 HookTransport
           ▼ 开、看、发、答
@@ -971,7 +974,7 @@ Harnix 自己的二进制 `harnix` 链了它。它被授予 `engine.inspect` 与
 
 **分层**：流程的内核不建会话、不碰磁盘、不知道谁是用户——存储、授权、应用的程序与检查都由应用以 trait 交进来，
 所以同一个内核也跑在试运行的沙箱里（外面的一切模拟）。派工器把内核交出的工作项做掉，它认识的会话只有 trait `SessionHost`
-（开、看帧、发消息、打断、答权限）；库自己不跑流程的命令、不出网：命令门禁的命令由宿主的 `Commands` 跑，钩子由宿主的
+（开、看帧、发消息、打断、答权限，以及在主会话下起、停子 Agent：`start_agent`）；库自己不跑流程的命令、不出网：命令门禁的命令由宿主的 `Commands` 跑，钩子由宿主的
 `HookTransport` 投。Harnix 把命令交给引擎——扩展的 Agent 部分是一个 Agix 插件 `harnix-flow`，只有一个给宿主调的函数
 `harnix-flow.command`，经 `engine.plugin.call` 在引擎的沙箱里、按引擎与项目的权限跑 Bash；引擎一次调用至多 120 秒，时限更长的门禁
 在扩展的进程里跑，门禁结果写明这一点。内核、派工器连同存储、流程包、试运行是一个单独的库 `harnix-flow`（`crates/flow`），
@@ -1716,6 +1719,9 @@ Harnix 依赖 Agix 提供的、并且已经由它提供的：
 | 扩展条目 | 引擎的 `appendEntry` 与 `entries`（Harnix 这边是 `harnix.session.entries.append` 与 `engine.session.entries`）、`extension_entry` 帧；分叉带上条目 |
 | Agix 插件 | 包方案与载体解耦；`engine.plugin.list` 带包的 `root`、`script_faults`；装不上的包不会假装装上；manifest 里不认识的段只告警 |
 | 工具与场景进会话 | 连接级登记的宿主工具与 hook（引擎回调本进程执行）；会话选项里的 `host_tools`、`skill_dirs`、`attended`、`prompt` 与会话的 `setPrompt`；内置场景 |
+| 扩展的 Agent 部分 | 宿主自带插件（`EmbedConfig.plugins`、daemon 的 `--plugin`）；宿主调插件的 `[[function]]`（`plugin.call`，能力位 `plugin_functions`）；manifest 里引擎不读的 `x-` 段 |
+| 流程的子 Agent 站、预算 | 宿主在一个会话下起子 Agent（`session.startAgent`，能力位 `host_agents`，带 `tag`、`output_schema`、`notify_parent`）；`session.token_budget`、`turn_complete` 的 `usage_breakdown` |
+| 关联键 | 宿主开一轮时给的 `turn_id` 进录像、遥测，宿主工具的调用带它所属的那一轮 |
 
 这些曾经一条条是给 Agix 提的 issue。
 

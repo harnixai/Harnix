@@ -1070,7 +1070,7 @@ pub trait Extension: Send + Sync + 'static {
 | `instances.admin` | 停、重启任何非内核拥有的实例；按任何模板建实例、列出全部模板 | ✔ | | —（应用自己的调试面） |
 | `engine.inspect` | 读**任何**会话的内部：`inspectContext`、`tasks`、`taskOutput`、`goal`、`history`；引擎里模型建的定时 `engine.schedule.list` | ✔ | | observability（会话的上下文、后台任务的输出）、flow、settings（会话的 MCP 上下文，可选）、schedule（可选）、devtools |
 | `engine.control` | 改任何会话的内部：`stopTask`、`messageTask`、`startAgent`（在一个会话下由宿主起一个子 Agent，花它的账、在它的权限下干活，每次都记进时间线）、`dropMessages`、`editMessage`、`compact`、`clear`、`setModel`、`setPermissionMode`、`rename`、`setGoal`、`updateGoal`；读、改项目的信任：`engine.project.status`、`engine.project.trust`；删引擎里模型建的定时 `engine.schedule.delete` | ✔ | | flow、harnix-app（项目信任，可选）、schedule（可选）、observability（替人停后台任务、改写或去掉人说的话：`stopTask`、`editMessage`、`dropMessages`，可选） |
-| `engine.config.read` / `engine.config.write` | 读 / 写引擎设置与 provider；后者含 `engine.config.reload`、`harnix.instances.inheritProviders`、宿主服务 `SettingsTiers`（§17.8） | ✔ | | settings、packages（写，可选） |
+| `engine.config.read` / `engine.config.write` | 读 / 写引擎设置与 provider；后者含 `engine.config.reload`、`harnix.instances.inheritProviders`、宿主服务 `ProviderKeyStore` 与 `SettingsTiers`（§17.8） | ✔ | | settings、packages（写，可选） |
 | `engine.plugins` | Agix 插件的装、卸、启停、重读；往实例里放 skill | ✔ | | plugins、packages |
 | `engine.functions` | 调 Agix 插件的函数（`engine.plugin.call` / `cancel`）：在一个会话的环境里跑、走它整条工具管线，算宿主的调用（会话要问的视同允许，deny 与 plan 照拦）；每次调用都记进时间线。列出函数（`engine.plugin.functions`）不要它 | ✔ | | packages、flow（命令门禁）、devtools |
 | `sessions.observe` | 收到每个会话每一轮结束、每件任务完成时中枢的记录（`ExtensionContext::turns()`，§17.5）：工具名、次数、用量、耗时、模型与 provider、项目路径，**不含说了什么** | ✔ | | metrics、packages（告诉包自己 space 的一轮怎么结束）、devtools |
@@ -1113,7 +1113,7 @@ pub trait Extension: Send + Sync + 'static {
 | `bulk()` | 一次性上传凭据：`grant(max_bytes)`、`grant_named(name, max_bytes)`（文件名以清理过的 `name` 结尾，给按名字或后缀读它的，如 `plugins.upload`） |
 | `ui()` | `UiPublisher`：运行期发布的界面条目（`plugins` 发 Agix 包的 `[[x-harnix-ui]]`） |
 | `devices()` | `devices.manage`：`list`、`pair_begin`、`pair_complete`、`revoke` |
-| `service::<S>()` | 一个有名字的宿主服务；`S` 只给名字（`NAME`）和交出来的类型（`Handle`），要什么能力由提供它的宿主按名字定、按授予查——请求方自己写的类型说了不算。0.4.4 的服务是 `harnix_host_api::HostServices`（`extensions.manage`，只有宿主组件用）与过渡的 `SettingsTiers`（`engine.config.write`，只有 `settings` 用）（§17.8） |
+| `service::<S>()` | 一个有名字的宿主服务；`S` 只给名字（`NAME`）和交出来的类型（`Handle`），要什么能力由提供它的宿主按名字定、按授予查——请求方自己写的类型说了不算。现在的服务是 `harnix_host_api::HostServices`（`extensions.manage`，只有宿主组件用）、`ProviderKeyStore`（`engine.config.write`：产品保管的 provider 密钥）与过渡的 `SettingsTiers`（`engine.config.write`，只有 `settings` 用）（§17.8） |
 | `listen()` / `listening().await` | 进程监听在哪：`Listen { addrs, url }`（`addrs` 是实际绑上的地址，`--port 0` 时是系统给的端口；`url` 是 `http(s)://<第一个地址>/`，不带令牌）。扩展的 `start` 在监听**之前**，所以 `start` 里 `listen()` 是 `None`；要写运行记录就 `tokio::spawn` 一个任务 `listening().await` |
 | `provide(v)` / `provide_arc(arc)` / `state::<T>()` | 扩展状态，handler 里用 `call.state::<T>()` 拿 |
 
@@ -1177,6 +1177,10 @@ pub trait Extension: Send + Sync + 'static {
 同一个 crate 里还有一个**过渡**服务 `SettingsTiers`（`cx.service::<SettingsTiers>()`，要 `engine.config.write`，句柄 `dyn SettingsFiles`：
 `global(instance)`、`scene(instance, scene)` 给出一台实例的引擎读的全局层与场景层 `settings.json` 在哪）。它是 Agix 设置目录的布局，只有第一方 `settings` 用，
 只用来在设置页上标出各层的文件——读写都经引擎的协议（`engine.config.get`、`engine.config.set`、`engine.mcp.*`），协议能报出各层的路径之后连它一起删；所以在 S3，不在 S1。
+
+**`ProviderKeyStore`**（`cx.service::<ProviderKeyStore>()`，要 `engine.config.write`，句柄 `dyn ProviderKeyring`：`set(provider, key)`、`present(provider)`）：
+provider 的密钥不在引擎的设置里，由产品保管，产品跑的每台引擎在 provider 的环境变量没给时向它要；引擎建 provider 的客户端时才读，
+所以这里写的密钥在下一次 `engine.config.reload` 生效。设置页的「模型」写它，读回来只有有没有，从来不给密钥本身。
 
 ### 17.9 日志：扩展日志
 
