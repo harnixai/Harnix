@@ -8,11 +8,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use agix::contracts::credentials::{CredentialSource, Secret};
 use agix::settings::ProviderConfig;
-use harnix_contract::sync::lock;
 
 /// Where a store keeps its keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,17 +50,16 @@ impl KeyPlace {
     }
 }
 
-/// The providers' keys.
+/// The providers' keys. Read where they are each time: the engine asks only when it builds a
+/// provider's client — at its start, and on a reload — and another process (a spawned daemon, the
+/// settings page of another instance) may have written since.
 pub struct ProviderKeys {
     place: KeyPlace,
-    /// What was read, so the engine's synchronous lookups do not each open the file or the
-    /// keychain. A write goes through it.
-    cache: Mutex<BTreeMap<String, Option<String>>>,
 }
 
 impl ProviderKeys {
     pub fn new(place: KeyPlace) -> Arc<Self> {
-        Arc::new(Self { place, cache: Mutex::new(BTreeMap::new()) })
+        Arc::new(Self { place })
     }
 
     pub fn place(&self) -> &KeyPlace {
@@ -70,15 +68,10 @@ impl ProviderKeys {
 
     /// The key saved for `provider`, if any.
     pub fn get(&self, provider: &str) -> Result<Option<String>, String> {
-        if let Some(known) = lock(&self.cache).get(provider) {
-            return Ok(known.clone());
+        match &self.place {
+            KeyPlace::File(path) => Ok(read_file(path)?.remove(provider)),
+            KeyPlace::Keychain { service } => keychain::get(service, provider),
         }
-        let read = match &self.place {
-            KeyPlace::File(path) => read_file(path)?.remove(provider),
-            KeyPlace::Keychain { service } => keychain::get(service, provider)?,
-        };
-        lock(&self.cache).insert(provider.to_string(), read.clone());
-        Ok(read)
     }
 
     /// Save `key` for `provider`, or with `None` forget it.
@@ -98,19 +91,12 @@ impl ProviderKeys {
                 None => keychain::remove(service, provider)?,
             },
         }
-        lock(&self.cache).insert(provider.to_string(), key.map(str::to_string));
         Ok(())
     }
 
     /// Whether a key is saved for `provider`: what the settings page shows, never the key.
     pub fn present(&self, provider: &str) -> bool {
         self.get(provider).ok().flatten().is_some()
-    }
-
-    /// Forget what was read: another process (the settings page of another instance) may have
-    /// written since.
-    pub fn refresh(&self) {
-        lock(&self.cache).clear();
     }
 
     /// The engine's view of the store: what it asks for a provider's key.
@@ -215,7 +201,6 @@ mod tests {
         }
         keys.set("acme", Some("  ")).unwrap();
         assert!(!keys.present("acme"));
-        other.refresh();
         assert!(!other.present("acme"));
     }
 

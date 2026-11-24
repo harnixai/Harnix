@@ -10,7 +10,7 @@ use harnix_contract::s1::ExtId;
 use harnix_contract::sync::lock;
 use harnix_contract::RpcError;
 use harnix_ext::Service;
-use harnix_host_api::{HostApi, HostServices, SettingsFiles, SettingsTiers};
+use harnix_host_api::{HostApi, HostServices, ProviderKeyStore, ProviderKeyring, SettingsFiles, SettingsTiers};
 use harnix_hub::Hub;
 use harnix_instance::InstanceRegistry;
 use harnix_kernel::seat::{
@@ -220,6 +220,7 @@ impl ServiceRegistry for HostServicesRegistry {
         let capability = match name {
             HostServices::NAME => HostServices::CAPABILITY,
             SettingsTiers::NAME => SettingsTiers::CAPABILITY,
+            ProviderKeyStore::NAME => ProviderKeyStore::CAPABILITY,
             _ => return Err(Unserved::Unknown),
         };
         if !self.grants.holds(ext, &capability) {
@@ -231,8 +232,26 @@ impl ServiceRegistry for HostServicesRegistry {
             let api: Arc<dyn HostApi> = Arc::new(super::dynamic::HostFor::new(host, ext.clone()));
             return Ok(Arc::new(api));
         }
+        if name == ProviderKeyStore::NAME {
+            let keys = self.instances.keys().ok_or(Unserved::Unknown)?;
+            let ring: Arc<dyn ProviderKeyring> = Arc::new(KeysOf(keys));
+            return Ok(Arc::new(ring));
+        }
         let files: Arc<dyn SettingsFiles> = Arc::new(TiersOf(self.instances.clone()));
         Ok(Arc::new(files))
+    }
+}
+
+/// The product's key store, the one every engine this process runs asks.
+struct KeysOf(Arc<harnix_engine::ProviderKeys>);
+
+impl ProviderKeyring for KeysOf {
+    fn set(&self, provider: &str, key: Option<&str>) -> Result<(), String> {
+        self.0.set(provider, key)
+    }
+
+    fn present(&self, provider: &str) -> bool {
+        self.0.present(provider)
     }
 }
 

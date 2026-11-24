@@ -330,6 +330,11 @@ impl InstanceRegistry {
         self.factory.recording.replay_from()
     }
 
+    /// The product's store of the model providers' keys, which every engine built here asks.
+    pub fn keys(&self) -> Option<Arc<harnix_engine::ProviderKeys>> {
+        self.factory.keys.clone()
+    }
+
     /// Facts about one listed instance. The hub asks this holding none of its locks.
     /// The readers of what `id`'s engine writes down, while it is listed and built.
     pub fn readers(&self, id: &str) -> Option<Readers> {

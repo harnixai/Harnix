@@ -67,6 +67,31 @@ pub trait SettingsFiles: Send + Sync {
     fn scene(&self, instance: &str, scene: &str) -> Option<PathBuf>;
 }
 
+/// The model providers' keys, as the service a context hands out to an extension granted
+/// `engine.config.write`: `cx.service::<ProviderKeyStore>()`. A key is never in an engine's
+/// settings: the product keeps them, and every engine it runs asks it for one its provider's
+/// variable does not give. The engine reads a key when it builds the provider's client, so a key
+/// written here reaches it on its next `config.reload`.
+pub struct ProviderKeyStore;
+
+impl ProviderKeyStore {
+    /// What the host that provides it checks the asking extension for.
+    pub const CAPABILITY: Capability = caps::ENGINE_CONFIG_WRITE;
+}
+
+impl Service for ProviderKeyStore {
+    const NAME: &'static str = "harnix.provider-keys";
+    type Handle = dyn ProviderKeyring;
+}
+
+/// The product's store of the providers' keys, by provider id.
+pub trait ProviderKeyring: Send + Sync {
+    /// Save `key` for `provider`; `None` (or blank) forgets it.
+    fn set(&self, provider: &str, key: Option<&str>) -> Result<(), String>;
+    /// Whether a key is saved for `provider`. Never the key.
+    fn present(&self, provider: &str) -> bool;
+}
+
 /// What the host does for one host component. Every registration and every process it starts
 /// through this is on the record as that component's.
 #[async_trait::async_trait]
