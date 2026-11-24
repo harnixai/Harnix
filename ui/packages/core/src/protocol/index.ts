@@ -20,3 +20,4 @@ export * from "./events.ts";
 export * from "./changes.ts";
 export * from "./feedback.ts";
 export * from "./usage.ts";
+export * from "./tools.ts";

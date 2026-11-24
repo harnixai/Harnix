@@ -176,14 +176,15 @@ status: unknown, };
 
 /**
  * The engine's model providers as `hello` tells them: their models only, nothing of how each is
- * reached.
+ * reached. `default_provider` is where a session goes when it names none.
  */
 export type EngineProviders = { providers: { [key in string]: ProviderModels }, default_provider: string | null, };
 
 /**
- * One provider's default model and the others it allows.
+ * One provider's default model and the others it allows, and whether the engine has a key for
+ * it (never the key).
  */
-export type ProviderModels = { default_model: string | null, models: Array<string>, };
+export type ProviderModels = { default_model: string | null, models: Array<string>, credential_present: boolean, };
 
 /**
  * Whose engine an instance runs, as the wire says it: `product` is one the product started or
@@ -909,9 +910,9 @@ provider?: string,
 effort?: string | null, 
 /**
  * The session's own thinking switch: `auto`, `off` or `on`; `null` gives it back to the
- * settings' `model.thinking_mode`.
+ * settings' `model.thinking`.
  */
-thinking_mode?: string | null, };
+thinking?: string | null, };
 
 /**
  * What a session's next model call is: each key left out is left as it is.
@@ -932,9 +933,9 @@ provider?: string,
 effort?: string | null, 
 /**
  * The session's own thinking switch: `auto`, `off` or `on`; `null` gives it back to the
- * settings' `model.thinking_mode`.
+ * settings' `model.thinking`.
  */
-thinking_mode?: string | null, };
+thinking?: string | null, };
 
 /**
  * `harnix.session.setPermissionMode`'s params: the permission mode a session is in from now on,

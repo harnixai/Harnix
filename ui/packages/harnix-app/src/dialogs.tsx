@@ -136,7 +136,7 @@ function NewSession({
     attempt(
       host,
       async () => {
-        await host.session.create({ scene, project_root: root, options: { permission_mode: mode } });
+        await host.session.create({ scene, project_root: root, options: { settings: { permissions: { mode } } } });
         void store.refresh();
         close(true);
       },

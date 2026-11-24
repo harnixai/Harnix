@@ -38,18 +38,18 @@ function mount(props: { reasoning?: Parameters<typeof ChatComposer>[0]["reasonin
 describe("a session's reasoning in the model menu", () => {
   it("shows the session's own effort and the settings' thinking, and sends only what changed", async () => {
     const changes: ReasoningChange[] = [];
-    mount({ reasoning: { effort: "high", effort_source: "session", thinking_mode: "auto", thinking_mode_source: "settings" }, onReasoning: (c) => void changes.push(c) });
+    mount({ reasoning: { effort: "high", effort_source: "session", thinking: "auto", thinking_source: "settings" }, onReasoning: (c) => void changes.push(c) });
     fireEvent.click(screen.getByTestId("conv-model"));
     const effort = await screen.findByTestId("conv-effort");
     expect(effort.getAttribute("data-current")).toBe("high");
     expect(screen.getByTestId("conv-effort-high").getAttribute("aria-pressed")).toBe("true");
     // Thinking is the settings': "as set", with what that is.
-    expect(screen.getByTestId("conv-thinking_mode-default").getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("conv-thinking_mode-default").textContent).toBe("As set (auto)");
-    fireEvent.click(screen.getByTestId("conv-thinking_mode-off"));
-    await waitFor(() => expect(changes).toEqual([{ thinking_mode: "off" }]));
+    expect(screen.getByTestId("conv-thinking-default").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("conv-thinking-default").textContent).toBe("As set (auto)");
+    fireEvent.click(screen.getByTestId("conv-thinking-off"));
+    await waitFor(() => expect(changes).toEqual([{ thinking: "off" }]));
     fireEvent.click(screen.getByTestId("conv-effort-default"));
-    await waitFor(() => expect(changes).toEqual([{ thinking_mode: "off" }, { effort: null }]));
+    await waitFor(() => expect(changes).toEqual([{ thinking: "off" }, { effort: null }]));
     // What is already chosen is not sent again.
     fireEvent.click(screen.getByTestId("conv-effort-high"));
     await new Promise((resolve) => setTimeout(resolve, 0));

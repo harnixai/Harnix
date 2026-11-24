@@ -28,7 +28,7 @@ test("a task running after its turn is counted on its session's row until it is 
     const created = await api.call("harnix.session.create", {
       scene: "code",
       project_root: api.project,
-      options: { recorder: { name: "streams-output" }, permission_mode: "default" },
+      options: { recorder: { name: "streams-output" }, settings: { permissions: { mode: "default" } } },
     });
     const s = { instance: "main", session_id: created.session_id };
     await api.call("harnix.session.attach", s);
@@ -81,7 +81,7 @@ test("a person stops a running task in its session's space: the topics say so lo
     const created = await api.call("harnix.session.create", {
       scene: "code",
       project_root: api.project,
-      options: { recorder: { name: "streams-output" }, permission_mode: "default" },
+      options: { recorder: { name: "streams-output" }, settings: { permissions: { mode: "default" } } },
     });
     const s = { instance: "main", session_id: created.session_id };
     await api.call("harnix.session.attach", s);
@@ -130,7 +130,7 @@ test("a task's output is followed by offset: each read starts where the last end
     const created = await api.call("harnix.session.create", {
       scene: "code",
       project_root: api.project,
-      options: { recorder: { name: "streams-output" }, permission_mode: "default" },
+      options: { recorder: { name: "streams-output" }, settings: { permissions: { mode: "default" } } },
     });
     const s = { instance: "main", session_id: created.session_id };
     await api.call("harnix.session.attach", s);

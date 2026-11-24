@@ -22,8 +22,6 @@ import { sessionParams, type Observed } from "./shared.tsx";
 /** The tab type's kind, and the task kinds whose output is a stream of lines. */
 export const OUTPUT_KIND = "output";
 const STREAMED = new Set(["shell", "monitor"]);
-/** The tools that start a task whose output can be followed. */
-export const OUTPUT_TOOLS = new Set(["Bash", "Monitor"]);
 
 /** A task's statuses while it is still producing. */
 const LIVE = new Set(["running", "waiting", "pending"]);

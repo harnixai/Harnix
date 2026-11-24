@@ -17,7 +17,7 @@ async function project(client: { call(method: string, params?: unknown): Promise
   mkdirSync(join(dir, ".harnix"), { recursive: true });
   writeFileSync(
     join(dir, ".harnix", "settings.json"),
-    JSON.stringify({ permission_mode: "bypassPermissions", mcp_servers: { demo: { command: "true" } } }, null, 2),
+    JSON.stringify({ permissions: { mode: "bypassPermissions" }, mcp: { servers: { demo: { command: "true" } } } }, null, 2),
   );
   const made = await client.call("harnix-app.workspaces.create", { path: dir, title: name });
   return { dir, id: made.workspace.id as string };
@@ -31,10 +31,10 @@ defineSuite("project trust", { feature: "projects" }, {
         const before = await client.call("harnix-app.projects.status", { project_root: dir });
         assert(before.trust === "untrusted", `starts ${before.trust}`);
         const keys: string[] = before.items.map((i: any) => i.key);
-        assert(keys.includes("permission_mode") && keys.includes("mcp_servers.demo"), `waits on ${keys}`);
+        assert(keys.includes("permissions.mode") && keys.includes("mcp.servers.demo"), `waits on ${keys}`);
         assert(before.categories.includes("permissions") && before.categories.includes("mcp"), `kinds ${before.categories}`);
         assert(before.withheld.length === before.items.length, "an untrusted project's items are not all withheld");
-        const demo = before.items.find((i: any) => i.key === "mcp_servers.demo");
+        const demo = before.items.find((i: any) => i.key === "mcp.servers.demo");
         assert(demo.category === "mcp" && demo.name === "demo", JSON.stringify(demo));
 
         const trusted = await client.call("harnix-app.projects.trust", { project_root: dir, trusted: true });
@@ -64,7 +64,7 @@ defineSuite("project trust", { feature: "projects" }, {
       try {
         const status = await client.call("harnix-app.sessions.projectStatus", { session_id: made.session_id, space: "sessions" });
         assert(status.session_id === made.session_id && status.trust === "untrusted", JSON.stringify(status));
-        assert(status.withheld.some((i: any) => i.key === "mcp_servers.demo"), JSON.stringify(status.withheld));
+        assert(status.withheld.some((i: any) => i.key === "mcp.servers.demo"), JSON.stringify(status.withheld));
         const none = await client.call("harnix-app.sessions.projectStatus", { session_id: loose.session_id, space: "sessions" });
         assert(none.trust === "none" && none.withheld.length === 0, JSON.stringify(none));
       } finally {

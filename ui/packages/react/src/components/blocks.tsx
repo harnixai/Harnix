@@ -329,6 +329,8 @@ function PermissionAsk({ block, controller, left }: { block: BlockOf<"ask">; con
   const said = prompt.tool_question || prompt.message;
   const message = !prompt.tool_question && said && prompt.tool_name && tool ? said.split(prompt.tool_name).join(tool) : said;
   const give = (decision: Decision) => void controller.answer(block.key, decision);
+  // A plugin command's sub-call names the command, not the "RunExt:" prefix.
+  const origin = prompt.origin?.command || prompt.origin?.via?.replace(/^RunExt:/, "") || null;
   const answered: Partial<Record<AskAnswer, string>> = {
     allow: strings.permDecisionAllow,
     deny: strings.permDecisionDeny,
@@ -362,28 +364,38 @@ function PermissionAsk({ block, controller, left }: { block: BlockOf<"ask">; con
       ) : null}
       {message ? <div className="hx-ask-msg">{message}</div> : null}
       {prompt.paths?.length ? <pre className="hx-pre">{prompt.paths.join("\n")}</pre> : null}
+      {origin ? (
+        <div className="hx-ask-msg" data-testid="conv-ask-origin">
+          {strings.permOrigin(origin)}
+        </div>
+      ) : null}
       {block.answered ? null : (
         <div className="hx-ask-actions">
           <button type="button" className="hx-btn hx-btn-primary" data-testid="conv-ask-allow" onClick={() => give({ type: "permit" })}>
             {strings.permAllowOnce}
           </button>
-          <button
-            type="button"
-            className="hx-btn"
-            data-testid="conv-ask-allow-session"
-            onClick={() => give({ type: "permit_always", scope: "session" })}
-          >
-            {strings.permAllowSession}
-          </button>
-          <button
-            type="button"
-            className="hx-btn"
-            data-testid="conv-ask-allow-local"
-            title={strings.permAllowLocalHint}
-            onClick={() => give({ type: "permit_always", scope: "local" })}
-          >
-            {strings.permAllowLocal}
-          </button>
+          {/* The engine says `false` where "always" would only allow this once (an ask rule, a plugin command's sub-call). */}
+          {prompt.permit_always === false ? null : (
+            <>
+              <button
+                type="button"
+                className="hx-btn"
+                data-testid="conv-ask-allow-session"
+                onClick={() => give({ type: "permit_always", scope: "session" })}
+              >
+                {strings.permAllowSession}
+              </button>
+              <button
+                type="button"
+                className="hx-btn"
+                data-testid="conv-ask-allow-local"
+                title={strings.permAllowLocalHint}
+                onClick={() => give({ type: "permit_always", scope: "local" })}
+              >
+                {strings.permAllowLocal}
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="hx-btn hx-btn-danger"

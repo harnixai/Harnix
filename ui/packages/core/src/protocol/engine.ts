@@ -65,12 +65,12 @@ export interface SessionInfo extends EngineSession, Pick<HubSessionRow, "scene_l
   reasoning?: SessionReasoning;
 }
 
-/** 引擎答会话时带的 `reasoning`：`effort` 为 `null` 是不发、交给端点；`thinking_mode` 是 `auto` / `off` / `on` 或 `{on_budget}`。 */
+/** 引擎答会话时带的 `reasoning`：`effort` 为 `null` 是不发、交给端点；`thinking` 是 `auto` / `off` / `on` 或 `{on_budget}`。 */
 export interface SessionReasoning {
   effort?: string | null;
   effort_source?: "session" | "settings" | string;
-  thinking_mode?: unknown;
-  thinking_mode_source?: "session" | "settings" | string;
+  thinking?: unknown;
+  thinking_source?: "session" | "settings" | string;
 }
 
 /**
@@ -282,6 +282,10 @@ export interface PromptEvent {
   url_host?: string | null;
   /** `message` 被截断了（超过 4 KiB）。 */
   limited?: boolean;
+  /** `false`：引擎不给「总是允许」（ask 规则问的、插件命令的子调用），答了也只放行这一次。缺省按给。 */
+  permit_always?: boolean;
+  /** 这次提问是插件命令（RunExt）里的子调用问的：`via` 是 `RunExt:<命令名>`。 */
+  origin?: { via?: string; tool_use_id?: string; command?: string } | null;
 }
 /**
  * 本轮结束，transcript 已落盘。被 hook 拦下、被中断、被截停的轮同样以它结束；没调模型的轮（hook 拦下、本地命令）

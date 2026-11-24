@@ -27,6 +27,8 @@ interface PluginList {
 function Plugins({ host }: { host: HostApi }) {
   const t = useT();
   const reload = useSettingsReload();
+  // Kept here, not in the installer: the list reloads after an install and remounts what is inside it.
+  const [status, setStatus] = useState<InstallStatus | null>(null);
   const act = (method: string, params: unknown) =>
     host
       .call(method, params)
@@ -39,7 +41,7 @@ function Plugins({ host }: { host: HostApi }) {
         const plugins = data.plugins ?? [];
         return (
           <>
-            <Installer host={host} />
+            <Installer host={host} status={status} setStatus={setStatus} act={act} reload={reload} />
             {!plugins.length ? <div className="hint">{t("settings.pluginsNone")}</div> : null}
             {plugins.map((plugin) => {
               const contributes = (data.contributes ?? []).find((c) => c.plugin === plugin.name);
@@ -89,10 +91,28 @@ function Plugins({ host }: { host: HostApi }) {
 
 /* Agix fetches packages itself and has no upload channel; this sends the .zip up the bulk channel
  * and asks the engine to install it from where it landed. The file is not opened on this side. */
-function Installer({ host }: { host: HostApi }) {
+interface InstallStatus {
+  text: string;
+  disclosure?: string;
+  /** Set when the package is installed but switched off: the name to enable it by. */
+  disabled?: string;
+}
+
+function Installer({
+  host,
+  status,
+  setStatus,
+  act,
+  reload,
+}: {
+  host: HostApi;
+  status: InstallStatus | null;
+  setStatus: (status: InstallStatus | null) => void;
+  act: (method: string, params: unknown) => Promise<unknown>;
+  reload: () => void;
+}) {
   const t = useT();
   const pick = useRef<HTMLInputElement>(null);
-  const [status, setStatus] = useState<{ text: string; disclosure?: string } | null>(null);
   const install = async (file: File) => {
     setStatus({ text: t("settings.pluginUploading", { name: file.name }) });
     try {
@@ -100,12 +120,17 @@ function Installer({ host }: { host: HostApi }) {
       const response = await fetch(grant.url, { method: "POST", body: file });
       if (!response.ok) throw new Error(await response.text());
       setStatus({ text: t("settings.pluginInstalling") });
-      const result = await host.call<{ message?: string; disclosure?: unknown }>("plugins.install", { path: grant.path, name: file.name });
+      const result = await host.call<{ message?: string; enabled?: boolean; disclosure?: unknown }>("plugins.install", { path: grant.path, name: file.name });
+      // The engine installs a package switched off; the person reads the disclosure first and enables it.
+      const named = result.disclosure && typeof result.disclosure === "object" ? (result.disclosure as { plugin?: unknown }).plugin : undefined;
+      const disabled = result.enabled === false && typeof named === "string" ? named : undefined;
       setStatus({
-        text: result.message || t("settings.pluginInstalled"),
+        text: result.enabled === false ? t("settings.pluginInstalledDisabled") : result.message || t("settings.pluginInstalled"),
         disclosure:
           result.disclosure == null ? undefined : typeof result.disclosure === "string" ? result.disclosure : JSON.stringify(result.disclosure, null, 2),
+        disabled,
       });
+      reload();
     } catch (e) {
       setStatus({ text: errorText(e) });
     }
@@ -131,6 +156,19 @@ function Installer({ host }: { host: HostApi }) {
         <div className="hint">
           {status.text}
           {status.disclosure ? <pre>{status.disclosure}</pre> : null}
+          {status.disabled ? (
+            <button
+              type="button"
+              className="btn sm outline"
+              data-testid="plugin-enable-installed"
+              onClick={() => {
+                const name = status.disabled as string;
+                void act("plugins.enable", { name }).then(() => setStatus({ text: t("settings.pluginEnabled", { name }) }));
+              }}
+            >
+              {t("settings.pluginEnable")}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

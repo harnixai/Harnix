@@ -138,9 +138,9 @@ ${onCarrier(own)}${own}`,
 export async function provideModel(api: TestClient): Promise<void> {
   const env = loadEnv();
   test.skip(!hasModel(env), "no model in .env");
-  const config: Record<string, string> = { api_type: "anthropic", api_key: env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || "" };
+  const config: Record<string, unknown> = { vendor: "anthropic", api: "anthropic", api_key: env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || "" };
   if (env.ANTHROPIC_BASE_URL) config.base_url = env.ANTHROPIC_BASE_URL;
-  if (env.ANTHROPIC_MODEL) config.default_model = env.ANTHROPIC_MODEL;
+  if (env.ANTHROPIC_MODEL) config.tiers = { strong: env.ANTHROPIC_MODEL };
   const set = await api.call("settings.setProvider", { provider_id: "live-run", config, default_provider: "live-run" });
   expect(set.reloaded_instances, "the extension's engine was not given the provider").toContain(`proc.${SHOWCASE_ID}`);
 }

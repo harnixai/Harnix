@@ -86,7 +86,7 @@ test("the model step opens Settings · Models, and is done once a provider is ad
     await form.getByTestId("provider-type-anthropic").click();
     await form.getByTestId("provider-base_url").fill("http://127.0.0.1:9/");
     await form.getByTestId("provider-api_key").fill("sk-live-test-first-run");
-    await form.getByTestId("provider-default_model").fill("model-first-run");
+    await form.getByTestId("provider-strong").fill("model-first-run");
     await form.getByTestId("provider-save").click();
     await expect(list.locator('[data-provider="first-run"]')).toBeVisible();
     await page.keyboard.press("Escape");
@@ -167,7 +167,7 @@ test("the home page, where a page lands, has the first run while unfinished: the
   await expect(block.getByTestId("model-setup")).toBeVisible();
 
   // A model set up: nothing is left to do, and the block is not shown.
-  await call(page, "settings.setProvider", { provider_id: "first-run-home", config: { api_type: "anthropic", base_url: "http://127.0.0.1:9/", api_key: "sk-live-test-first-run", default_model: "model-first-run" } });
+  await call(page, "settings.setProvider", { provider_id: "first-run-home", config: { vendor: "anthropic", api: "anthropic", base_url: "http://127.0.0.1:9/", api_key: "sk-live-test-first-run", tiers: { strong: "model-first-run" } } });
   try {
     await page.reload();
     await connected(page);

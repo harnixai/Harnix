@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { errorText, type RewindIssue, type RewindParams, type RewindResult } from "@harnix/core";
+import { errorText, isFileWritingTool, type RewindIssue, type RewindParams, type RewindResult } from "@harnix/core";
 import { t, useT, type ActionTarget } from "@harnix/react";
 
 import type { App } from "./app.ts";
@@ -21,9 +21,6 @@ import { Body, Foot } from "./dialogs.tsx";
 import { hostDialogs } from "./host-dialogs.tsx";
 
 const OWNER = "builtin";
-
-/** The engine's file tools: what a rewind to a tool use puts back. Commands' writes are not. */
-const FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 /** Why the open session cannot be rewound now; null when it can. */
 function busy(app: App, target: ActionTarget): string | null {
@@ -56,7 +53,7 @@ export function registerRewind(app: App): void {
       at: ["tool"],
       icon: "refresh",
       label: () => t("rewind.files"),
-      match: (target) => target.kind === "tool" && FILE_TOOLS.has(target.tool),
+      match: (target) => target.kind === "tool" && isFileWritingTool(target.tool),
       disabled: (target) => busy(app, target),
       run: (target) => (target.kind === "tool" ? rewindDialog(app, target, { tool_use: target.toolUseId }) : undefined),
     },

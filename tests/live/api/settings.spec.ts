@@ -46,7 +46,7 @@ defineSuite("settings", { feature: "settings" }, {
 
     "an unknown tier is refused rather than guessed": async ({ client }) => {
       const e = await client.refused("settings.set",
-        { tier: "nonsense", key: "model.model_name", value: "x" });
+        { tier: "nonsense", key: "model.thinking", value: "x" });
       assert(e, "an unknown tier was accepted");
     },
 
@@ -71,13 +71,13 @@ defineSuite("settings", { feature: "settings" }, {
       const described = await client.call("settings.describe", {});
       assert(typeof described.revision === "string" && described.revision, "no revision");
       const keys = described.fields.map((f: { key: string }) => f.key);
-      for (const key of ["permission_mode", "memory_enabled", "allow_client_permission_override", "model.model_name", "model.max_tokens"]) {
+      for (const key of ["permissions.mode", "memory.enabled", "permissions.client_may_loosen", "model.thinking", "model.max_tokens"]) {
         assert(keys.includes(key), `${key} is not described`);
       }
       for (const field of described.fields) {
         assert(field.type && field.section && field.label && Array.isArray(field.writable), `${field.key}: ${JSON.stringify(field)}`);
       }
-      const mode = described.fields.find((f: { key: string }) => f.key === "permission_mode");
+      const mode = described.fields.find((f: { key: string }) => f.key === "permissions.mode");
       assert(mode.type === "select" && mode.kind === "choice" && mode.default === "default", JSON.stringify(mode));
       assert(mode.risk?.values?.includes("bypassPermissions"), "full access is not a value to confirm");
       const tokens = described.fields.find((f: { key: string }) => f.key === "model.max_tokens");
@@ -88,12 +88,12 @@ defineSuite("settings", { feature: "settings" }, {
       const read = await client.call("settings.describe", {});
       const written = await client.call("settings.write", {
         tier: "global",
-        changes: { "model.max_tokens": 4321, memory_enabled: false },
+        changes: { "model.max_tokens": 4321, "memory.enabled": false },
         revision: read.revision,
       });
       try {
         const field = (key: string) => written.fields.find((f: { key: string }) => f.key === key);
-        assert(field("model.max_tokens").tiers.global === 4321 && field("memory_enabled").tiers.global === false, JSON.stringify(written.fields));
+        assert(field("model.max_tokens").tiers.global === 4321 && field("memory.enabled").tiers.global === false, JSON.stringify(written.fields));
         assert(written.revision !== read.revision, "a write left the revision as it was");
         // The revision read before that write is behind now: a write naming it is refused, and
         // says the one to read again at.
@@ -103,7 +103,7 @@ defineSuite("settings", { feature: "settings" }, {
         const after = await client.call("settings.describe", {});
         assert(after.fields.find((f: { key: string }) => f.key === "model.max_tokens").tiers.global === 4321, "written over a revision that moved on");
       } finally {
-        await client.call("settings.write", { tier: "global", changes: { "model.max_tokens": null, memory_enabled: null } });
+        await client.call("settings.write", { tier: "global", changes: { "model.max_tokens": null, "memory.enabled": null } });
       }
     },
 
@@ -111,11 +111,11 @@ defineSuite("settings", { feature: "settings" }, {
       const before = await client.call("settings.describe", {});
       const e = await client.refused("settings.write", {
         tier: "global",
-        changes: { memory_enabled: "yes", "model.max_tokens": 0, "make.believe": 1, permission_mode: "plan" },
+        changes: { "memory.enabled": "yes", "model.max_tokens": 0, "make.believe": 1, "permissions.mode": "plan" },
       });
       assert(e && e.code === INVALID_PARAMS, `answered ${JSON.stringify(e)}`);
       const named = (e.data?.errors ?? []).map((x: { key: string }) => x.key).sort();
-      assert(JSON.stringify(named) === JSON.stringify(["make.believe", "memory_enabled", "model.max_tokens"]), `named ${JSON.stringify(named)}`);
+      assert(JSON.stringify(named) === JSON.stringify(["make.believe", "memory.enabled", "model.max_tokens"]), `named ${JSON.stringify(named)}`);
       const after = await client.call("settings.describe", {});
       assert(after.revision === before.revision, "part of a refused change was written");
     },
@@ -131,7 +131,7 @@ defineSuite("settings", { feature: "settings" }, {
 
     "a write into a project whose folder is not there is refused by the engine, and nothing is made": async ({ client }) => {
       const gone = `${client.project}-not-there`;
-      const e = await client.refused("settings.write", { tier: "project", project_root: gone, changes: { permission_mode: "plan" } });
+      const e = await client.refused("settings.write", { tier: "project", project_root: gone, changes: { "permissions.mode": "plan" } });
       assert(e && e.code === -32010, `answered ${JSON.stringify(e)}`);
       const { existsSync } = await import("node:fs");
       assert(!existsSync(gone), "the project's folder was made");
@@ -139,17 +139,17 @@ defineSuite("settings", { feature: "settings" }, {
 
     // general & display
     "the engine's language is a global-tier field, written and given back": async ({ client }) => {
-      const language = async () => (await client.call("settings.describe", {})).fields.find((f: { key: string }) => f.key === "language");
+      const language = async () => (await client.call("settings.describe", {})).fields.find((f: { key: string }) => f.key === "prompt.language");
       const declared = await language();
       assert(declared.type === "text" && declared.section === "general" && JSON.stringify(declared.writable) === '["global"]', JSON.stringify(declared));
-      await client.call("settings.write", { tier: "global", changes: { language: "zh-CN" } });
+      await client.call("settings.write", { tier: "global", changes: { "prompt.language": "zh-CN" } });
       try {
         assert((await language()).tiers.global === "zh-CN", "the language was not written");
         // A project has no say in what the engine answers in.
-        const e = await client.refused("settings.write", { tier: "project", project_root: client.project, changes: { language: "en" } });
+        const e = await client.refused("settings.write", { tier: "project", project_root: client.project, changes: { "prompt.language": "en" } });
         assert(e && e.code === INVALID_PARAMS, `answered ${JSON.stringify(e)}`);
       } finally {
-        await client.call("settings.write", { tier: "global", changes: { language: null } });
+        await client.call("settings.write", { tier: "global", changes: { "prompt.language": null } });
       }
       assert((await language()).tiers.global === null, "the language was not given back");
     },
@@ -157,26 +157,26 @@ defineSuite("settings", { feature: "settings" }, {
     // privacy & advanced
     "telemetry starts off in Harnix, is a global-tier switch, and has an endpoint beside it": async ({ client }) => {
       const described = await client.call("settings.describe", {});
-      const flag = described.fields.find((f: { key: string }) => f.key === "telemetry_enabled");
+      const flag = described.fields.find((f: { key: string }) => f.key === "telemetry.enabled");
       assert(flag.type === "toggle" && flag.section === "privacy" && flag.default === false && JSON.stringify(flag.writable) === '["global"]', JSON.stringify(flag));
       assert(flag.hint, "the switch says nothing of what it does");
       // The instance was started with the default Harnix writes into its global tier.
       assert(flag.effective === false, `telemetry reads ${JSON.stringify(flag.effective)} on a fresh instance`);
-      const url = described.fields.find((f: { key: string }) => f.key === "telemetry_url");
+      const url = described.fields.find((f: { key: string }) => f.key === "telemetry.otlp_endpoint");
       assert(url.type === "text" && url.section === "privacy", JSON.stringify(url));
-      const e = await client.refused("settings.write", { tier: "project", project_root: client.project, changes: { telemetry_enabled: true } });
+      const e = await client.refused("settings.write", { tier: "project", project_root: client.project, changes: { "telemetry.enabled": true } });
       assert(e && e.code === INVALID_PARAMS, "a project switched telemetry");
-      await client.call("settings.write", { tier: "global", changes: { telemetry_enabled: true } });
+      await client.call("settings.write", { tier: "global", changes: { "telemetry.enabled": true } });
       try {
-        assert((await client.call("settings.describe", {})).fields.find((f: { key: string }) => f.key === "telemetry_enabled").tiers.global === true, "not written");
+        assert((await client.call("settings.describe", {})).fields.find((f: { key: string }) => f.key === "telemetry.enabled").tiers.global === true, "not written");
       } finally {
-        await client.call("settings.write", { tier: "global", changes: { telemetry_enabled: false } });
+        await client.call("settings.write", { tier: "global", changes: { "telemetry.enabled": false } });
       }
     },
 
     "the advanced values are shown with their source and refused as writes in every tier": async ({ client }) => {
       const described = await client.call("settings.describe", {});
-      for (const key of ["compaction", "execution", "hooks_config", "team", "checkpoints"]) {
+      for (const key of ["compaction", "turn", "agents", "hooks", "team", "checkpoints"]) {
         const field = described.fields.find((f: { key: string }) => f.key === key);
         assert(field && field.type === "json" && field.section === "advanced" && field.writable.length === 0, `${key}: ${JSON.stringify(field)}`);
         assert("effective" in field && "source" in field, `${key} says nothing of where it stands`);
@@ -194,74 +194,77 @@ defineSuite("settings", { feature: "settings" }, {
       const described = await client.call("settings.describe", {});
       const field = (key: string) => described.fields.find((f: { key: string }) => f.key === key);
       const sections: Record<string, string> = {
-        permission_mode: "permissions",
-        allow_client_permission_override: "permissions",
-        permission_rules: "permissions",
-        "sandbox.network_mode": "sandbox",
-        "sandbox.egress_proxy": "sandbox",
-        "sandbox.additional_directories": "sandbox",
-        "sandbox.read_directories": "sandbox",
-        "sandbox.require_enforcement": "sandbox",
-        "network.use_system_proxy": "network",
-        "sandbox.allowed_domains": "network",
+        "permissions.mode": "permissions",
+        "permissions.client_may_loosen": "permissions",
+        "permissions.allow": "permissions",
+        "permissions.allow_exact": "permissions",
+        "permissions.ask": "permissions",
+        "permissions.deny": "permissions",
+        "sandbox.network.mode": "sandbox",
+        "sandbox.network.proxy": "sandbox",
+        "files.extra_dirs": "sandbox",
+        "files.read_dirs": "sandbox",
+        "sandbox.require": "sandbox",
+        "app.system_proxy": "network",
+        "web.allowed_domains": "network",
       };
       for (const [key, section] of Object.entries(sections)) {
         assert(field(key)?.section === section, `${key}: ${JSON.stringify(field(key))}`);
       }
-      assert(field("permission_mode").options.includes("dontAsk"), "dontAsk is not a mode");
-      const rules = field("permission_rules");
-      assert(rules.type === "rules" && rules.additive === true, JSON.stringify(rules));
-      assert(JSON.stringify(rules.columns.map((c: { key: string }) => c.key)) === JSON.stringify(["tool", "action", "match"]), JSON.stringify(rules.columns));
-      assert(rules.columns[0].check === "tool", "the tool column is not checked as a tool");
+      assert(field("permissions.mode").options.includes("dontAsk"), "dontAsk is not a mode");
+      // Each rule list is strings, additive across tiers, and checked as a tool's shape.
+      for (const list of ["permissions.allow", "permissions.allow_exact", "permissions.ask", "permissions.deny"]) {
+        const rules = field(list);
+        assert(rules.type === "list" && rules.additive === true && rules.check === "tool", JSON.stringify(rules));
+      }
       // The engine reads its own proxy setting from the global tier only.
-      assert(JSON.stringify(field("network.use_system_proxy").writable) === JSON.stringify(["global"]), JSON.stringify(field("network.use_system_proxy")));
+      assert(JSON.stringify(field("app.system_proxy").writable) === JSON.stringify(["global"]), JSON.stringify(field("app.system_proxy")));
       // The web's two routes are with the other routes (settings-models), declared once.
-      for (const key of ["task_models.web_search", "task_models.web_fetch"]) {
+      for (const key of ["model.tasks.web_search", "model.tasks.web_fetch"]) {
         assert(described.fields.filter((f: { key: string }) => f.key === key).length === 1 && field(key).section === "task-models", JSON.stringify(field(key)));
       }
     },
 
     "permission rules are written in the engine's shape, and a tool it cannot match is refused": async ({ client }) => {
-      const rules = [{ tool: "Bash(git push:*)", action: "deny" }, { tool: "Edit(docs/**)", action: "allow" }];
-      const written = await client.call("settings.write", { tier: "global", changes: { permission_rules: rules } });
+      const rules = ["Bash(git push:*)", "Edit(docs/**)"];
+      const written = await client.call("settings.write", { tier: "global", changes: { "permissions.deny": rules } });
       try {
-        const field = written.fields.find((f: { key: string }) => f.key === "permission_rules");
-        // Compared as values: the engine's file comes back with its keys in its own order.
+        const field = written.fields.find((f: { key: string }) => f.key === "permissions.deny");
         assert(isDeepStrictEqual(field.tiers.global, rules), JSON.stringify(field));
         // The engine took them: they are among the rules it runs with.
-        assert(Array.isArray(field.effective) && field.effective.some((r: { tool: string }) => r.tool === "Bash(git push:*)"), JSON.stringify(field.effective));
-        const e = await client.refused("settings.write", { tier: "global", changes: { permission_rules: [{ tool: "mcp__github__*", action: "deny" }] } });
+        assert(Array.isArray(field.effective) && field.effective.includes("Bash(git push:*)"), JSON.stringify(field.effective));
+        const e = await client.refused("settings.write", { tier: "global", changes: { "permissions.deny": ["mcp__github__*"] } });
         assert(e && e.code === INVALID_PARAMS && /wildcard/.test(e.message), `answered ${JSON.stringify(e)}`);
-        const flowWords = await client.refused("settings.write", { tier: "global", changes: { permission_rules: [{ tool: "Bash", effect: "deny" }] } });
-        assert(flowWords && flowWords.code === INVALID_PARAMS, "a rule in a flow's keys was written into the engine's settings");
+        const objects = await client.refused("settings.write", { tier: "global", changes: { "permissions.deny": [{ tool: "Bash", action: "deny" }] } });
+        assert(objects && objects.code === INVALID_PARAMS, "a rule object was written into the engine's settings, which takes strings");
       } finally {
-        await client.call("settings.write", { tier: "global", changes: { permission_rules: null } });
+        await client.call("settings.write", { tier: "global", changes: { "permissions.deny": null } });
       }
     },
 
     "an untrusted project's allow rule is refused when written and withheld when found, its deny is not": async ({ client }) => {
       const at = { project_root: client.project };
-      const field = async () =>
-        (await client.call("settings.describe", at)).fields.find((f: { key: string }) => f.key === "permission_rules");
-      await client.call("settings.write", { tier: "project", changes: { permission_rules: [{ tool: "Bash(rm:*)", action: "deny" }] }, ...at });
+      const field = async (key: string) =>
+        (await client.call("settings.describe", at)).fields.find((f: { key: string }) => f.key === key);
+      await client.call("settings.write", { tier: "project", changes: { "permissions.deny": ["Bash(rm:*)"] }, ...at });
       try {
-        const deny = await field();
+        const deny = await field("permissions.deny");
         assert(deny.withheld === false && deny.source === "project", JSON.stringify(deny));
         // The engine takes nothing looser into an untrusted project's own tier: the write is
         // refused whole, saying which key, and nothing of it is written.
-        const e = await client.refused("settings.write", { tier: "project", changes: { permission_rules: [{ tool: "Bash(curl:*)", action: "allow" }] }, ...at });
-        assert(e && e.code === PROJECT_UNTRUSTED && e.data?.rejected?.some((r: { key: string }) => r.key === "permission_rules"), `answered ${JSON.stringify(e)}`);
-        assert(!JSON.stringify((await field()).tiers.project ?? []).includes("curl"), "the refused allow was written");
+        const e = await client.refused("settings.write", { tier: "project", changes: { "permissions.allow": ["Bash(curl:*)"] }, ...at });
+        assert(e && e.code === PROJECT_UNTRUSTED && e.data?.rejected?.some((r: { key: string }) => r.key === "permissions.allow"), `answered ${JSON.stringify(e)}`);
+        assert(!JSON.stringify((await field("permissions.allow")).tiers.project ?? []).includes("curl"), "the refused allow was written");
       } finally {
-        await client.call("settings.write", { tier: "project", changes: { permission_rules: null }, ...at });
+        await client.call("settings.write", { tier: "project", changes: { "permissions.deny": null }, ...at });
       }
       // One already in the project's file (written there by hand, or before the engine checked) is
       // read and withheld, and said so.
-      writeProjectSettings(client.project, { permission_rules: [{ tool: "Bash(curl:*)", action: "allow" }] });
+      writeProjectSettings(client.project, { permissions: { allow: ["Bash(curl:*)"] } });
       try {
-        const allow = await field();
+        const allow = await field("permissions.allow");
         assert(allow.withheld === true, JSON.stringify(allow));
-        assert(!(allow.effective ?? []).some((r: { tool: string }) => r.tool === "Bash(curl:*)"), "an untrusted project's allow is in force");
+        assert(!(allow.effective ?? []).includes("Bash(curl:*)"), "an untrusted project's allow is in force");
       } finally {
         removeProjectSettings(client.project);
       }
@@ -271,10 +274,10 @@ defineSuite("settings", { feature: "settings" }, {
       // Values that change nothing a session does (other suites share this backend): the defaults
       // spelled out, a directory to read and a domain to reach.
       const changes = {
-        "sandbox.network_mode": "unrestricted",
-        "sandbox.allowed_domains": ["example.com"],
-        "sandbox.read_directories": ["/tmp/harnix-live-read"],
-        "sandbox.require_enforcement": false,
+        "sandbox.network.mode": "unrestricted",
+        "web.allowed_domains": ["example.com"],
+        "files.read_dirs": ["/tmp/harnix-live-read"],
+        "sandbox.require": false,
       };
       const written = await client.call("settings.write", { tier: "global", changes });
       try {
@@ -282,9 +285,9 @@ defineSuite("settings", { feature: "settings" }, {
           const field = written.fields.find((f: { key: string }) => f.key === key);
           assert(isDeepStrictEqual(field.tiers.global, value), `${key}: ${JSON.stringify(field)}`);
         }
-        const e = await client.refused("settings.write", { tier: "scene", changes: { "network.use_system_proxy": false } });
+        const e = await client.refused("settings.write", { tier: "scene", changes: { "app.system_proxy": false } });
         assert(e && e.code === INVALID_PARAMS && /global|tier/.test(e.message), `answered ${JSON.stringify(e)}`);
-        const mode = await client.refused("settings.write", { tier: "global", changes: { "sandbox.network_mode": "none" } });
+        const mode = await client.refused("settings.write", { tier: "global", changes: { "sandbox.network.mode": "none" } });
         assert(mode && mode.code === INVALID_PARAMS, "a network mode the engine does not have was written");
       } finally {
         await client.call("settings.write", { tier: "global", changes: Object.fromEntries(Object.keys(changes).map((k) => [k, null])) });
@@ -304,24 +307,22 @@ defineSuite("settings", { feature: "settings" }, {
       const id = "test-openai";
       const added = await client.call("settings.setProvider", {
         provider_id: id,
-        config: { api_type: "openai_compatible", base_url: "https://example.invalid/v1", api_key: "sk-secret-value", default_model: "m-1", models: ["m-2"] },
+        config: { vendor: "openai", api: "openai_chat", base_url: "https://example.invalid/v1", api_key: "sk-secret-value", models: ["m-2"], tiers: { strong: "m-1" } },
       });
       assert(added.reloaded === true, "the engine was not asked to reload");
       assert(/settings\.json$/.test(added.written) && !added.written.includes("/.harnix/.harnix"), `written to ${added.written}`);
-      // The engine writes it, and keeps the key out of settings.json, in the uncommitted file beside it.
-      assert(/settings\.local\.json$/.test(added.secrets_written ?? ""), `the key went to ${added.secrets_written}`);
-      const described = await client.call("settings.describe", {});
-      const provider = described.providers?.providers?.[id];
+      // The key is the product's: held in its own store, never in settings.json, and read back only as present.
+      const row = async () => (await client.call("settings.describe", {})).providers?.providers?.find((p: { id: string }) => p.id === id);
+      const provider = await row();
       assert(provider, "the provider is not read back");
-      assert(provider.default_model === "m-1" && provider.models?.[0] === "m-2", JSON.stringify(provider));
-      assert(provider.api_key && provider.api_key !== "sk-secret-value", "the key came back in the clear");
+      assert(provider.tiers?.strong === "m-1" && provider.models?.[0] === "m-2", JSON.stringify(provider));
+      assert(provider.key_saved === true && !JSON.stringify(provider).includes("sk-secret-value"), "the key is not held, or came back in the clear");
       // An edit that leaves the key out keeps it.
-      await client.call("settings.setProvider", { provider_id: id, config: { api_type: "openai_compatible", default_model: "m-3" } });
-      const edited = (await client.call("settings.describe", {})).providers.providers[id];
-      assert(edited.default_model === "m-3" && edited.api_key, JSON.stringify(edited));
+      await client.call("settings.setProvider", { provider_id: id, config: { tiers: { strong: "m-3" } } });
+      const edited = await row();
+      assert(edited.tiers?.strong === "m-3" && edited.key_saved === true, JSON.stringify(edited));
       await client.call("settings.setProvider", { provider_id: id, delete: true });
-      const after = await client.call("settings.describe", {});
-      assert(!after.providers?.providers?.[id], "the provider was not removed");
+      assert(!(await row()), "the provider was not removed");
     },
 
     "a looser value in an untrusted project's tier is refused when written and withheld when found, and said so": async ({ client }) => {
@@ -329,13 +330,13 @@ defineSuite("settings", { feature: "settings" }, {
       // tighten: the engine does not take `bypassPermissions` from it.
       const at = { project_root: client.project };
       const field = async () =>
-        (await client.call("settings.describe", at)).fields.find((f: { key: string }) => f.key === "permission_mode");
+        (await client.call("settings.describe", at)).fields.find((f: { key: string }) => f.key === "permissions.mode");
       assert((await field()).withheld === false, "withheld before anything was written");
-      const e = await client.refused("settings.set", { tier: "project", key: "permission_mode", value: "bypassPermissions", ...at });
-      assert(e && e.code === PROJECT_UNTRUSTED && e.data?.rejected?.some((r: { key: string }) => r.key === "permission_mode"), `answered ${JSON.stringify(e)}`);
+      const e = await client.refused("settings.set", { tier: "project", key: "permissions.mode", value: "bypassPermissions", ...at });
+      assert(e && e.code === PROJECT_UNTRUSTED && e.data?.rejected?.some((r: { key: string }) => r.key === "permissions.mode"), `answered ${JSON.stringify(e)}`);
       const after = await field();
       assert(after.tiers.project !== "bypassPermissions", `the refused value was written: ${JSON.stringify(after)}`);
-      writeProjectSettings(client.project, { permission_mode: "bypassPermissions" });
+      writeProjectSettings(client.project, { permissions: { mode: "bypassPermissions" } });
       try {
         const found = await field();
         assert(found.tiers.project === "bypassPermissions" && found.source === "project", JSON.stringify(found));
@@ -350,11 +351,11 @@ defineSuite("settings", { feature: "settings" }, {
       const id = "test-openai-responses";
       await client.call("settings.setProvider", {
         provider_id: id,
-        config: { api_type: "openai_responses", base_url: "https://example.invalid/v1", api_key: "sk-secret-value", default_model: "m-1" },
+        config: { vendor: "openai", api: "openai_responses", base_url: "https://example.invalid/v1", api_key: "sk-secret-value", tiers: { strong: "m-1" } },
       });
       try {
-        const provider = (await client.call("settings.describe", {})).providers?.providers?.[id];
-        assert(provider?.api_type === "openai_responses", `read back as ${JSON.stringify(provider)}`);
+        const provider = (await client.call("settings.describe", {})).providers?.providers?.find((p: { id: string }) => p.id === id);
+        assert(provider?.api === "openai_responses", `read back as ${JSON.stringify(provider)}`);
       } finally {
         await client.call("settings.setProvider", { provider_id: id, delete: true });
       }
@@ -362,11 +363,11 @@ defineSuite("settings", { feature: "settings" }, {
 
     "a provider of an unknown API type is refused": async ({ client }) => {
       // Everything else in order, so the type is what the engine's dry run stops at.
-      const config = { api_type: "gemini", base_url: "https://example.invalid/v1", api_key: "sk-secret-value", default_model: "m-1" };
+      const config = { vendor: "openai", api: "gemini", base_url: "https://example.invalid/v1", api_key: "sk-secret-value", tiers: { strong: "m-1" } };
       const e = await client.refused("settings.setProvider", { provider_id: "x", config });
-      assert(e && /api_type/.test(e.message), `says ${e?.message}`);
+      assert(e && /api/.test(e.message), `says ${e?.message}`);
       const after = await client.call("settings.describe", {});
-      assert(!after.providers?.providers?.x, "a provider the engine refused was written");
+      assert(!after.providers?.providers?.some((p: { id: string }) => p.id === "x"), "a provider the engine refused was written");
     },
 
     "a provider the engine could not build a client for is not written": async ({ client }) => {
@@ -374,10 +375,10 @@ defineSuite("settings", { feature: "settings" }, {
       // nothing is written — the providers already there keep routing.
       const id = "test-no-url";
       const e = await client.refused("settings.setProvider",
-        { provider_id: id, config: { api_type: "openai_compatible", api_key: "sk-secret-value", default_model: "m-1" } });
+        { provider_id: id, config: { vendor: "generic", api: "openai_chat", api_key: "sk-secret-value", tiers: { strong: "m-1" } } });
       assert(e && !/not a provider setting/.test(e.message), `says ${e?.message}`);
       const after = await client.call("settings.describe", {});
-      assert(!after.providers?.providers?.[id], "the provider was written all the same");
+      assert(!after.providers?.providers?.some((p: { id: string }) => p.id === id), "the provider was written all the same");
     },
 
     "setting a provider is reachable here and refused on the engine": async ({ client }) => {

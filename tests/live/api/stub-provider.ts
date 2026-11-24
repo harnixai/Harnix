@@ -3,7 +3,7 @@
  * told to a person: an Anthropic-shaped endpoint on a port of its own, answering every request with
  * the status the test set, or dropping the connection.
  *
- * It is a provider on the settings page (`settings.setProvider`, `api_type: "anthropic"`, its
+ * It is a provider on the settings page (`settings.setProvider`, `api: "anthropic"`, its
  * `base_url`), so the engine's own client, its classing of the failure (`data.kind` of the turn's
  * error) and its retries are all the real ones; only the far end is made up. Run it on a backend
  * that is not replaying (`launchFor("none")`): replay answers instead of calling.
@@ -66,11 +66,11 @@ export async function stubProvider(initial: Fault = FAULTS.auth): Promise<StubPr
   };
 }
 
-/** Make the stub the engine's default provider, with `model` as its default model. */
+/** Make the stub the engine's default provider, with `model` as its strong tier. */
 export async function useStub(api: TestClient, stub: StubProvider, model = "stub-model"): Promise<void> {
   await api.call("settings.setProvider", {
     provider_id: "stub",
-    config: { api_type: "anthropic", api_key: "sk-stub", base_url: stub.url, default_model: model, models: [model] },
+    config: { vendor: "anthropic", api: "anthropic", api_key: "sk-stub", base_url: stub.url, models: [model], tiers: { strong: model } },
     default_provider: "stub",
   });
 }

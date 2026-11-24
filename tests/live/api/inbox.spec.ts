@@ -25,7 +25,7 @@ const mine = (value: any, session_id: string) => ((value?.items ?? []) as any[])
 test("a waiting permission is in the inbox with its session, held to the space claimed, and gone once answered", TAGS, async () => {
   const { session_id, space } = await api.call("harnix.session.create", {
     project_root: api.project,
-    options: { recorder: { name: "asks-permission" }, permission_mode: "default" },
+    options: { recorder: { name: "asks-permission" }, settings: { permissions: { mode: "default" } } },
   });
   try {
     const before = await api.call("harnix.topics.subscribe", { topic: "harnix.inbox" });

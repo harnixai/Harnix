@@ -282,15 +282,15 @@ test("the composer's model menu sets the session's own effort and thinking, and 
   await expect(page.getByTestId("conv-effort-default")).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("conv-effort-high").click();
   await expect(effort).toHaveAttribute("data-current", "high");
-  await page.getByTestId("conv-thinking_mode-off").click();
-  await expect(page.getByTestId("conv-thinking_mode")).toHaveAttribute("data-current", "off");
+  await page.getByTestId("conv-thinking-off").click();
+  await expect(page.getByTestId("conv-thinking")).toHaveAttribute("data-current", "off");
   // The engine has them as the session's.
   const reasoning = await page.evaluate(async () => {
     const { host } = (window as any).harnix;
     const current = host.session.current();
     return (await host.call("engine.session.get", { instance: current.instance, session_id: current.sessionId }).catch(() => null))?.reasoning ?? null;
   });
-  if (reasoning) expect(reasoning).toMatchObject({ effort: "high", effort_source: "session", thinking_mode: "off", thinking_mode_source: "session" });
+  if (reasoning) expect(reasoning).toMatchObject({ effort: "high", effort_source: "session", thinking: "off", thinking_source: "session" });
   // Given back: the settings' again.
   await page.getByTestId("conv-effort-default").click();
   await expect(effort).toHaveAttribute("data-current", "");
@@ -317,7 +317,7 @@ test("the composer's permission button changes the session's mode at once, and s
   });
   expect(mode).toBe("plan");
 
-  await api.call("settings.write", { tier: "global", changes: { permission_mode: "default", allow_client_permission_override: false } });
+  await api.call("settings.write", { tier: "global", changes: { "permissions.mode": "default", "permissions.client_may_loosen": false } });
   try {
     await button.click();
     await page.getByTestId("conv-permission-bypassPermissions").click();
@@ -331,7 +331,7 @@ test("the composer's permission button changes the session's mode at once, and s
     await expect(button).toHaveAttribute("data-mode", "plan");
     await expect(button).not.toHaveAttribute("data-clamped", "true");
   } finally {
-    await api.call("settings.write", { tier: "global", changes: { permission_mode: null, allow_client_permission_override: null } });
+    await api.call("settings.write", { tier: "global", changes: { "permissions.mode": null, "permissions.client_may_loosen": null } });
   }
 });
 

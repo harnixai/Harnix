@@ -363,7 +363,7 @@ const SHAPE: { [P in Point]: string[] } = {
 const ACTION_PLACES: readonly string[] = ["header", "menu", "tool", "arg", "message"];
 const SPACE_GROUPS = ["sidebar", "center", "conversation", "details", "store"] as const;
 
-const FIELD_TYPES: readonly string[] = ["toggle", "select", "number", "text", "secret", "list", "rules", "route"];
+const FIELD_TYPES: readonly string[] = ["toggle", "select", "number", "text", "secret", "list"];
 
 /** What is wrong with a settings section's `fields`; null when nothing. */
 function fieldsError(fields: unknown): string | null {

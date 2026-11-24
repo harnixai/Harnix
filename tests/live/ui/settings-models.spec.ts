@@ -1,8 +1,7 @@
 /**
  * Model settings driven from the page: a model parameter written from Settings · Models, a task
- * routed to a provider and a model of it from Settings · Models by task (the conversation's own
- * route among them), a provider's key said detected as the engine says and shown only as its last
- * four characters, and its models edited as rows with their limits.
+ * given a tier from Settings · Models by task (the conversation's own among them), a provider's key
+ * said to be saved and never shown, and its models edited as rows with their limits.
  *
  * On a backend of its own, as the other settings suite: the providers are the instance's settings.
  */
@@ -45,7 +44,7 @@ const call = (page: Page, method: string, params: Record<string, unknown>) =>
 const addProvider = (page: Page) =>
   call(page, "settings.setProvider", {
     provider_id: PROVIDER,
-    config: { api_type: "openai_compatible", base_url: "http://127.0.0.1:9/v1", api_key: KEY, default_model: "route-default", models: ["route-default", "route-other"] },
+    config: { vendor: "openai", api: "openai_chat", base_url: "http://127.0.0.1:9/v1", api_key: KEY, models: ["route-default", "route-other"], tiers: { strong: "route-default" } },
   });
 
 test("a model parameter is written from Settings · Models, then cleared", TAGS, async ({ page }) => {
@@ -59,30 +58,22 @@ test("a model parameter is written from Settings · Models, then cleared", TAGS,
   await expect.poll(async () => (await field(page, "model.effort")).tiers.global).toBeNull();
 });
 
-test("a task is routed to a provider and one of its models from Settings · Models by task", TAGS, async ({ page }) => {
+test("a task is given a tier from Settings · Models by task", TAGS, async ({ page }) => {
   await open(page, backend.url);
-  await addProvider(page);
   try {
     await section(page, "task-models");
-    const provider = page.getByTestId("settings-task_models.compact");
-    await expect(provider).toBeVisible();
-    await provider.selectOption(PROVIDER);
-    await expect.poll(async () => (await field(page, "task_models.compact")).tiers.global).toBe(PROVIDER);
-    // The provider's default model is what a blank model means; another is written with it.
-    const model = page.getByTestId("settings-task_models.compact-model");
-    await expect(model).toHaveAttribute("placeholder", "route-default");
-    await model.fill("route-other");
-    await model.blur();
-    await expect.poll(async () => (await field(page, "task_models.compact")).tiers.global).toEqual({ provider: PROVIDER, model: "route-other" });
-    await page.getByTestId("settings-task_models.compact-clear").click();
-    await expect.poll(async () => (await field(page, "task_models.compact")).tiers.global).toBeNull();
+    const tier = page.getByTestId("settings-model.tasks.compact");
+    await expect(tier).toBeVisible();
+    await tier.selectOption("balanced");
+    await expect.poll(async () => (await field(page, "model.tasks.compact")).tiers.global).toBe("balanced");
+    await page.getByTestId("settings-model.tasks.compact-clear").click();
+    await expect.poll(async () => (await field(page, "model.tasks.compact")).tiers.global).toBeNull();
   } finally {
-    await call(page, "settings.write", { tier: "global", changes: { "task_models.compact": null } });
-    await call(page, "settings.setProvider", { provider_id: PROVIDER, delete: true });
+    await call(page, "settings.write", { tier: "global", changes: { "model.tasks.compact": null } });
   }
 });
 
-test("a provider's key is shown as its last four characters, never whole", TAGS, async ({ page }) => {
+test("a provider's key is said to be saved, never shown", TAGS, async ({ page }) => {
   await open(page, backend.url);
   await addProvider(page);
   try {
@@ -90,34 +81,12 @@ test("a provider's key is shown as its last four characters, never whole", TAGS,
     const key = page.locator(`[data-provider="${PROVIDER}"]`).getByTestId("provider-key");
     await expect(key).toHaveAttribute("data-state", "present");
     await expect(key).toHaveAttribute("data-source", "stored");
-    await expect(key).toHaveAttribute("title", /\*\*\*wxyz/);
     await expect(page.getByTestId("settings-page")).not.toContainText(KEY);
-    // Editing it shows the same four, and leaves the key as it is when nothing is typed.
+    // Editing it says one is saved, and leaves the key as it is when nothing is typed.
     await page.locator(`[data-provider="${PROVIDER}"]`).getByTestId("provider-edit").click();
-    await expect(page.getByTestId("provider-form").getByTestId("provider-api_key")).toHaveAttribute("placeholder", /\*\*\*wxyz/);
+    await expect(page.getByTestId("provider-form").getByTestId("provider-key-saved")).toBeVisible();
+    await expect(page.getByTestId("provider-form")).not.toContainText(KEY);
   } finally {
-    await call(page, "settings.setProvider", { provider_id: PROVIDER, delete: true });
-  }
-});
-
-test("the conversation's route is set in Settings · Models by task", TAGS, async ({ page }) => {
-  await open(page, backend.url);
-  await addProvider(page);
-  try {
-    await section(page, "task-models");
-    const provider = page.getByTestId("settings-task_models.main");
-    await expect(provider).toBeVisible();
-    await provider.selectOption(PROVIDER);
-    await expect.poll(async () => (await field(page, "task_models.main")).tiers.global).toBe(PROVIDER);
-    // The endpoint is not there: asking it again says so, and a model is still typed in.
-    const refresh = page.getByTestId("settings-task_models.main-models");
-    await refresh.click();
-    await expect(refresh).toHaveAttribute("data-state", "failed");
-    await page.getByTestId("settings-task_models.main-model").fill("route-other");
-    await page.getByTestId("settings-task_models.main-model").blur();
-    await expect.poll(async () => (await field(page, "task_models.main")).tiers.global).toEqual({ provider: PROVIDER, model: "route-other" });
-  } finally {
-    await call(page, "settings.write", { tier: "global", changes: { "task_models.main": null } });
     await call(page, "settings.setProvider", { provider_id: PROVIDER, delete: true });
   }
 });
@@ -134,7 +103,7 @@ test("a provider's models are edited as rows, each with its own limits", TAGS, a
     await form.getByTestId("provider-model-context_window").nth(1).fill("64000");
     await form.getByTestId("provider-save").click();
     await expect(form).toHaveCount(0);
-    const models = await page.evaluate(async (id) => (await (window as any).harnix.app.call("settings.describe", {})).providers.providers[id].models, PROVIDER);
+    const models = await page.evaluate(async (id) => (await (window as any).harnix.app.call("settings.describe", {})).providers.providers.find((p: { id: string }) => p.id === id).models, PROVIDER);
     expect(models).toEqual(["route-default", { id: "route-other", max_output: 4096, context_window: 64000 }]);
   } finally {
     await call(page, "settings.setProvider", { provider_id: PROVIDER, delete: true });

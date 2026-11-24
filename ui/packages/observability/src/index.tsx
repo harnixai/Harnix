@@ -26,13 +26,14 @@
  * `harnix-app.sessions.projectStatus` where the product has them.
  */
 
+import { isCommandTool } from "@harnix/core";
 import { t, type ActionTarget, type HostApi, type Registry } from "@harnix/react";
 
 import { ContextTab } from "./context.tsx";
 import { EXTLOG, ExtensionLogView } from "./extlog.tsx";
 import { GlobalStats, HOME_PANELS, type HomeContext } from "./home.tsx";
 import { registerMessageActions } from "./messages.tsx";
-import { OUTPUT_KIND, OUTPUT_TOOLS, OutputTab, openToolOutput, outputTitle } from "./output.tsx";
+import { OUTPUT_KIND, OutputTab, openToolOutput, outputTitle } from "./output.tsx";
 import { TRAJECTORY_VIEW, type Observed } from "./shared.tsx";
 import { Trajectory } from "./trajectory/Trajectory.tsx";
 import { UsageTab } from "./usage.tsx";
@@ -130,7 +131,7 @@ export function register(r: Registry, host: HostApi): void {
       at: ["tool"],
       icon: "terminal",
       label: () => t("obs.output.view"),
-      match: (target: ActionTarget) => target.kind === "tool" && OUTPUT_TOOLS.has(target.tool),
+      match: (target: ActionTarget) => target.kind === "tool" && isCommandTool(target.tool),
       run: async (target: ActionTarget) => {
         if (target.kind !== "tool") return;
         if (!(await openToolOutput(host, target.session, target.toolUseId))) host.shell.notice(t("obs.output.noTask"));

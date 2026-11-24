@@ -57,8 +57,8 @@ function fakeHost() {
       if (method === "settings.describe")
         return {
           fields: [
-            { key: "permission_mode", effective: "acceptEdits", source: "project", withheld: false },
-            { key: "permission_rules", effective: [], source: "project", withheld: true, tiers: { global: [{ tool: "Bash" }], scene: null, project: [{ tool: "Edit" }, { tool: "Read" }] } },
+            { key: "permissions.mode", effective: "acceptEdits", source: "project", withheld: false },
+            { key: "permissions.deny", effective: [], source: "project", withheld: true, tiers: { global: [{ tool: "Bash" }], scene: null, project: [{ tool: "Edit" }, { tool: "Read" }] } },
           ],
         };
       if (method === "settings.mcp.list")
@@ -107,8 +107,8 @@ describe("the pieces", () => {
   });
 
   it("rules by the tier that writes them, skills by where they come from", () => {
-    expect(rulesByTier({ key: "permission_rules", tiers: { global: [1], scene: [], project: [1, 2] } })).toMatch(/1.*2/);
-    expect(rulesByTier({ key: "permission_rules", tiers: {} })).toBe("");
+    expect(rulesByTier([{ key: "permissions.deny", tiers: { global: [1], scene: [], project: [1, 2] } }])).toMatch(/1.*2/);
+    expect(rulesByTier([{ key: "permissions.deny", tiers: {} }, undefined])).toBe("");
     const skills = { listed: true, skills: [{ tier: "project" }, { tier: "project" }, { tier: "builtin" }] } as unknown as SessionSkills;
     expect(skillsByTier(skills)).toMatch(/2.*1/);
     expect(skillsByTier({ ...skills, listed: false })).toBe("");
@@ -158,8 +158,8 @@ describe("the projects space's right column", () => {
 
     // The settings in force, each with where it comes from; the servers in force only.
     const setting = (id: string) => page.container.querySelector<HTMLElement>(`[data-setting="${id}"]`)!;
-    expect(setting("permission_mode").textContent).toMatch(/acceptEdits|自动接受|Accept/i);
-    expect(within(setting("permission_rules")).getByText(/held back|被扣下/)).toBeTruthy();
+    expect(setting("permissions.mode").textContent).toMatch(/acceptEdits|自动接受|Accept/i);
+    expect(within(setting("permissions.rules")).getByText(/held back|被扣下/)).toBeTruthy();
     expect(setting("mcp").textContent).toContain("gh");
     expect(setting("mcp").textContent).not.toContain("off");
     expect(setting("mcp").textContent).not.toContain("docs");

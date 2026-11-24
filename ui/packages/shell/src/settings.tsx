@@ -231,6 +231,26 @@ function Extensions({ app }: { app: App }) {
 /** The `health` block of `engine.daemon.doctor`: a status per check, `ok`, `degraded` or `failing`. */
 export type DoctorHealth = { status?: string; checks?: { name: string; status?: string; summary?: string }[] };
 
+/** One settings file the engine read: what in it is an old key or a value it dropped. */
+export type DoctorTier = {
+  tier: string;
+  scene?: string;
+  path?: string;
+  renamed_keys?: { old: string; new: string }[];
+  ignored_values?: { key: string; error?: string; origin?: string }[];
+};
+
+/** The lines a person needs after an upgrade, per settings file: keys renamed (the old one is no longer read) and values dropped. Files with neither are left out. */
+export function tierProblems(tiers: DoctorTier[] | undefined): { id: string; label: string; path: string; lines: string[] }[] {
+  return (tiers ?? []).flatMap((tier) => {
+    const lines = [
+      ...(tier.renamed_keys ?? []).map((k) => t("settings.doctorRenamed", { old: k.old, new: k.new })),
+      ...(tier.ignored_values ?? []).map((v) => t("settings.doctorIgnored", { key: v.key, error: v.error ?? "" })),
+    ];
+    return lines.length ? [{ id: tier.scene ? `${tier.tier}:${tier.scene}` : tier.tier, label: tier.scene ? `${tier.tier} (${tier.scene})` : tier.tier, path: tier.path ?? "", lines }] : [];
+  });
+}
+
 /** A degraded check is a warning, not a failure; a status this build does not know reads as a failure. */
 export function healthTone(status: string | undefined): "ok" | "warn" | "err" {
   return status === "ok" ? "ok" : status === "degraded" ? "warn" : "err";
@@ -242,7 +262,7 @@ const EACH = { ok: "settings.checkPass", warn: "settings.checkWarn", err: "setti
 export function Diagnostics({ app }: { app: App }) {
   const t = useT();
   const registry = useRegistry(app.registry);
-  const [report, setReport] = useState<{ running: true } | { error: string } | { health?: DoctorHealth } | null>(null);
+  const [report, setReport] = useState<{ running: true } | { error: string } | { health?: DoctorHealth; settings_tiers?: DoctorTier[] } | null>(null);
   const refused = registry.refusals();
   return (
     <>
@@ -283,7 +303,7 @@ export function Diagnostics({ app }: { app: App }) {
         onClick={() => {
           setReport({ running: true });
           app
-            .call<{ health?: DoctorHealth }>("engine.daemon.doctor", {})
+            .call<{ health?: DoctorHealth; settings_tiers?: DoctorTier[] }>("engine.daemon.doctor", {})
             .then(setReport)
             .catch((e: unknown) => setReport({ error: errorText(e) }));
         }}
@@ -299,6 +319,17 @@ export function Diagnostics({ app }: { app: App }) {
           {(report.health?.checks ?? []).map((check) => (
             <SettingsRow key={check.name} label={check.name} hint={check.summary ?? ""}>
               <SettingsValue tone={healthTone(check.status)}>{t(EACH[healthTone(check.status)])}</SettingsValue>
+            </SettingsRow>
+          ))}
+          {tierProblems(report.settings_tiers).map((tier) => (
+            <SettingsRow key={tier.id} label={t("settings.doctorTier", { tier: tier.label })} hint={tier.path}>
+              <div data-testid="doctor-tier" data-tier={tier.id}>
+                {tier.lines.map((line) => (
+                  <div key={line}>
+                    <code>{line}</code>
+                  </div>
+                ))}
+              </div>
             </SettingsRow>
           ))}
         </>

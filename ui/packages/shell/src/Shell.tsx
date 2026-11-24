@@ -434,9 +434,9 @@ function FirstMessage({ app, onSent, variant = "composer", placeholder }: { app:
   const connection = useSyncExternalStore(app.subscribe, () => app.snapshot.connection);
   const space = useSyncExternalStore(app.subscribe, () => app.snapshot.space);
   const [picked, setPicked] = useState<ModelOption | null>(null);
-  // The new session's own reasoning, given when it is created (`options.effort`, `options.thinking_mode`).
+  // The new session's own reasoning, given when it is created (`options.settings.model.effort` and `.thinking`).
   const [reasoning, setReasoningPicked] = useState<SessionReasoning>({});
-  // The mode it starts in (`options.permission_mode`); none picked is the settings'.
+  // The mode it starts in (`options.settings.permissions.mode`); none picked is the settings'.
   const [permission, setPermission] = useState<string | null>(null);
   const upload = useUpload(app);
   const bind = useBindComposer(app);
@@ -450,10 +450,14 @@ function FirstMessage({ app, onSent, variant = "composer", placeholder }: { app:
       return false;
     }
     try {
-      const options: Record<string, unknown> = {};
-      if (reasoning.effort_source === "session" && reasoning.effort) options.effort = reasoning.effort;
-      if (reasoning.thinking_mode_source === "session" && reasoning.thinking_mode) options.thinking_mode = reasoning.thinking_mode;
-      if (permission) options.permission_mode = permission;
+      // Per-session choices are settings.json-shaped, under `options.settings`.
+      const model: Record<string, unknown> = {};
+      if (reasoning.effort_source === "session" && reasoning.effort) model.effort = reasoning.effort;
+      if (reasoning.thinking_source === "session" && reasoning.thinking) model.thinking = reasoning.thinking;
+      const settings: Record<string, unknown> = {};
+      if (Object.keys(model).length) settings.model = model;
+      if (permission) settings.permissions = { mode: permission };
+      const options: Record<string, unknown> = Object.keys(settings).length ? { settings } : {};
       const key = await app.create(Object.keys(options).length ? { options } : {});
       if (Object.keys(options).length) chosenReasoning.set(keyOf(key.instance, key.sessionId), reasoning);
       const target = { instance: key.instance, session_id: key.sessionId };
@@ -588,10 +592,10 @@ export function reasoningAfter(before: SessionReasoning | null, change: Reasonin
     if (typeof own === "string") Object.assign(next, { effort: own, effort_source: "session" });
     else Object.assign(next, { effort: before?.effort_source === "settings" ? (before.effort ?? null) : null, effort_source: "settings" });
   }
-  if ("thinking_mode" in change) {
-    const own = "thinking_mode" in answer ? answer.thinking_mode : change.thinking_mode;
-    if (own !== null && own !== undefined) Object.assign(next, { thinking_mode: own, thinking_mode_source: "session" });
-    else Object.assign(next, { thinking_mode: before?.thinking_mode_source === "settings" ? before.thinking_mode : null, thinking_mode_source: "settings" });
+  if ("thinking" in change) {
+    const own = "thinking" in answer ? answer.thinking : change.thinking;
+    if (own !== null && own !== undefined) Object.assign(next, { thinking: own, thinking_source: "session" });
+    else Object.assign(next, { thinking: before?.thinking_source === "settings" ? before.thinking : null, thinking_source: "settings" });
   }
   return next;
 }

@@ -30,7 +30,7 @@ export interface ToolEntry {
 export interface Header {
   model?: string;
   max_tokens?: number;
-  thinking_mode?: unknown;
+  thinking?: unknown;
   provider?: string | null;
   turn?: number | null;
   step?: number | null;
@@ -127,7 +127,7 @@ function toolSignature(header: Header): string {
 }
 
 function signature(header: Header): string {
-  return [header.model, header.max_tokens, JSON.stringify(header.thinking_mode), systemSignature(header), toolSignature(header)].join("\u0000");
+  return [header.model, header.max_tokens, JSON.stringify(header.thinking), systemSignature(header), toolSignature(header)].join("\u0000");
 }
 
 /* ── formatting ───────────────────────────────────────────────────────── */
@@ -148,7 +148,7 @@ function thinkingLabel(mode: unknown): string {
 }
 
 function configLine(h: Header): string {
-  return t("request.configLine", { model: h.model ?? "?", max: h.max_tokens ?? 0, thinking: thinkingLabel(h.thinking_mode) });
+  return t("request.configLine", { model: h.model ?? "?", max: h.max_tokens ?? 0, thinking: thinkingLabel(h.thinking) });
 }
 
 /* The source, when the recording has one, replaces the role: every block is a system block, and

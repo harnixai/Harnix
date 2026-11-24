@@ -51,11 +51,11 @@ test("a space changes its own session's effort and thinking, and gives them back
     const made = await api.call("engine.session.get", session).catch(() => null);
     if (made?.reasoning) expect(made.reasoning).toMatchObject({ effort: "low", effort_source: "session" });
     // Changed alone: the model is left as it is.
-    const changed = await api.call("harnix.session.setModel", { ...session, effort: "max", thinking_mode: "off" });
-    expect(changed).toMatchObject({ session_id: session.session_id, effort: "max", thinking_mode: "off" });
+    const changed = await api.call("harnix.session.setModel", { ...session, effort: "max", thinking: "off" });
+    expect(changed).toMatchObject({ session_id: session.session_id, effort: "max", thinking: "off" });
     // `null` gives one back.
     const back = await api.call("harnix.session.setModel", { ...session, effort: null });
-    expect(back).toMatchObject({ effort: null, thinking_mode: "off" });
+    expect(back).toMatchObject({ effort: null, thinking: "off" });
     // Nothing to change is refused, and so is an effort the engine does not know.
     expect((await api.refused("harnix.session.setModel", session))?.code).toBe(INVALID_PARAMS);
     expect((await api.refused("harnix.session.setModel", { ...session, effort: "extreme" }))?.code).toBe(INVALID_PARAMS);

@@ -13,7 +13,7 @@ interface CallDetailData {
     messages: { role: string; content: unknown }[];
     model: string;
     max_tokens: number;
-    thinking_mode?: unknown;
+    thinking?: unknown;
     provider?: string;
     effort?: unknown;
   };
@@ -135,7 +135,7 @@ export function CallDetail({
             </Disclosure>
           ))}
           <div className="label">{tr("obs.config")}</div>
-          <pre className="hx-pre">{JSON.stringify({ model: data.input.model, max_tokens: data.input.max_tokens, thinking_mode: data.input.thinking_mode, effort: data.input.effort, provider: data.input.provider }, null, 2)}</pre>
+          <pre className="hx-pre">{JSON.stringify({ model: data.input.model, max_tokens: data.input.max_tokens, thinking: data.input.thinking, effort: data.input.effort, provider: data.input.provider }, null, 2)}</pre>
         </div>
       ) : null}
       {data && side === "output" ? (

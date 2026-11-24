@@ -31,7 +31,7 @@ test("a device changes its own session's mode, and every watcher hears it", TAGS
   const watcher = await connect(backend);
   try {
     expect((await api.call("harnix.reachable")).methods).toContain("harnix.session.setPermissionMode");
-    const created = await api.call("harnix.session.create", { space: "sessions", options: { permission_mode: "default" } });
+    const created = await api.call("harnix.session.create", { space: "sessions", options: { settings: { permissions: { mode: "default" } } } });
     const s = { instance: created.instance, session_id: created.session_id, space: "sessions" };
     // Opened: the mode it is in, read from the engine.
     const attached = await watcher.call("harnix.session.attach", s);
@@ -59,14 +59,14 @@ test("a device changes its own session's mode, and every watcher hears it", TAGS
 test("a mode wider than the settings allow is held to them, and the answer says so", TAGS, async () => {
   const api = await connect(backend);
   try {
-    await api.call("settings.write", { tier: "global", changes: { permission_mode: "default", allow_client_permission_override: false } });
+    await api.call("settings.write", { tier: "global", changes: { "permissions.mode": "default", "permissions.client_may_loosen": false } });
     const created = await api.call("harnix.session.create", { space: "sessions" });
     const s = { instance: created.instance, session_id: created.session_id, space: "sessions" };
     const set = await api.call("harnix.session.setPermissionMode", { ...s, mode: "bypassPermissions" });
     expect(set).toMatchObject({ mode: "default", requested: "bypassPermissions", clamped: true });
     expect((await row(api, s))?.permission_mode).toBe("default");
   } finally {
-    await api.call("settings.write", { tier: "global", changes: { permission_mode: null, allow_client_permission_override: null } }).catch(() => undefined);
+    await api.call("settings.write", { tier: "global", changes: { "permissions.mode": null, "permissions.client_may_loosen": null } }).catch(() => undefined);
     api.close();
   }
 });

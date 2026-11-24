@@ -5,6 +5,7 @@
 
 import { escapeHtml } from "../markdown";
 import { lineDiff, type DiffLine } from "../diff";
+import { isReadTool, isSearchTool, isShellTool } from "@harnix/core/protocol";
 import type { BlockOf } from "@harnix/core/state";
 
 /* ── 时间与数 ──────────────────────────────────────────────────────── */
@@ -252,13 +253,13 @@ export function toolSummary(block: BlockOf<"tool">, t: ToolSummaryTexts): string
     return edit.pairs.every((p) => p.old === "") ? t.wroteLines(added) : t.editLines(added, removed);
   }
   const base = block.name.replace(/^mcp__.*__/, "");
-  if (base === "Read") return t.readLines(result ? result.split("\n").length : 0);
-  if (base === "Grep" || base === "Glob") return lines.length ? t.results(lines.length) : t.results(0);
+  if (isReadTool(base)) return t.readLines(result ? result.split("\n").length : 0);
+  if (isSearchTool(base)) return lines.length ? t.results(lines.length) : t.results(0);
   if (!lines.length || (lines.length === 1 && /^\(no output\)$/i.test(lines[0]!.trim()))) return t.done;
   const json = jsonSummary(result);
   if (json) return json;
   // Bash 之类：最后一行最说明问题（测试结果、构建结果）；其余取第一行
-  const pick = base === "Bash" ? lines[lines.length - 1]! : lines[0]!;
+  const pick = isShellTool(base) ? lines[lines.length - 1]! : lines[0]!;
   return oneLine(pick, 200);
 }
 

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CONFLICT } from "@harnix/core";
 
-import { FieldForm, Registry, checkField, isRisky, localFieldStore, routeOf, setLocale, toolPattern, type FieldDoc, type FieldState, type FieldStore } from "../src/index";
+import { FieldForm, Registry, checkField, isRisky, localFieldStore, setLocale, toolPattern, type FieldDoc, type FieldState, type FieldStore } from "../src/index";
 
 afterEach(cleanup);
 setLocale("en");
@@ -44,11 +44,6 @@ describe("a field's type", () => {
     expect(checkField({ key: "s", type: "secret" }, "sk-1")).toBeNull();
     expect(checkField({ key: "l", type: "list" }, ["a", "b"])).toBeNull();
     expect(checkField({ key: "l", type: "list" }, ["a", ""])).not.toBeNull();
-    const rules = { key: "r", type: "rules" as const, columns: [{ key: "tool", required: true }, { key: "action", options: ["allow", "deny"], required: true }] };
-    expect(checkField(rules, [{ tool: "Bash", action: "allow" }])).toBeNull();
-    expect(checkField(rules, [{ tool: "Bash", action: "maybe" }])).toMatchObject({ vars: { row: 1 } });
-    expect(checkField(rules, [{ tool: "Bash", action: "deny" }, { action: "deny" }])).toMatchObject({ vars: { row: 2 } });
-    expect(checkField(rules, [{ tool: "Bash", action: "deny", shell: "x" }])).not.toBeNull();
   });
 
   it("shows a json value and accepts none of it as a write", async () => {
@@ -60,7 +55,7 @@ describe("a field's type", () => {
     expect(document.querySelector("input, select")).toBeNull();
   });
 
-  it("takes a permission rule's tool only in a shape the engine can match", () => {
+  it("takes a permission rule only in a shape the engine can match", () => {
     for (const good of ["Bash", "Bash(git push:*)", "Edit(src/**)", "WebFetch(https://*.example.com/**)", "mcp__github", "plugin__github-tools__open_pr", "Bash(echo (hi))"]) {
       expect(toolPattern(good), good).toBeNull();
     }
@@ -71,17 +66,9 @@ describe("a field's type", () => {
     expect(toolPattern("mcp__")).toBe("settings.invalid.toolName");
     expect(toolPattern("Bash Tool")).toBe("settings.invalid.toolName");
     expect(toolPattern("Bash()")).toBe("settings.invalid.toolEmpty");
-    const rules = {
-      key: "permission_rules",
-      type: "rules" as const,
-      columns: [
-        { key: "tool", required: true, check: "tool" as const },
-        { key: "action", options: ["allow", "ask", "deny"], required: true },
-        { key: "match", options: ["pattern", "exact"] },
-      ],
-    };
-    expect(checkField(rules, [{ tool: "Bash(git push:*)", action: "deny" }, { tool: "Read", action: "allow", match: "exact" }])).toBeNull();
-    expect(checkField(rules, [{ tool: "Bash", action: "allow" }, { tool: "mcp__x__*", action: "deny" }])).toEqual({ key: "settings.invalid.toolWildcard", vars: { row: 2 } });
+    const rules = { key: "permissions.deny", type: "list" as const, check: "tool" as const };
+    expect(checkField(rules, ["Bash(git push:*)", "Read"])).toBeNull();
+    expect(checkField(rules, ["Bash", "mcp__x__*"])).toEqual({ key: "settings.invalid.toolWildcard", vars: { row: 2 } });
   });
 
   it("says which values are a risk", () => {
@@ -149,7 +136,6 @@ describe("the form", () => {
     { key: "a.text", type: "text", effective: "hello" },
     { key: "a.secret", type: "secret", effective: "***abcd" },
     { key: "a.list", type: "list", effective: ["x", "y"] },
-    { key: "a.rules", type: "rules", columns: [{ key: "tool", required: true }, { key: "action", options: ["allow", "deny"], required: true }], effective: [{ tool: "Bash", action: "allow" }] },
   ];
 
   it("draws a control for each type, and writes a change through the store with the revision it read", async () => {
@@ -165,7 +151,6 @@ describe("the form", () => {
     expect(secret.value).toBe("");
     expect(secret.placeholder).toContain("***abcd");
     expect((screen.getByTestId("settings-a.list") as HTMLTextAreaElement).value).toBe("x\ny");
-    expect(screen.getByTestId("settings-a.rules").querySelectorAll("tbody tr")).toHaveLength(1);
 
     fireEvent.click(toggle);
     await waitFor(() => expect(m.saved).toEqual([{ changes: { "a.toggle": true }, revision: "r1" }]));
@@ -183,16 +168,6 @@ describe("the form", () => {
     fireEvent.change(list, { target: { value: "x\n\nz \n" } });
     fireEvent.blur(list);
     await waitFor(() => expect(m.saved.at(-1)?.changes).toEqual({ "a.list": ["x", "z"] }));
-
-    // Rules: a row added and filled, written together.
-    const rules = await screen.findByTestId("settings-a.rules");
-    fireEvent.click(rules.querySelector('[data-testid="settings-rule-add"]')!);
-    const row = rules.querySelectorAll("tbody tr")[1]!;
-    fireEvent.change(row.querySelector("input")!, { target: { value: "Read" } });
-    fireEvent.click(rules.querySelector('[data-testid="settings-rules-apply"]')!);
-    await waitFor(() =>
-      expect(m.saved.at(-1)?.changes).toEqual({ "a.rules": [{ tool: "Bash", action: "allow" }, { action: "allow", tool: "Read" }] }),
-    );
 
     // A secret is written when typed, and the input is empty again.
     const secretAgain = screen.getByTestId("settings-a.secret") as HTMLInputElement;
@@ -316,73 +291,6 @@ describe("the form", () => {
     await waitFor(() => expect(screen.queryByTestId("settings-review")).toBeNull());
   });
 
-  it("edits a permission rule as its tool and what the parentheses hold, and writes the engine's shape", async () => {
-    const rules: FieldState = {
-      key: "permission_rules",
-      type: "rules",
-      columns: [
-        { key: "tool", required: true, check: "tool", label: "settings.column.permission_rules.tool" },
-        { key: "action", type: "select", options: ["allow", "ask", "deny"], required: true, label: "settings.column.permission_rules.action" },
-        { key: "match", type: "select", options: ["pattern", "exact"] },
-      ],
-      effective: [{ tool: "Bash(git push:*)", action: "deny" }],
-    };
-    const m = memory({ fields: [rules] });
-    render(<FieldForm store={m.store} />);
-    const table = await screen.findByTestId("settings-permission_rules");
-    expect(table.textContent).toContain("Effect");
-    expect((table.querySelector('[data-testid="settings-rule-tool"]') as HTMLInputElement).value).toBe("Bash");
-    expect((table.querySelector('[data-testid="settings-rule-content"]') as HTMLInputElement).value).toBe("git push:*");
-
-    fireEvent.click(table.querySelector('[data-testid="settings-rule-add"]')!);
-    const row = table.querySelectorAll("tbody tr")[1]!;
-    fireEvent.change(row.querySelector('[data-testid="settings-rule-tool"]')!, { target: { value: "Edit" } });
-    // A space typed at the end stays while typing; what is written is trimmed.
-    fireEvent.change(row.querySelector('[data-testid="settings-rule-content"]')!, { target: { value: "src/** " } });
-    expect((row.querySelector('[data-testid="settings-rule-content"]') as HTMLInputElement).value).toBe("src/** ");
-    fireEvent.click(table.querySelector('[data-testid="settings-rules-apply"]')!);
-    await waitFor(() =>
-      expect(m.saved.at(-1)?.changes).toEqual({ permission_rules: [{ tool: "Bash(git push:*)", action: "deny" }, { action: "allow", tool: "Edit(src/**)" }] }),
-    );
-
-    // A wildcard in the tool's name is said at the row, and nothing is written.
-    const before = m.saved.length;
-    const table2 = await screen.findByTestId("settings-permission_rules");
-    fireEvent.change(table2.querySelector('[data-testid="settings-rule-tool"]')!, { target: { value: "mcp__github__*" } });
-    fireEvent.click(table2.querySelector('[data-testid="settings-rules-apply"]')!);
-    expect(await screen.findByText(/Row 1: a tool's name has no wildcard/)).toBeTruthy();
-    expect(m.saved).toHaveLength(before);
-  });
-
-  it("edits a tier's own rules of an additive field, and says how many the other tiers add", async () => {
-    const deny = { tool: "Bash(rm:*)", action: "deny" };
-    const allow = { tool: "Bash(ls)", action: "allow" };
-    const rules: FieldState = {
-      key: "permission_rules",
-      type: "rules",
-      additive: true,
-      columns: [
-        { key: "tool", required: true, check: "tool" },
-        { key: "action", options: ["allow", "ask", "deny"], required: true },
-      ],
-      writable: WRITABLE,
-      effective: [deny, allow],
-      source: "project",
-      withheld: false,
-      tiers: tiers([deny], null, [allow]),
-    };
-    const m = memory({ fields: [rules], revision: "r" });
-    render(<FieldForm store={m.store} tier="global" />);
-    const table = await screen.findByTestId("settings-permission_rules");
-    expect(table.querySelectorAll("tbody tr")).toHaveLength(1);
-    expect((table.querySelector('[data-testid="settings-rule-content"]') as HTMLInputElement).value).toBe("rm:*");
-    expect(screen.getByText(/every tier's rules apply together; 1 more from the other tiers/)).toBeTruthy();
-    fireEvent.click(table.querySelector('[data-testid="settings-rule-remove"]')!);
-    fireEvent.click(table.querySelector('[data-testid="settings-rules-apply"]')!);
-    // Only this tier's rows: the project's allow is not copied into the global tier.
-    await waitFor(() => expect(m.saved.at(-1)?.changes).toEqual({ permission_rules: [] }));
-  });
-
   it("names a select's options by their text keys", async () => {
     const mode: FieldState = {
       key: "permission_mode",
@@ -426,93 +334,28 @@ describe("a settings section that declares fields", () => {
   });
 });
 
-describe("a model route", () => {
-  const route = (effective: unknown): FieldState => ({
-    key: "task_models.title",
-    type: "route",
-    effective,
-    routes: [
-      { provider: "deepseek", default_model: "deepseek-chat", models: ["deepseek-chat", "deepseek-reasoner"] },
-      { provider: "anthropic", default_model: null, models: [] },
-    ],
-  });
-
-  it("is a provider, or a provider and one model of it", () => {
-    const field = { key: "r", type: "route" as const };
-    expect(checkField(field, "deepseek")).toBeNull();
-    expect(checkField(field, { provider: "deepseek", model: "deepseek-chat" })).toBeNull();
-    expect(checkField(field, { provider: "deepseek", model: null })).toBeNull();
-    expect(checkField(field, { model: "m" })).toMatchObject({ key: "settings.invalid.route" });
-    expect(checkField(field, { provider: "a", model: " " })).not.toBeNull();
-    expect(checkField(field, { provider: "a", base_url: "http://x" })).not.toBeNull();
-    expect(checkField(field, "")).not.toBeNull();
-    expect(routeOf("a")).toEqual({ provider: "a", model: null });
-    expect(routeOf({ provider: "a", model: "m" })).toEqual({ provider: "a", model: "m" });
-    expect(routeOf(null)).toEqual({ provider: null, model: null });
-  });
-
-  it("is picked from the providers configured, its model typed or offered, blank for the default", async () => {
-    const m = memory({ fields: [route(null)], revision: "r1" });
-    render(<FieldForm store={m.store} />);
-    const provider = (await screen.findByTestId("settings-task_models.title")) as HTMLSelectElement;
-    expect([...provider.options].map((o) => [o.value, o.disabled])).toEqual([["", true], ["deepseek", false], ["anthropic", false]]);
-    // No provider yet: no model to name.
-    expect((screen.getByTestId("settings-task_models.title-model") as HTMLInputElement).disabled).toBe(true);
-    fireEvent.change(provider, { target: { value: "deepseek" } });
-    await waitFor(() => expect(m.saved).toEqual([{ changes: { "task_models.title": "deepseek" }, revision: "r1" }]));
-  });
-
-  it("writes a model as {provider, model}, and offers the provider's models", async () => {
-    const m = memory({ fields: [route("deepseek")], revision: "r1" });
-    render(<FieldForm store={m.store} />);
-    const model = (await screen.findByTestId("settings-task_models.title-model")) as HTMLInputElement;
-    expect(model.placeholder).toBe("deepseek-chat");
-    const offered = document.getElementById(model.getAttribute("list")!)!;
-    expect([...offered.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual(["deepseek-chat", "deepseek-reasoner"]);
-    fireEvent.change(model, { target: { value: "deepseek-reasoner" } });
-    fireEvent.blur(model);
-    await waitFor(() => expect(m.saved).toEqual([{ changes: { "task_models.title": { provider: "deepseek", model: "deepseek-reasoner" } }, revision: "r1" }]));
-  });
-
-  it("goes back to the provider alone when its model is cleared", async () => {
-    const m = memory({ fields: [route({ provider: "deepseek", model: "deepseek-chat" })], revision: "r1" });
-    render(<FieldForm store={m.store} />);
-    const model = (await screen.findByTestId("settings-task_models.title-model")) as HTMLInputElement;
-    expect(model.value).toBe("deepseek-chat");
-    fireEvent.change(model, { target: { value: "" } });
-    fireEvent.blur(model);
-    await waitFor(() => expect(m.saved).toEqual([{ changes: { "task_models.title": "deepseek" }, revision: "r1" }]));
-  });
-
-  it("offers the models the provider's endpoint serves beside the configured ones, and asks again on refresh", async () => {
-    const m = memory({ fields: [route("deepseek"), { key: "model.fallback_model", type: "text", effective: null, suggestions: ["a-1"] }], revision: "r1" });
+describe("a text field's model names", () => {
+  it("offers the models the default provider's endpoint serves beside the configured ones, and asks again on refresh", async () => {
+    const m = memory({ fields: [{ key: "model.fallback_model", type: "text", effective: null, suggestions: ["a-1"] }], revision: "r1" });
     const asked: [string | null, boolean | undefined][] = [];
+    let fail = true;
     const listModels = async (provider: string | null, fresh?: boolean) => {
       asked.push([provider, fresh]);
-      if (provider === null) throw new Error("no default provider");
-      return ["deepseek-chat", "deepseek-v4"];
+      if (fail) throw new Error("no default provider");
+      return ["a-2"];
     };
     render(<FieldForm store={m.store} listModels={listModels} />);
-    const model = (await screen.findByTestId("settings-task_models.title-model")) as HTMLInputElement;
-    await waitFor(() => {
-      const offered = document.getElementById(model.getAttribute("list")!)!;
-      expect([...offered.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual(["deepseek-chat", "deepseek-reasoner", "deepseek-v4"]);
-    });
-    expect(asked).toContainEqual(["deepseek", false]);
-    // The text field asks for the default provider's; that failing leaves what is configured.
-    expect(asked).toContainEqual([null, false]);
     await waitFor(() => expect(screen.getByTestId("settings-model.fallback_model-models").getAttribute("data-state")).toBe("failed"));
+    expect(asked).toContainEqual([null, false]);
+    // That failing leaves what is configured.
     const text = screen.getByTestId("settings-model.fallback_model") as HTMLInputElement;
     expect([...document.getElementById(text.getAttribute("list")!)!.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual(["a-1"]);
-    fireEvent.click(screen.getByTestId("settings-task_models.title-models"));
-    await waitFor(() => expect(asked).toContainEqual(["deepseek", true]));
-  });
-
-  it("says so when no provider is configured", async () => {
-    const m = memory({ fields: [{ ...route(null), routes: [] }] });
-    render(<FieldForm store={m.store} />);
-    expect(((await screen.findByTestId("settings-task_models.title")) as HTMLSelectElement).disabled).toBe(true);
-    expect(screen.getByText(/No provider configured yet/)).toBeTruthy();
+    fail = false;
+    fireEvent.click(screen.getByTestId("settings-model.fallback_model-models"));
+    await waitFor(() => expect(asked).toContainEqual([null, true]));
+    await waitFor(() =>
+      expect([...document.getElementById(text.getAttribute("list")!)!.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual(["a-1", "a-2"]),
+    );
   });
 
   it("a text field offers the models it is given, and takes one it is not", async () => {

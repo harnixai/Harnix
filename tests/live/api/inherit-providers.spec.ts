@@ -43,7 +43,7 @@ async function providerIds(instance: string): Promise<string[]> {
   return Object.keys(answer.providers ?? {});
 }
 
-const CONFIG = { api_type: "anthropic", api_key: "sk-inherited", default_model: "m-1" };
+const CONFIG = { vendor: "anthropic", api: "anthropic", api_key: "sk-inherited", tiers: { strong: "m-1" } };
 
 test("an inheriting instance sees a provider the moment it is set, and loses it when deleted", TAGS, async () => {
   await api.call("fleet.ensure_many", { template: "fleet.heir", name: "heir-1", count: 1 });

@@ -94,7 +94,7 @@ test("a question answered on another device shows that answer here", TAGS, async
 test("a plan is read as markdown, sent back with changes, and the next one approved", TAGS, async ({ page }) => {
   const errors = watchConsole(page);
   await open(page, backend.url);
-  await codeSession(page, "reviews-a-plan", { permission_mode: "plan" });
+  await codeSession(page, "reviews-a-plan", { settings: { permissions: { mode: "plan" } } });
   await say(page, "Plan a file.");
   const first = page.locator('[data-testid="conv-ask"][data-kind="plan"]').first();
   await expect(first).toBeVisible({ timeout: 30_000 });

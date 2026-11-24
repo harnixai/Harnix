@@ -85,9 +85,10 @@ export type InstanceTrust = EngineTrust;
  * not cry wolf.
  */
 export function modelConfigured(engine: Partial<HelloEngine> | null | undefined): boolean {
-  const providers = engine?.providers;
-  if (!providers) return true;
-  return Object.keys(providers.providers ?? {}).length > 0 || engine?.has_credentials === true;
+  // The engine lists its own provider when none is set up, so a list is not a model: what counts
+  // is whether the provider a session goes to has a key. Unread providers say nothing.
+  if (!engine?.providers) return true;
+  return engine.has_credentials === true;
 }
 
 /* ── 方法表 ───────────────────────────────────────────────────────────── */

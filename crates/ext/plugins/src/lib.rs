@@ -200,7 +200,9 @@ async fn install(call: &Call, served: &Served, params: &Value) -> Rpc<Value> {
         }
     }
     let result = call.call("engine.plugin.install", request).await?;
-    // The package is on disk now, so what it contributes is knowable now.
+    // The package is on disk now, so what it contributes is knowable now. The engine installs it
+    // disabled (the result's `enabled` is false) unless its settings say otherwise: the refresh
+    // then lists it but serves none of its interface until `plugins.enable` re-reads again.
     refresh(call.ext(), served).await;
     Ok(result)
 }
