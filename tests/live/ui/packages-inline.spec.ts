@@ -174,7 +174,7 @@ test("its chats space's sessions are grouped as its backend answers", TAGS, asyn
   await expect(page.locator('#space-column [data-testid="space-group"]')).toHaveCount(0);
 });
 
-async function applications(page: Page, section = "packages"): Promise<void> {
+async function applications(page: Page, section = "extensions"): Promise<void> {
   await openSettings(page);
   await settingsSection(page, section).click();
   await expect(page.getByTestId("settings-page")).toBeVisible();

@@ -21,9 +21,11 @@ import { errorText, modelConfigured, type Hello } from "@harnix/core";
 import { FieldForm, Glyph, SettingsRow, SettingsSection, SettingsValue, SetupStep, onLocaleChoice, setupStepDismissed, t, useHello, useSetupStep, useSettingsReload, useT, type FieldDoc, type FieldStore, type HostApi, type Registry, type LocaleChoice, type SettingsNeed } from "@harnix/react";
 
 import { writeFailed } from "./errors.ts";
+import { ExtensionsSection, definePoints } from "./extensions.tsx";
 import { Mcp } from "./mcp.tsx";
 import { forgetModels, modelLister } from "./models.ts";
 
+export { GROUP as EXTENSION_GROUP, INSTALLER as EXTENSION_INSTALLER, type ExtensionGroup, type ExtensionInstaller } from "./extensions.tsx";
 export { givenOf, mcpState, signIn } from "./mcp.tsx";
 export { modelIds, modelLister } from "./models.ts";
 export { settingsError } from "./errors.ts";
@@ -44,6 +46,9 @@ export function register(r: Registry, host: HostApi): void {
   section("models", "settings.nav.models", () => <Models host={host} />, ["models"]);
   section("task-models", "settings.nav.taskModels", () => <EngineSettings host={host} section="task-models" title="settings.taskModels" />);
   section("mcp", "settings.nav.mcp", () => <McpSection host={host} />);
+  // Every extension in one list: other packages fill its groups and installers.
+  definePoints(r);
+  section("extensions", "settings.nav.extensions", () => <ExtensionsSection host={host} registry={r} />);
   // permissions, sandbox, network
   section("permissions", "settings.nav.permissions", () => <EngineSettings host={host} section="permissions" title="settings.nav.permissions" />);
   section("sandbox", "settings.nav.sandbox", () => <EngineSettings host={host} section="sandbox" title="settings.nav.sandbox" />);
