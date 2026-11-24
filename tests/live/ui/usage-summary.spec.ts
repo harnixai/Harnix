@@ -5,7 +5,8 @@
  *
  * Replayed sessions record nothing, so the recordings are put in place as the trajectory's tests do
  * (`recorded`): `calls-a-tool` (two calls) and `says-ready` (one), their times moved to now so they
- * fall in the window whenever this runs.
+ * fall in the window whenever this runs. The figures are the recordings' only where the product has
+ * no usage ledger, so the backend here runs without the `metrics` extension.
  */
 
 import type { Page } from "@playwright/test";
@@ -20,7 +21,8 @@ let backend: Backend;
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
   // A backend whose sessions record: a replayed session's recording is not read (see `recorded`).
-  backend = await startHarnix(launchFor("none"));
+  // Without the ledger: where there is one, the summary reads it in place of the recordings.
+  backend = await startHarnix(launchFor("none", { profile: '[extensions]\noff = ["metrics"]\n' }));
 });
 test.afterAll(async () => {
   await backend?.dispose();
