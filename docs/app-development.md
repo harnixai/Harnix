@@ -144,6 +144,19 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
   `product default` 没点名 profile 时产品给的 `[engine]`、`default` 什么都没写）、`flags`（盖在这一节上的旗标）、`value`（解析后的值）。
   键名像密钥的字符串值（`key`、`token`、`secret`、`password`）打印成 `<redacted>`，`*_env`、`*_file` 这类只说密钥在哪的照常打印。
   引擎设置（settings 各层）的「为什么」不在这里，在设置页的 `config.explain`。
+- **开发工具：开发用的 profile 写 `[dev] devtools = true`。** 产品把 `devtools` 扩展链进来（feature `devtools`，
+  `App::builder()….devtools(harnix::first_party::devtools())`，`harnix` 自己就这样），它只在 profile 写了这一行时才登记：
+  不写（发布用的 profile 都不写）就完全没有它，没有方法、没有 space、路由表里没有它的行，界面包 `@harnix/devtools` 也就不激活。
+  `dev profile` 打印 `[dev]` 这一节。它授予 `engine.inspect`、`engine.functions`、`sessions.observe`，space `devtools` 跨 space
+  （`cross_space`），在左栏底部，左栏下面是三个面与所有 space 的会话：
+  - **原始帧**：选中会话的帧，和中枢发给客户端的一模一样（`devtools.frames`：第一次读时开一个 tap，留最近 2000 帧，带游标 `after`
+    接着读，按 `turn_id` 筛；同时至多看 8 个会话，`devtools.unwatch` 放开）；
+  - **Agix 插件**：引擎里插件的 `[[function]]`（`devtools.functions`），用写下的输入调一次（`devtools.call`，以扩展的名义经
+    `engine.plugin.call`，记进时间线；不带会话也不给目录时在扩展自己的数据目录里跑；不另加权限规则），旁边是引擎对选中会话的说法
+    （`devtools.session`：脚本、插件健康、已花费，以及它的任务）；
+  - **轮次记录**：每一轮结束、每件任务完成时中枢做的记录（`devtools.turns`，留最近 500 条，带游标；主题 `devtools.turns` 每来一条推最新的 50 条）。
+
+  都只在内存里，进程停了就没了。帧里有会话说了什么，所以它只给开发的人用，不进发布的 profile。
 
 ## 8. 扩展包：两种载体共用的写法
 
