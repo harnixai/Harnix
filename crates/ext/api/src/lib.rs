@@ -30,6 +30,7 @@ mod context;
 mod credentials;
 mod descriptor;
 mod extension;
+mod feed;
 pub mod http;
 mod instances;
 mod internal;
@@ -53,6 +54,7 @@ pub use descriptor::{
     TopicCompute, TopicDecl,
 };
 pub use extension::{ErasedExtension, Extension, ExtensionSet, MigrateContext, MigrationReport};
+pub use feed::{FeedItem, TurnFeed};
 pub use instances::Instances;
 pub use manifest::Manifest;
 pub use registrar::Registrar;
@@ -68,6 +70,11 @@ pub use harnix_contract::s1::{
     caps, codes, Access, CallMeta, Capability, CapabilitySpec, ChainLink, DefaultInstance, ExtId, IdError,
     InstanceTrust, PackageCarrier, RowScope, RpcError, SessionRef, SpaceDecl, Subject, Trust, TurnRef,
     CONTRIB_API_VERSION, MAIN_INSTANCE,
+};
+/// What [`ExtensionContext::turns`] feeds: the hub's content-free records of turns and tasks.
+pub use harnix_contract::s1::{
+    CompactRecord, ProviderSwitch, SessionRecord, StepRecord, TaskRecord, ToolRecord, TurnErrorRecord, TurnRecord,
+    RECORDS_CAPACITY,
 };
 /// The largest frame a connection carries: what an answer has to fit in.
 pub use harnix_contract::s1::MAX_FRAME_BYTES;

@@ -61,6 +61,7 @@ pub use rows::{HubCell, HubRow, HUB_TOPICS};
 pub use replay::{MAX_BYTES as REPLAY_MAX_BYTES, MAX_FRAMES as REPLAY_MAX_FRAMES};
 pub use spaces::{AuditHook, Spaces};
 pub use topics::TOPIC_ENDED;
+pub use harnix_contract::wire::RECORDS_CAPACITY;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicU64;
@@ -189,10 +190,6 @@ pub struct Hub {
     /// ([`Hub::records`]).
     records: tokio::sync::broadcast::Sender<Arc<harnix_contract::wire::SessionRecord>>,
 }
-
-/// How many records an observer of sessions may fall behind by before the oldest it has not read
-/// are dropped, and it is told how many.
-pub const RECORDS_CAPACITY: usize = 1024;
 
 pub struct HubConfig {
     /// Where the instances are. The hub is to observe it — every link it builds is handed over —
@@ -547,6 +544,13 @@ impl harnix_kernel::ClientRegistry for Hub {
 
     async fn host_face_opened(&self, id: ClientId) {
         self.tell_held_failures(id).await
+    }
+}
+
+/// What an extension observing sessions is fed: whether it may is its context's to check.
+impl harnix_kernel::seat::SessionRecords for Hub {
+    fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Arc<harnix_contract::wire::SessionRecord>> {
+        self.records()
     }
 }
 

@@ -18,8 +18,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use harnix_contract::s1::{Capability, ExtId, InstanceTrust};
+use harnix_contract::wire::SessionRecord;
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 
 use crate::{ClientRegistry, Dispatch, GrantBook, Rpc, TopicChanged};
 
@@ -85,6 +86,16 @@ pub trait DeviceAdmin: Send + Sync {
     fn revoke(&self, device: &str) -> bool;
 }
 
+/// The hub's records of every session's turns as they settle and tasks as they finish
+/// (`harnix_contract::wire::SessionRecord`). Who may be fed them is decided before this is
+/// reached.
+pub trait SessionRecords: Send + Sync {
+    /// Every record from now on. A receiver that falls
+    /// [`RECORDS_CAPACITY`](harnix_contract::wire::RECORDS_CAPACITY) behind loses the oldest it
+    /// has not read, and is told how many.
+    fn subscribe(&self) -> broadcast::Receiver<Arc<SessionRecord>>;
+}
+
 /// Where a profile's secret references are resolved.
 pub trait CredentialLookup: Send + Sync {
     fn secret(&self, reference: &str) -> Result<String, String>;
@@ -132,6 +143,7 @@ pub struct Seat {
     pub devices: Arc<dyn DeviceAdmin>,
     pub credentials: Arc<dyn CredentialLookup>,
     pub services: Arc<dyn ServiceRegistry>,
+    pub records: Arc<dyn SessionRecords>,
     /// `None` in a process that never listens.
     pub listen: Option<watch::Receiver<Option<Listening>>>,
 }

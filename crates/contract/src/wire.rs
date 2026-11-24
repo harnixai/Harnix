@@ -1080,6 +1080,10 @@ impl TaskRecord {
     }
 }
 
+/// How many records an observer of sessions may fall behind by before the oldest it has not read
+/// are dropped, and it is told how many.
+pub const RECORDS_CAPACITY: usize = 1024;
+
 /// One record an observer of sessions is fed.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

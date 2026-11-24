@@ -15,7 +15,7 @@ use harnix_hub::Hub;
 use harnix_instance::InstanceRegistry;
 use harnix_kernel::seat::{
     BulkGrants, CredentialLookup, DeviceAdmin, InstanceService, InstanceView, Listening, ProcessInfo, Seat,
-    ServiceRegistry, TopicPublisher, UiBoard, Unserved,
+    ServiceRegistry, SessionRecords, TopicPublisher, UiBoard, Unserved,
 };
 use harnix_kernel::{ClientRegistry, Dispatch, GrantBook, Rpc, TopicChanged};
 use serde_json::Value;
@@ -36,6 +36,7 @@ pub struct Seats {
     pub devices: Arc<dyn DeviceAdmin>,
     pub credentials: Arc<dyn CredentialLookup>,
     pub services: Arc<HostServicesRegistry>,
+    pub records: Arc<dyn SessionRecords>,
     pub listen: watch::Receiver<Option<Listening>>,
     pub projects_dir: PathBuf,
     pub product: harnix_contract::ProductNames,
@@ -60,6 +61,7 @@ impl Seats {
             devices: self.devices.clone(),
             credentials: self.credentials.clone(),
             services: self.services.clone(),
+            records: self.records.clone(),
             listen: Some(self.listen.clone()),
         }
     }

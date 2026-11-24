@@ -94,6 +94,7 @@ impl Extension for Probe {
             caps::DEVICES_MANAGE,
             caps::ENGINE_PLUGINS,
             caps::EXTENSIONS_MANAGE,
+            caps::SESSIONS_OBSERVE,
         ])
     }
 
@@ -168,7 +169,14 @@ async fn an_extension_reaches_the_process_through_the_interface_alone() {
     std::fs::write(dir.path().join("profile.toml"), "").unwrap();
     let app = harnix::App::builder()
         .extension(Probe { files })
-        .grant([caps::RECORDINGS_READ, caps::TRANSCRIPTS_READ, caps::PROCESS_OBSERVE, caps::DEVICES_MANAGE, caps::EXTENSIONS_MANAGE]);
+        .grant([
+            caps::RECORDINGS_READ,
+            caps::TRANSCRIPTS_READ,
+            caps::PROCESS_OBSERVE,
+            caps::DEVICES_MANAGE,
+            caps::EXTENSIONS_MANAGE,
+            caps::SESSIONS_OBSERVE,
+        ]);
     let kernel = harnix::testing::Kernel::start(app, dir.path()).await.expect("the process starts");
     let status = kernel.extensions();
     let probe = status.iter().find(|s| s.id == ID).expect("listed");
@@ -197,7 +205,7 @@ async fn an_extension_reaches_the_process_through_the_interface_alone() {
     assert_eq!(cx.id().as_str(), ID);
     assert!(cx.grants().has(&caps::PROCESS_OBSERVE));
     assert!(!cx.grants().has(&caps::ENGINE_PLUGINS));
-    assert_eq!(cx.grants().capabilities().count(), 5);
+    assert_eq!(cx.grants().capabilities().count(), 6);
     assert!(cx.config::<Config>().unwrap().greeting.is_none());
     assert!(cx.data_dir().is_dir());
     assert!(cx.credentials().get("probe/none").is_err());
@@ -270,6 +278,9 @@ async fn an_extension_reaches_the_process_through_the_interface_alone() {
     assert!(!devices.revoke("nobody"));
     assert!(devices.pair_complete("WRONG", "key").is_err());
     assert_eq!(cx.service::<Absent>().unwrap_err().code, codes::NOT_FOUND);
+    // The hub's records, from now on: no turn has settled since.
+    let mut feed = cx.turns().unwrap_or_else(|e| panic!("granted sessions.observe: {e:?}"));
+    assert!(feed.try_recv().is_none() && feed.dropped() == 0);
 
     kernel.shutdown().await;
 }

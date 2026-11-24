@@ -127,6 +127,9 @@ pub mod caps {
     /// `harnix.feedback`). Nobody has it unless the product grants it: feedback leaves the
     /// session's log only through an extension the product chose.
     pub const FEEDBACK_READ: Capability = Capability::new("feedback.read");
+    /// Be fed the hub's record of every session's turns as they settle and tasks as they finish:
+    /// names, counts, usage and times, never what was said (`ExtensionContext::turns`).
+    pub const SESSIONS_OBSERVE: Capability = Capability::new("sessions.observe");
 
     /// Every one of them, as the kernel declares it.
     pub const KERNEL: &[CapabilitySpec] = &[
@@ -147,6 +150,8 @@ pub mod caps {
         CapabilitySpec::new("ui.page", "进页面的 ES 模块").package(),
         CapabilitySpec::new("events.all_tools", "看到每个会话的每一次工具调用").package_only(),
         CapabilitySpec::new("feedback.read", "收到人对回复的每一条反馈：评分、类别和备注原文，连同是哪个会话的哪一轮"),
+        CapabilitySpec::new("sessions.observe", "收到每个会话每一轮结束、每件任务完成时的记录：工具名、次数、用量、耗时、模型与 provider、项目路径，不含说了什么")
+            .native_only(),
     ];
 
     /// The kernel's declaration of `cap`, when it is the kernel's.
@@ -179,6 +184,7 @@ mod tests {
             caps::UI_PAGE,
             caps::EVENTS_ALL_TOOLS,
             caps::FEEDBACK_READ,
+            caps::SESSIONS_OBSERVE,
         ] {
             assert!(caps::kernel(&cap).is_some(), "{cap}");
         }
@@ -188,5 +194,7 @@ mod tests {
         assert_eq!(names.len(), caps::KERNEL.len());
         assert!(!caps::kernel(&caps::EVENTS_ALL_TOOLS).unwrap().is_native());
         assert!(caps::kernel(&caps::UI_PAGE).unwrap().is_package());
+        let observe = caps::kernel(&caps::SESSIONS_OBSERVE).unwrap();
+        assert!(observe.is_native() && !observe.is_package(), "a package is told its turns by its host, not fed every session's");
     }
 }

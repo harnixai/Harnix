@@ -200,6 +200,10 @@ impl Ports {
         self.seat.devices.as_ref()
     }
 
+    pub(crate) fn records(&self) -> tokio::sync::broadcast::Receiver<Arc<harnix_contract::wire::SessionRecord>> {
+        self.seat.records.subscribe()
+    }
+
     /// A named service, as its provider answers: refused as any capability is when the extension
     /// lacks the one the provider says it takes.
     pub(crate) fn service(&self, ext: &ExtId, name: &str) -> Rpc<Arc<dyn Any + Send + Sync>> {

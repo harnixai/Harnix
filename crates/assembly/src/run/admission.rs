@@ -114,6 +114,7 @@ pub(super) fn admit(
         devices: parts.devices,
         credentials: Arc::new(Secrets(parts.credentials)),
         services: services.clone(),
+        records: hub.clone(),
         listen: listening,
         projects_dir: parts.projects_root.clone(),
         product: parts.product.clone(),
