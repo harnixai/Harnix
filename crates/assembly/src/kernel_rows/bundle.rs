@@ -7,7 +7,7 @@
 use std::sync::{Arc, OnceLock};
 
 use harnix_contract::RpcError;
-use harnix_kernel::{CallContext, Dispatch, Handler, Rpc};
+use harnix_kernel::{CallContext, Handler, Rpc};
 use serde_json::{json, Map, Value};
 
 use crate::gate::Diagnostics;
@@ -134,40 +134,35 @@ mod erased {
     }
 }
 
-/// `harnix.diagnostics.bundle {lines?, audit?}`.
+/// `harnix.diagnostics.bundle {lines?, audit?, attached?}`: `attached` is an object of parts the
+/// caller gathered itself (settings → diagnostics brings the engine's doctor and the packages list).
 pub(crate) struct Bundle(pub Arc<OnceLock<Arc<Diagnostics>>>);
 
 #[async_trait::async_trait]
 impl Handler for Bundle {
-    async fn call(&self, cx: CallContext, params: Value) -> Rpc<Value> {
+    async fn call(&self, _cx: CallContext, params: Value) -> Rpc<Value> {
         let diagnostics = self
             .0
             .get()
             .cloned()
             .ok_or_else(|| RpcError::new(harnix_contract::codes::INTERNAL_ERROR, "the diagnostics are not up yet"))?;
         let count = |key: &str| params.get(key).and_then(Value::as_u64).unwrap_or(DEFAULT_N).clamp(1, MAX_N) as usize;
-        Ok(redact(diagnostics.bundle(&cx, count("lines"), count("audit")).await))
+        let attached = match params.get("attached") {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(parts)) => parts.clone(),
+            Some(_) => return Err(RpcError::invalid_params("attached is an object of named parts")),
+        };
+        Ok(redact(diagnostics.bundle(count("lines"), count("audit"), attached).await))
     }
 }
 
 impl Diagnostics {
-    /// The bundle, before it is redacted. What another extension answers is asked as the caller:
-    /// it may be that the caller is refused (or the extension is not there), and the bundle says
-    /// so in that part rather than leaving it out.
-    async fn bundle(&self, cx: &CallContext, lines: usize, audit: usize) -> Value {
+    /// The bundle, before it is redacted: what the skeleton itself knows. What the engine and the
+    /// extensions say (the engine's doctor, the installed packages) is not asked from here — the
+    /// skeleton names no engine or extension method — but brought by the caller as `attached`,
+    /// and reduced with the rest.
+    async fn bundle(&self, lines: usize, audit: usize, attached: Map<String, Value>) -> Value {
         let router = self.router();
-        let ask = |method: &'static str, params: Value| {
-            let router = router.clone();
-            let cx = CallContext::root(cx.subject.clone(), cx.client.clone());
-            async move {
-                match router {
-                    Some(router) => router.call(cx, method, params).await.unwrap_or_else(|e| json!({"unavailable": e.message})),
-                    None => json!({"unavailable": "the router is not up yet"}),
-                }
-            }
-        };
-        let doctor = ask("engine.daemon.doctor", json!({})).await;
-        let packages = ask("packages.list", json!({})).await;
         let log = crate::ext_log::LOG.read(&crate::ext_log::Query { limit: lines, ..Default::default() });
         let entries = router.as_ref().map(|r| r.audit().recent(audit)).unwrap_or_default();
         json!({
@@ -175,11 +170,10 @@ impl Diagnostics {
             "generated_at_ms": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
             "versions": self.versions(),
             "diagnostics": self.report(),
-            "doctor": doctor,
-            "packages": packages,
             "extension_log": log,
             "audit": entries,
             "profile": self.profile.get().cloned().unwrap_or(Value::Null),
+            "attached": attached,
         })
     }
 }
@@ -219,6 +213,17 @@ mod tests {
         assert_eq!(out["max_tokens"], 1024);
         assert_eq!(out["model"], "claude-sonnet");
         assert!(!out.to_string().contains("hunter2"));
+    }
+
+    /// What the caller attached is reduced like the rest: the doctor's paths and a package's key.
+    #[test]
+    fn attached_parts_are_reduced_too() {
+        let out = redact(json!({"attached": {
+            "doctor": {"settings_tiers": [{"path": "/Users/me/.agix/settings.json"}]},
+            "packages": [{"id": "acme", "config": {"api_key": "sk-2"}}],
+        }}))
+        .to_string();
+        assert!(!out.contains("/Users/me") && !out.contains("sk-2"), "{out}");
     }
 
     #[test]

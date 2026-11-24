@@ -317,8 +317,14 @@ export function Diagnostics({ app }: { app: App }) {
         className="btn sm outline"
         data-testid="diagnostics-bundle"
         onClick={() => {
-          app
-            .call("harnix.diagnostics.bundle", {})
+          // The skeleton's bundle names no engine or extension method; this page brings those parts
+          // and the bundle reduces them with the rest. A part the caller may not read says why.
+          const part = (method: string) =>
+            app.call<unknown>(method, {}).catch((e: unknown) => ({ unavailable: errorText(e) }));
+          Promise.all([part("engine.daemon.doctor"), part("packages.list")])
+            .then(([doctor, packages]) =>
+              app.call("harnix.diagnostics.bundle", { attached: { doctor, packages } }),
+            )
             .then((bundle) => {
               const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" }));
               const link = document.createElement("a");

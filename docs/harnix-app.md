@@ -1008,18 +1008,18 @@ kv 加 `/data`）；模式 3 另有扩展进程 stderr 的最后几行（至多 
 
 ### 12.3 诊断包：`harnix.diagnostics.bundle`
 
-报问题要附的东西一次收齐：设备的内核方法（审计里记为有后果的调用），参数 `{lines?, audit?}`（各缺省 200，至多 1000）。设置 → 诊断的「生成诊断包」调它，把结果存成
+报问题要附的东西一次收齐：设备的内核方法（审计里记为有后果的调用），参数 `{lines?, audit?, attached?}`（前两个各缺省 200，至多 1000）。骨架不点名引擎与扩展的方法，所以引擎与扩展的部分由调用方带来：
+设置 → 诊断的「生成诊断包」先调 `engine.daemon.doctor` 与 `packages.list`（调不到的写成 `{"unavailable": …}`），放进 `attached` 再调它，把结果存成
 `diagnostics-<时间>.json`。内容：
 
 | 键 | 是什么 |
 |---|---|
 | `versions` | `--version` 的全部：应用、Harnix、Agix（含引擎自报的能力与模块）、扩展 API、贡献点 API、协议 |
 | `diagnostics` | `harnix.diagnostics` 的整份（扩展、路由表、传输） |
-| `doctor` | `engine.daemon.doctor` |
-| `packages` | `packages.list`（含 `runtime`：载体、沙箱、`dev`）；没链 `packages` 扩展就是 `{"unavailable": …}` |
 | `extension_log` | 最近 `lines` 行扩展日志，每行带 `call_id`、`session_id`、`turn_id`、`tool_use_id`（§12.2） |
 | `audit` | 最近 `audit` 条路由决定，新的在前 |
 | `profile` | 解析后的 profile：`[engine]`、`[[instances]]`、`[transport]`、`[brand]`、`[shell]`、`[ui]`、`[extensions]`、`[ext.<id>]` |
+| `attached` | 调用方带来的部分，原样收下再一起脱敏；设置页带 `doctor`（`engine.daemon.doctor`）与 `packages`（`packages.list`，含 `runtime`：载体、沙箱、`dev`；没链 `packages` 扩展就是 `{"unavailable": …}`） |
 
 整份在返回前统一脱敏，任何深度都一样：键名带 `token`、`secret`、`password`、`credential`、`authorization`、`api_key`、`cookie`、`_key` 的字符串值只留引用
 （`$NAME`、`env:NAME`、`file:`、`keychain:`、`vault:` 开头的原样保留），其余换成 `<redacted>`；键名以 `_env`、`_ref`、`_var`、`_file` 结尾的本来就是引用，不动。
