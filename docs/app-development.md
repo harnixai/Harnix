@@ -241,7 +241,7 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
 
 | 层 | crate | 管什么 | 模式 1 | 模式 2 | 模式 3 |
 |---|---|---|---|---|---|
-| 骨架 | `harnix-contract`、`harnix-kernel`、`harnix-authz`、`harnix-router`、`harnix-transport`、`harnix-hub`、`harnix-instance`、`harnix-engine-api`、`harnix-engine-link`、`harnix-engine`、`harnix-supervise`、`harnix-assembly` | 协议、内部接口、准入、路由表、传输、中枢、实例登记表、引擎词汇（扩展的一半 S1、骨架的一半 S3）、Agix 接缝、子进程看护、装配与扩展宿主 | ✔ | ✔ | ✔（产品侧） |
+| 骨架 | `harnix-contract`、`harnix-kernel`、`harnix-authz`、`harnix-router`、`harnix-transport`、`harnix-hub`、`harnix-instance`、`harnix-engine-api`、`harnix-engine-link`、`harnix-engine`、`harnix-supervise`、`harnix-host`、`harnix-assembly` | 协议、内部接口、准入、路由表、传输、中枢、实例登记表、引擎词汇（扩展的一半 S1、骨架的一半 S3）、Agix 接缝、子进程看护、扩展宿主、装配 | ✔ | ✔ | ✔（产品侧） |
 | 扩展接口 | `harnix-ext`；门面 `harnix` | 扩展接口（S1）；`harnix::ext`、`harnix::engine`、`App`、`first_party`、`carriers` | ✔ | ✔ | ✔ |
 | 第一方扩展 | `harnix-ext-{harnix-app,settings,plugins,observability,devices,flow,schedule}` | 各一个原生扩展，只依赖 `harnix-ext`（`settings` 过渡期另依赖 `harnix-host-api`，见 harnix-ext.md §17.8；`flow` 另依赖流程库） | ✔ | ✔ | ✔ |
 | 流程库 | `harnix-flow` | 流程的定义、运行记录、内核、派工器、存储与流程包；会话只经 trait `SessionHost`。不依赖任何 Harnix crate，也不依赖 Agix，整个目录可以拷走（`crates/flow/tests/deps.rs`、`scripts/check-flow-copy.sh` 守着） | ✔ | ✔ | ✔ |
@@ -264,7 +264,7 @@ feature 的链：库 `harnix` 的缺省不带载体，应用自己选；`harnix-
 
 这些边界由 `crates/harnix/tests/layering.rs` 守着：
 
-- 分发与信任、端口、宿主核心这三层，不依赖骨架的内部（kernel、router、hub、instance、authz、transport、assembly）、扩展接口、HTTP 框架、wasmtime 和 Agix 的任何 crate；
+- 分发与信任、端口、宿主核心这三层，不依赖骨架的内部（kernel、router、hub、instance、authz、transport、host、assembly）、扩展接口、HTTP 框架、wasmtime 和 Agix 的任何 crate；
   `harnix-package` 对 `harnix-wasm` 的依赖必须是可选的，`harnix-wasm-port` 的外部依赖不超出 async-trait、serde、serde_json（tokio 只在 `socket` 下）。
 - 只有 `harnix-wasm` 链 wasmtime；它自己不依赖任何 Harnix crate，也不依赖 Agix。`harnix-wasm` 只被宿主核心、扩展进程的入口与 `harnix-package`（可选）依赖；
   宿主核心只被模式 2 的载体与扩展进程的入口依赖。

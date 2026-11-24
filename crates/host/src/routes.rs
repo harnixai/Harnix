@@ -9,7 +9,7 @@ use http_body_util::BodyExt;
 
 /// The router for one extension's routes: each request to the route whose prefix it is under,
 /// the longest such prefix.
-pub(crate) fn router(routes: Vec<RouteDecl>) -> axum::Router {
+pub fn router(routes: Vec<RouteDecl>) -> axum::Router {
     let routes = Arc::new(routes);
     axum::Router::new().fallback(move |req: axum::extract::Request| {
         let routes = routes.clone();

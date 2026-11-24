@@ -237,8 +237,13 @@ impl Extension for Packages {
 
     fn register(&self, r: &mut Registrar<'_, Config>) {
         let person = || Access::device();
+        // Switching a package on or off changes what this process serves; installing, updating
+        // or removing one changes what code it runs; deleting what one keeps cannot be undone.
+        const CONSEQUENTIAL: &[&str] = &["enable", "disable", "install", "installFile", "update", "uninstall", "clearData"];
         for (name, describe) in methods::METHODS {
-            r.method(name).access(person()).describe(describe).raw(move |call, params| methods::answer(name, call, params));
+            let method = r.method(name).access(person());
+            let method = if CONSEQUENTIAL.contains(name) { method.consequential() } else { method };
+            method.describe(describe).raw(move |call, params| methods::answer(name, call, params));
         }
         r.topic(LIST_TOPIC).access(person());
         r.topic(PROGRESS_TOPIC).access(person());

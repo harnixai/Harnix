@@ -21,10 +21,10 @@ use harnix_kernel::{ClientRegistry, Dispatch, GrantBook, Rpc, TopicChanged};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::kernel_rows::UiModules;
+use crate::ui::UiModules;
 
 /// What every extension's seat is made of: one of each service, shared.
-pub(crate) struct Seats {
+pub struct Seats {
     pub dispatch: Arc<dyn Dispatch>,
     pub grants: Arc<dyn GrantBook>,
     pub clients: Arc<dyn ClientRegistry>,
@@ -66,7 +66,7 @@ impl Seats {
 }
 
 /// Topics, published and recomputed in the hub.
-pub(crate) struct HubTopics(pub Arc<Hub>);
+pub struct HubTopics(pub Arc<Hub>);
 
 impl TopicChanged for HubTopics {
     fn changed(&self, topic: &str, params: Value) {
@@ -83,7 +83,7 @@ impl TopicPublisher for HubTopics {
 
 /// Instances as facts: what the instance registry knows of each, and the readers of what its
 /// engine writes down — the instance's own, kept with it, so what a reader read is kept too.
-pub(crate) struct InstanceViews {
+pub struct InstanceViews {
     instances: Arc<InstanceRegistry>,
 }
 
@@ -111,17 +111,8 @@ impl InstanceService for InstanceViews {
     }
 }
 
-/// This process's figures, once they are assembled.
-pub(crate) struct ProcessView(pub Arc<OnceLock<Arc<crate::process::Process>>>);
-
-impl ProcessInfo for ProcessView {
-    fn process(&self) -> Value {
-        self.0.get().map(|p| p.view()).unwrap_or(Value::Null)
-    }
-}
-
 /// The extensions' upload grants: one use each, claimed by the upload route.
-pub(crate) struct HostUploads {
+pub struct HostUploads {
     dir: PathBuf,
     grants: Mutex<HashMap<String, (PathBuf, usize)>>,
 }
@@ -178,7 +169,7 @@ impl harnix_transport::BulkStore for HostUploads {
 }
 
 /// The interface entries an extension publishes, into what `hello` tells the page.
-pub(crate) struct UiEntries(pub Arc<UiModules>);
+pub struct UiEntries(pub Arc<UiModules>);
 
 impl UiBoard for UiEntries {
     fn publish(&self, ext: &ExtId, entries: Vec<Value>) {
@@ -187,7 +178,7 @@ impl UiBoard for UiEntries {
 }
 
 /// Where the product's credentials are looked up.
-pub(crate) struct Secrets(pub Arc<dyn harnix_ext::Credentials>);
+pub struct Secrets(pub Arc<dyn harnix_ext::Credentials>);
 
 impl CredentialLookup for Secrets {
     fn secret(&self, reference: &str) -> Result<String, String> {
@@ -199,9 +190,9 @@ impl CredentialLookup for Secrets {
 /// its settings tiers. Each is made for an extension that holds what it takes, and the capability
 /// is this side's, by the name asked for: the type an extension asks through is its own to write,
 /// and says nothing.
-pub(crate) struct HostServicesRegistry {
+pub struct HostServicesRegistry {
     grants: Arc<dyn GrantBook>,
-    host: OnceLock<Weak<super::dynamic::DynamicHost>>,
+    host: OnceLock<Weak<crate::dynamic::DynamicHost>>,
     instances: Arc<InstanceRegistry>,
 }
 
@@ -210,7 +201,7 @@ impl HostServicesRegistry {
         Self { grants, host: OnceLock::new(), instances }
     }
 
-    pub fn set(&self, host: &Arc<super::dynamic::DynamicHost>) {
+    pub fn set(&self, host: &Arc<crate::dynamic::DynamicHost>) {
         let _ = self.host.set(Arc::downgrade(host));
     }
 }
@@ -229,7 +220,7 @@ impl ServiceRegistry for HostServicesRegistry {
         if name == HostServices::NAME {
             // None before the host is made, and in a process that runs no extension host.
             let host = self.host.get().and_then(Weak::upgrade).ok_or(Unserved::Unknown)?;
-            let api: Arc<dyn HostApi> = Arc::new(super::dynamic::HostFor::new(host, ext.clone()));
+            let api: Arc<dyn HostApi> = Arc::new(crate::dynamic::HostFor::new(host, ext.clone()));
             return Ok(Arc::new(api));
         }
         if name == ProviderKeyStore::NAME {

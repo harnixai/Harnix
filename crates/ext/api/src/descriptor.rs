@@ -368,6 +368,14 @@ impl MethodBuilder<'_> {
         self
     }
 
+    /// A call to it is kept in the session's timeline, allowed or not ([`Access::consequential`]):
+    /// it changes what the process is or may reach, or reads a session's inside. Say it after
+    /// [`Self::access`], which replaces the whole of how far the method is open.
+    pub fn consequential(mut self) -> Self {
+        self.access = self.access.consequential();
+        self
+    }
+
     pub fn schema(mut self, schema: Value) -> Self {
         self.schema = Some(schema);
         self

@@ -26,15 +26,15 @@ use harnix_router::names::{full_name, valid_package_id};
 use harnix_router::{Row, Router};
 use serde_json::{json, Value};
 
-use super::seat::Seats;
-use crate::kernel_rows::UiModules;
+use crate::seat::Seats;
+use crate::ui::UiModules;
 use crate::package_table::{Package, PackageTable, PackageTopic};
 
 /// The prefixes a carrier serves a package under: its interface's files.
-pub(crate) const CARRIER_ROUTES: &[&str] = &["ui"];
+pub const CARRIER_ROUTES: &[&str] = &["ui"];
 
 /// The host's side of every host component's pipes.
-pub(crate) struct DynamicHost {
+pub struct DynamicHost {
     pub packages: Arc<PackageTable>,
     pub router: Arc<Router>,
     pub seats: Arc<Seats>,
@@ -57,7 +57,7 @@ pub(crate) struct DynamicHost {
 }
 
 /// What [`DynamicHost`] is made of besides the packages' table.
-pub(crate) struct DynamicParts {
+pub struct DynamicParts {
     pub router: Arc<Router>,
     pub instances: Arc<harnix_instance::InstanceRegistry>,
     pub hub: Arc<harnix_hub::Hub>,
@@ -94,7 +94,7 @@ impl DynamicHost {
 /// own are, to frames that hold no credential — and a directory of its files, which a device
 /// reaches.
 #[derive(Default)]
-pub(crate) struct PackageRoutes(RwLock<BTreeMap<String, Vec<RouteDecl>>>);
+pub struct PackageRoutes(RwLock<BTreeMap<String, Vec<RouteDecl>>>);
 
 impl PackageRoutes {
     fn set(&self, id: &str, routes: Vec<RouteDecl>) {
@@ -132,7 +132,7 @@ impl PackageRoutes {
             Ok(uri) => *req.uri_mut() = with_query(uri, req.uri().query()),
             Err(_) => return not_found(),
         }
-        super::routes::serve(&routes, req).await
+        crate::routes::serve(&routes, req).await
     }
 }
 
@@ -144,7 +144,7 @@ fn with_query(uri: axum::http::Uri, query: Option<&str>) -> axum::http::Uri {
 }
 
 /// The host's pipes, for one component: everything it does through them is its own.
-pub(crate) struct HostFor {
+pub struct HostFor {
     host: Arc<DynamicHost>,
     by: ExtId,
 }
@@ -180,11 +180,11 @@ impl HostApi for HostFor {
     /// other component's.
     fn spawn_child(&self, id: &ExtId, req: ChildRequest) -> Rpc<ChildHandle> {
         self.registered(id)?;
-        super::spawn::spawn(&self.host.children, id, req, self.unsandboxed(), self.host.instances.replay_from())
+        crate::spawn::spawn(&self.host.children, id, req, self.unsandboxed(), self.host.instances.replay_from())
     }
 
     fn child_sandbox(&self) -> ChildSandbox {
-        super::spawn::sandboxing(self.unsandboxed())
+        crate::spawn::sandboxing(self.unsandboxed())
     }
 
     /// Only for an extension this component registered: the engine is that extension's. In the
@@ -192,7 +192,7 @@ impl HostApi for HostFor {
     async fn adopt(&self, id: &ExtId, spec: AdoptSpec) -> Rpc<Arc<dyn AdoptedEngine>> {
         self.registered(id)?;
         let sandboxed = matches!(self.child_sandbox(), ChildSandbox::On(_));
-        super::adopt::adopt(&self.host.instances, id, spec, sandboxed).await
+        crate::adopt::adopt(&self.host.instances, id, spec, sandboxed).await
     }
 
     async fn release(&self, id: &ExtId) {
@@ -229,7 +229,7 @@ fn structure(rule: &str) -> RpcError {
 
 /// What the host checks of a descriptor registered while the process runs: that it is a
 /// package's, and asks nothing a package may not.
-pub(crate) fn check(d: &ExtensionDescriptor, caps: &[Capability], router: &Router) -> Rpc<()> {
+pub fn check(d: &ExtensionDescriptor, caps: &[Capability], router: &Router) -> Rpc<()> {
     let id = d.id().as_str();
     if !matches!(d.trust(), Trust::Consent { .. }) {
         return Err(structure("its trust is not consent"));
@@ -280,7 +280,7 @@ pub(crate) fn check(d: &ExtensionDescriptor, caps: &[Capability], router: &Route
 /// A package's tool, as a session names it: the id's `.` made `_`. The same rule as
 /// `harnix_package::tool_name`, which the carriers name tools by; a second copy because this layer
 /// does not depend on the packages' crates (`layering.rs`, l11).
-pub(crate) fn session_tool_name(id: &str, tool: &str) -> String {
+pub fn session_tool_name(id: &str, tool: &str) -> String {
     format!("ext__{}__{tool}", id.replace('.', "_"))
 }
 

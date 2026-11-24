@@ -38,14 +38,14 @@ use harnix_supervise::{ChildSpec, SandboxSpec, Supervisor, Tail};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use super::Record;
+use crate::Record;
 
 /// The subcommand an extension process is.
-pub(crate) const SUBCOMMAND: &str = "ext-proc";
+pub const SUBCOMMAND: &str = "ext-proc";
 
 /// Where an extension process finds programs: the system's own, whatever this process was started
 /// with.
-pub(crate) const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// What of this process's environment an extension process is handed, when it is set.
 const PASSED: &[&str] = &["LANG", "RUST_LOG"];
@@ -58,7 +58,7 @@ type Ends = (UnixStream, Option<UnixStream>);
 
 /// The components whose own section turns the sandbox off: nothing but `sandbox = "off"` does,
 /// and whatever else is written there is the sandbox required. Each is warned of once, here.
-pub(crate) fn unsandboxed(records: &[Record]) -> BTreeSet<String> {
+pub fn unsandboxed(records: &[Record]) -> BTreeSet<String> {
     records
         .iter()
         .filter(|r| r.config.get(SANDBOX_KEY).and_then(Value::as_str) == Some("off"))
@@ -72,7 +72,7 @@ pub(crate) fn unsandboxed(records: &[Record]) -> BTreeSet<String> {
 
 /// The sandbox a component's processes start in: `off` when its section says so, else how this
 /// system applies one, or why it cannot.
-pub(crate) fn sandboxing(off: bool) -> ChildSandbox {
+pub fn sandboxing(off: bool) -> ChildSandbox {
     if off {
         return ChildSandbox::Off;
     }
@@ -85,7 +85,7 @@ pub(crate) fn sandboxing(off: bool) -> ChildSandbox {
 
 /// Start the extension process `req` asks for, as `id`, kept by a supervisor; in its sandbox
 /// unless `unsandboxed`. `replay`: where this process plays recordings back from, if it does.
-pub(crate) fn spawn(children: &Arc<ChildBindings>, id: &ExtId, req: ChildRequest, unsandboxed: bool, replay: Option<&Path>) -> Rpc<ChildHandle> {
+pub fn spawn(children: &Arc<ChildBindings>, id: &ExtId, req: ChildRequest, unsandboxed: bool, replay: Option<&Path>) -> Rpc<ChildHandle> {
     let refused = |why: String| RpcError::refused(format!("`{id}`'s extension process: {why}"));
     let program = match req.program_path() {
         Some(program) => program.clone(),

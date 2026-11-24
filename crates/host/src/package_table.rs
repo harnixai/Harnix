@@ -2,7 +2,7 @@
 //!
 //! Everything else in this crate puts rows in the route table once, at assembly. This is the one
 //! path that does so later, and it is narrow on purpose: a host component holding
-//! `extensions.manage` registers a package's descriptor ([`crate::host::dynamic`]), and this is
+//! `extensions.manage` registers a package's descriptor ([`crate::dynamic`]), and this is
 //! what that comes down to.
 //!
 //! **Registering** one package is all or nothing, one at a time (a registration or withdrawal
@@ -54,7 +54,7 @@ use serde_json::{json, Value};
 
 /// What a package's topics and spaces are kept in: the hub, or a stand-in in the tests.
 #[async_trait::async_trait]
-pub(crate) trait Surfaces: Send + Sync {
+pub trait Surfaces: Send + Sync {
     /// `false` when the topic exists already.
     async fn declare_topic(&self, name: &str, params: Vec<String>) -> bool;
     /// Subscriptions ended.
@@ -73,7 +73,7 @@ pub(crate) trait Surfaces: Send + Sync {
     }
 }
 
-pub(crate) struct HubSurfaces(pub Arc<Hub>);
+pub struct HubSurfaces(pub Arc<Hub>);
 
 #[async_trait::async_trait]
 impl Surfaces for HubSurfaces {
@@ -103,14 +103,14 @@ impl Surfaces for HubSurfaces {
 /// One of a package's topics: its name inside the package's own, and the subscription
 /// parameters it takes.
 #[derive(Debug, Clone)]
-pub(crate) struct PackageTopic {
+pub struct PackageTopic {
     pub name: String,
     pub params: Vec<String>,
 }
 
 /// One package's rows (full names), topics (by their names inside its own), spaces and consent:
 /// what installing it takes.
-pub(crate) struct Package {
+pub struct Package {
     pub id: String,
     pub rows: Vec<Row>,
     pub topics: Vec<PackageTopic>,
@@ -124,7 +124,7 @@ pub(crate) struct Package {
 
 /// One registered package, as the diagnostics list it.
 #[derive(Debug, Clone)]
-pub(crate) struct Summary {
+pub struct Summary {
     pub id: String,
     /// The component that registered it.
     pub by: String,
@@ -139,7 +139,7 @@ pub(crate) struct Summary {
 
 /// What withdrawing one took away.
 #[derive(Debug)]
-pub(crate) struct Gone {
+pub struct Gone {
     pub methods: Vec<String>,
     pub topics: Vec<String>,
     pub spaces: Vec<String>,
@@ -180,7 +180,7 @@ impl FrameSink for TopicFrames {
     }
 }
 
-pub(crate) struct PackageTable {
+pub struct PackageTable {
     router: Arc<Router>,
     surfaces: Arc<dyn Surfaces>,
     /// Where a package's consent is written, and its interface's.
@@ -246,7 +246,7 @@ impl PackageTable {
 
     /// Install one package's rows, topics and spaces, with its consent: all or nothing, one at a
     /// time.
-    pub(crate) async fn install(&self, by: &str, spec: Package) -> Result<Summary, RpcError> {
+    pub async fn install(&self, by: &str, spec: Package) -> Result<Summary, RpcError> {
         let _serial = self.serial.lock().await;
         let host = subject_of(by);
         let id = spec.id.clone();
@@ -390,7 +390,7 @@ impl PackageTable {
 }
 
 impl PackageTable {
-    pub(crate) async fn withdraw(&self, by: &str, id: &str) -> Result<Gone, RpcError> {
+    pub async fn withdraw(&self, by: &str, id: &str) -> Result<Gone, RpcError> {
         let _serial = self.serial.lock().await;
         let host = subject_of(by);
         let (summary, client) = match self.live().get(id) {
@@ -426,7 +426,7 @@ impl PackageTable {
         Ok(Gone { methods: summary.methods, topics: summary.topics, spaces: summary.spaces, subscriptions_ended: ended })
     }
 
-    pub(crate) async fn publish(&self, by: &str, id: &str, topic: &str, params: Value, value: Value) -> Result<(), RpcError> {
+    pub async fn publish(&self, by: &str, id: &str, topic: &str, params: Value, value: Value) -> Result<(), RpcError> {
         let (name, params) = {
             let live = self.live();
             let Some(package) = live.get(id).filter(|a| a.summary.by == by) else {
@@ -441,13 +441,13 @@ impl PackageTable {
         Ok(())
     }
 
-    pub(crate) fn registered(&self) -> Vec<Summary> {
+    pub fn registered(&self) -> Vec<Summary> {
         self.live().values().map(|l| l.summary.clone()).collect()
     }
 
     /// A call as the package `id`, which `by` registered, with the extensions waiting on it, by
     /// `deadline` at the latest.
-    pub(crate) async fn call_chained(
+    pub async fn call_chained(
         &self,
         by: &str,
         id: &str,
@@ -463,18 +463,18 @@ impl PackageTable {
         self.router.call(cx, method, params).await
     }
 
-    pub(crate) async fn subscribe_as(&self, by: &str, id: &str, name: &str, params: Value) -> Result<Value, RpcError> {
+    pub async fn subscribe_as(&self, by: &str, id: &str, name: &str, params: Value) -> Result<Value, RpcError> {
         self.watch(by, id, name, params, "harnix.topics.subscribe").await
     }
 
-    pub(crate) async fn unsubscribe_as(&self, by: &str, id: &str, name: &str, params: Value) -> Result<(), RpcError> {
+    pub async fn unsubscribe_as(&self, by: &str, id: &str, name: &str, params: Value) -> Result<(), RpcError> {
         self.watch(by, id, name, params, "harnix.topics.unsubscribe").await.map(|_| ())
     }
 
     /// What the package's pages in frames may call besides its own names, or `None` for none. A
     /// name a package may not reach — the hub's own, another package's, a first-party row not
     /// open to it — refuses it, setting nothing.
-    pub(crate) fn frame(&self, by: &str, id: &str, calls: Option<std::collections::BTreeSet<String>>) -> Result<(), RpcError> {
+    pub fn frame(&self, by: &str, id: &str, calls: Option<std::collections::BTreeSet<String>>) -> Result<(), RpcError> {
         self.registered_by(by, id)?;
         let ext = ext_of(id);
         if let Some(calls) = &calls {

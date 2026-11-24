@@ -127,6 +127,8 @@ impl Extension for HarnixApp {
             .raw(|c, p| with(c, |a, c| async move { a.project_status(&c, p).await }));
         r.method("projects.trust")
             .access(open())
+            // What a project's own hooks, MCP servers and settings may do starts or stops.
+            .consequential()
             .describe("trust a project, or no longer: its own hooks, MCP servers and looser settings start or stop applying")
             .raw(|c, p| with(c, |a, c| async move { a.project_trust(&c, p).await }));
         r.method("sessions.projectStatus")

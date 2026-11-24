@@ -263,7 +263,8 @@ Harnix 进程
  │                                应用自己的                                        │
  │  宿主组件                       packages · harnix-carrier-wasm · harnix-carrier-proc│
  │ ─────────────── 扩展接口 harnix-ext · harnix-engine-api ── 宿主组件接口 harnix-host-api │
- │  装配 harnix-assembly    App::builder()、profile、子命令、扩展宿主、内核自己的行     │
+ │  装配 harnix-assembly    App::builder()、profile、子命令、内核自己的行               │
+ │  宿主 harnix-host        扩展宿主：座位、生命周期、动态登记、包表、扩展进程         │
  │  传输 harnix-transport   通道、TLS、静态面、/ext/<id>/ 的挂载、配对与启动链接       │
  │  路由 harnix-router      一张路由表：方法、主题、路由；一次调用判定一次             │
  │  准入 harnix-authz       判定、审计、唯一的准入点：四种主体                        │
@@ -312,7 +313,7 @@ builder 生成，加字段、加变体都是加法；cargo feature 只加函数�
 
 ### 3.1 装配：扩展宿主与启动顺序
 
-装配（`harnix-assembly`）决定这个进程由哪些扩展组成、按什么顺序起来，并且就是**扩展宿主**：登记、迁移、启动、停用扩展，查授予，
+装配（`harnix-assembly`）决定这个进程由哪些扩展组成、按什么顺序起来，并用**扩展宿主**（`harnix-host`）：登记、迁移、启动、停用扩展，查授予，
 把描述装进路由表、中枢的主题与 space 表、传输层的路由、界面板。内核自己的几行也在这里（`harnix.hello`、`harnix.diagnostics`、`harnix.audit`、
 `harnix.extensions`、`harnix.ui`、`harnix.bulk.upload`）。
 

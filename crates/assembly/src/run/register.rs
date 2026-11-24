@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::state_files::{load_devices, DEVICES_FILE};
 use crate::pairing;
 use crate::gate::Behind;
-use crate::host::{lifecycle, Entry, Record};
+use harnix_host::{lifecycle, Entry, Record};
 use crate::kernel_rows;
 use crate::paths::Roots;
 use crate::profile::Profile;

@@ -5,7 +5,7 @@ edition      = "2021"
 rust-version = "1.88"
 license      = "Apache-2.0"
 publish      = false
-description  = "App::builder(): a Harnix process assembled from extensions, and the extension host"
+description  = "App::builder(): a Harnix process assembled from extensions"
 
 [dependencies]
 harnix-instance  = { workspace = true }
@@ -17,10 +17,10 @@ harnix-kernel    = { workspace = true }
 harnix-router    = { workspace = true }
 harnix-contract  = { workspace = true }
 harnix-ext       = { workspace = true }
+harnix-host      = { workspace = true }
 harnix-host-api  = { workspace = true }
 harnix-hub       = { workspace = true }
 harnix-transport = { workspace = true }
-# An extension process, kept (`host/spawn.rs`).
 harnix-supervise = { workspace = true }
 tokio       = { workspace = true }
 # An extension's routes, served by the transport.

@@ -436,7 +436,7 @@ fn neither_the_hub_nor_the_authorizer_names_a_topology() {
 fn the_skeleton_spells_no_engine_method() {
     let capabilities = ["engine.inspect", "engine.control", "engine.export", "engine.plugins", "engine.mcp", "engine.config.read", "engine.config.write"];
     let mut offenders = Vec::new();
-    for layer in ["hub", "instance", "kernel", "router", "assembly"] {
+    for layer in ["hub", "instance", "kernel", "router", "assembly", "host"] {
         let mut files = Vec::new();
         rust_files(&workspace_root().join("crates").join(layer).join("src"), &mut files);
         for path in files {
@@ -776,6 +776,7 @@ fn dependencies_are_read_as_cargo_reads_them() {
 fn every_harnix_dependency_resolves() {
     let crates = [
         "assembly",
+        "host",
         "instance",
         "authz",
         "carrier/shared",
@@ -863,6 +864,7 @@ mod rules {
         pub const ENGINE: &str = "harnix-engine";
         pub const SUPERVISE: &str = "harnix-supervise";
         pub const ASSEMBLY: &str = "harnix-assembly";
+        pub const HOST: &str = "harnix-host";
         pub const EXT: &str = "harnix-ext";
         pub const HOST_API: &str = "harnix-host-api";
         pub const PACKAGES: &str = "harnix-ext-packages";
@@ -894,7 +896,7 @@ mod rules {
         /// Every crate the workspace may have (C12).
         pub const ALL: &[&str] = &[
             CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE_LINK, ENGINE, SUPERVISE,
-            ASSEMBLY, EXT, HOST_API, PACKAGES, CARRIER_SHARED, CARRIER_WASM, CARRIER_PROC, PROC, PACKAGE, WASM_PORT,
+            ASSEMBLY, HOST, EXT, HOST_API, PACKAGES, CARRIER_SHARED, CARRIER_WASM, CARRIER_PROC, PROC, PACKAGE, WASM_PORT,
             WASM_HOST, WASM, CLIENT, FACADE, CLI, TESTAPP, FLOW,
             "harnix-ext-harnix-app",
             "harnix-ext-settings",
@@ -907,7 +909,7 @@ mod rules {
         /// The skeleton: what no first-party extension, carrier or extension process is part of.
         pub const SKELETON: &[&str] = &[
             CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE_LINK, ENGINE, SUPERVISE,
-            ASSEMBLY,
+            ASSEMBLY, HOST,
         ];
     }
     use krate::*;
@@ -1248,9 +1250,17 @@ mod rules {
     fn l11_assembly() {
         let allowed = [
             CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE_LINK, ENGINE, EXT, HOST_API,
-            SUPERVISE,
+            SUPERVISE, HOST,
         ];
         depends(ASSEMBLY, &allowed, &agix_and(&[]), &[]);
+    }
+
+    /// The extension host is the assembly's lower half: it names what the assembly named for it,
+    /// and not the assembly.
+    #[test]
+    fn l11_host() {
+        let allowed = [CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE, EXT, HOST_API, SUPERVISE];
+        depends(HOST, &allowed, &agix_and(&[ASSEMBLY, ENGINE_LINK]), &[]);
     }
 
     #[test]
@@ -1447,7 +1457,7 @@ mod rules {
 
     #[test]
     fn l25_supervision_is_the_instance_layers_and_the_assemblys() {
-        only_used_by(SUPERVISE, &[INSTANCE, ASSEMBLY], &[]);
+        only_used_by(SUPERVISE, &[INSTANCE, ASSEMBLY, HOST], &[]);
         assert!(member_names().iter().any(|n| n == SUPERVISE), "`{SUPERVISE}` does not exist (yet)");
     }
 
@@ -1456,7 +1466,7 @@ mod rules {
         // And the test application's, whose fake host registers a package as `packages` does; and
         // the settings extension's, for the transitional service that says where the engine's
         // settings tiers are (l14).
-        only_used_by(HOST_API, &[ASSEMBLY, PACKAGES, CARRIER_WASM, CARRIER_PROC, TESTAPP, "harnix-ext-settings"], &[]);
+        only_used_by(HOST_API, &[ASSEMBLY, HOST, PACKAGES, CARRIER_WASM, CARRIER_PROC, TESTAPP, "harnix-ext-settings"], &[]);
         assert!(member_names().iter().any(|n| n == HOST_API), "`{HOST_API}` does not exist (yet)");
     }
 
@@ -1471,7 +1481,7 @@ mod rules {
 
     #[test]
     fn l25_the_router_is_the_assemblys_alone() {
-        only_used_by(ROUTER, &[ASSEMBLY], &[]);
+        only_used_by(ROUTER, &[ASSEMBLY, HOST], &[]);
         assert!(member_names().iter().any(|n| n == ROUTER), "`{ROUTER}` does not exist (yet)");
     }
 
@@ -1540,14 +1550,43 @@ mod rules {
 
     #[test]
     fn c01_the_skeleton_knows_no_first_party_extension_but_the_assembly() {
-        let scope: Vec<&str> = SKELETON.iter().copied().filter(|c| *c != ASSEMBLY).collect();
+        let scope: Vec<&str> = SKELETON.iter().copied().filter(|c| *c != ASSEMBLY && *c != HOST).collect();
         assert_knows_no_first_party(&scope);
         assert!(member_names().iter().any(|n| n == ASSEMBLY), "`{ASSEMBLY}` does not exist (yet)");
     }
 
     #[test]
     fn c01_the_assembly_knows_none_either() {
-        assert_knows_no_first_party(&[ASSEMBLY]);
+        assert_knows_no_first_party(&[ASSEMBLY, HOST]);
+    }
+
+    /// Nor any of their methods: what a first-party row is — worth keeping in the timeline, say —
+    /// its declarer says on the row (`Access::consequential`), and the skeleton reads the row.
+    #[test]
+    fn c01_the_skeleton_names_no_first_party_method() {
+        // The capability vocabulary (`devices.manage`) is the contract's to name, and the engine's
+        // crates speak of its settings and options (`settings.prompt`), not of an extension.
+        let scope: Vec<&str> = SKELETON.iter().copied().filter(|c| ![CONTRACT, ENGINE_LINK, ENGINE].contains(c)).collect();
+        let mut offenders = Vec::new();
+        for krate in &scope {
+            for (path, text) in sources(krate) {
+                if path.ends_with("tests.rs") {
+                    continue;
+                }
+                let code = lex(&text, true);
+                for id in FIRST_PARTY_IDS {
+                    let needle = format!("\"{id}.");
+                    for (at, _) in code.match_indices(&needle) {
+                        let literal = code[at + 1..].split('"').next().unwrap_or_default();
+                        // A file's name is not a method's.
+                        if !literal.ends_with(".json") {
+                            offenders.push(format!("{} names `{literal}`", rel(&path)));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "\n{}", offenders.join("\n"));
     }
 
     #[test]
@@ -1559,7 +1598,7 @@ mod rules {
             "strip_prefix(\"harnix.\")",
         ];
         // The one place that knows how a name is built.
-        says_nothing_of(&[ROUTER, HUB, ASSEMBLY, INSTANCE, TRANSPORT], &needles, true, &|p| p.ends_with("router/src/names.rs"));
+        says_nothing_of(&[ROUTER, HUB, ASSEMBLY, HOST, INSTANCE, TRANSPORT], &needles, true, &|p| p.ends_with("router/src/names.rs"));
     }
 
     #[test]
@@ -2115,7 +2154,7 @@ pub struct OpenTuple(pub u8);
 
     #[test]
     fn the_rules_name_only_crates_that_are_listed() {
-        for name in [CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE, SUPERVISE, ASSEMBLY, EXT, HOST_API,
+        for name in [CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE, SUPERVISE, ASSEMBLY, HOST, EXT, HOST_API,
             PACKAGES, CARRIER_SHARED, CARRIER_WASM, CARRIER_PROC, PROC, PACKAGE, WASM_PORT, WASM_HOST, WASM, CLIENT, FACADE, CLI, TESTAPP] {
             assert!(ALL.contains(&name), "`{name}` is in a rule and not in the list of crates");
         }

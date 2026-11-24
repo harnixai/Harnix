@@ -299,7 +299,7 @@ mod tests {
     }
 
     /// Each extension's section is kept as written, for the extension to read as its own: whether
-    /// one is owned is known once the extensions are (`host::lifecycle`).
+    /// one is owned is known once the extensions are (`harnix_host::lifecycle`).
     #[test]
     fn an_extensions_section_is_its_own() {
         let profile = Profile::parse("[ext.probe]\ngreeting = \"hi\"\n[ext.nobody]\nx = 1\n").unwrap();

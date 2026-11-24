@@ -3,6 +3,7 @@ resolver = "2"
 exclude = ["agix", "examples"]
 members = [
     "crates/assembly",
+    "crates/host",
     "crates/wasm-host",
     "crates/package",
     "crates/proc",
@@ -53,7 +54,7 @@ members = [
 # The dependency direction is one-way and each layer is ignorant of the one
 # above it; `tests/layering.rs` asserts it rather than leaving it to review.
 #
-#   assembly ─→ router ─→ authz ─→ kernel ─→ contract (pure types, no deps)
+#   assembly ─→ host ─→ router ─→ authz ─→ kernel ─→ contract (pure types, no deps)
 #     ├───→ transport ─→ authz, kernel                 (no hub, no router: it calls a `Dispatch`)
 #     └───→ hub ─→ kernel
 #            └────→ instance → Agix
@@ -83,6 +84,7 @@ members = [
 [workspace.dependencies]
 harnix           = { path = "crates/harnix" }
 harnix-assembly  = { path = "crates/assembly" }
+harnix-host      = { path = "crates/host" }
 harnix-wasm-host = { path = "crates/wasm-host" }
 harnix-package   = { path = "crates/package" }
 harnix-proc      = { path = "crates/proc" }

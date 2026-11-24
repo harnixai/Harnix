@@ -96,8 +96,10 @@ impl Extension for Plugins {
             .access(Access::device())
             .describe("a one-shot URL to send a package's .zip to")
             .raw(|call, params| async move { upload(&call, &params) });
+        // Every lifecycle call changes what code this process runs: kept in the timeline.
         r.method("install")
             .access(Access::device())
+            .consequential()
             .describe("hand the engine an uploaded package to install")
             .raw({
                 let served = self.served.clone();
@@ -115,6 +117,7 @@ impl Extension for Plugins {
             let served = self.served.clone();
             r.method(name)
                 .access(Access::device())
+                .consequential()
                 .describe("a lifecycle call for the engine, then a re-read of what is installed")
                 .raw(move |call, params| {
                     let served = served.clone();

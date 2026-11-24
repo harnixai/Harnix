@@ -13,9 +13,9 @@ use serde_json::json;
 use crate::audit_log;
 use crate::pairing::DeviceBook;
 use crate::gate::{Behind, Diagnostics};
-use crate::host::dynamic::{DynamicHost, DynamicParts};
-use crate::host::seat::{
-    HostServicesRegistry, HostUploads, HubTopics, InstanceViews, ProcessView, Seats, Secrets, UiEntries,
+use harnix_host::dynamic::{DynamicHost, DynamicParts};
+use harnix_host::seat::{
+    HostServicesRegistry, HostUploads, HubTopics, InstanceViews, Seats, Secrets, UiEntries,
 };
 use crate::kernel_rows::UiModules;
 
@@ -105,7 +105,7 @@ pub(super) fn admit(
         clients: hub.clone(),
         topics: Arc::new(HubTopics(hub.clone())),
         instances: Arc::new(InstanceViews::new(instances.clone())),
-        process: Arc::new(ProcessView(behind.process.clone())),
+        process: Arc::new(crate::process::ProcessView(behind.process.clone())),
         bulk: uploads.clone(),
         ui: Arc::new(UiEntries(parts.ui.clone())),
         devices: parts.devices,
@@ -118,9 +118,9 @@ pub(super) fn admit(
     if parts.dynamic {
         // Every linked extension's id was registered in the table, enabled or not: one registered
         // while the process runs never takes one, or nests under one.
-        let packages = Arc::new(crate::package_table::PackageTable::new(
+        let packages = Arc::new(harnix_host::package_table::PackageTable::new(
             router.clone(),
-            Arc::new(crate::package_table::HubSurfaces(hub.clone())),
+            Arc::new(harnix_host::package_table::HubSurfaces(hub.clone())),
             grants,
         ));
         let host = DynamicHost::new(
@@ -175,6 +175,6 @@ fn audit(hub: &Arc<Hub>) -> Arc<Audit> {
     // extension entries (`session.appendEntry` on the `main` instance's link) — in order with everything else, and skippable by
     // anything that does not know what they are (concept §6.5). The ring stays for
     // the diagnostics page.
-    audit.set_sink(Box::new(audit_log::TimelineAudit::new(hub.clone(), harnix_engine::PASSTHROUGH)));
+    audit.set_sink(Box::new(audit_log::TimelineAudit::new(hub.clone())));
     audit
 }

@@ -35,12 +35,14 @@ impl Extension for Devices {
             });
         r.method("pair.complete")
             .access(Access::device())
+            .consequential()
             .describe("finish pairing with the code and the device's public key")
             .raw(|call, params| async move {
                 call.ext().devices()?.pair_complete(&require(&params, "code")?, &require(&params, "public_key")?)
             });
         r.method("revoke")
             .access(Access::device())
+            .consequential()
             .describe("forget a device and end every channel it holds")
             .raw(|call, params| async move {
                 let revoked = call.ext().devices()?.revoke(&require(&params, "device_id")?);

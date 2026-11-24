@@ -80,7 +80,8 @@ Anthropic 或兼容 OpenAI 的 API，其中一个是缺省——存在 `~/.harni
 
 ```
 crates/harnix          应用依赖的那个 crate：ext、engine、first_party、App
-crates/assembly        App::builder()：profile、启动顺序、扩展宿主、诊断
+crates/assembly        App::builder()：profile、启动顺序、诊断
+crates/host            扩展宿主：座位、生命周期、动态登记、包表、扩展进程
 crates/contract        线上词汇与扩展接口的基本类型（S1）
 crates/kernel          骨架内部的接口
 crates/router          那一张路由表

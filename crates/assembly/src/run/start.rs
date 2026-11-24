@@ -3,7 +3,7 @@
 use harnix_contract::sync::write;
 
 use super::admission::Admission;
-use crate::host::{lifecycle, Record};
+use harnix_host::{lifecycle, Record};
 
 /// Start each extension with its context. One that fails is disabled with the reason, and takes
 /// what it bound and registered with it; the rest start anyway.

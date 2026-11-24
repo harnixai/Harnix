@@ -40,7 +40,7 @@ impl Handler for Answer {
 
 /// `harnix.bulk.upload {name?, bytes?}`: a one-shot upload grant. What is too large for a frame
 /// — an attachment — goes over HTTP with the token, and the turn names the path it landed at.
-struct BulkUpload(Arc<OnceLock<Arc<crate::host::seat::HostUploads>>>);
+struct BulkUpload(Arc<OnceLock<Arc<harnix_host::seat::HostUploads>>>);
 
 #[async_trait::async_trait]
 impl Handler for BulkUpload {

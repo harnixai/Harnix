@@ -10,7 +10,7 @@ use harnix_engine_link::InstanceCarrier;
 use harnix_instance::{Built, DownLink, Factory, Facts, Ledger, Owner, Recording, RegistryConfig};
 use harnix_ext::Credentials;
 
-use crate::host::{lifecycle, Record};
+use harnix_host::{lifecycle, Record};
 use crate::paths::Roots;
 use crate::profile::Profile;
 

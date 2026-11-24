@@ -12,7 +12,7 @@ use harnix_hub::HubCell;
 use harnix_router::Router;
 use serde_json::{json, Value};
 
-use crate::host::ExtensionStatus;
+use harnix_host::ExtensionStatus;
 
 /// What the kernel's rows are answered by, filled in as each is built: the rows go in the table
 /// at registration, with every other name, before the hub or the diagnostics exist.
@@ -22,7 +22,7 @@ pub(crate) struct Behind {
     pub instances: harnix_instance::RegistryCell,
     pub hello: Arc<OnceLock<Arc<crate::kernel_rows::Hello>>>,
     pub process: Arc<OnceLock<Arc<crate::process::Process>>>,
-    pub uploads: Arc<OnceLock<Arc<crate::host::seat::HostUploads>>>,
+    pub uploads: Arc<OnceLock<Arc<harnix_host::seat::HostUploads>>>,
     pub diagnostics: Arc<OnceLock<Arc<Diagnostics>>>,
 }
 
@@ -33,7 +33,7 @@ pub(crate) struct Diagnostics {
     pub instances: harnix_instance::RegistryCell,
     pub extensions: RwLock<Vec<ExtensionStatus>>,
     /// The extensions registered while the process runs.
-    pub dynamic: OnceLock<Arc<crate::package_table::PackageTable>>,
+    pub dynamic: OnceLock<Arc<harnix_host::package_table::PackageTable>>,
     /// The router whose table `table` lists; set once it exists, and weak because the router
     /// holds the rows that hold this.
     pub router: OnceLock<Weak<Router>>,

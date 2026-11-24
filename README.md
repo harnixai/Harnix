@@ -105,7 +105,8 @@ Why it has this shape, layer by layer: [docs/concept_and_architecture.md](docs/c
 
 ```
 crates/harnix          the crate an application depends on: ext, engine, first_party, App
-crates/assembly        App::builder(): profile, start order, the extension host, diagnostics
+crates/assembly        App::builder(): profile, start order, diagnostics
+crates/host            the extension host: seats, lifecycle, dynamic registration, package table, extension processes
 crates/contract        the wire vocabulary and the extension interface's base types (S1)
 crates/kernel          the skeleton's internal interfaces
 crates/router          the one route table

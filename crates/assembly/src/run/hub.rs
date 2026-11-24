@@ -14,7 +14,7 @@ use serde_json::json;
 use super::instances::Instances;
 use crate::cli::Cli;
 use crate::gate::Behind;
-use crate::host::Record;
+use harnix_host::Record;
 use crate::kernel_rows::{Hello, UiModules, UiTopic, UI};
 use crate::paths::Roots;
 use crate::process::Process;
@@ -82,7 +82,10 @@ pub(super) async fn assemble(
     let _ = behind.instances.set(registry.clone());
     hub.serve_topic(INSTANCES_TOPIC, Vec::new(), InstanceRegistry::topic(&behind.instances)).await;
     let brand_icon = brand_icon(profile, cli.profile.as_deref());
-    let ui = Arc::new(UiModules::new(behind.diagnostics.clone()));
+    let ui = Arc::new(UiModules::new({
+        let diagnostics = behind.diagnostics.clone();
+        Arc::new(move || diagnostics.get().map(|d| d.ui_entries()).unwrap_or_default())
+    }));
     ui.notify(hub.clone());
     hub.serve_topic(UI, Vec::new(), Arc::new(UiTopic(ui.clone()))).await;
     let _ = behind.hello.set(Arc::new(Hello {

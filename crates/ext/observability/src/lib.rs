@@ -88,8 +88,9 @@ impl Extension for Observability {
     }
 
     fn register(&self, r: &mut Registrar<'_, ()>) {
-        // A person's rows about one session: for the sessions of the space the call claims.
-        let session = || Access::device().scoped(RowScope::Session);
+        // A person's rows about one session: for the sessions of the space the call claims. Every
+        // read of a session's inside is kept in its timeline: it is worth going back for.
+        let session = || Access::device().scoped(RowScope::Session).consequential();
         r.method("trace")
             .access(session())
             .describe("every model call of a session's current run, oldest first, with the tool calls each asked for")
@@ -116,11 +117,11 @@ impl Extension for Observability {
                 answer(reader.turns(&session).await)
             });
         r.method("usage")
-            .access(Access::device())
+            .access(Access::device().consequential())
             .describe("what each Agent of each session has used this run (the latest, not a total); a sleeping instance is not woken, and what it read before is marked stale")
             .raw(|call, params| async move { usage(&call, &params).await });
         r.method("usage.daily")
-            .access(Access::device())
+            .access(Access::device().consequential())
             .describe("what the tree of Agents under each session used this run, per day and model, over the last `days` days (30; at most 366) at `tz_offset_min` east of UTC; wakes nothing, as usage")
             .raw(|call, params| async move { usage_daily(&call, &params).await });
         r.method("calls")
@@ -157,12 +158,12 @@ impl Extension for Observability {
                 .raw(move |call, params| async move { change(&call, &params, method, keys).await });
         }
         r.method("process")
-            .access(Access::device())
+            .access(Access::device().consequential())
             .describe("this process's versions, uptime, memory, threads and who is connected")
             .raw(|call: Call, _| async move { Ok(call.ext().process()?.to_json()) });
         r.topic("process").computed(Some(PROCESS_EVERY), Process);
         r.method("extensions.log")
-            .access(Access::device())
+            .access(Access::device().consequential())
             .describe("each extension's log, the newest lines: by extension, least level and after a line")
             .raw(|call: Call, params| async move { call.call("harnix.extensions.log", log_params(&params)).await });
         // Its UI package defines the usage summary's sections, for others to add theirs.

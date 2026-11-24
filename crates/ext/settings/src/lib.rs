@@ -59,12 +59,15 @@ impl Extension for Settings {
             .access(Access::device())
             .describe("every editable field, its effective value, and where each tier stands")
             .raw(|call, params| async move { describe(&call, params).await });
+        // What is written into the engine's settings: where model traffic goes, what may run.
         r.method("set")
             .access(Access::device())
+            .consequential()
             .describe("write one whitelisted field into one tier, through the engine")
             .raw(|call, params| async move { set(&call, params).await });
         r.method("write")
             .access(Access::device())
+            .consequential()
             .describe("write several fields into one tier as one change, through the engine, checked whole and against a revision; `dry_run` only checks")
             .raw(|call, params| async move { write(&call, params).await });
         r.method("listModels")
@@ -73,6 +76,7 @@ impl Extension for Settings {
             .raw(|call, params| async move { list_models(&call, params).await });
         r.method("setProvider")
             .access(Access::device())
+            .consequential()
             .describe("add, edit or remove a provider in the global tier; its api_key, when sent, goes to the product's key store and never to the engine")
             .raw(|call, params| async move { set_provider(&call, params).await });
         mcp::register(r);

@@ -1,4 +1,4 @@
-//! The extension host: what turns the extensions a product lists into a running process.
+//! `harnix-host` — the extension host: what turns the extensions a product lists into a running process.
 //!
 //! An extension comes as a descriptor whatever made it: a native extension's `register`, or a
 //! package's descriptor registered while the process runs ([`dynamic`]). The host checks the
@@ -7,16 +7,21 @@
 //! — hands its declarations the kernel's services, through which its context reaches the process
 //! ([`seat`]) — and drives its lifecycle ([`lifecycle`]). An extension that fails at any step is
 //! disabled with everything it declared, and the rest go on; the diagnostics and
-//! `harnix.extensions` say which and why ([`status`]).
+//! `harnix.extensions` say which and why ([`ExtensionStatus`]).
+//!
+//! This crate is seats, lifecycle, dynamic registration, the packages' table, and the extension
+//! processes spawned or adopted; the assembly above it decides which extensions there are.
 
-pub(crate) mod adopt;
-pub(crate) mod contribution;
-pub(crate) mod dynamic;
-pub(crate) mod lifecycle;
-pub(crate) mod routes;
-pub(crate) mod seat;
-pub(crate) mod spawn;
-pub mod status;
+mod adopt;
+mod contribution;
+pub mod dynamic;
+pub mod lifecycle;
+pub mod package_table;
+pub mod routes;
+pub mod seat;
+pub mod spawn;
+mod status;
+mod ui;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,15 +34,16 @@ use harnix_router::RouteTable;
 use serde_json::Value;
 
 pub use status::{ExtensionStatus, MethodStatus};
+pub use ui::{Entries, UiModules, UI};
 
 /// One extension the product added, with what it is granted.
-pub(crate) struct Entry {
+pub struct Entry {
     pub ext: Box<dyn ErasedExtension>,
     pub granted: Vec<Capability>,
 }
 
 /// One extension, through every step of the start.
-pub(crate) struct Record {
+pub struct Record {
     pub ext: Box<dyn ErasedExtension>,
     pub manifest: Manifest,
     /// `None` for an id that is not one: refused at registration.

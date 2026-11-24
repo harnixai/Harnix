@@ -2,9 +2,10 @@
 //! the home page's global statistics. A method, and a topic computed again every few seconds while anyone
 //! watches it: memory, threads and connections change without an event to say so.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use harnix_kernel::seat::ProcessInfo;
 use harnix_hub::Hub;
 use harnix_kernel::{Rpc, TopicSource};
 use serde_json::{json, Value};
@@ -40,6 +41,16 @@ impl Process {
             obj.insert("connections".into(), json!(self.hub.connections()));
         }
         out
+    }
+}
+
+/// This process's figures, once they are assembled: what the host's seats are handed as the
+/// process information.
+pub(crate) struct ProcessView(pub Arc<OnceLock<Arc<Process>>>);
+
+impl ProcessInfo for ProcessView {
+    fn process(&self) -> Value {
+        self.0.get().map(|p| p.view()).unwrap_or(Value::Null)
     }
 }
 

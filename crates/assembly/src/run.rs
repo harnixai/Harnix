@@ -35,7 +35,7 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 use tracing_subscriber::Layer as _;
 
 use crate::cli::{self, Cli, Command, UiCommand};
-use crate::host::{lifecycle, Entry, ExtensionStatus, Record};
+use harnix_host::{lifecycle, Entry, ExtensionStatus, Record};
 use crate::paths::{RootArgs, Roots};
 use crate::profile::Profile;
 use crate::state_lock::StateLock;
@@ -119,7 +119,7 @@ pub(crate) async fn start_process(app: AppBuilder, cli: &Cli, basis: &Basis) -> 
             dynamic,
             runtime_modules: profile.ui.runtime_modules,
             package_sections,
-            unsandboxed: crate::host::spawn::unsandboxed(&records),
+            unsandboxed: harnix_host::spawn::unsandboxed(&records),
         },
         admission::Identity { name: &name, version: &version },
     );

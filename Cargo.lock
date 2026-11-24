@@ -1453,6 +1453,7 @@ dependencies = [
  "harnix-ext-observability",
  "harnix-ext-plugins",
  "harnix-ext-settings",
+ "harnix-host",
  "harnix-host-api",
  "harnix-hub",
  "harnix-instance",
@@ -1791,6 +1792,34 @@ dependencies = [
  "tokio-util",
  "tracing",
  "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "harnix-host"
+version = "0.4.7-2026111901"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "harnix-authz",
+ "harnix-contract",
+ "harnix-engine",
+ "harnix-engine-api",
+ "harnix-ext",
+ "harnix-host-api",
+ "harnix-hub",
+ "harnix-instance",
+ "harnix-kernel",
+ "harnix-router",
+ "harnix-supervise",
+ "harnix-transport",
+ "http-body-util",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

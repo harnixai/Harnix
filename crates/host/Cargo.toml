@@ -1,0 +1,36 @@
+[package]
+name = "harnix-host"
+version      = "0.4.7-2026111901"
+edition      = "2021"
+rust-version = "1.88"
+license      = "Apache-2.0"
+publish      = false
+description  = "The extension host: seats, lifecycle, dynamic registration, the packages' table, spawned and adopted extension processes"
+
+[dependencies]
+harnix-instance  = { workspace = true }
+harnix-engine-api = { workspace = true }
+harnix-engine    = { workspace = true }
+harnix-authz     = { workspace = true }
+harnix-kernel    = { workspace = true }
+harnix-router    = { workspace = true }
+harnix-contract  = { workspace = true }
+harnix-ext       = { workspace = true }
+harnix-host-api  = { workspace = true }
+harnix-hub       = { workspace = true }
+harnix-transport = { workspace = true }
+# An extension process, kept (`spawn.rs`).
+harnix-supervise = { workspace = true }
+tokio       = { workspace = true }
+# An extension's routes, served by the transport.
+axum           = { workspace = true }
+http-body-util = { workspace = true }
+async-trait = { workspace = true }
+anyhow      = { workspace = true }
+tracing     = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+uuid        = { workspace = true }
+
+[dev-dependencies]
+tempfile    = { workspace = true }

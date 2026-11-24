@@ -23,9 +23,7 @@ mod cli;
 mod ext_log;
 mod pairing;
 mod gate;
-mod host;
 mod kernel_rows;
-mod package_table;
 mod paths;
 mod process;
 mod profile;
@@ -38,9 +36,9 @@ use std::sync::Arc;
 use harnix_contract::s1::Capability;
 use harnix_ext::{Credentials, Extension, ExtensionSet};
 
-use host::Entry;
+use harnix_host::Entry;
 
-pub use host::{ExtensionStatus, MethodStatus};
+pub use harnix_host::{ExtensionStatus, MethodStatus};
 
 /// The version of Harnix this binary was built with.
 pub const HARNIX_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -82,7 +80,7 @@ pub mod testing {
     pub use harnix_kernel::GrantTable;
     pub use harnix_router::Router;
 
-    use crate::host::Entry;
+    use harnix_host::Entry;
 
     /// The extensions registered, and the router over the kernel's rows and theirs. Nothing behind
     /// the kernel's rows is up: a call the router lets through to one answers `INTERNAL_ERROR`, and
@@ -126,14 +124,14 @@ pub mod testing {
         /// What the host checks of a package's descriptor registered while the process runs,
         /// against these rows: `Ok` where it would go on to install it.
         pub fn check_package(&self, d: &harnix_ext::ExtensionDescriptor, caps: &[Capability]) -> Result<(), RpcError> {
-            crate::host::dynamic::check(d, caps, &self.router)
+            harnix_host::dynamic::check(d, caps, &self.router)
         }
     }
 
     /// The name a session sees a package's tool by, as the host's check of a descriptor spells it:
     /// a test holds it to `harnix_package::tool_name`.
     pub fn session_tool_name(id: &str, tool: &str) -> String {
-        crate::host::dynamic::session_tool_name(id, tool)
+        harnix_host::dynamic::session_tool_name(id, tool)
     }
 
     /// The route table a product would serve, without starting anything: every row, in the shape
@@ -215,7 +213,7 @@ pub mod testing {
 
         /// Stop it: the extensions in reverse, then the hub and the instances.
         pub async fn shutdown(self) {
-            crate::host::lifecycle::stop(&self.started.records).await;
+            harnix_host::lifecycle::stop(&self.started.records).await;
             self.started.hub.shutdown().await;
             self.started.instances.shutdown().await;
         }

@@ -98,15 +98,17 @@ pub(crate) fn rows(hub: &HubCell, table: &'static [PassthroughRow]) -> Vec<HubRo
             settings: row.settings,
             context_request: row.context_request,
         };
+        // What the table says is worth keeping in the session's timeline when it is let through.
+        let kept = |access: Access| if row.audited { access.consequential() } else { access };
         match &row.access {
-            RowAccess::Device(scope) => Some(engine(hub, row.name, Access::device().with_extensions().scoped(*scope), through)),
-            RowAccess::Capability(cap, scope) => Some(engine(hub, row.name, Access::capability(cap.clone()).scoped(*scope), through)),
+            RowAccess::Device(scope) => Some(engine(hub, row.name, kept(Access::device().with_extensions().scoped(*scope)), through)),
+            RowAccess::Capability(cap, scope) => Some(engine(hub, row.name, kept(Access::capability(cap.clone()).scoped(*scope)), through)),
             RowAccess::Refused { why, capability } => {
                 let access = match capability {
                     Some(cap) => Access::capability(cap.clone()).refusing(why),
                     None => Access::refused(why),
                 };
-                Some(engine(hub, row.name, access, through))
+                Some(engine(hub, row.name, kept(access), through))
             }
             RowAccess::HubOwned(why) => Some(HubRow::Method {
                 name: row.name,

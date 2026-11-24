@@ -15,8 +15,8 @@ use harnix_router::{IdKind, Row, RouteTable};
 use serde_json::Value;
 use tracing::Instrument;
 
-use super::seat::Seats;
-use super::{Entry, ExtensionStatus, Record};
+use crate::seat::Seats;
+use crate::{Entry, ExtensionStatus, Record};
 
 /// Every extension's id and the capabilities each defines, before any row goes in (a row may
 /// require what an extension after it defines); then what each was granted, checked against what
@@ -68,7 +68,7 @@ fn check_grants(entries: &[(Manifest, Vec<Capability>)], table: &mut RouteTable)
 /// extension; a grant that does not hold, or a profile section no extension here owns, refuses
 /// the start — but for a section named with a package's id where an extension may register
 /// packages (`extensions.manage`): that one is the packages' configuration.
-pub(crate) fn register(
+pub fn register(
     entries: Vec<Entry>,
     table: &mut RouteTable,
     grants: &GrantTable,
@@ -171,7 +171,7 @@ fn check_native(d: &ExtensionDescriptor) -> Result<(), String> {
 }
 
 /// One descriptor's methods, topics and routes in the table, all or none.
-pub(crate) fn install(d: &ExtensionDescriptor, table: &mut RouteTable) -> Result<(), String> {
+pub fn install(d: &ExtensionDescriptor, table: &mut RouteTable) -> Result<(), String> {
     let mut rows: Vec<Row> = d
         .methods()
         .iter()
@@ -189,7 +189,7 @@ pub(crate) fn install(d: &ExtensionDescriptor, table: &mut RouteTable) -> Result
 }
 
 /// Migrate every enabled extension, in order: its directory made, then its own migration.
-pub(crate) async fn migrate(records: &mut [Record], table: &mut RouteTable) {
+pub async fn migrate(records: &mut [Record], table: &mut RouteTable) {
     for record in records.iter_mut().filter(|r| r.is_enabled()) {
         if let Err(e) = std::fs::create_dir_all(&record.data_dir) {
             let reason = format!("its data directory {}: {e}", record.data_dir.display());
@@ -214,23 +214,23 @@ pub(crate) async fn migrate(records: &mut [Record], table: &mut RouteTable) {
 /// extension: one that fails to start after the instance was built keeps its scenes there until
 /// the next start; its tools are withdrawn from sessions built after, and its hooks and gates let
 /// everything through from then on.
-pub(crate) fn main_contribution(records: &[Record]) -> EngineContribution {
+pub fn main_contribution(records: &[Record]) -> EngineContribution {
     let mut all = EngineContribution::new();
     for record in records.iter().filter(|r| r.is_enabled()) {
         let Some(d) = &record.descriptor else { continue };
         for c in [d.engine(), d.engine_everywhere()].into_iter().flatten() {
-            super::contribution::merge(&mut all, &super::contribution::gated(c, record.enabled.clone(), record.changed.clone()));
+            crate::contribution::merge(&mut all, &crate::contribution::gated(c, record.enabled.clone(), record.changed.clone()));
         }
     }
     all
 }
 
 /// What the enabled extensions give every engine this process builds or spawns: tool providers.
-pub(crate) fn everywhere(records: &[Record]) -> Vec<Arc<dyn ToolProvider>> {
+pub fn everywhere(records: &[Record]) -> Vec<Arc<dyn ToolProvider>> {
     let mut providers = Vec::new();
     for record in records.iter().filter(|r| r.is_enabled()) {
         let Some(c) = record.descriptor.as_ref().and_then(|d| d.engine_everywhere()) else { continue };
-        let c = super::contribution::gated(c, record.enabled.clone(), record.changed.clone());
+        let c = crate::contribution::gated(c, record.enabled.clone(), record.changed.clone());
         providers.extend(c.providers().iter().cloned());
     }
     providers
@@ -239,7 +239,7 @@ pub(crate) fn everywhere(records: &[Record]) -> Vec<Arc<dyn ToolProvider>> {
 /// Start each enabled extension, in order, seated first. One that fails is disabled with the
 /// reason, and takes what it registered with it; the rest start anyway. Answers the ids that
 /// failed.
-pub(crate) async fn start(records: &mut [Record], seats: &Seats) -> Vec<String> {
+pub async fn start(records: &mut [Record], seats: &Seats) -> Vec<String> {
     let mut failed = Vec::new();
     for record in records.iter_mut().filter(|r| r.is_enabled()) {
         let (Some(id), Some(d)) = (record.id.clone(), record.descriptor.as_ref()) else { continue };
@@ -261,7 +261,7 @@ pub(crate) async fn start(records: &mut [Record], seats: &Seats) -> Vec<String> 
 }
 
 /// Stop the enabled extensions in reverse: a later one may depend on an earlier one.
-pub(crate) async fn stop(records: &[Record]) {
+pub async fn stop(records: &[Record]) {
     for record in records.iter().rev().filter(|r| r.is_enabled()) {
         match &record.id {
             Some(id) => record.ext.stop().instrument(span(id)).await,

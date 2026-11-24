@@ -29,6 +29,7 @@ pub(crate) fn of(table: &RouteTable) -> Value {
                     "scope": access.scope().as_str(),
                     "refused": access.refusal(),
                     "hub_owned": access.is_hub_owned(),
+                    "consequential": access.is_consequential(),
                 },
             });
             (row.kind(), name.to_string(), value)

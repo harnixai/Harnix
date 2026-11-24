@@ -38,3 +38,44 @@ fn the_harnix_apps_route_table_is_the_snapshot() {
         path.display()
     );
 }
+
+/// The calls kept in a session's timeline when they are let through, not only when refused: each
+/// row's declarer says so (`Access::consequential`), and this is the whole set the Harnix app has.
+/// A row added to it, or taken out, is a decision about what the record shows.
+#[test]
+fn what_is_kept_in_the_timeline_is_what_changes_the_process_or_reads_a_sessions_inside() {
+    let table = harnix::testing::describe(the_harnix_app()).expect("the Harnix app registers");
+    let kept: Vec<&str> = table["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["access"]["consequential"] == Value::Bool(true))
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    let lifecycle = ["install", "uninstall", "enable", "disable", "reload"];
+    let mut expected: Vec<String> = vec![
+        "devices.pair.complete", "devices.revoke",
+        "settings.set", "settings.write", "settings.setProvider",
+        "harnix.session.delete",
+        "harnix.instances.create", "harnix.instances.stop", "harnix.instances.restart", "harnix.instances.inheritProviders",
+        "harnix-app.projects.trust",
+        "engine.config.set", "engine.config.update", "engine.config.setProvider", "engine.config.reload",
+        "engine.project.trust",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    expected.extend(lifecycle.iter().map(|c| format!("plugins.{c}")));
+    expected.extend(lifecycle.iter().map(|c| format!("engine.plugin.{c}")));
+    expected.extend(["enable", "disable", "install", "installFile", "update", "uninstall", "clearData"].map(|c| format!("packages.{c}")));
+    // Every read of a session's inside, and of this process.
+    expected.extend(
+        table["rows"].as_array().unwrap().iter().filter(|r| r["kind"] == "method").filter_map(|r| r["name"].as_str()).filter(|n| n.starts_with("observability.")).map(String::from),
+    );
+    let mut expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+    expected.sort();
+    expected.dedup();
+    let mut kept = kept;
+    kept.sort();
+    assert_eq!(kept, expected);
+}

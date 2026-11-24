@@ -105,6 +105,14 @@ where
     }
 }
 
+/// `row`, its calls kept in the session's timeline when they are let through.
+fn kept(row: HubRow) -> HubRow {
+    match row {
+        HubRow::Method { name, owner, access, handler } => HubRow::Method { name, owner, access: access.consequential(), handler },
+        other => other,
+    }
+}
+
 /// [`own`], for extensions and the kernel alone: a device is refused by the row, so
 /// `harnix.reachable` does not list it.
 fn own_ext<F, Fut>(hub: &HubCell, name: &'static str, scope: RowScope, checked: bool, f: F) -> HubRow
@@ -261,7 +269,8 @@ impl Hub {
             // Intercepted engine methods, the hub's semantics: still the device's to ask for.
             own_session(hub, "harnix.session.interrupt", |h, _, p| async move { h.interrupt(p).await }),
             own_session(hub, "harnix.session.close", |h, _, p| async move { h.close_or_delete(p, false).await }),
-            own_session(hub, "harnix.session.delete", |h, _, p| async move { h.close_or_delete(p, true).await }),
+            // Deleting a session cannot be undone: kept in the timeline when it is let through.
+            kept(own_session(hub, "harnix.session.delete", |h, _, p| async move { h.close_or_delete(p, true).await })),
         ];
         rows.extend(
             HUB_TOPICS

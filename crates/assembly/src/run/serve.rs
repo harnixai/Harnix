@@ -12,7 +12,7 @@ use super::state_files::write_token;
 use super::Basis;
 use crate::cli::Cli;
 use crate::pairing;
-use crate::host::Record;
+use harnix_host::Record;
 
 /// A process that serves: the listeners' task, how to stop it, and the channels it has open.
 pub(super) struct Serving {
@@ -62,7 +62,7 @@ pub(super) async fn serve(
         .filter(|d| !d.routes().is_empty())
         .map(|d| harnix_transport::ExtRoutes {
             id: d.id().to_string(),
-            router: crate::host::routes::router(d.routes().to_vec()),
+            router: harnix_host::routes::router(d.routes().to_vec()),
         })
         .collect();
     let bulk: Arc<dyn harnix_transport::BulkStore> = admission.seats.bulk.clone();
