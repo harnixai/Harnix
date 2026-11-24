@@ -62,6 +62,7 @@ something.
 | `app-board` | The showcase's `board {}`: its tool that asks the backend for its state with `host.call` (`tests/live/api/packages-backend.spec.ts`), then a line of text. Recorded |
 | `app-backend-session` | One call, text only: "The showcase's backend started this conversation." — the session the showcase's backend creates and prompts (`session.start`). Made from `app-echo`'s first request by a script |
 | `app-spawn-echo` | A spawned daemon's session calls `ext__example_showcase__echo {text: showcase-over-mcp}` — the showcase's tool, registered on the daemon's socket by this process — then a line of text. Made the same way |
+| `app-runext` | The model calls `RunExt {command: "showcase-steps step 1"}` — the showcase's plugin command, read-only, run without an ask (`tests/live/api/packages-agent-part.spec.ts`) — then a line of text. Made from `app-echo` by hand: only the tool, its input and the text differ |
 | `thinks-first` | "fixture ready" after a line of thinking that names it: the thinking row. The `says-ready` of before it was recorded again (Agix 0.1.0, the `code` scene), kept as it was because the provider of the recorded ones streams no thinking text. Hand-made in that sense: its requests are another scene's |
 | `says-markdown` | A reply in markdown: a `sh` code block, a table and a link — what the conversation draws of a reply. Recorded |
 | `asks-a-question` | The `code` scene's `AskUserQuestion` (header Color, options `r` red and `b` blue), answered `b`; then the model says "blue": the question card, and the answer told to every watcher (`ask_answered`). Recorded, its answer given by `api/recorded.ts` |
@@ -77,6 +78,8 @@ something.
   recording; a real recording would hold that round.
 - `streams-output`: the Monitor's lines go back to the model as turns of their own, as many as the
   timing makes, so no two recordings are alike; the hand-made one keeps the one call the suites expect.
+- `app-runext`: nothing stops recording it; it waits for a run of `record-fixture.mjs` on the binary
+  that hosts applications, the showcase installed, as `app-echo` was made.
 - `calls-a-native-tool`, the `flow-*` ones, `app-spawn-echo`, `app-backend-session`: the session is not
   one `record-fixture.mjs` makes — it lives on a template instance or a spawned daemon, or a flow's
   station or the showcase's backend creates and prompts it — and the flows' calls (`flow_submit` with
