@@ -102,7 +102,7 @@ test("a second module with a taken id is refused at registration", TAGS, async (
 
 test("the diagnostics page says what is there and what is not", TAGS, async () => {
   const report = await api.call("harnix.diagnostics");
-  expect(report.versions.ext_api).toBe(1);
+  expect(report.versions.ext_api).toBe(2);
   expect(report.versions.app.name).toBe("harnix-testapp");
   expect(report.versions.agix.version).toBeTruthy();
   // The engine's own account of itself, from `main`'s handshake: what it can do and its modules.

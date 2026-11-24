@@ -42,8 +42,8 @@ pub mod ui;
 
 /// The number the documentation and `--version` print for this interface. Not a compile-time
 /// check — an assertion an author writes against it is always true — compatibility is the
-/// crate's version: from 0.4.4 on this interface only grows.
-pub const EXT_API_VERSION: u32 = 1;
+/// crate's version: it goes up when the interface breaks, and between two of them it only grows.
+pub const EXT_API_VERSION: u32 = 2;
 
 pub use bulk::{Bulk, UploadGrant};
 pub use call::{Call, Deadline};

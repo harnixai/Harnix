@@ -48,7 +48,7 @@
 pub use harnix_ext::engine;
 
 /// The extension interface: [`ext::Extension`], its registrar and descriptor, its context.
-/// Stable from 0.4.4 on: it only grows.
+/// Stable between two of its versions (`ext::EXT_API_VERSION`): it only grows.
 pub use harnix_ext as ext;
 
 /// Harnix's own extensions, each granted what Harnix grants it: the source is Harnix's own grant
