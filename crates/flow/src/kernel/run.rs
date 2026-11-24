@@ -829,6 +829,7 @@ impl RunRecord {
             trigger: self.trigger.clone(),
             shown_in: self.shown_in.clone(),
             worktree: self.worktree.clone(),
+            deleting: false,
         }
     }
 }
@@ -926,6 +927,10 @@ pub struct RunSummary {
     /// Its worktree, branch and what became of them (`RunRecord::worktree`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeRec>,
+    /// Being deleted: what it left is being taken away. A list leaves it out unless asked
+    /// ([`RunQuery::deleting`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleting: bool,
 }
 
 /// Which runs to list. Every field set must match.
@@ -940,6 +945,12 @@ pub struct RunQuery {
     pub parent: Option<String>,
     /// Runs of this project (`project_root`, as the run was given it; a trailing `/` aside).
     pub project: Option<String>,
+    /// Runs that ended before this instant (epoch ms): finished or cancelled earlier. A run that
+    /// has not ended does not match.
+    pub ended_before: Option<u64>,
+    /// Runs being deleted, instead of the others: a list leaves them out unless this says so —
+    /// for a host taking up a deletion that did not finish.
+    pub deleting: bool,
     /// The newest `limit` runs.
     pub limit: Option<usize>,
 }
@@ -958,6 +969,10 @@ impl RunQuery {
                     .as_deref()
                     .is_some_and(|r| same_root(r, p))
             })
+            && self
+                .ended_before
+                .is_none_or(|t| s.finished_at.is_some_and(|f| f < t))
+            && self.deleting == s.deleting
     }
 
     /// Filter, order newest first, and cut to `limit` — what a store returns.

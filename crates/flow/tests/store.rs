@@ -114,6 +114,7 @@ async fn contract(s: &dyn RunStore) {
     let mut a4 = a2.clone();
     a4.rev = 3;
     a4.status = RunStatus::Finished;
+    a4.finished_at = Some(25);
     s.commit(&ChangeSet {
         records: vec![(b.clone(), None), (a4, Some(2))],
         history: vec![hist("demo-2", 1, "create"), hist("demo-1", 3, "finish")],
@@ -157,6 +158,13 @@ async fn contract(s: &dyn RunStore) {
         ..Default::default()
     };
     assert_eq!(ids(s.list(&q).await.unwrap()), ["other-1"]);
+    // Ended before an instant: a run still going never matches.
+    let ended = |t| RunQuery { ended_before: Some(t), ..Default::default() };
+    assert_eq!(ids(s.list(&ended(26)).await.unwrap()), ["demo-1"]);
+    assert!(s.list(&ended(25)).await.unwrap().is_empty());
+    // Nothing is being deleted: asking for those lists none.
+    let deleting = RunQuery { deleting: true, ..Default::default() };
+    assert!(s.list(&deleting).await.unwrap().is_empty());
 }
 
 #[tokio::test]
