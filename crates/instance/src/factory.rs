@@ -121,7 +121,11 @@ impl harnix_engine_link::ChainSource for TurnSource {
 impl Factory {
     pub fn new(credential: Resolve) -> anyhow::Result<Self> {
         let program = std::env::current_exe()?;
-        let socket_dir = std::env::temp_dir().join(format!("harnix-{}", std::process::id()));
+        // One directory a factory: a factory dropped takes its directory with it, and another in
+        // the same process (the tests make many) must not lose its own.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let socket_dir = std::env::temp_dir().join(format!("harnix-{}-{n}", std::process::id()));
         create_private_dir(&socket_dir)?;
         Ok(Self {
             program,
@@ -281,7 +285,6 @@ impl Factory {
                     active_scenes: harnix_engine::active_scenes(&engine.scene, &engine.scenes),
                     scene: Some(engine.scene.clone()),
                     model: Some(engine.model.clone()),
-                    ..Facts::default()
                 };
                 Ok(Built::supervised(daemon, facts))
             }
