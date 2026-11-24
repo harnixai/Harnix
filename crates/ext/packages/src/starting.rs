@@ -241,8 +241,17 @@ pub(crate) async fn install(state: &State, path: &Path, disclosed: &Disclosure, 
 }
 
 /// Move an installed package to the version in `path`, and rewrite its record. The installed
-/// version is put back if it cannot be.
-pub(crate) async fn update(state: &State, record: &InstallRecord, path: &Path, disclosed: &Disclosure) -> Rpc<Value> {
+/// version is put back if it cannot be. `replacing` is a dev reinstall from a file (source
+/// `file`): the same version may be put over itself, as a rebuild is; its files are set aside
+/// meanwhile and come back on a failure.
+pub(crate) async fn update(
+    state: &State,
+    record: &InstallRecord,
+    path: &Path,
+    disclosed: &Disclosure,
+    replacing: bool,
+) -> Rpc<Value> {
+    let source = if replacing { "file" } else { "store" };
     let id = ext_id(&record.id)?;
     let fingerprint = state.carrier.fingerprint();
     let inspected = package::inspect(path, &fingerprint).map_err(refused)?;
@@ -254,22 +263,32 @@ pub(crate) async fn update(state: &State, record: &InstallRecord, path: &Path, d
     instances_named(state, &inspected.manifest)?;
     tools_named(state, &inspected.manifest)?;
     let version = inspected.manifest.package.version.clone();
-    if version == record.version {
+    let same = version == record.version;
+    if same && !replacing {
         return Err(refused(format!("`{}` {version} is the version installed", record.id)));
     }
     let package_dir = state.package_dir(&record.id);
     let old_root = package_dir.join(&record.version);
     package::inspect_dir(&old_root).map_err(|e| internal(format!("the installed `{}`: {e}", record.id)))?;
     let new_root = package_dir.join(&version);
-    // What an update that did not finish may have left.
-    let _ = std::fs::remove_dir_all(&new_root);
+    // What an update that did not finish may have left; a rebuild of the same version sets the
+    // installed files aside instead, for the failure that puts them back.
+    let aside = package_dir.join(format!("{}.replaced", record.version));
+    if same {
+        let _ = std::fs::remove_dir_all(&aside);
+    } else {
+        let _ = std::fs::remove_dir_all(&new_root);
+    }
     // From here on the installed version is taken down: a failure says what became of it.
     state.carrier.stop(&id, StopReason::Updating).await;
     state.carrier.unplace(&state.cx, &recorded(state, record)?).await?;
+    if same {
+        std::fs::rename(&old_root, &aside).map_err(|e| internal(format!("{}: {e}", old_root.display())))?;
+    }
     let mut next = InstallRecord {
         version: version.clone(),
         title: inspected.manifest.package.title.clone(),
-        parts: parts(Value::Null, verified.trust.as_str(), "store"),
+        parts: parts(Value::Null, verified.trust.as_str(), source),
         // Another version: what the store said of the last one is not said of this.
         revoked: None,
         reason: None,
@@ -289,10 +308,10 @@ pub(crate) async fn update(state: &State, record: &InstallRecord, path: &Path, d
                 // It stays switched off, as it was.
                 state.carrier.stop(&id, StopReason::Disabled).await;
             }
-            if let Err(e) = std::fs::remove_dir_all(&old_root) {
+            if let Err(e) = std::fs::remove_dir_all(if same { &aside } else { &old_root }) {
                 tracing::warn!(package = %record.id, error = %e, "the old version's files were not removed");
             }
-            let next = InstallRecord { parts: parts(placed, verified.trust.as_str(), "store"), ..next };
+            let next = InstallRecord { parts: parts(placed, verified.trust.as_str(), source), ..next };
             write_one(&state.dir, &next)?;
             tracing::info!(package = %next.id, from = %record.version, to = %next.version, downgrade = disclosed.downgrade, "package updated");
             Ok(json!({
@@ -300,6 +319,7 @@ pub(crate) async fn update(state: &State, record: &InstallRecord, path: &Path, d
                 "version": next.version,
                 "from": record.version,
                 "downgrade": disclosed.downgrade,
+                "source": source,
                 "title": next.title,
                 "enabled": next.enabled,
                 "trust": verified.trust.as_str(),
@@ -309,10 +329,14 @@ pub(crate) async fn update(state: &State, record: &InstallRecord, path: &Path, d
         Err(e) => {
             tracing::warn!(package = %record.id, error = %e.message, "the update failed; putting the installed version back");
             let _ = std::fs::remove_dir_all(&new_root);
+            if same {
+                let _ = std::fs::rename(&aside, &old_root);
+            }
             if let Err(again) = crate::skills::sync(&package_dir, &old_root) {
                 tracing::warn!(package = %record.id, error = %again.message, "the installed version's skills were not put back");
             }
-            let back = InstallRecord { parts: parts(Value::Null, record.trust(), "store"), ..record.clone() };
+            let kept = record.parts.get("source").and_then(Value::as_str).unwrap_or(source);
+            let back = InstallRecord { parts: parts(Value::Null, record.trust(), kept), ..record.clone() };
             let restored = match installed(state, &back, None) {
                 Ok(old) => match state.carrier.start(&*state.host, &state.cx, old).await {
                     Ok(running) => {

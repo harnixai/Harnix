@@ -15,7 +15,7 @@ pub(crate) const METHODS: &[(&str, &str)] = &[
     ("list", "every installed package, what its carrier says of it, and every extension registered while the process runs"),
     ("enable", "switch a package on and start it"),
     ("disable", "stop a package and switch it off"),
-    ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one"),
+    ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one; under dev `replace` puts it over the installed one of its id"),
     ("uninstall", "stop a package, take back what it put in place, delete its directory"),
     ("catalog", "what the store offers this Harnix, and what of it is installed"),
     ("install", "install from the store: disclosed first, installed on consent to that digest"),
@@ -43,20 +43,39 @@ pub(crate) async fn answer(name: &'static str, call: Call, params: Value) -> Rpc
     answer
 }
 
-/// `packages.installFile {path}`.
+/// `packages.installFile {path, replace?}`.
 async fn install_file(state: &State, params: Value) -> Rpc<Value> {
     let path = params
         .get("path")
         .and_then(Value::as_str)
         .map(PathBuf::from)
         .ok_or_else(|| RpcError::invalid_params("missing path"))?;
+    let replace = params.get("replace").and_then(Value::as_bool) == Some(true);
+    if replace && !state.dev {
+        return Err(RpcError::refused(
+            "`replace` puts a package over the installed one of its id, and needs \
+             `[ext.packages] dev = true`: that is for developing a package; a release moves with \
+             `packages.update`",
+        ));
+    }
     let _serial = state.serial.lock().await;
-    let disclosed = state.admission.disclose(&path, None, &state.carrier.fingerprint())?;
+    let fingerprint = state.carrier.fingerprint();
+    let disclosed = state.admission.disclose(&path, None, &fingerprint)?;
     if !disclosed.trust.signed() && !state.dev {
         return Err(RpcError::refused(
             "the package is unsigned, and installing an unsigned package from a file needs \
              `[ext.packages] dev = true`: that is for developing a package, not for installing one",
         ));
+    }
+    if replace {
+        if let Ok(record) = read_one(&state.dir, &disclosed.id) {
+            // The update's way: the data and the record's consent stay, the version is swapped.
+            let package_dir = state.package_dir(&record.id);
+            let disclosed = state
+                .admission
+                .disclose(&path, Some((record.version.as_str(), package_dir.as_path())), &fingerprint)?;
+            return starting::update(state, &record, &path, &disclosed, true).await;
+        }
     }
     refuse_installed(&state.dir, &disclosed.id)?;
     starting::install(state, &path, &disclosed, "file").await
@@ -171,7 +190,7 @@ async fn from_store(state: &State, params: Value, updating: bool) -> Rpc<Value> 
         }
         match &installed {
             None => starting::install(state, &package, &disclosed, "store").await,
-            Some(record) => starting::update(state, record, &package, &disclosed).await,
+            Some(record) => starting::update(state, record, &package, &disclosed, false).await,
         }
     }
     .await;

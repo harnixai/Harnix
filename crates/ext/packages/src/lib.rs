@@ -17,10 +17,12 @@
 //!   the `process` carrier — the sandbox its processes start in (`sandbox`: `{"mode": "on",
 //!   "mechanism"}`, `{"mode": "off"}`, or `{"mode": "unavailable", "why"}`, when none starts),
 //!   which each package's entry repeats as `sandbox: "<mode>"`.
-//! - `packages.installFile {path}` — install a local `.hxext`. A signed one (by the store, or by a
+//! - `packages.installFile {path, replace?}` — install a local `.hxext`. A signed one (by the store, or by a
 //!   publisher the profile trusts) is verified and installed; an unsigned one only with
 //!   `[ext.packages] dev = true`, the developer's door and nobody else's. All or nothing: a step
-//!   that fails undoes the ones before it.
+//!   that fails undoes the ones before it. `replace: true` (only under `dev`) puts the file over
+//!   the installed package of its id, the same version included: the update's way, so its data
+//!   and the consent in its record stay; without `dev` it is refused.
 //! - `packages.catalog` — what the store (`[ext.packages] store`) offers this Harnix, and what of it
 //!   is installed here: an installed version the store has withdrawn (revoked, or older than its
 //!   `min_version`) is flagged there, and its record keeps the flag (`revoked`) for the list.

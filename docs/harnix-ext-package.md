@@ -652,7 +652,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
   点了带 `allow_downgrade` 去问，披露里那条降级警示同意了才回去。
 - **卸载**：`packages.uninstall {id}`：停下，撤掉安装放进去的一切（Agix 插件、skill、界面），删掉它的目录，连同数据。
 - **清数据**：`packages.clearData {id}`：只删它存的东西（`run/` 下的数据目录与 kv）；在跑的先停、清完再起（`init` 从空开始）。
-- **从文件装**：`packages.installFile {path}`：签了的验签后装；未签名的只在 `[ext.packages] dev = true` 时装。
+- **从文件装**：`packages.installFile {path, replace?}`：签了的验签后装；未签名的只在 `[ext.packages] dev = true` 时装。`replace: true` 也只在 `dev` 时认：同 id 已装就走更新的路换上这个文件（版本号相同也行），数据与记录里的同意保留；没开 `dev` 就拒。
 - **界面**：设置 → 扩展包（`@harnix/packages`：装、升、卸、启停、同意、数据大小与清空；披露是一个模态框），设置 → 诊断里的「扩展包运行状况」（只看，[Harnix app](harnix-app.md) §12.1）。
   模式 3 的行带「无沙箱」标记（沙箱没套上时），`off` 与 `unavailable` 标红并带原因。
 - 产品可以换自己的商店（`[ext.packages] store`）与受信发布者，也可以不开商店，只用开发模式的 `installFile`。
@@ -846,7 +846,7 @@ interface host {
 | 方法 | 参数 | 答 | 要知道的 |
 |---|---|---|---|
 | `list` | — | 快照（下） | |
-| `installFile` | `path` | `{id, version, title, enabled, trust, source: "file", installed}` | 未签名的要 `[ext.packages] dev = true`；同 id 已装就拒（先卸载）；全有或全无 |
+| `installFile` | `path`、`replace?` | `{id, version, title, enabled, trust, source: "file", installed}` | 未签名的要 `[ext.packages] dev = true`；同 id 已装就拒（先卸载），除非 `replace: true` 且开着 `dev`（换上，数据与同意保留，答 `{id, version, from, source: "file", updated, …}`）；全有或全无 |
 | `catalog` | — | `{name, expires, store, fingerprint, packages: [{id, title, publisher, description, min_version, latest, installable, capabilities, versions: [{version, harnix_api, installable, revoked, engines}], installed?, installed_revoked?}]}` | 目录没签、签名不对、过期都拒；`installed` 是这里装着的版本，`installed_revoked` 是商店撤了它的理由（没撤是 `null`），也记进安装记录 |
 | `install` | `id`，`version?`，`consent?` | 第一次（或同意过期）：`{id, version, consent: "required", digest, disclosure, changed}`；同意对得上：`{id, version, title, enabled: true, trust, source: "store", installed}` | 已装就拒（用 `update`）；全有或全无 |
 | `update` | `id`，`version?`，`consent?`，`allow_downgrade?` | 已是最新：`{id, version, latest, up_to_date: true}`；多要能力或降级：同 `install` 的第一步；否则 `{id, version, from, downgrade, title, enabled, trust, updated}` | 数据保留，失败放回原版本；降级要 `allow_downgrade: true` |
