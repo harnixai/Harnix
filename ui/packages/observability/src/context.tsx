@@ -4,7 +4,9 @@
  * the tools, the model (`observability.context`), the skills and hooks in force
  * (`harnix.session.skills`, `.hooks`), each MCP server's tools and instructions
  * (`settings.mcp.context`), and what the project's trust holds back
- * (`harnix-app.sessions.projectStatus`), with the way to trust the project.
+ * (`harnix-app.sessions.projectStatus`), with the way to trust the project. Beside the context,
+ * what the engine says of the session itself (`observability.context`'s `engine_session`): what its
+ * scripts did, its plugins' health checks, and what it has spent since it was created.
  *
  * Each part is read on its own and fails on its own: a method this product does not have (no
  * settings, no Harnix app) leaves its part out rather than the tab.
@@ -22,6 +24,94 @@ interface ProjectStatus {
   trust: "trusted" | "untrusted" | "none" | string;
   categories?: string[];
   withheld?: { key: string; category: string; name: string | null }[];
+}
+
+/** `observability.context`'s `engine_session`: the engine's `session.get` keys, each only when it gave it. */
+interface EngineSession {
+  scripts?: {
+    calls: number;
+    applied: number;
+    no_change: number;
+    failed: number;
+    refused: number;
+    dropped?: number;
+    recent?: { point: string; script: string; entry?: string; turn?: number; outcome: string; detail?: string }[];
+  };
+  health?: { status?: string; checks?: { name: string; status?: string; summary?: string }[] };
+  usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
+}
+
+type ContextAnswer = ContextReportData & { engine_session?: EngineSession };
+
+const HEALTH = ["ok", "degraded", "failing"];
+const OUTCOMES = ["applied", "no_change", "failed", "refused"];
+
+/** The engine's own report of the session: its scripts, its plugins' health, what it has spent. Each only when the engine gave it. */
+function EngineSessionParts({ session }: { session: EngineSession }) {
+  const tr = useT();
+  const status = (s: string | undefined) => (s && HEALTH.includes(s) ? tr(`context.healthStatus.${s}`) : (s ?? "—"));
+  const { scripts, health, usage } = session;
+  // Only what did not take: an applied or unchanged run says nothing a person has to look at.
+  const missed = (scripts?.recent ?? []).filter((r) => r.outcome === "failed" || r.outcome === "refused");
+  const spent = usage
+    ? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0)
+    : 0;
+  return (
+    <>
+      {scripts ? (
+        <section className="obs-section" data-testid="context-scripts">
+          <div className="label">{tr("context.scripts")}</div>
+          <div className="note" data-testid="context-scripts-counts">
+            {tr("context.scriptsCounts", { calls: scripts.calls, applied: scripts.applied, no_change: scripts.no_change, failed: scripts.failed, refused: scripts.refused })}
+          </div>
+          {missed.length ? (
+            <ul className="obs-list">
+              {missed.map((run, i) => (
+                <li key={i} data-testid="context-script-run" data-outcome={run.outcome} title={[run.script, run.entry].filter(Boolean).join(" · ")}>
+                  <span className="kd2">{run.point}</span>
+                  <span className="txt mono">{run.script.split("/").pop() || run.script}</span>
+                  <span className="kd warn">{OUTCOMES.includes(run.outcome) ? tr(`context.scriptOutcome.${run.outcome}`) : run.outcome}</span>
+                  {run.detail ? <span className="kd">{run.detail}</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {scripts.dropped ? <div className="note">{tr("context.scriptsDropped", { count: scripts.dropped })}</div> : null}
+          {scripts.failed || scripts.refused || scripts.no_change ? <div className="note">{tr("context.scriptsNote")}</div> : null}
+        </section>
+      ) : null}
+      {health ? (
+        <section className="obs-section" data-testid="context-health" data-status={health.status}>
+          <div className="label">{tr("context.health", { status: status(health.status) })}</div>
+          <ul className="obs-list">
+            {(health.checks ?? []).map((check) => (
+              <li key={check.name} data-testid="context-health-check" data-status={check.status}>
+                <span className="kd2">{status(check.status)}</span>
+                <span className="txt mono">{check.name}</span>
+                {check.summary ? <span className="kd">{check.summary}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {usage ? (
+        <section className="obs-section" data-testid="context-spent">
+          <div className="label">{tr("context.spent")}</div>
+          <div className="note" data-testid="context-spent-tokens">
+            {tr("obs.tokenTip", {
+              input: usage.input_tokens ?? 0,
+              read: usage.cache_read_input_tokens ?? 0,
+              write: usage.cache_creation_input_tokens ?? 0,
+              output: usage.output_tokens ?? 0,
+            })}
+            {" · "}
+            {tr("context.spentTotal", { total: spent })}
+          </div>
+          <div className="note">{tr("context.spentNote")}</div>
+        </section>
+      ) : null}
+    </>
+  );
 }
 
 /** What one part of the tab read: its value, its failure, or that the method is not there to call. */
@@ -75,7 +165,7 @@ export function SessionContext({ observed, session, visible = true }: { observed
     ];
     return () => offs.forEach((off) => off());
   }, [host, session.sessionId]);
-  const context = usePart<ContextReportData>(() => host.call("observability.context", params), key, again);
+  const context = usePart<ContextAnswer>(() => host.call("observability.context", params), key, again);
   const skills = usePart<SessionSkills>(() => host.call("harnix.session.skills", params), key, again);
   const hooks = usePart<SessionHooks>(() => host.call("harnix.session.hooks", params), key, again);
   const mcp = usePart<McpContext>(() => host.call("settings.mcp.context", params), key, again);
@@ -102,6 +192,7 @@ export function SessionContext({ observed, session, visible = true }: { observed
         <>
           <div className="note">{tr("obs.contextNote")}</div>
           <ContextReport context={context.value} />
+          {context.value.engine_session ? <EngineSessionParts session={context.value.engine_session} /> : null}
         </>
       ) : context.state === "failed" ? (
         <Failure error={context.error} testId="context-report-failed" className="note" />

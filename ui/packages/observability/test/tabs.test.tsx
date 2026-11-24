@@ -112,6 +112,36 @@ describe("the context tab", () => {
     expect(container.querySelectorAll('[data-testid="context-skill"]')).toHaveLength(2);
   });
 
+  it("draws what the engine says of the session: its scripts' runs that did not take, its plugins' health, what it has spent", async () => {
+    const engine_session = {
+      scripts: {
+        calls: 3, applied: 1, no_change: 1, failed: 1, refused: 0, dropped: 0,
+        recent: [
+          { point: "prompt.assemble", script: "/p/.agix/scripts/x.js", entry: "onAssemble", turn: 2, outcome: "failed", detail: "script exceeded its 100ms budget" },
+          { point: "prompt.assemble", script: "/p/.agix/scripts/x.js", turn: 1, outcome: "applied" },
+        ],
+      },
+      health: { status: "degraded", checks: [{ name: "db", status: "degraded", summary: "did not answer within 5s" }] },
+      usage: { input_tokens: 10, output_tokens: 2, cache_creation_input_tokens: 3, cache_read_input_tokens: 5 },
+    };
+    const s = scripted((method) => (method === "observability.context" ? { ...CONTEXT, engine_session } : full(method)));
+    const { container } = drawn(s.host, "context");
+    await act(tick);
+    const runs = container.querySelectorAll('[data-testid="context-script-run"]');
+    expect([...runs].map((r) => r.getAttribute("data-outcome"))).toEqual(["failed"]);
+    expect(runs[0]?.textContent).toContain("x.js");
+    expect(container.querySelector('[data-testid="context-health"]')?.getAttribute("data-status")).toBe("degraded");
+    expect(container.querySelectorAll('[data-testid="context-health-check"]')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="context-spent-tokens"]')?.textContent).toContain("20");
+  });
+
+  it("without the engine's report of the session, has none of its three parts", async () => {
+    const s = scripted(full);
+    const { container } = drawn(s.host, "context");
+    await act(tick);
+    for (const id of ["context-scripts", "context-health", "context-spent"]) expect(container.querySelector(`[data-testid="${id}"]`), id).toBeNull();
+  });
+
   it("declined, the project is not trusted; a part that fails says so without taking the tab", async () => {
     const s = scripted((method) => (method === "harnix.session.hooks" ? Object.assign(new Error("busy"), { code: -32015 }) : full(method)));
     s.confirmed = false;

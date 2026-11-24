@@ -336,7 +336,8 @@ fn change_params(target: &Value, params: &Value, keys: &[&str]) -> Rpc<Value> {
 /// next call will carry, per block, its token counts estimated — with `measured`: what the provider
 /// counted for the last call that was made (`engine.session.get`'s `context`, read before the
 /// context), absent before the first one. The interface sizes the bar by the measured figure and only divides it by the
-/// estimates, so an estimate never passes for a count.
+/// estimates, so an estimate never passes for a count. `engine_session` carries what the same
+/// `engine.session.get` says of the session beside the context ([`engine_session`]).
 async fn inspect_context(call: &Call, params: &Value) -> Rpc<Value> {
     let target = session_target(params)?;
     // Asked as the caller before anything else: the engine's `inspectContext` knows nothing of
@@ -350,7 +351,23 @@ async fn inspect_context(call: &Call, params: &Value) -> Rpc<Value> {
     if let (Some(measured), Some(obj)) = (measured, context.as_object_mut()) {
         obj.insert("measured".into(), measured);
     }
+    if let (Some(session), Some(obj)) = (engine_session(&info), context.as_object_mut()) {
+        obj.insert("engine_session".into(), session);
+    }
     Ok(context)
+}
+
+/// What `engine.session.get` says of the session that the context's reader wants beside it, each
+/// as the engine gave it: `scripts` (what its scripts did), `health` (its plugins' checks) and
+/// `usage` (what it has spent since it was created, its sub-agents' calls in, across restarts).
+/// A key the engine left out is left out — no scripts is not scripts that never ran — and with
+/// none of the three there is no `engine_session` at all.
+fn engine_session(info: &Value) -> Option<Value> {
+    let kept: serde_json::Map<String, Value> = ["scripts", "health", "usage"]
+        .into_iter()
+        .filter_map(|key| info.get(key).filter(|v| v.is_object()).map(|v| (key.to_string(), v.clone())))
+        .collect();
+    (!kept.is_empty()).then_some(Value::Object(kept))
 }
 
 /// The reader and the session of `{instance?, session_id, space?}`, once the engine has answered
@@ -450,6 +467,20 @@ mod tests {
         let params = json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10, "space": "acme", "session_id": "S"});
         assert_eq!(log_params(&params), json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10}));
         assert_eq!(log_params(&json!({})), json!({}));
+    }
+
+    /// The engine's `scripts`, `health` and `usage` pass through as it gave them; a key it left out
+    /// stays out, and with none there is nothing to carry.
+    #[test]
+    fn the_sessions_scripts_health_and_usage_pass_through() {
+        let usage = json!({"input_tokens": 10, "output_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 5});
+        let scripts = json!({"calls": 2, "applied": 1, "no_change": 0, "failed": 1, "refused": 0, "dropped": 0, "recent": []});
+        let health = json!({"status": "ok", "checks": [{"name": "db", "status": "ok", "summary": "up"}]});
+        let info = json!({"session_id": "S", "context": {"tokens": 3}, "usage": usage, "scripts": scripts, "health": health});
+        assert_eq!(engine_session(&info), Some(json!({"usage": usage, "scripts": scripts, "health": health})));
+        assert_eq!(engine_session(&json!({"session_id": "S", "usage": usage})), Some(json!({"usage": usage})));
+        assert_eq!(engine_session(&json!({"session_id": "S", "context": {"tokens": 3}})), None);
+        assert_eq!(engine_session(&json!({"scripts": null})), None, "null is not a value");
     }
 
     /// The window starts at midnight where the caller is, `days - 1` days before today there.
