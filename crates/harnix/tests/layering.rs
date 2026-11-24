@@ -632,7 +632,7 @@ const AGIX: &[&str] = &["agix", "daemon", "base", "model", "history", "scene", "
 fn the_application_layers_reach_only_down() {
     let forbidden_above = ["harnix-hub", "harnix-instance", "harnix-authz", "harnix-transport", "harnix-assembly", "harnix-carrier-inproc", "axum", "wasmtime"];
     for (dir, allowed) in [
-        ("pkg", &["harnix-contract", "harnix-pkg-vm"][..]),
+        ("pkg", &["harnix-contract", "harnix-pkg-vm", "harnix-client"][..]),
         ("pkg-port", &["harnix-contract"][..]),
         ("pkg-host", &["harnix-contract", "harnix-pkg", "harnix-pkg-port", "harnix-pkg-vm"][..]),
     ] {
@@ -648,6 +648,10 @@ fn the_application_layers_reach_only_down() {
             if dir == "pkg" && name == "harnix-pkg-vm" {
                 assert!(optional, "`package` links `harnix-pkg-vm` only for the packing tool");
             }
+            // `harnix-pack dev` talks to a running process: the light client, behind `dev`.
+            if dir == "pkg" && name == "harnix-client" {
+                assert!(optional, "`package` links `harnix-client` only for `harnix-pack dev`");
+            }
         }
     }
     // What else `pkg-port` may name, the runtime only behind `socket`, is `l20_pkg_port`.
@@ -655,6 +659,10 @@ fn the_application_layers_reach_only_down() {
     assert!(
         package.contains("\"dep:harnix-pkg-vm\"") && package.contains("required-features = [\"compile\"]"),
         "the packing tool, and only it, brings `harnix-pkg-vm` into `package`"
+    );
+    assert!(
+        package.contains("dev = [\"compile\", \"dep:harnix-client\"]"),
+        "`harnix-client` comes into `package` behind `dev`, and `dev` is the packing tool's"
     );
 }
 
@@ -1321,7 +1329,7 @@ mod rules {
 
     #[test]
     fn l19_package() {
-        depends(PKG, &[CONTRACT, PKG_VM], &agix_and(&[KERNEL, EXT]), &[PKG_VM]);
+        depends(PKG, &[CONTRACT, PKG_VM, CLIENT], &agix_and(&[KERNEL, EXT]), &[PKG_VM, CLIENT]);
     }
 
     #[test]

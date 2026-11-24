@@ -20,7 +20,7 @@
 
 ```sh
 # 一次：打包工具（带编译器）与 WASM 目标
-cargo build --release -p harnix-pkg --features compile --bin harnix-pack
+cargo build --release -p harnix-pkg --features dev --bin harnix-pack   # dev 含 compile，多一个 dev 子命令
 rustup target add wasm32-wasip2
 
 # 1. 起一个包：清单、一个带工具 hello 的 tools-ext 组件（component/）、README
@@ -39,7 +39,18 @@ printf '[ext.packages]\ndev = true\n' > dev.toml
 
 5. 从任何客户端（或测试里的 `connect(backend)`，§11）：`packages.installFile {"path": "/abs/path/acme.notes-0.1.0.hxext"}`。
    答 `{id, version, trust: "unsigned", …}`；新建的会话里就有工具 `ext__acme_notes__hello`，每次调用先问人。
-6. 改了代码：`packages.uninstall {"id": "acme.notes"}`，再 `pack`、`installFile`。要发布：签名（§8）、交给商店（§9）。
+6. **开发循环**：别手动卸了再装，让 `harnix-pack dev` 盯着目录：
+
+   ```sh
+   export HARNIX_TOKEN=$(cat <状态目录>/token)      # 进程令牌；变量名用 --token-env 改
+   harnix-pack dev acme-notes --url http://127.0.0.1:<端口>
+   ```
+
+   每次目录里的文件变了（轮询修改时间，不加依赖；`build/`、`target/` 不算）：有组件就先编，再打包，
+   再 `packages.installFile {path, replace: true}` 换到在跑的 Harnix 上（同 id 走更新的路，**版本号不变也行**，数据与同意记录保留；
+   进程要开着 `[ext.packages] dev = true`，没开就拒），然后打印这个包在 `packages.list` 里的那一行和它最近的
+   `observability.extensions.log`。一轮失败（编不过、被拒）只打印原因，接着盯。`--once` 只跑一轮就退出。
+   要发布：签名（§8）、交给商店（§9）。
 
 要后端（方法、主题、定时器）就把清单的 `world` 换成 `backend-ext`、实现 `backend`（§4 的例子）；要界面加 `ui/` 与 `[[surface]]`（§6）。
 

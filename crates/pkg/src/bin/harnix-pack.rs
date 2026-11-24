@@ -7,8 +7,9 @@
 //!     harnix-pack sign <package.hxext> --key <secret key file> [-o <out.hxext>]
 //!     harnix-pack verify <package.hxext> [--store-key <hex>]… [--trust <publisher>=<hex>]…
 //!     harnix-pack fingerprint
+//!     harnix-pack dev <package dir> --url <addr> [--token-env HARNIX_TOKEN] [--once]
 //!
-//! and, on the store's side,
+//! (`dev` is built with `--features dev`.) and, on the store's side,
 //!
 //!     harnix-pack countersign <package.hxext> --key <store key file> [--artifact <x.cwasm>]… [-o <out>]
 //!     harnix-pack index <store dir> --key <store key file> [--name <name>] [--days <n>]
@@ -33,6 +34,14 @@
 //! `revoked`, a package's `min_version` raised — or to republish it before it expires;
 //! `--expires` (`YYYY-MM-DDTHH:MM:SSZ`) says when instead.
 //!
+//! `dev` is the author's loop: it watches the package directory (polling modification times, no
+//! watcher dependency), and on a change builds the component if there is one, packs, and puts the
+//! package over the installed one of a running Harnix with `packages.installFile {replace: true}`
+//! (the process needs `[ext.packages] dev = true`; the package's data stays). Then it prints the
+//! package's `packages.list` row and its newest `observability.extensions.log` lines. `--token-env`
+//! names the environment variable that holds the process token (`<state dir>/token`);
+//! `--once` does one round and exits.
+//!
 //! An unsigned package installs only with `[ext.packages] dev = true`.
 
 use std::path::{Path, PathBuf};
@@ -49,7 +58,8 @@ const USAGE: &str =
                      | countersign <package> --key <key file> [--artifact <x.cwasm>]… [-o <out>] \
                      | index <store dir> --key <key file> [--name <name>] [--days <n>] \
                      | sign-index <index.json> --key <key file> [--days <n> | --expires <time>] \
-                     | fingerprint";
+                     | fingerprint | dev <package dir> --url <addr> [--token-env <var>] [--once] \
+                     (built with --features dev)";
 
 /// The WIT a component builds against, written beside it by `new`.
 const WIT: &str = include_str!("../../../pkg-vm/wit/ext.wit");
@@ -71,6 +81,8 @@ fn main() -> Result<()> {
         Some("countersign") => countersign(rest),
         Some("index") => index(rest),
         Some("sign-index") => sign_index(rest),
+        #[cfg(feature = "dev")]
+        Some("dev") => dev::run(rest),
         _ => bail!(USAGE),
     }
 }
@@ -593,4 +605,129 @@ fn sign_index(args: &[String]) -> Result<()> {
     let index = harnix_pkg::publish::sign_index(path, &key, expires).map_err(anyhow::Error::msg)?;
     println!("{} {}", path.display(), index.expires);
     Ok(())
+}
+
+/* ── the development loop ─────────────────────────────────────────────── */
+
+#[cfg(feature = "dev")]
+mod dev {
+    use std::collections::BTreeMap;
+    use std::time::{Duration, SystemTime};
+
+    use serde_json::json;
+
+    use super::*;
+
+    /// What the loop does not watch: what it writes itself, and what is not source.
+    const SKIPPED: &[&str] = &["build", "target", ".git", "node_modules"];
+    const POLL: Duration = Duration::from_millis(500);
+
+    /// Every watched file's modification time under `dir`.
+    pub(super) fn mtimes(dir: &Path) -> BTreeMap<PathBuf, SystemTime> {
+        fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, SystemTime>, top: bool) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                let Ok(meta) = entry.metadata() else { continue };
+                if meta.is_dir() {
+                    // `component/target` is the build's; `build/` at the top is this loop's.
+                    if SKIPPED.iter().any(|s| name == *s) && (top || name != "build") {
+                        continue;
+                    }
+                    walk(&path, out, false);
+                } else if let Ok(modified) = meta.modified() {
+                    out.insert(path, modified);
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(dir, &mut out, true);
+        out
+    }
+
+    pub(super) fn run(args: &[String]) -> Result<()> {
+        let args = Args::parse(args, &["--url", "--token-env"], &["--once"])?;
+        let dir = std::fs::canonicalize(args.positional("package directory")?)
+            .context("reading the package directory")?;
+        let url = args.one(&["--url"]).context("--url <addr> names the running Harnix")?;
+        let var = args.one(&["--token-env"]).unwrap_or("HARNIX_TOKEN");
+        let token = std::env::var(var).with_context(|| format!("${var} holds the process token (<state dir>/token)"))?;
+        let client = harnix_client::Client::connect(url, token.trim())
+            .map_err(|e| anyhow::anyhow!("connecting to {url}: {e}"))?
+            .with_timeout(Duration::from_secs(120));
+        let once = args.switches.iter().any(|s| s == "--once");
+        let mut seen = BTreeMap::new();
+        let mut after = 0u64;
+        loop {
+            if mtimes(&dir) != seen {
+                match round(&client, &dir, &mut after) {
+                    Ok(()) => {}
+                    Err(e) if once => return Err(e),
+                    Err(e) => eprintln!("harnix-pack dev: {e:#}"),
+                }
+                if once {
+                    return Ok(());
+                }
+                // What the round itself wrote (a build's output) is not a change.
+                seen = mtimes(&dir);
+                eprintln!("harnix-pack dev: watching {}", dir.display());
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// Build, pack, install over the running one, print what came of it.
+    fn round(client: &harnix_client::Client, dir: &Path, after: &mut u64) -> Result<()> {
+        let manifest = read_manifest(dir)?;
+        let id = manifest.package.id.clone();
+        let out = dir.join("build").join(format!("{id}.dev.hxext"));
+        std::fs::create_dir_all(dir.join("build"))?;
+        let mut pack_args = vec![dir.display().to_string(), "-o".into(), out.display().to_string()];
+        if manifest.component.is_some() {
+            pack_args.push("--build".into());
+        }
+        pack(&pack_args)?;
+        let installed = client
+            .call("packages.installFile", json!({"path": out, "replace": true}))
+            .map_err(|e| anyhow::anyhow!("packages.installFile: {e}"))?;
+        println!(
+            "installed {} {} ({})",
+            installed["id"].as_str().unwrap_or(&id),
+            installed["version"].as_str().unwrap_or("?"),
+            if installed.get("from").is_some() { "replaced" } else { "new" }
+        );
+        let list = client.call("packages.list", json!({})).map_err(|e| anyhow::anyhow!("packages.list: {e}"))?;
+        match list["packages"].as_array().and_then(|rows| rows.iter().find(|r| r["id"] == json!(id))) {
+            Some(row) => println!("{row}"),
+            None => println!("(`{id}` is not in packages.list)"),
+        }
+        let log = client
+            .call("observability.extensions.log", json!({"extension": id, "after": *after, "limit": 20}))
+            .map_err(|e| anyhow::anyhow!("observability.extensions.log: {e}"))?;
+        for line in log["lines"].as_array().into_iter().flatten() {
+            println!("[{}] {}", line["level"].as_str().unwrap_or("?"), line["message"].as_str().unwrap_or(""));
+        }
+        *after = log["last"].as_u64().unwrap_or(*after);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_change_is_seen_and_what_the_loop_writes_is_not() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("harnix-ext.toml"), "a").unwrap();
+            std::fs::create_dir_all(dir.path().join("build")).unwrap();
+            std::fs::create_dir_all(dir.path().join("component/target")).unwrap();
+            let before = mtimes(dir.path());
+            std::fs::write(dir.path().join("build/x.hxext"), "z").unwrap();
+            std::fs::write(dir.path().join("component/target/y"), "z").unwrap();
+            assert_eq!(mtimes(dir.path()), before);
+            std::fs::write(dir.path().join("ui.html"), "new").unwrap();
+            assert_ne!(mtimes(dir.path()), before);
+        }
+    }
 }
