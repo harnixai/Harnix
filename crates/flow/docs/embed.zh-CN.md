@@ -168,8 +168,9 @@ Feature：
 `FLOW_WORKSPACE`、`FLOW_CONTEXT_FILE`，小的时候还有 `FLOW_CONTEXT`。宿主答 `CommandResult { exit, output, timed_out, error, note }`；
 派工器把 `output` 存成 `gate-<gate>.log` 再判：退出码 0 通过，detail 是输出的末尾；别的退出码、超时、`error` 都失败；`note`
 是宿主加进 detail 的一行（命令在哪跑的）。在本机跑命令的宿主只给命令它环境里的基本项（`PATH`、`HOME`、语言区域……），每条命令
-一个自己的进程组，到时间整组杀掉：`tests/common/mod.rs` 和 `examples/flowctl.rs` 各带一个这样的 `LocalCommands`。Harnix 经它的
-引擎跑门禁的命令，在引擎的沙箱里、按引擎的权限（`docs/harnix-ext.md`）。
+一个自己的进程组，到时间整组杀掉：`tests/common/mod.rs` 和 `examples/flowctl.rs` 各带一个这样的 `LocalCommands`；宿主测自己的 `Commands` 时用
+`CommandRun::new` 起一个。Harnix 经它的引擎跑门禁的命令，在引擎的沙箱里、按引擎的权限；时限超过引擎 120 秒的在它自己的进程里跑
+（`docs/harnix-ext.md`）。
 
 ### 它在项目里写在哪：`ProjectLayout`
 
@@ -359,7 +360,7 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
   在 `Cargo.toml` 里点过这个 feature 的宿主把它去掉。
 - 派工器不再向 tokio 要进程（feature `runner` 不再打开 tokio 的 `process`、`io-util`）。
 
-新增：`HOOK_TIMEOUT`（`runner`），一次投递尝试至多多久。这一版里还有号仍是 1 时（Harnix 0.4.7 之后）加的：
+新增：`HOOK_TIMEOUT`（`runner`），一次投递尝试至多多久；`CommandRun::new`。这一版里还有号仍是 1 时（Harnix 0.4.7 之后）加的：
 
 - **插件层可以在运行中换**：`DirPacks::set_plugins(列表)` 整个替换插件层（插件装上、停用、卸载之后重建它，不必重建整个 packs），
   `DirPacks::plugin_list()` 读回现在挂着的；`Packs::set_plugins`（缺省什么都不做）让包着它的 `CatalogPacks` 也转得过去。

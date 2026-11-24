@@ -223,7 +223,7 @@
 | 术语 | 代码 | 意思 |
 |---|---|---|
 | **流程库** | crate `harnix-flow`（`crates/flow`），`FLOW_API_VERSION` | 流程本身：定义、运行记录、内核、派工器、存储、流程包、试运行。不链 Harnix 也不链 Agix，别的宿主可以整个拷走；见它的嵌入指南 `crates/flow/docs/embed.zh-CN.md` |
-| **派工器** | runner，`harnix_flow::runner::Runner` | 流程库里把内核交出的工作项做掉的那一层：开会话、发消息、判权限询问、跑门禁、投钩子、开收 worktree。只经 `SessionHost` 认识会话 |
+| **派工器** | runner，`harnix_flow::runner::Runner` | 流程库里把内核交出的工作项做掉的那一层：开会话、发消息、判权限询问、跑门禁、投钩子、开收 worktree。只经 `SessionHost` 认识会话；命令门禁的命令交给宿主的 `Commands`，钩子交给宿主的 `HookTransport`，库自己不跑命令、不出网 |
 | **宿主**（流程库的） | `SessionHost`；Harnix 的是 `HarnixSessionHost`（`harnix-ext-flow`） | 把会话交给派工器的那一方：开（同一个键再开是同一个会话）、看帧、发、打断、答权限。Harnix 的经中枢；测试与 `flowctl` 用按脚本答话的 `ScriptedHost`，每个宿主都要过一致性测试 `harnix_flow::conformance` |
 | **项目布局** | `ProjectLayout {dir, worktrees_root, branch_prefix, agent_dirs}` | 宿主告诉流程库它在项目里写到哪：项目数据目录的名字（Harnix `.harnix`，带品牌的应用 `.<product_id>`；库只用里面的 `flows/`、`runs/`）、worktree 的根（Harnix：流程扩展的数据目录下 `worktrees/`）、分支前缀（Harnix `harnix/flow`，带品牌的应用 `<产品名小写>/flow`）、数据目录里任务的会话能当作自己的写的子目录（Harnix：`state/scratchpad`、`state/memory`）。库里没有缺省 |
 | **格式号** | `format`；`DEFINITION_FORMAT`、`RUN_FORMAT`，存储目录的 `FORMAT` 文件 | 定义与件、运行记录各自的格式，缺省 1；比库新的整份拒读，不读半份。没有 `FORMAT` 却有运行的存储目录也拒 |
@@ -245,13 +245,13 @@
 | **流程会话** / **通用会话** | `flow.session {flow?}` | 每条流程一个 `flow-author` 对话，它的当前流程就是这条、改不了；里面的编写与运行操作直接执行，不审批；不属于哪条流程的是通用会话（新建流程、问帮助），在里面新建的流程把它认作自己的会话 |
 | **纯关卡** | — | 没有工作项的站，进站就判出口 |
 | **出口条件** | `ExitCond` | 出站要满足的结构化条件：`output` · `gate` · `confirm` · `children` |
-| **门禁** | `GateDef`，`gates/<名>.yaml` | 流程包里有名字的确定性检查，`{kind: gate, gate: <名>}` 引用它：`tool`（调应用的只读工具、对结果断言，判站时当场判）· `command`（在运行工作目录跑命令，退出码 0 为过；应用 `command_gates(true)` 才有）· `host`（应用自己的检查 `Gates`，按名字）。运行建立时连同定义一起钉住 |
+| **门禁** | `GateDef`，`gates/<名>.yaml` | 流程包里有名字的确定性检查，`{kind: gate, gate: <名>}` 引用它：`tool`（调应用的只读工具、对结果断言，判站时当场判）· `command`（在运行工作目录跑命令，退出码 0 为过；应用 `command_gates(true)` 才有；Harnix 经引擎在沙箱里跑，时限超过 120 秒的在扩展进程里跑）· `host`（应用自己的检查 `Gates`，按名字）。运行建立时连同定义一起钉住 |
 | **规则** | `rules/<名>.md` | 有名字的散文：整个流程里应当怎样。流程级、站级 `rules` 引用，放进会话工作项的消息里（skill 之前），进站时固定摘要；**从不拦** |
 | **策略** | `PolicyDef`，`policies/<名>.yaml` | 有名字的一组权限，流程级、站级 `policies` 引用；运行建立时钉住 |
 | **权限** | `Permission`、`Granted` | 一条 `allow` / `ask` / `deny`：`tools`（名字或 `ns__*`）＋可选 `paths` / `commands` / `args` 范围、`message`。一个工作项的权限 = 流程级策略 → 流程级权限 → 站级策略 → 站级权限，派工时解析引用、定下来 |
 | **判定** | `judge_under` | 一次工具调用：命中的权限里 `deny` > `ask` > `allow`；都没命中时不受限的工具放行，受限工具和项目之外的路径按流程的执行语义（`guard`）。流程会话（主会话、独立会话）对受限工具与权限提到的工具都 `ask`，由 `flow` 扩展按这一轮所属工作项的权限答；作者写的 `ask` 留给人（工作项 `asking`，运行 `waiting: approval`），人不答引擎到时（引擎设置的 `permissions.prompt_timeout_secs`，缺省 300 秒）当拒绝 |
 | **执行语义** | `guard`：`auto` · `strict` | 流程顶层的一项，定没有权限说话时怎么判。`auto`（缺省）不审批：受限工具在项目（或 worktree）里放行，项目之外的路径拒绝、理由给会话看，不卡住；带 `paths` 的 `allow` 能放开外面的地方。`strict`：受限工具拒绝，项目之外的路径转给人。两种下作者写的 `ask`、`confirm`、`hold` 都等人。没有项目的运行，「项目」是它自己的工作目录 |
-| **钩子** | `HookDef`，`hooks/<名>.yaml` | 把运行的事件告诉外面：`on`、`flows` 过滤，`kind: webhook`（现在只此一种）、`action` 是 URL、`secret_env` 可签名。**不写在流程里**，放进包里就生效；失败重试三次，从不卡住流程 |
+| **钩子** | `HookDef`，`hooks/<名>.yaml` | 把运行的事件告诉外面：`on`、`flows` 过滤，`kind: webhook`（现在只此一种）、`action` 是 URL、`secret_env` 可签名。**不写在流程里**，放进包里就生效；失败重试三次，从不卡住流程。经宿主的 transport 发出（Harnix：`HarnixWebhooks`，应用可用 `hook_transport` 换） |
 | **返工** | rework | 退回上游某站：它和它的全部下游过期、重来 |
 | **强制通过** | force | 有人在条件不满足时放行一站，带理由、留痕 |
 | **租约** | lease | 认领一个工作项的期限与 token；过期可再认领，旧 token 交不进来 |

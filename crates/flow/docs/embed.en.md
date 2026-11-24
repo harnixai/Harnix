@@ -217,8 +217,10 @@ output as the detail, another status, a timeout or an `error` fails, and `note` 
 adds to the detail (where the command ran). A host that runs commands on its own machine gives
 them only the basics of its environment (`PATH`, `HOME`, the locale…), runs each in a process
 group of its own and kills the group when time is up: `tests/common/mod.rs` and
-`examples/flowctl.rs` each carry such a `LocalCommands`. Harnix runs a gate's command through its
-engine, in the engine's sandbox and under its permissions (`docs/harnix-ext.md`).
+`examples/flowctl.rs` each carry such a `LocalCommands`; `CommandRun::new` starts one for a host's
+own tests. Harnix runs a gate's command through its engine, in the engine's sandbox and under its
+permissions, and one allowed longer than the engine's 120 s in its own process
+(`docs/harnix-ext.md`).
 
 ### Where it writes for a project: `ProjectLayout`
 
@@ -499,7 +501,7 @@ What breaks, and what a host does:
 - The runner asks tokio for no processes (tokio's `process` and `io-util` are no longer turned on
   by the feature `runner`).
 
-Added: `HOOK_TIMEOUT` (`runner`), how long a try of a delivery may take. Also in this version,
+Added: `HOOK_TIMEOUT` (`runner`), how long a try of a delivery may take; `CommandRun::new`. Also in this version,
 added while the number was still 1 (after Harnix 0.4.7):
 
 - **The plugin layer can change while running**: `DirPacks::set_plugins(list)` replaces it whole (rebuild

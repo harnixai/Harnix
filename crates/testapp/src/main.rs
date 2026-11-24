@@ -70,7 +70,7 @@ fn main() -> anyhow::Result<()> {
         .extension(Lifecycle::default())
         .ungranted()
         .extension(flow_demo::module())
-        .grant([harnix::caps::ENGINE_CONTROL, harnix::caps::ENGINE_INSPECT])
+        .grant(harnix::first_party::FLOW_GRANTS)
         // The host's registrar, the way the `packages` component holds it.
         .extension(fake_app::FakeHost)
         .grant([harnix::caps::EXTENSIONS_MANAGE]);

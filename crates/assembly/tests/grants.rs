@@ -117,7 +117,7 @@ fn first_party(without: &str) -> Modules {
         modules = modules.extension(Devices, [caps::DEVICES_MANAGE]);
     }
     if without != "flow" {
-        modules = modules.extension(harnix_ext_flow::Flow::builder().build(), [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT]);
+        modules = modules.extension(harnix_ext_flow::Flow::builder().build(), [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS]);
     }
     modules
 }

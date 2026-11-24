@@ -959,16 +959,20 @@ Harnix 自己的二进制 `harnix` 链了它。它被授予 `engine.inspect` 与
           │                   只经宿主 trait 读写（RunStore、Packs、Authorizer、Tools）
           ▼ 工作项
  派工器（库 harnix-flow 的 runner）  会话工作项交给会话（主会话 = 主 Agent；子 Agent；独立会话），
-          │                   答流程会话的权限询问，命令门禁去跑，钩子去投递，开、收 worktree；
-          │                   会话只经 trait SessionHost 拿到
+          │                   答流程会话的权限询问，门禁交出去，钩子交出去，开、收 worktree；
+          │                   会话只经 trait SessionHost、命令只经 Commands、投递只经 HookTransport
           ▼ 开、看、发、答
  宿主（harnix-ext-flow）      HarnixSessionHost：会话经中枢；程序与宿主门禁交给应用；
+                              命令门禁经引擎跑（自带的 Agix 插件 harnix-flow）；钩子由扩展自己投；
                               flow.* 方法与主题、作者场景、实例模板、流程 space
 ```
 
 **分层**：流程的内核不建会话、不碰磁盘、不知道谁是用户——存储、授权、应用的程序与检查都由应用以 trait 交进来，
 所以同一个内核也跑在试运行的沙箱里（外面的一切模拟）。派工器把内核交出的工作项做掉，它认识的会话只有 trait `SessionHost`
-（开、看帧、发消息、打断、答权限）。内核、派工器连同存储、流程包、试运行是一个单独的库 `harnix-flow`（`crates/flow`），
+（开、看帧、发消息、打断、答权限）；库自己不跑流程的命令、不出网：命令门禁的命令由宿主的 `Commands` 跑，钩子由宿主的
+`HookTransport` 投。Harnix 把命令交给引擎——扩展的 Agent 部分是一个 Agix 插件 `harnix-flow`，只有一个给宿主调的函数
+`harnix-flow.command`，经 `engine.plugin.call` 在引擎的沙箱里、按引擎与项目的权限跑 Bash；引擎一次调用至多 120 秒，时限更长的门禁
+在扩展的进程里跑，门禁结果写明这一点。内核、派工器连同存储、流程包、试运行是一个单独的库 `harnix-flow`（`crates/flow`），
 不链 Harnix 也不链 Agix，别的宿主可以整个拷走，拿按脚本答话的 `ScriptedHost` 与一致性测试 `harnix_flow::conformance` 单独验证
 （[嵌入指南](../crates/flow/docs/embed.zh-CN.md)）。库写在项目里的东西放哪由宿主以 `ProjectLayout` 交进来，库里不写死目录名。
 扩展那一层是 Harnix 的宿主：用中枢实现 `SessionHost`、原生工具（`flow_submit`、

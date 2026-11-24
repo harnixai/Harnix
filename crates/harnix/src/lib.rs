@@ -102,9 +102,10 @@ pub mod first_party {
         standard().with(packages, PACKAGES_GRANTS)
     }
 
-    /// What the flow extension is granted: naming the sessions it opens, a main session's tasks.
+    /// What the flow extension is granted: naming the sessions it opens, a main session's tasks,
+    /// calling its own Agix plugin's function (a command gate's command, run by the engine).
     #[cfg(feature = "flow")]
-    pub const FLOW_GRANTS: [harnix_ext::Capability; 2] = [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT];
+    pub const FLOW_GRANTS: [harnix_ext::Capability; 3] = [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS];
 
     /// [`standard`], and `flow` as the product configured it.
     #[cfg(feature = "flow")]

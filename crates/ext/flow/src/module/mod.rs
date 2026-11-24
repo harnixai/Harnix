@@ -5,7 +5,7 @@
 //! mod.rs       Flow, its builder, FlowHandle; the Extension impl (spaces, engine, start, stop)
 //! state.rs     what the extension's methods, scenes, topics and host share
 //! host.rs      HarnixSessionHost: the runner's sessions, through the hub
-//! commands.rs  how a command gate's command runs
+//! commands.rs  how a command gate's command runs: in the engine, through the extension's Agix plugin
 //! hooks.rs     HarnixWebhooks: how a flow's webhooks go out
 //! scenes.rs    the scene wrappers: flow-* (flow_state, flow_submit, flow_propose)
 //! author.rs    flow-author: the library's authoring tools in a scene, a conversation's focus
@@ -60,6 +60,7 @@ use crate::store::FileStore;
 pub use crate::kernel::protocol::matches_any;
 pub use crate::runner::DEFAULT_GUARDED;
 pub use author::{AUTHOR_PROMPT, AUTHOR_SCENE, AUTHOR_TOOLS, NO_FOCUS};
+pub use commands::{agent_package, AGENT_PLUGIN, COMMAND_FUNCTION, ENGINE_CALL_LIMIT};
 pub use hooks::HarnixWebhooks;
 pub use scenes::{TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
 pub use state::{session_name, session_ref};
@@ -144,7 +145,7 @@ struct RunnerParts {
 }
 
 impl RunnerParts {
-    fn config(&self, sh: &Shared) -> RunnerConfig {
+    fn config(&self, sh: &Arc<Shared>) -> RunnerConfig {
         RunnerConfig {
             profiles: sh.cfg.scenes.clone(),
             submit_profiles: sh.cfg.scenes.iter().cloned().collect(),
@@ -152,7 +153,7 @@ impl RunnerParts {
             project_profiles: sh.cfg.project_scenes.clone(),
             guarded: self.guarded.clone(),
             command_gates: self.command_gates,
-            commands: Some(Arc::new(commands::LocalCommands)),
+            commands: Some(Arc::new(commands::HarnixCommands::new(sh.clone()))),
             lease_ms: self.lease_ms,
             tick_ms: self.tick_ms,
             hook_headers: HOOK_HEADERS.into(),
@@ -355,8 +356,10 @@ impl FlowBuilder {
         self
     }
 
-    /// Let `command` gates run: a gate of the pack then runs a command on this host, in the run's
-    /// workspace by default. Off unless turned on.
+    /// Let `command` gates run: a gate of the pack then runs a command in the run's workspace by
+    /// default — through the engine, in its sandbox and under its permissions, by the extension's
+    /// Agix plugin; one whose timeout is longer than the engine takes ([`ENGINE_CALL_LIMIT`]) on
+    /// this machine, in this process. Off unless turned on.
     pub fn command_gates(mut self, on: bool) -> Self {
         self.command_gates = on;
         self
@@ -558,24 +561,29 @@ impl Extension for Flow {
             .title("Flows")
             .disclosure(
                 "runs flows: headless sessions in its space (or where a station places them, on \
-                 instances of its templates), the application's programs and gates (command gates \
-                 only when the application turned them on); answers its sessions' permission \
-                 questions from the flow's permissions; posts run events to the hooks' URLs; \
-                 writes run records and saved flows where the application said; names the sessions \
-                 it opens and lists a run's sub-agents",
+                 instances of its templates), the application's programs and gates; a command gate \
+                 (only when the application turned them on) runs its command through the engine, \
+                 in the engine's sandbox and under its permissions, by the extension's own Agix \
+                 plugin `harnix-flow` — one allowed longer than the engine's 120 s runs in this \
+                 process instead; answers its sessions' permission questions from the flow's \
+                 permissions; posts run events to the hooks' URLs; writes run records and saved \
+                 flows where the application said; names the sessions it opens and lists a run's \
+                 sub-agents",
             )
             // Naming a run's main session and a flow's conversation; a main session's sub-agents
-            // and other tasks.
-            .requires([caps::ENGINE_CONTROL, caps::ENGINE_INSPECT])
+            // and other tasks; a command gate's call of its own plugin's function.
+            .requires([caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS])
     }
 
     fn register(&self, r: &mut Registrar<'_, ()>) {
-        // On the main instance: the wrapped scenes and `flow-author`.
+        // On the main instance: the wrapped scenes, `flow-author`, and the extension's Agent part —
+        // the Agix plugin whose function runs a command gate's command.
         let engine = r.engine();
         for s in &self.scenes {
             engine.scene(s.clone());
         }
         engine.scene(self.author.clone());
+        engine.agent_package(agent_package());
         for template in &self.templates {
             r.template(template.clone());
         }

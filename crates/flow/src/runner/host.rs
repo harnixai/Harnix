@@ -333,6 +333,24 @@ pub struct CommandRun {
     pub project_root: Option<PathBuf>,
 }
 
+impl CommandRun {
+    /// `command` of gate `gate` of run `run`'s station `station`, to run in `cwd` for at most
+    /// `timeout`, with nothing in its environment yet and no project: what a host's tests of its
+    /// own `Commands` start from.
+    pub fn new(run: &str, station: &str, gate: &str, command: &str, cwd: impl Into<PathBuf>, timeout: Duration) -> Self {
+        Self {
+            run: run.into(),
+            station: station.into(),
+            gate: gate.into(),
+            command: command.into(),
+            cwd: cwd.into(),
+            env: vec![],
+            timeout,
+            project_root: None,
+        }
+    }
+}
+
 /// What became of a command.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandResult {
