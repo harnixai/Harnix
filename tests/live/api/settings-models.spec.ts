@@ -147,20 +147,19 @@ defineSuite("settings-models", { feature: "settings" }, {
 });
 
 // Whether the engine has a key for a provider is its own word (`credential_present`), from what is
-// stored or the variable named. A provider it would have no key for never gets that far: the page's
-// write is tried first and one without a key does not route — nor does an engine start with one,
-// and a hand edit of the global tier is not read while it runs. So "missing" is the interface's to
-// draw should the engine say it; what is checked here is the engine saying "present" for a key taken
-// from a variable, and refusing the keyless one.
-test("a provider's key from a variable is present as the engine says, and one with no key at all is refused", { tag: ["@feature:settings", "@layer:api"] }, async () => {
+// stored or the variable named. The engine builds a provider's client without its key and asks for
+// the key when a turn uses it, so a provider with none is written and routes; it says it has no key,
+// and a turn on it fails `no_credentials` (daemon_rpc_protocol.md, `config.setProvider`). What is
+// checked here is the engine saying "missing" for a variable that is not set and "present" for one
+// that is, and the key's value never coming back.
+test("a provider's key from a variable is present as the engine says, and one whose variable is not set is missing", { tag: ["@feature:settings", "@layer:api"] }, async () => {
   const { api_key: _key, ...keyless } = CONFIG;
   const backend = await startHarnix(launchFor("none", { env: { HARNIX_TEST_MODELS_KEY: "sk-from-the-environment-abcd" } }));
   try {
     const client = await connect(backend);
-    const e = await client.refused("settings.setProvider", { provider_id: PROVIDER, config: { ...keyless, api_key_env: "HARNIX_TEST_MODELS_KEY_NOT_SET" } });
-    expect(e?.code, JSON.stringify(e)).toBe(INVALID_PARAMS);
-    expect(e?.message).toContain("api_key");
-    expect(await row(client)).toBeUndefined();
+    await client.call("settings.setProvider", { provider_id: PROVIDER, config: { ...keyless, api_key_env: "HARNIX_TEST_MODELS_KEY_NOT_SET" } });
+    const missing = await row(client);
+    expect(missing?.credential_present, JSON.stringify(missing)).toBe(false);
     await client.call("settings.setProvider", { provider_id: PROVIDER, config: { ...keyless, api_key_env: "HARNIX_TEST_MODELS_KEY" } });
     const provider = await row(client);
     expect(provider?.credential_present, JSON.stringify(provider)).toBe(true);

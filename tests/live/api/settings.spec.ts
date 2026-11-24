@@ -307,7 +307,7 @@ defineSuite("settings", { feature: "settings" }, {
       const id = "test-openai";
       const added = await client.call("settings.setProvider", {
         provider_id: id,
-        config: { vendor: "openai", api: "openai_chat", base_url: "https://example.invalid/v1", api_key: "sk-secret-value", models: ["m-2"], tiers: { strong: "m-1" } },
+        config: { vendor: "openai", api: "openai_chat", base_url: "https://example.invalid/v1", api_key: "sk-secret-value", models: ["m-1", "m-2", "m-3"], tiers: { strong: "m-1" } },
       });
       assert(added.reloaded === true, "the engine was not asked to reload");
       assert(/settings\.json$/.test(added.written) && !added.written.includes("/.harnix/.harnix"), `written to ${added.written}`);
@@ -315,7 +315,7 @@ defineSuite("settings", { feature: "settings" }, {
       const row = async () => (await client.call("settings.describe", {})).providers?.providers?.find((p: { id: string }) => p.id === id);
       const provider = await row();
       assert(provider, "the provider is not read back");
-      assert(provider.tiers?.strong === "m-1" && provider.models?.[0] === "m-2", JSON.stringify(provider));
+      assert(provider.tiers?.strong === "m-1" && provider.models?.[1] === "m-2", JSON.stringify(provider));
       assert(provider.key_saved === true && !JSON.stringify(provider).includes("sk-secret-value"), "the key is not held, or came back in the clear");
       // An edit that leaves the key out keeps it.
       await client.call("settings.setProvider", { provider_id: id, config: { tiers: { strong: "m-3" } } });
