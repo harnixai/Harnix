@@ -253,6 +253,12 @@ impl Usage {
             + self.cache_read_input_tokens
             + self.cache_creation_input_tokens
     }
+
+    /// What a token budget counts, as the engine counts its own: input, what was written to the
+    /// cache, and output — what was read from the cache is not.
+    pub fn budgeted(&self) -> u64 {
+        self.input_tokens + self.cache_creation_input_tokens + self.output_tokens
+    }
 }
 
 /// A pause: who asked and when (xops-03 §3).

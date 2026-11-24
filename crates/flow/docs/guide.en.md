@@ -97,7 +97,7 @@ A flow meets other systems in three places: progress goes out, work comes in, an
 | paused | nothing in hand; nothing new is entered or dispatched |
 | finished / cancelled | over |
 
-A pause lets what is in hand finish: a turn that is running is not cut off, its result is recorded, and the run goes on when resumed. Each station's time and tokens are recorded (session and sub-agent stations have tokens).
+A pause lets what is in hand finish: a turn that is running is not cut off, its result is recorded, and the run goes on when resumed. Each station's time and tokens are recorded (session and sub-agent stations have tokens): a sub-agent station's are its sub-agents' own, and the main session's turns do not count them again.
 
 ## How to define a flow
 

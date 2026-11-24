@@ -521,6 +521,7 @@ const RUNNER: &[(&str, &str)] = &[
     ("ScriptedHost::agents_running", "fnagents_running(&self)->usize"),
     ("ScriptedHost::agent_stops", "fnagent_stops(&self)->Vec<(SessionId,String)>"),
     ("ScriptedHost::finish_agent", "fnfinish_agent(&self,task:&str,output:Option<Value>)"),
+    ("ScriptedHost::spend_agent", "fnspend_agent(&self,task:&str,usage:Usage)"),
     ("ScriptedHost::forget_agent", "fnforget_agent(&self,task:&str)"),
     ("RunnerConfig.profiles", "Vec<String>"),
     ("RunnerConfig.submit_profiles", "BTreeSet<String>"),

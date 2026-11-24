@@ -615,6 +615,47 @@ async fn a_busy_host_is_asked_again_and_a_sub_agents_question_is_judged_by_its_t
     assert!(rn.stop(Duration::from_secs(5)).await);
 }
 
+/// What a sub-agent the host starts spends is its task's, counted once when it is over (not as
+/// it goes); a turn of the main session meanwhile is the run's other turns', the engine not
+/// counting the sub-agent in it — nothing counted twice.
+#[tokio::test(start_paused = true)]
+async fn a_sub_agents_usage_and_the_main_sessions_turns_are_each_counted_once() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.agent("check", vec![runner::AgentScript::Runs]);
+    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a"])).await;
+    until("the sub-agent started", || host.agents_running() == 1).await;
+    let task = host.agent_tasks()[0].task.clone();
+    let main = main_of(&engine, &run).await;
+    let so_far = Usage { input_tokens: 100, output_tokens: 20, cache_creation_input_tokens: 5, ..Default::default() };
+    host.spend_agent(&task, so_far);
+    // A person talks to the main Agent while the sub-agent works.
+    let person = Usage { input_tokens: 40, output_tokens: 8, cache_read_input_tokens: 300, turns: 1, ..Default::default() };
+    host.push(&main, runner::Frame::TurnStarted { turn: "p1".into(), text: "How is it going?".into() });
+    host.push(&main, runner::Frame::TurnSettled { turn: "p1".into(), end: runner::TurnEnd::Done, output: None, usage: Some(person) });
+    let whole = Usage {
+        input_tokens: 260,
+        output_tokens: 70,
+        cache_read_input_tokens: 1000,
+        cache_creation_input_tokens: 9,
+        ..Default::default()
+    };
+    host.spend_agent(&task, whole);
+    host.finish_agent(&task, Some(json!({"ok": true})));
+    let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
+    let t = &rec.stations["check"].tasks[0];
+    assert_eq!(t.usage, whole, "the sub-agent's whole, once");
+    assert_eq!(rec.usage_other, person, "the person's turn, on the run");
+    let mut sum = whole;
+    sum.add(&person);
+    assert_eq!(rec.usage(), sum);
+    assert_eq!(t.usage.budgeted(), 260 + 9 + 70, "a cache read is not budgeted");
+    assert!(host.sent_to(&main).is_empty(), "no turn of the main session for the task");
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
 /// An output the flow does not take starts another sub-agent with what was wrong; a second one
 /// that is right passes.
 #[tokio::test(start_paused = true)]

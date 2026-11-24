@@ -189,7 +189,8 @@ the sub-agents the runner had the host start, on their parent's frames and part 
 (`turn()` is `None`): `AgentTask` when one started, changed and is over — its `task`, `tag`,
 `agent` (its own session), `status` (`AgentStatus`: `Running`, `Waiting` for an answer, `Done`,
 `Failed`, `Stopped`), the `output` it handed in by structured output, the `usage` of its own model
-calls, the `error`; `AgentAsked` when it asks a permission question, naming its `task` or else its
+calls (counted on its task once, when it is over: the parent's turns must not hold it too, as
+Agix's do not), the `error`; `AgentAsked` when it asks a permission question, naming its `task` or else its
 own session `agent`. `AgentSpec` (`#[non_exhaustive]`) is what the runner starts one with: the
 `run`, the `parent`, the `tag` (`flow:<run>/<station>/<task>@<token>`, one for each claim; a
 sub-agent started again under the claim to fix its output has the same), the `prompt` (the
@@ -563,7 +564,8 @@ added while the number was still 1 (after Harnix 0.4.7):
   `AgentStatus`; the frames `Frame::AgentTask` and `Frame::AgentAsked`; `sub_agent_of_prompt`;
   `Runner::set_agents_per_run`, `Runner::agents_per_run` and `AGENTS_PER_RUN`; `ScriptedHost::agent`,
   `starting_agents`, `agents_started`, `agent_tasks`, `agents_running`, `agent_stops`,
-  `finish_agent`, `forget_agent` and `AgentScript`; `Subject::agent_prompt` and the conformance
+  `finish_agent`, `spend_agent`, `forget_agent` and `AgentScript`; `Usage::budgeted` (input, cache
+  written and output: what a token budget counts); `Subject::agent_prompt` and the conformance
   check `a_sub_agent_is_started_and_hands_in`. A host that leaves the engine as it was changes
   nothing: the main Agent hands sub-agent tasks on as before.
 

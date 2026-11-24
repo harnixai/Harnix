@@ -150,7 +150,7 @@ Feature：
 `AgentAsked { task, agent, ask, call, tool, paths }` 和 `Lagged`。两个 `Agent…` 帧是派工器让宿主起的子 Agent 的，出在父会话的帧里，
 不属于任何一轮（`turn()` 为 `None`）：`AgentTask` 在它起来、状态变了、结束时各来一次——`task`、`tag`、`agent`（它自己的会话）、
 `status`（`AgentStatus`：`Running`、`Waiting`（等回答）、`Done`、`Failed`、`Stopped`）、它用结构化输出交的 `output`、它自己的模型
-调用的 `usage`、`error`；`AgentAsked` 是它问的权限问句，带它的 `task`，不知道时带它自己的会话 `agent`。`AgentSpec`
+调用的 `usage`（结束时记到它的任务上，只记一次：父会话的轮次里不能再含它，Agix 就不含）、`error`；`AgentAsked` 是它问的权限问句，带它的 `task`，不知道时带它自己的会话 `agent`。`AgentSpec`
 （`#[non_exhaustive]`）是派工器起子 Agent 用的：`run`、`parent`、`tag`（`flow:<运行>/<站>/<任务>@<token>`，每次认领一个；同一次认领下
 为补正再起的子 Agent 用同一个）、`prompt`（协议层、规则、skill）、`description`、`agent_type`、`model`、`provider`、`output_schema`
 （站的契约，由引擎校验）、`disallowed_tools`（`flow_submit`）和 `token_budget`（留给收预算的引擎）。`TurnEnd` 是 `Done`、`Interrupted` 或
@@ -400,7 +400,7 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
   （`#[non_exhaustive]`，`AgentSpec::new`、`AgentTask::new`）、`AgentStarted`、`AgentError`、`AgentStatus`；帧 `Frame::AgentTask`、
   `Frame::AgentAsked`；`sub_agent_of_prompt`；`Runner::set_agents_per_run`、`Runner::agents_per_run` 与 `AGENTS_PER_RUN`；
   `ScriptedHost::agent`、`starting_agents`、`agents_started`、`agent_tasks`、`agents_running`、`agent_stops`、`finish_agent`、
-  `forget_agent` 与 `AgentScript`；`Subject::agent_prompt` 和一致性检查 `a_sub_agent_is_started_and_hands_in`。引擎保持原样的宿主
+  `spend_agent`、`forget_agent` 与 `AgentScript`；`Usage::budgeted`（输入、写入缓存的与输出：token 预算算的就是这些）；`Subject::agent_prompt` 和一致性检查 `a_sub_agent_is_started_and_hands_in`。引擎保持原样的宿主
   什么都不用改：主 Agent 照旧转交子 Agent 工作项。
 
 ### `FLOW_API_VERSION = 1`

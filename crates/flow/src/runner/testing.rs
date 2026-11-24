@@ -210,6 +210,16 @@ impl ScriptedHost {
         g.settle_agent(task, AgentStatus::Done, output, None);
     }
 
+    /// A sub-agent that runs has spent `usage` so far, as the engine says after each of its model
+    /// calls: its task's usage, its frame sent.
+    pub fn spend_agent(&self, task: &str, usage: Usage) {
+        let mut g = self.lock();
+        if let Some(i) = g.agents.iter().position(|a| a.task.task == task && !a.task.status.is_over()) {
+            g.agents[i].task.usage = Some(usage);
+            g.agent_frame(i);
+        }
+    }
+
     /// The host forgets sub-agent `task`, as an engine that restarted does: it is not found again.
     pub fn forget_agent(&self, task: &str) {
         self.lock().agents.retain(|a| a.task.task != task);
