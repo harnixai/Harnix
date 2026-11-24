@@ -434,9 +434,11 @@ function Models({ host }: { host: HostApi }) {
           const providers = data.providers?.providers ?? [];
           const fallback = data.providers?.order?.[0] ?? providers[0]?.id ?? null;
           const names = providers.map((p) => p.id);
+          // None the engine has a key for: the built-in one is listed whether or not it has one.
+          const keyed = providers.some((p) => p.credential_present === true || p.key_saved === true);
           return (
             <div className="providers" data-testid="providers">
-              {!names.length ? (
+              {!keyed ? (
                 <div className={`callout${hello?.engine?.has_credentials === true ? "" : " warn"}`} data-testid="providers-none">
                   <Glyph name="key" className="glyph" />
                   <span>{hello?.engine?.has_credentials === true ? t("settings.providersEnv") : t("settings.providersNone")}</span>
