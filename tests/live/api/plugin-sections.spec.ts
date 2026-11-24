@@ -5,12 +5,17 @@
  * `[x-acme-notes]`, that is nobody's here (`plugin-flows.ts`).
  *
  * Plugin flow packs: the pack's flow is offered among the flows as the plugin's (origin `plugin`,
- * source the plugin's name), read-only, and goes when the plugin is switched off. The flow
+ * source the plugin's name), read-only, and goes when the plugin is switched off. Read-only is the
+ * pack's: the packs are writable (`writable` in `flow.def` says so of the packs, as for a built-in
+ * flow), so the flow saved again is an override in the writable layer, over the plugin's and still
+ * naming it; the plugin's file is not touched, and deleting the override brings its flow back
+ * (embed.en.md §3, "Plugins"). The flow
  * extension asks the engine for its plugins again at most every 5 s when the flows are read, so
  * the cases below wait for the list to follow.
  */
 
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 import { CONTRIB_API_VERSION } from "@harnix/core/protocol";
 import { type Backend, type TestClient, connect, expect, launchFor, scratchDir, sleep, startHarnix, test } from "@harnix/testkit";
@@ -82,7 +87,21 @@ test("[x-harnix-flows] is the flow extension's: the pack's flow is offered as th
   // The built-in example is still there beside it.
   expect(defs.map((d) => d.name)).toContain("example-review");
   const def = await api.call("flow.def", { name: PLUGIN_FLOW });
-  expect(def).toMatchObject({ origin: "plugin", source: PLUGIN, valid: true, writable: false });
+  expect(def).toMatchObject({ origin: "plugin", source: PLUGIN, valid: true, writable: true });
+  // Saved again, it is an override over the plugin's; the plugin's own file stays as it was.
+  const root = (await api.call("engine.plugin.list")).plugins.find((p: any) => p.name === PLUGIN)?.root;
+  expect(root, "the engine says where the plugin is").toEqual(expect.any(String));
+  const file = join(root, "pack", "flows", `${PLUGIN_FLOW}.yaml`);
+  const shipped = readFileSync(file, "utf8");
+  const edited = def.yaml.replace("A greeting from a plugin", "A greeting of our own");
+  expect((await api.call("flow.save", { yaml: edited })).origin).toBe("override");
+  try {
+    expect(await api.call("flow.def", { name: PLUGIN_FLOW })).toMatchObject({ origin: "override", source: PLUGIN, def: { title: "A greeting of our own" } });
+    expect(readFileSync(file, "utf8")).toBe(shipped);
+  } finally {
+    await api.call("flow.delete", { name: PLUGIN_FLOW });
+  }
+  expect(await api.call("flow.def", { name: PLUGIN_FLOW })).toMatchObject({ origin: "plugin", source: PLUGIN, def: { title: "A greeting from a plugin" } });
   // It runs like any other flow: to the confirmation, and finished once confirmed.
   const { run } = await api.call("flow.dry_run.start", { flow: PLUGIN_FLOW });
   expect((await api.call("flow.dry_run.run", { run })).status).toBe("active");
