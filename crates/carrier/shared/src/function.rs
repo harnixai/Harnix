@@ -6,7 +6,8 @@
 //! made to run:
 //!
 //! - only a function of that plugin: `<plugin>.<name>`, the plugin from `agent/plugin.toml`;
-//! - in the agent instance the package's agent package is in;
+//! - in the agent instance the package's agent package is in, claiming one of the package's spaces
+//!   (the session's, or its first): its own engine is used from those alone;
 //! - in a session of the package's own spaces, or, with none, in the package's data directory;
 //! - with no permission rules of the package's: it cannot loosen what the engine would ask. The
 //!   engine's own rules still hold, and a call that would need a person's answer fails.
@@ -77,15 +78,15 @@ impl OwnAgent {
         Ok(params)
     }
 
-    /// Whether `session` is a session of one of the package's spaces, as the engine's own check
-    /// of a space claim answers it.
-    async fn owns_session(&self, engine: &dyn Engine, session: &str) -> bool {
+    /// The one of the package's spaces `session` is a session of, as the engine's own check of a
+    /// space claim answers it.
+    async fn space_of(&self, engine: &dyn Engine, session: &str) -> Option<&str> {
         for space in &self.spaces {
             if engine.has_session(space, &self.instance, session).await {
-                return true;
+                return Some(space);
             }
         }
-        false
+        None
     }
 
     /// Run `call` on the engine as the product's `packages` component: the call is on the record
@@ -95,20 +96,19 @@ impl OwnAgent {
     }
 
     async fn run_on(&self, engine: &dyn Engine, call: CallFunction) -> Result<Value, RpcError> {
-        let params = self.params(&call)?;
-        match &call.session {
-            Some(session) if !self.owns_session(engine, session).await => {
-                return Err(RpcError::refused(format!(
-                    "`{session}` is not a session of `{}`'s own spaces",
-                    self.package
-                )));
-            }
-            Some(_) => {}
+        let mut params = self.params(&call)?;
+        // Made from one of its own spaces: the package's own engine is used from those alone.
+        let space = match &call.session {
+            Some(session) => self.space_of(engine, session).await.ok_or_else(|| {
+                RpcError::refused(format!("`{session}` is not a session of `{}`'s own spaces", self.package))
+            })?,
             None => {
                 // The engine takes an absolute directory that exists.
                 std::fs::create_dir_all(&self.cwd).map_err(|e| RpcError::new(codes::INTERNAL_ERROR, format!("its data directory: {e}")))?;
+                self.spaces.first().map_or(self.package.as_str(), String::as_str)
             }
-        }
+        };
+        params["space"] = json!(space);
         answer(engine.call("engine.plugin.call", params).await?)
     }
 }
@@ -225,6 +225,7 @@ mod tests {
             let calls = engine.calls.lock().unwrap();
             assert_eq!(calls.len(), 1);
             assert_eq!((calls[0].0.as_str(), calls[0].1["session_id"].clone()), ("engine.plugin.call", json!("mine")));
+            assert_eq!(calls[0].1["space"], json!("acme.notes"), "made from the space the session is in");
         }
         let refused = agent.run_on(&engine, call("acme-notes.check", Some("theirs"))).await.unwrap_err();
         assert_eq!(refused.code, codes::REFUSED);

@@ -24,7 +24,7 @@ use harnix_pkg::acquire::refused;
 use harnix_pkg::tool_name;
 use harnix_pkg_host::{Host, HttpFetcher, HttpRequest, HttpResponse};
 use harnix_pkg_port::{
-    codes, Agent, AgentInstall, AgentRef, AgentSwitch, CallAs, CallMeta, Control, Failure, Fetch, Fetched, HookCall,
+    codes, Agent, AgentInstall, AgentRef, AgentSwitch, CallAs, CallFunction, CallMeta, Control, Failure, Fetch, Fetched, HookCall,
     HookReply, Kernel, Offer, Progress, Publish, Registration, RpcError, Subscription, ToolCall, ToolDef,
     ToolReply, TurnChain, TurnRef,
 };
@@ -135,6 +135,12 @@ impl Kernel for Local {
 
     async fn turn_chain(&self, meta: CallMeta, turn: TurnRef) -> Result<TurnChain, RpcError> {
         self.wire.turn_chain(meta, turn).await
+    }
+
+    /// The product's to decide: it holds the call to the agent package it installed for the
+    /// package (`OwnAgent`) and runs it in the engine that package is in.
+    async fn call_function(&self, meta: CallMeta, call: CallFunction) -> Result<Value, RpcError> {
+        self.wire.call_function(meta, call).await
     }
 
     fn progress(&self, progress: Progress) {
@@ -371,5 +377,60 @@ impl ToolHook for PackageEvents {
                 HookDecision::Proceed
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The product's side of the wire: it answers a function call, and nothing else is asked.
+    struct Product;
+
+    #[async_trait]
+    impl Kernel for Product {
+        async fn register(&self, _: CallMeta, _: Registration) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn withdraw(&self, _: CallMeta, _: String) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn call(&self, _: CallMeta, _: CallAs) -> Result<Value, RpcError> {
+            unreachable!()
+        }
+        async fn publish(&self, _: CallMeta, _: Publish) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn subscribe(&self, _: CallMeta, _: Subscription) -> Result<Value, RpcError> {
+            unreachable!()
+        }
+        async fn unsubscribe(&self, _: CallMeta, _: Subscription) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn fetch(&self, _: CallMeta, _: Fetch) -> Result<Fetched, RpcError> {
+            unreachable!()
+        }
+        async fn turn_chain(&self, _: CallMeta, _: TurnRef) -> Result<TurnChain, RpcError> {
+            unreachable!()
+        }
+        async fn call_function(&self, _: CallMeta, c: CallFunction) -> Result<Value, RpcError> {
+            Ok(json!({"function": c.function, "session": c.session}))
+        }
+        fn progress(&self, _: Progress) {}
+    }
+
+    #[tokio::test]
+    async fn a_packages_call_of_its_own_function_goes_to_the_product() {
+        let local = Local::new("acme.notes", Arc::new(Product));
+        let call = CallFunction {
+            package: "acme.notes".into(),
+            function: "acme-notes.check".into(),
+            input: json!({}),
+            session: Some("s1".into()),
+            writes: false,
+            timeout_ms: Some(500),
+        };
+        let answered = Kernel::call_function(&*local, CallMeta::default(), call).await.unwrap();
+        assert_eq!(answered, json!({"function": "acme-notes.check", "session": "s1"}));
     }
 }
