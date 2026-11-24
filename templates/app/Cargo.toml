@@ -8,6 +8,8 @@
 [workspace]
 resolver = "2"
 members = ["app", "harnix/crates/*", "harnix/crates/ext/*", "harnix/crates/carrier/*"]
+# A bare `cargo build` / `cargo test` in the application is the application alone, not Harnix's crates.
+default-members = ["app"]
 exclude = ["harnix/agix", "harnix/crates/ext", "harnix/crates/carrier", "harnix/crates/testapp"]
 
 [workspace.dependencies]
