@@ -131,6 +131,9 @@ skip() {
   record "$name" "skipped" "$why"
 }
 
+# The live layer needs the DeepSeek model only. Cases on the Claude provider (CLAUDE_API_KEY in
+# .env; tests/live/api/models.ts) probe it and skip with the reason when it is missing or rejected:
+# they never fail this layer, and a green layer does not say they ran.
 has_model() { [ -f .env ] && grep -qE '^\s*(export\s+)?ANTHROPIC_(API_KEY|AUTH_TOKEN)=' .env; }
 has_chromium() { [ -d "$HOME/Library/Caches/ms-playwright" -o -d "$HOME/.cache/ms-playwright" ]; }
 

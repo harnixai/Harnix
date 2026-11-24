@@ -21,7 +21,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, relative } from "node:path";
 import { crc32, inflateRawSync } from "node:zlib";
 
-import { type Backend, type LaunchOptions, type ModelMode, type TestClient, ROOT, binary, carrier, expect, hasModel, launchFor, loadEnv, sleep, startHarnix, test } from "@harnix/testkit";
+import { type Backend, type LaunchOptions, type ModelMode, type TestClient, ROOT, binary, carrier, expect, launchFor, sleep, startHarnix } from "@harnix/testkit";
+
+import { provideModels } from "./models";
 
 export const TARGET = join(ROOT, "target", "packages");
 export const SHOWCASE = join(ROOT, "examples", "packages", "showcase");
@@ -131,17 +133,15 @@ ${onCarrier(own)}${own}`,
 }
 
 /**
- * The live run's model as a provider on the settings page, for an extension's own engine: that
- * engine has the product's providers and nothing of its environment, and the run hands `main` its
- * model by environment alone. A provider that changes is pushed to the engine at once.
+ * The live run's DeepSeek model as a provider on the settings page, for an extension's own engine:
+ * that engine has the product's providers and nothing of its environment, and the run hands `main`
+ * its model by environment alone. A provider that changes is pushed to the engine at once.
+ * (`provideModels` in `models.ts` is the general form; this adds the check that the extension's
+ * engine was given it.)
  */
 export async function provideModel(api: TestClient): Promise<void> {
-  const env = loadEnv();
-  test.skip(!hasModel(env), "no model in .env");
-  const config: Record<string, unknown> = { vendor: "anthropic", api: "anthropic", api_key: env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || "" };
-  if (env.ANTHROPIC_BASE_URL) config.base_url = env.ANTHROPIC_BASE_URL;
-  if (env.ANTHROPIC_MODEL) config.tiers = { strong: env.ANTHROPIC_MODEL };
-  const set = await api.call("settings.setProvider", { provider_id: "live-run", config, default_provider: "live-run" });
+  await provideModels(api, ["ds"], { keyStored: true });
+  const set = await api.call("settings.setProvider", { provider_id: "ds", default_provider: "ds" });
   expect(set.reloaded_instances, "the extension's engine was not given the provider").toContain(`proc.${SHOWCASE_ID}`);
 }
 

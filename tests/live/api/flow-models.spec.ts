@@ -1,0 +1,212 @@
+/**
+ * A flow whose tasks run on different models, against the real ones (`pnpm live --live
+ * api/flow-models.spec.ts`; docs/testing.md, "多模型").
+ *
+ * Two providers, `ds` (DeepSeek flash) and `cc` (Claude sonnet), written into the backend's
+ * settings (`models.ts`). A session task of its own can name its provider and model, so each call of
+ * its session is served by that provider. A sub-agent (`kind: agent`) runs inside the run's main
+ * session: its `model` is mapped to a tier of the session's head provider and it cannot pick a
+ * provider (harnixai/Agix#101), so there every call is the main session's provider's.
+ *
+ * What a run read through `observability.trace`: each model call, with the provider and the model
+ * that served it, and (for the sub-agents) the session it was made in. A provider whose key the
+ * endpoint rejects is skipped with the reason (`probe`), not failed, and the cases that need only
+ * `ds` still run.
+ */
+
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { type Backend, type TestClient, connect, expect, launchFor, startHarnix, test } from "@harnix/testkit";
+
+import { type LiveProvider, liveProviders, provideModels, requireUsable } from "./models";
+
+const TAGS = { tag: ["@feature:flow", "@layer:api"] };
+
+type View = { record: any; unmet: Record<string, any[]> };
+
+let backend: Backend;
+let api: TestClient;
+let providers: { ds: LiveProvider; cc?: LiveProvider };
+let root = "";
+let workspace = "";
+
+test.describe.configure({ mode: "serial" });
+
+/** Each task hands in `{ok: true}`; one short sentence is all it is asked for. */
+const OUTPUT = "output: {type: object, required: [ok], properties: {ok: {type: boolean}}}";
+const ASK = 'description: "Reply with one short sentence, then hand in ok as true. Use no tools."';
+
+function flowYaml(name: string, ds: LiveProvider, cc: LiveProvider | null): string {
+  const fanout = [
+    `      - {id: t_ds, executor: {kind: session, scene: flow-harnix, provider: ds, model: ${ds.model}}, skill: say-ok}`,
+    ...(cc ? [`      - {id: t_cc, executor: {kind: session, scene: flow-harnix, provider: cc, model: ${cc.model}}, skill: say-ok}`] : []),
+  ].join("\n");
+  const agents = `  - id: agents
+    ${ASK}
+    tasks:
+      - {id: a_strong, executor: {kind: agent, model: strong, description: one short sentence}}
+      - {id: a_fast, executor: {kind: agent, model: fast, description: one short sentence}}
+    ${OUTPUT}
+    exit: [{kind: output}]`;
+  return `name: ${name}
+title: Tasks on different models
+main: {scene: flow-harnix, provider: ds, model: ${ds.model}}
+stations:
+  - id: fanout
+    ${ASK}
+    tasks:
+${fanout}
+    ${OUTPUT}
+    exit: [{kind: output}]
+${cc ? "" : agents}
+`;
+}
+
+test.beforeAll(async ({ mode }) => {
+  test.skip(mode !== "live", "needs --live: the tasks call real models");
+  backend = await startHarnix(launchFor("live"));
+  api = await connect(backend);
+  // cc is written when its environment is there, so its cases can probe it; ds is required.
+  const withCc = liveProviders().cc !== null;
+  const set = await provideModels(api, withCc ? ["ds", "cc"] : ["ds"]);
+  providers = { ds: set.ds, cc: set.cc };
+  root = realpathSync(mkdtempSync(join(tmpdir(), "harnix-flow-models-")));
+  const dir = join(root, ".harnix", "flows");
+  mkdirSync(dir, { recursive: true });
+  // The skill a session task works from: the project's own, beside its flows.
+  mkdirSync(join(dir, "skills", "say-ok"), { recursive: true });
+  writeFileSync(
+    join(dir, "skills", "say-ok", "SKILL.md"),
+    "---\nname: say-ok\ndescription: Say one short sentence and hand in ok.\n---\n\nSay one short sentence. Then hand in `ok` as true. Use no tools.\n",
+  );
+  writeFileSync(join(dir, "models-ds.yaml"), flowYaml("models-ds", set.ds, null));
+  writeFileSync(join(dir, "models-mixed.yaml"), flowYaml("models-mixed", set.ds, set.cc ?? null));
+  workspace = (await api.call("harnix-app.workspaces.create", { path: root, title: "flow models" })).workspace.id;
+  await api.call("harnix-app.projects.trust", { project_root: root, trusted: true });
+  api.close();
+});
+
+test.afterAll(async () => {
+  const last = await connect(backend).catch(() => null);
+  if (last) {
+    await last.call("harnix-app.projects.trust", { project_root: root, trusted: false }).catch(() => undefined);
+    await last.call("harnix-app.workspaces.remove", { id: workspace }).catch(() => undefined);
+    last.close();
+  }
+  await backend?.dispose();
+  if (root) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test.beforeEach(async () => {
+  api = await connect(backend);
+});
+test.afterEach(() => api?.close());
+
+async function until(run: string, ok: (v: View) => boolean, describe: string): Promise<View> {
+  const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
+  if (sub.value && ok(sub.value)) return sub.value;
+  const frame = await api.waitFor(
+    (f) => f.method === "harnix.topic" && f.params.topic === "flow.run" && f.params.params?.run === run && ok(f.params.value),
+    { timeout: 240_000, describe: `${run}: ${describe}` },
+  );
+  return frame.params.value;
+}
+
+const finishedOrFailed = (v: View) => v.record.status === "finished" || v.record.status === "failed" || v.record.status === "cancelled";
+
+/** A finished run: the flow started in the project, waited for. */
+async function runFlow(flow: string): Promise<View> {
+  const { run } = await api.call("flow.start", { flow, subject: "models", project_root: root });
+  const done = await until(run, finishedOrFailed, "the run ends");
+  const tasks = Object.values<any>(done.record.stations).flatMap((s: any) => s.tasks ?? []);
+  expect(done.record.status, JSON.stringify(tasks.map((t: any) => [t.id, t.status, t.error])).slice(0, 800)).toBe("finished");
+  return done;
+}
+
+const ref = (session: string) => {
+  const [instance, session_id] = session.split("/");
+  return { instance, session_id };
+};
+const task = (v: View, station: string, id: string) => v.record.stations[station].tasks.find((t: any) => t.id === id);
+
+/** Every model call recorded under a session (a sub-agent's included, with the session it was made in). */
+async function calls(session: string): Promise<any[]> {
+  const trace = await api.call("observability.trace", ref(session));
+  expect(trace.recording, `${session} has no recording`).toBe(true);
+  return trace.calls;
+}
+
+/** The conversation calls (not the engine's own helpers, a title or a summary) that did answer. */
+const answered = (rows: any[]) => rows.filter((c) => c.purpose == null && c.status === "ok");
+
+/** What served a session's calls, for the test's report. */
+const served = (rows: any[]) => [...new Set(rows.map((c) => `${c.provider}/${c.model}`))];
+
+function report(what: string, value: unknown): void {
+  test.info().annotations.push({ type: "served", description: `${what}: ${JSON.stringify(value)}` });
+  console.log(`served ${what}: ${JSON.stringify(value)}`);
+}
+
+test("a session task of its own on ds is served by ds with ds's model; sub-agents of the main session on ds's tiers are served by ds", TAGS, async () => {
+  const done = await runFlow("models-ds");
+
+  const t = task(done, "fanout", "t_ds");
+  expect(t.output).toMatchObject({ ok: true });
+  const own = await calls(t.session);
+  expect(answered(own).length, "the task's session made no answered call").toBeGreaterThan(0);
+  // Every call of that session, the engine's own helpers too, went to ds; the conversation's with ds's model.
+  expect(own.map((c) => c.provider)).toEqual(own.map(() => "ds"));
+  expect(answered(own).map((c) => c.model)).toEqual(answered(own).map(() => providers.ds.model));
+  report("t_ds", served(own));
+
+  // The sub-agents ran inside the main session, one each, named by their task.
+  const mainRef = done.record.session_keys["@main"].id as string;
+  const agents = (await api.call("flow.sessions", { run: done.record.id })).agents;
+  expect(agents.map((a: any) => a.flow.task).sort(), JSON.stringify(agents)).toEqual(["a_fast", "a_strong"]);
+  // The trace of a session holds its own calls; the usage reader folds the whole tree, a row for
+  // each sub-agent with the models that served it (it names no provider: the model is ds's).
+  const mainId = ref(mainRef).session_id;
+  const usage = (await api.call("observability.usage", { session_ids: [mainId] })).sessions[mainId];
+  expect(usage.recording).toBe(true);
+  const subs = usage.agents.filter((a: any) => a.parent_session_id === mainId);
+  expect(subs.length, `one sub-agent each for a_strong and a_fast: ${JSON.stringify(usage.agents)}`).toBeGreaterThanOrEqual(2);
+  for (const sub of subs) {
+    expect(sub.calls).toBeGreaterThan(0);
+    // Current behaviour (harnixai/Agix#101): a sub-agent's model is a tier of the session's head
+    // provider and it cannot name another provider, so ds's model serves both, whichever tier
+    // (`strong`, `fast`) the task asked for.
+    expect(sub.models, sub.session_id).toEqual([providers.ds.model]);
+  }
+  report("sub-agents", subs.map((a: any) => a.models));
+  // The main session's own calls went to ds.
+  expect((await calls(mainRef)).map((c) => c.provider)).toEqual((await calls(mainRef)).map(() => "ds"));
+});
+
+test("tasks in sessions of their own, in parallel, on ds and on cc: each call is served by its task's provider and model", TAGS, async () => {
+  test.skip(!providers.cc, "provider cc: CLAUDE_API_KEY not in .env");
+  await requireUsable(api, "cc");
+  const done = await runFlow("models-mixed");
+  for (const [id, who] of [["t_ds", providers.ds], ["t_cc", providers.cc!]] as const) {
+    const t = task(done, "fanout", id);
+    expect(t.output, id).toMatchObject({ ok: true });
+    const rows = await calls(t.session);
+    expect(answered(rows).length, `${id} made no answered call`).toBeGreaterThan(0);
+    expect(rows.map((c) => c.provider), id).toEqual(rows.map(() => who.id));
+    expect(answered(rows).map((c) => c.model), id).toEqual(answered(rows).map(() => who.model));
+    report(id, served(rows));
+  }
+  // Two sessions of their own, not one shared.
+  expect(task(done, "fanout", "t_ds").session).not.toBe(task(done, "fanout", "t_cc").session);
+});
+
+// A sub-agent on a provider other than its session's: not possible until the engine lets the
+// Agent tool name a provider (harnixai/Agix#101). Written as it should read then.
+test.fixme("a sub-agent of the main session can be served by another provider than the main session's", TAGS, async () => {
+  const done = await runFlow("models-ds");
+  const mainId = ref(done.record.session_keys["@main"].id).session_id;
+  const usage = (await api.call("observability.usage", { session_ids: [mainId] })).sessions[mainId];
+  const subs = usage.agents.filter((a: any) => a.parent_session_id === mainId);
+  expect(subs.some((a: any) => a.models.includes(providers.cc!.model))).toBe(true);
+});

@@ -1939,7 +1939,7 @@ dir = "flows"        # 相对插件根目录；下面是通常的流程包布局
 | `Backend` | `url`、`port`、`token`、`scratch`、`state`（`$HOME/.<product_id>`）、`project`、`pid`、`log()`、`stop()`（已弃用：发 SIGTERM、立刻删目录，不等退出）、`dispose()`（等进程退出——15 s 后 SIGKILL——再删目录；收尾用它，夹具与 `defineSuite` 已用它）、`halt(signal?)`、`restart()` |
 | `connect(backend, { topology? }) → TestClient` | 缺省说这次运行的拓扑（`HARNIX_TOPOLOGY`，没设是 `single_duplex`）。`call`、`refused`（期望被拒，返回错误）、`waitFor(pred, { timeout, describe })`、`events`、`eventsOfKind`、`text`、`close` |
 | `runTurn(api, session, message, { decision?, timeout? })` | 一轮：发 `message`，用 `decision`（缺省 `permit`）回答它引起的每个权限询问（子 Agent 的也算），等它结算；答 `{ settled, asks }`。缺省等 90 s |
-| `provideModel(...)` | 扩展的引擎只从设置页的 provider 拿模型；要真模型的套件用它在起来之后配一个（见 [测试](testing.md)） |
+| `provideModel(...)` | 扩展的引擎只从设置页的 provider 拿模型；要真模型的套件用它在起来之后配一个；多个 provider 用 `provideModels`（见 [测试](testing.md)） |
 | `dropSessions(api)` | 后端上每个实例、每个 space 的会话都停下、删掉。给共用一个后端的测试。从不抛错 |
 | `alive(pid)` / `gone(pid, within?)` | 进程还在不在；等它在 `within`（缺省 3 s）内退出 |
 | `STRICT_ROOT`、`LaunchOptions.fixedScratch` | 请求要和录下的逐字节一样时（`--replay-strict`），后端在固定的目录里跑：提示词里有项目、记忆、草稿的路径。`fixedScratch` 先清空这个目录；`record-fixture.mjs` 在 `<STRICT_ROOT>/<录像>` 里录 |

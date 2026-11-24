@@ -124,8 +124,9 @@ testkit 的 `carrier()` 读它，套件的 profile 里用 `onCarrier()` 把 `[ex
 
 **扩展的引擎只从设置页的 provider 拿模型。** 扩展（包括进程载体里的包）自己的 Agix 看不到产品环境里的 `ANTHROPIC_*`，只有产品的 provider
 （设置页的 `settings.setProvider`）会推给它；回放的会话用不着，真模型的要。所以要真模型的 LIVE 套件先调
-`tests/live/api/packages-host.ts` 的 `provideModel(api)`：它把 `.env` 里的模型凭据设成默认 provider `live-run`，并断言扩展的引擎（`proc.<id>`）
-拿到了（`.env` 里没有模型就 `test.skip`）。`packages-runtime.spec.ts`、`packages-process.spec.ts` 里碰引擎的用例就是这样写的；
+`tests/live/api/packages-host.ts` 的 `provideModel(api)`：它是 `provideModels(api, ["ds"], { keyStored: true })`（见下面的「多模型」）加一句断言，
+断言扩展的引擎（`proc.<id>`）拿到了；key 存进产品的密钥库，不靠环境变量，因为扩展的引擎看不到后端的环境
+（`.env` 里没有模型就 `test.skip`）。`packages-runtime.spec.ts`、`packages-process.spec.ts` 里碰引擎的用例就是这样写的；
 新写的、要扩展引擎调模型的用例照做，不要往后端的环境里塞变量。
 
 ### 三种模型模式
@@ -160,6 +161,34 @@ testkit 的 `carrier()` 读它，套件的 profile 里用 `onCarrier()` 把 `[ex
 标着 `replayed: true` 的 API 套件在 live 模式下也自己起一个回放的后端：它的价值就是每次在同一处
 调同一个工具，对着真模型就成了另一个同名的测试。标着 `needsLiveModel` 的只在 `--live` 下跑
 （`turns` 要真实耗时的轮，`recordings` 要的是录像**被写下**，回放的会话不写）。
+
+### 多模型
+
+跨厂商的用例用两个 provider，都从 `.env` 读（`tests/live/api/models.ts` 的 `liveProviders()`）：
+
+| id | 厂商 | 端点与 key | 模型 |
+|---|---|---|---|
+| `ds` | DeepSeek，走它的 Anthropic 兼容端点（`api "anthropic"`） | `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` | `ANTHROPIC_MODEL`（flash），`tiers {strong: 它}` |
+| `cc` | Claude 官方端点（`vendor "anthropic"`） | `CLAUDE_BASE_URL`（官方地址就不写）、`CLAUDE_API_KEY` | `HARNIX_LIVE_CC_MODEL`，没设就 `claude-sonnet-5-5`，`tiers {strong: 它}` |
+
+key 不写进设置：provider 的 `api_key_env` 指向后端环境里的变量，`--live` 把整个 `.env` 交给后端。变量缺哪个，`liveProviders()` 里那一项就是 `null`。
+
+- `provideModels(api, ids, { order })`：用 `settings.setProvider` 写这几个 provider，`model.order` 设成 `order`（第一个是缺省），
+  等到引擎报出它们；某个 id 的变量缺了就 `test.skip` 并说缺哪个。
+- `probe(api, id)` / `requireUsable(api, id)`：provider 配好之后问引擎列一次模型（`settings.listModels`，不花 token），key 被端点拒就返回原因，
+  用例据此 `skip`，不失败，也不悄悄通过；端点不列模型（`MODELS_UNSUPPORTED`）不说明 key 有问题，算能用。每个 worker 只问一次。
+  今天 `.env` 里的 `CLAUDE_API_KEY` 被 api.anthropic.com 拒（`authentication_error`），所以凡是用 `cc` 的用例都先 `requireUsable`，其余只用 `ds` 的照跑。
+  把用 `cc` 的用例单独写成一个 `test(...)`，别和 `ds` 的混在一个里。
+- `scripts/check.sh` 的 live 层的 `has_model` 只看 DS 的变量；没有 `CLAUDE_API_KEY` 或它被拒时，`cc` 的用例自己跳过，不影响这一层的结果。
+
+引擎的限制（Agix 0.4.1）：每次模型调用都从会话的路由头部发出；子 Agent 的 `model` 被映射成会话头部 provider 的同一档，
+子 Agent 不能选 provider（harnixai/Agix#101）。所以不同 provider 只能分给不同的**会话**（流程里自己有会话的任务、run 的主会话），
+同一个会话里的子 Agent 分不开。`api/flow-models.spec.ts` 照这个写：`fanout` 站里 `t_ds`、`t_cc` 各在自己的会话里，断言 `observability.trace` 里
+每次调用的 provider 和 model；`agents` 站的两个子 Agent 断言现在的行为（都由主会话的 `ds` 服务），「子 Agent 用另一个 provider」是一个 `test.fixme`，等 #101。
+
+```sh
+pnpm live --live api/flow-models.spec.ts   # 只跑它；不加 --live 整个套件跳过
+```
 
 ## 4. 结构
 
