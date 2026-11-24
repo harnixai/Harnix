@@ -5,8 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use harnix_engine_api::{
-    EngineContribution, PromptDecision, PromptFacts, PromptGate, Tool, ToolHook, ToolProvider, ToolsChanged,
+    EngineContribution, Permission, PromptDecision, PromptFacts, PromptGate, Tool, ToolCx, ToolError, ToolHook,
+    ToolOutput, ToolProvider, ToolSpec, ToolsChanged,
 };
+use serde_json::Value;
+use tracing::Instrument as _;
 
 /// `from`'s, after what `into` has.
 pub(crate) fn merge(into: &mut EngineContribution, from: &EngineContribution) {
@@ -28,7 +31,9 @@ pub(crate) fn merge(into: &mut EngineContribution, from: &EngineContribution) {
 /// while `enabled` is false: an extension that fails after its instance was built cannot take its
 /// scenes back out of the engine, but it stops reaching sessions built after. Every prompt block
 /// of its scene layers says it comes from `harnix:<ext>`, whatever the extension wrote: who gave
-/// a block is the host's to say.
+/// a block is the host's to say. Each call of one of its tools runs in the extension's span
+/// ([`tool_span`]), so what the tool logs is the extension's, keyed by the session, turn and tool
+/// use that made the call.
 pub(crate) fn gated(c: &EngineContribution, ext: &str, enabled: Arc<AtomicBool>, changed: ToolsChanged) -> EngineContribution {
     let mut out = EngineContribution::new();
     let source = format!("harnix:{ext}");
@@ -36,10 +41,20 @@ pub(crate) fn gated(c: &EngineContribution, ext: &str, enabled: Arc<AtomicBool>,
         out.scene(layer.clone().prompts_from(&source));
     }
     for inner in c.providers() {
-        out.provider(Arc::new(Gated { inner: inner.clone(), enabled: enabled.clone(), changed: changed.clone() }));
+        out.provider(Arc::new(Gated {
+            inner: inner.clone(),
+            ext: ext.into(),
+            enabled: enabled.clone(),
+            changed: changed.clone(),
+        }));
     }
     for inner in c.prompt_gates() {
-        out.prompt_gate(Arc::new(Gated { inner: inner.clone(), enabled: enabled.clone(), changed: changed.clone() }));
+        out.prompt_gate(Arc::new(Gated {
+            inner: inner.clone(),
+            ext: ext.into(),
+            enabled: enabled.clone(),
+            changed: changed.clone(),
+        }));
     }
     // Loaded at the engine's start, like a scene: an extension that fails afterwards cannot take
     // it back out until the next start.
@@ -56,6 +71,8 @@ pub(crate) fn scene_ids(c: &EngineContribution) -> Vec<String> {
 
 struct Gated<T: ?Sized> {
     inner: Arc<T>,
+    /// The extension that gave it.
+    ext: Arc<str>,
     enabled: Arc<AtomicBool>,
     /// Fired when the extension is switched off: what it gave is gone from the next registration.
     changed: ToolsChanged,
@@ -73,7 +90,11 @@ impl ToolProvider for Gated<dyn ToolProvider> {
     }
 
     fn tools(&self) -> Vec<Arc<dyn Tool>> {
-        if self.on() { self.inner.tools() } else { Vec::new() }
+        if !self.on() {
+            return Vec::new();
+        }
+        let spanned = |inner| Arc::new(Spanned { ext: self.ext.clone(), inner }) as Arc<dyn Tool>;
+        self.inner.tools().into_iter().map(spanned).collect()
     }
 
     fn hooks(&self) -> Vec<Arc<dyn ToolHook>> {
@@ -92,6 +113,41 @@ impl PromptGate for Gated<dyn PromptGate> {
     async fn inspect(&self, message: &PromptFacts) -> PromptDecision {
         if self.on() { self.inner.inspect(message).await } else { PromptDecision::Proceed }
     }
+}
+
+/// One of an extension's tools, each call run in [`tool_span`].
+struct Spanned {
+    ext: Arc<str>,
+    inner: Arc<dyn Tool>,
+}
+
+#[async_trait::async_trait]
+impl Tool for Spanned {
+    fn spec(&self) -> &ToolSpec {
+        self.inner.spec()
+    }
+
+    fn permission(&self, input: &Value) -> Permission {
+        self.inner.permission(input)
+    }
+
+    async fn call(&self, cx: ToolCx, input: Value) -> Result<ToolOutput, ToolError> {
+        let span = tool_span(&self.ext, &cx);
+        self.inner.call(cx, input).instrument(span).await
+    }
+}
+
+/// The extension's span (`harnix_kernel::EXTENSION_SPAN`) around one call of its tool, with the
+/// call's keys: the root session (`session`), its turn (`turn`, when the engine said) and the
+/// model's tool use (`tool_use`).
+pub(crate) fn tool_span(ext: &str, cx: &ToolCx) -> tracing::Span {
+    tracing::info_span!(
+        harnix_kernel::EXTENSION_SPAN,
+        extension = ext,
+        session = cx.root_session_id(),
+        turn = cx.turn_id(),
+        tool_use = cx.tool_use_id(),
+    )
 }
 
 #[cfg(test)]
@@ -164,6 +220,107 @@ mod tests {
         let c = gated(&c, "acme", Arc::new(AtomicBool::new(true)), ToolsChanged::new());
         let sources: Vec<Option<&str>> = c.scenes()[0].parts().prompts.iter().map(PromptText::source).collect();
         assert_eq!(sources, [Some("harnix:acme"), Some("harnix:acme")]);
+    }
+
+    struct Echo(ToolSpec);
+
+    #[async_trait::async_trait]
+    impl Tool for Echo {
+        fn spec(&self) -> &ToolSpec {
+            &self.0
+        }
+        async fn call(&self, _: ToolCx, _: Value) -> Result<ToolOutput, ToolError> {
+            tracing::info!("echoing");
+            Ok(ToolOutput::text("echo"))
+        }
+    }
+
+    struct Tools;
+
+    impl ToolProvider for Tools {
+        fn name(&self) -> &str {
+            "tools"
+        }
+        fn tools(&self) -> Vec<Arc<dyn Tool>> {
+            vec![Arc::new(Echo(ToolSpec::new("echo", "echoes", serde_json::json!({"type": "object"}))))]
+        }
+        fn hooks(&self) -> Vec<Arc<dyn ToolHook>> {
+            vec![]
+        }
+    }
+
+    /// The spans opened, each by its name and fields, and the span each event was logged in.
+    #[derive(Clone, Default)]
+    struct Seen(Arc<std::sync::Mutex<(Vec<(String, Vec<(String, String)>)>, Vec<Option<u64>>)>>);
+
+    struct Put<'a>(&'a mut Vec<(String, String)>);
+
+    impl tracing::field::Visit for Put<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.push((field.name().to_string(), format!("{value:?}")));
+        }
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.push((field.name().to_string(), value.to_string()));
+        }
+    }
+
+    thread_local! {
+        static IN: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    impl tracing::Subscriber for Seen {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            let mut fields = Vec::new();
+            span.record(&mut Put(&mut fields));
+            let mut seen = self.0.lock().unwrap();
+            seen.0.push((span.metadata().name().to_string(), fields));
+            tracing::span::Id::from_u64(seen.0.len() as u64)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {
+            let inside = IN.with(|i| i.borrow().last().copied());
+            self.0.lock().unwrap().1.push(inside);
+        }
+        fn enter(&self, span: &tracing::span::Id) {
+            IN.with(|i| i.borrow_mut().push(span.into_u64()));
+        }
+        fn exit(&self, _: &tracing::span::Id) {
+            IN.with(|i| i.borrow_mut().pop());
+        }
+    }
+
+    /// A call of an extension's tool runs in the extension's span, keyed by the call.
+    #[tokio::test]
+    async fn a_tool_runs_in_its_extensions_span_with_the_calls_keys() {
+        let mut c = EngineContribution::new();
+        c.provider(Arc::new(Tools));
+        let c = gated(&c, "acme", Arc::new(AtomicBool::new(true)), ToolsChanged::new());
+        let tool = c.providers()[0].tools().remove(0);
+        assert_eq!(tool.spec().name(), "echo");
+        let seen = Seen::default();
+        let _default = tracing::subscriber::set_default(seen.clone());
+        let cx = ToolCx::new("delegate", "u1").with_root("root").with_turn("t1");
+        tool.call(cx, Value::Null).await.unwrap();
+        let (spans, events) = seen.0.lock().unwrap().clone();
+        let fields = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        assert_eq!(
+            spans,
+            [(
+                harnix_kernel::EXTENSION_SPAN.to_string(),
+                fields(&[("extension", "acme"), ("session", "root"), ("turn", "t1"), ("tool_use", "u1")])
+            )]
+        );
+        assert_eq!(events, [Some(1)], "the tool's line is logged inside it");
+        // A call the engine named no turn for leaves `turn` out.
+        let seen = Seen::default();
+        let _default = tracing::subscriber::set_default(seen.clone());
+        tool.call(ToolCx::new("s", "u2"), Value::Null).await.unwrap();
+        let spans = seen.0.lock().unwrap().0.clone();
+        assert_eq!(spans[0].1, fields(&[("extension", "acme"), ("session", "s"), ("tool_use", "u2")]));
     }
 
     #[test]

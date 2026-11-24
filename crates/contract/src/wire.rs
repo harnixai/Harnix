@@ -1460,6 +1460,22 @@ pub struct ExtensionLogLine {
     pub target: String,
     /// The message, then its other fields as `name=value`; cut short.
     pub message: String,
+    /// The call of the extension's method it was logged in, by this process's id for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub call_id: Option<String>,
+    /// The session whose turn it was logged in: the root session, for a delegate's tool call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub session_id: Option<String>,
+    /// That session's turn, by the id the host gave it (the engine's recordings name it too).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub turn_id: Option<String>,
+    /// The model's tool use of the extension's tool it was logged in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tool_use_id: Option<String>,
 }
 
 /// How many lines one extension has kept.

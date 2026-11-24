@@ -164,7 +164,7 @@ impl Extension for Observability {
         r.topic("process").computed(Some(PROCESS_EVERY), Process);
         r.method("extensions.log")
             .access(Access::device().consequential())
-            .describe("each extension's log, the newest lines: by extension, least level and after a line")
+            .describe("each extension's log, the newest lines: by extension, session, turn, least level and after a line")
             .raw(|call: Call, params| async move { call.call("harnix.extensions.log", log_params(&params)).await });
         // Its UI package defines the usage summary's sections, for others to add theirs.
         for point in catalog::points_of("observability") {
@@ -178,7 +178,7 @@ impl Extension for Observability {
 /// to look into the process, and a device reads it here, through that grant.
 fn log_params(params: &Value) -> Value {
     let mut out = json!({});
-    for key in ["extension", "level", "after", "limit"] {
+    for key in ["extension", "session_id", "turn_id", "level", "after", "limit"] {
         if let Some(value) = params.get(key) {
             out[key] = value.clone();
         }
@@ -573,8 +573,9 @@ mod tests {
     /// A read of the extension log passes on its filter and nothing else.
     #[test]
     fn a_log_read_passes_on_only_its_filter() {
-        let params = json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10, "space": "acme", "session_id": "S"});
-        assert_eq!(log_params(&params), json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10}));
+        let params = json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10, "space": "acme", "session_id": "S", "turn_id": "T"});
+        let passed = json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10, "session_id": "S", "turn_id": "T"});
+        assert_eq!(log_params(&params), passed);
         assert_eq!(log_params(&json!({})), json!({}));
     }
 

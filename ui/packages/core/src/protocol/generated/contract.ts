@@ -1115,7 +1115,23 @@ target: string,
 /**
  * The message, then its other fields as `name=value`; cut short.
  */
-message: string, };
+message: string, 
+/**
+ * The call of the extension's method it was logged in, by this process's id for it.
+ */
+call_id?: string, 
+/**
+ * The session whose turn it was logged in: the root session, for a delegate's tool call.
+ */
+session_id?: string, 
+/**
+ * That session's turn, by the id the host gave it (the engine's recordings name it too).
+ */
+turn_id?: string, 
+/**
+ * The model's tool use of the extension's tool it was logged in.
+ */
+tool_use_id?: string, };
 
 /**
  * How many lines one extension has kept.

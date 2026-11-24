@@ -206,6 +206,7 @@ impl std::error::Error for ToolError {}
 pub struct ToolCx {
     instance: String,
     session: String,
+    root: Option<String>,
     project: PathBuf,
     cwd: Option<PathBuf>,
     depth: u32,
@@ -222,6 +223,7 @@ impl ToolCx {
         Self {
             instance: String::new(),
             session: session.to_string(),
+            root: None,
             project: PathBuf::new(),
             cwd: None,
             depth: 0,
@@ -255,6 +257,13 @@ impl ToolCx {
         self
     }
 
+    /// The session a delegate that made the call works for: the root of its tree, the one whose
+    /// turn the call is part of.
+    pub fn with_root(mut self, session: &str) -> Self {
+        self.root = Some(session.to_string());
+        self
+    }
+
     /// The turn the call is part of: the root session's, as the host named it when it started
     /// the turn.
     pub fn with_turn(mut self, turn_id: &str) -> Self {
@@ -280,6 +289,12 @@ impl ToolCx {
     /// The calling session's id.
     pub fn session_id(&self) -> &str {
         &self.session
+    }
+
+    /// The root session's id: the one whose turn the call is part of ([`turn_id`](Self::turn_id)).
+    /// The calling session's own unless a delegate made the call.
+    pub fn root_session_id(&self) -> &str {
+        self.root.as_deref().unwrap_or(&self.session)
     }
 
     /// The calling session: its instance and its id — what a call about it names.

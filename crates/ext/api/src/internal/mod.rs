@@ -59,7 +59,7 @@ impl Handler for MethodDecl {
         let Some(ext) = self.slot.get().cloned() else {
             return Err(RpcError::not_found(format!("method `{}` is not served here (yet)", self.name)));
         };
-        let span = extension_span(ext.id());
+        let span = method_span(ext.id(), &cx);
         self.handler.call(Call::new(CallInner(cx), ext), params).instrument(span).await
     }
 }
@@ -67,6 +67,12 @@ impl Handler for MethodDecl {
 /// What an extension logs while it answers is its own (`harnix_kernel::EXTENSION_SPAN`).
 pub(crate) fn extension_span(id: &ExtId) -> tracing::Span {
     tracing::info_span!(harnix_kernel::EXTENSION_SPAN, extension = %id)
+}
+
+/// The span around one call of an extension's method: [`extension_span`] with the call's id
+/// (`call`), what a line it logs is keyed by.
+fn method_span(id: &ExtId, cx: &CallContext) -> tracing::Span {
+    tracing::info_span!(harnix_kernel::EXTENSION_SPAN, extension = %id, call = %cx.call_id)
 }
 
 #[async_trait::async_trait]

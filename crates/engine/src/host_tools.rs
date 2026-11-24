@@ -37,6 +37,7 @@ pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, tool: Arc<dyn
     let session = call.agent_session.as_deref().unwrap_or(&call.session);
     let cx = ToolCx::new(session, &call.tool_use_id)
         .with_instance(host.instance())
+        .with_root(&call.session)
         .with_chain(chain)
         .with_project(project)
         // An engine that does not say how deep knows only whether a delegate made the call.
