@@ -107,8 +107,6 @@ const STEP_START: &str = "step_start";
 const STEP_END: &str = "step_end";
 const PROVIDER_SWITCHED: &str = "provider_switched";
 const TURN_COMPLETE: &str = "turn_complete";
-/// A turn ended in an error: told only to the subscribers that did not start it.
-const TURN_ERROR: &str = "error";
 /// A host rewound the session (daemon protocol §6.3): `seq` is how many messages it has now.
 const REWOUND: &str = "rewound";
 const SUBSCRIPTION_DROPPED: &str = "subscription_dropped";
@@ -886,7 +884,9 @@ fn session_event(mut params: Value) -> Option<EngineEvent> {
             let named = |k: &str| event.get(k).and_then(Value::as_str).map(str::to_string);
             SessionEventKind::ProviderSwitched { from: named("from"), to: named("to"), task: named("task") }
         }
-        TURN_ERROR => SessionEventKind::TurnFailed { kind: field("code") },
+        // A turn ended in an error: told only to the subscribers that did not start it. Spelled
+        // here, not as a name of its own: `error` is a plain word everywhere else.
+        "error" => SessionEventKind::TurnFailed { kind: field("code") },
         REWOUND => SessionEventKind::Rewound { messages: event.get("seq").and_then(Value::as_u64).unwrap_or(0) },
         TURN_COMPLETE => SessionEventKind::TurnComplete(completion(&event)),
         _ => SessionEventKind::Other,
@@ -1110,7 +1110,7 @@ pub(crate) fn stir(frame: &Value) -> Option<(String, Stir)> {
         SESSION_EVENT => {
             let session = params.get("session_id").and_then(Value::as_str)?.to_string();
             let stir = match params.pointer("/event/kind").and_then(Value::as_str) {
-                Some(TURN_COMPLETE | TURN_ERROR) => Stir::TurnEnded,
+                Some(TURN_COMPLETE | "error") => Stir::TurnEnded,
                 _ => Stir::Other,
             };
             Some((session, stir))
