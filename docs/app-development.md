@@ -42,10 +42,10 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 |---|---|---|---|---|---|
 | 模型能调的工具 | A / B | `Tool`、`ToolProvider`：`r.engine().provider(..)`；每台进程内实例都要：`r.engine_everywhere()` | `[[tool]]` + 组件的 `tools`（有状态、要 `net`、`secret` 的放这里） | `[[mcp]]`（外部进程）；`[[command]]` 经 `RunExt` | ext §6.1、§6.4；包 §3.3 |
 | 改模型看到的提示词、场景 | A | `SceneLayer`：`r.engine().scene(..)`（块的来源由宿主记成 `harnix:<id>`） | `agent/` 里的 Agix 插件 | `[scene]`、`[[script]]` 的 `prompt.block` | ext §6.1、§6.3 |
-| skill、agent 类型 | A | 随二进制带一个 Agix 插件：`r.engine().agent_package(AgentPackage::new(..))` | `agent/` 的 `skills/`（按 space 给）、`[[agent]]` | `skills/`、`[[agent]]` | ext §6.3；包 §5 |
+| skill、agent 类型 | A | 随二进制带一个 Agix 插件：`r.engine().agent_package(AgentPackage::new(..))`（只到 `main`；space 自己的实例在 `InstanceTemplate::contribute` 里给）；例：`examples/hello-app/agent/`（起步模板在 `templates/app`） | `agent/` 的 `skills/`（按 space 给）、`[[agent]]` | `skills/`、`[[agent]]` | ext §6.3；包 §5 |
 | 拦人说的话 | A | `PromptGate`：`r.engine().prompt_gate(..)` | ✗ | ✗（设置层的 `UserPromptSubmit` hook 是引擎的） | ext §6.1 |
 | 工具调用前拦、加话 | A / B | `ToolHook`（`ToolProvider::hooks()`），要读宿主状态时用 | `[events]` 的 `tool.before` | `[[script]]` 的 `tool.around`、`tool.result` | ext §6.5 |
-| 人或模型用的 `/命令` | A | 同 Agix 插件（经 `agent_package`） | 同 Agix 插件（`agent/`） | `[[command]]`（工具 `RunExt`，输入框的 `/名字`） | ext §6.3、§6.4 |
+| 人或模型用的 `/命令` | A | 同 Agix 插件（经 `agent_package`）；例：hello-app 的 `greet`（`examples/hello-app/agent/`） | 同 Agix 插件（`agent/`） | `[[command]]`（工具 `RunExt`，输入框的 `/名字`） | ext §6.3、§6.4 |
 | 宿主按名字调的一段 Agent 侧逻辑 | A，B 调它 | 写进带的插件；调：`engine.plugin.call`（能力 `engine.functions`） | 写进 `agent/`；后端调：`call-function`（只能调自己 A 部分的） | `[[function]]`（不进模型的工具表；Agix 插件调不到 Harnix） | ext §6.3；包 §4 |
 | 方法、主题 | B | `r.method(..)`、`r.topic(..)` | `[[method]]`、`[[topic]]` + `backend-ext` 组件 | ✗ | ext §5.3；包 §3.4 |
 | 自己的会话、驱动一轮 | B | `cx.sessions()`：`create`、`send`、`tap`；`SessionSpec` | 后端 `host.call("harnix.session.create" / "harnix.session.send", ..)`（只在自己的 space，要列进 `calls`） | ✗ | ext §7、§17.6 |

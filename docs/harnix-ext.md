@@ -10,7 +10,7 @@
 > 分两部分。**第一部分（§1–§14）是指南**：怎么做、为什么。**第二部分（§16 起）是接口清单**：每个类型、方法、
 > profile 键、命令行开关、目录、线上方法与主题、贡献点的形状，以及迁移时要知道的缺口。指南讲到接口就链到第二部分，不重复。
 >
-> 示例就是真实的签名：`crates/testapp`、`examples/hello-app` 是能编译、有测试的完整例子，`templates/app`、
+> 示例就是真实的签名：`crates/testapp`、`examples/hello-app` 是能编译、有测试的完整例子（hello-app 的 greeter 是三个部分都有的范例：B `app/`、A `agent/`、C `ui/`），`templates/app`、
 > `templates/desktop` 是起步用的模板。用词照 [术语](glossary.md)。为什么是这个形状见 [概念与架构](concept_and_architecture.md)。
 
 ### 一个扩展的三个部分
@@ -107,8 +107,10 @@ Harnix 自己发布的二进制缺省就带模式 2；你的产品用 `harnix::f
 │   └── <x>/
 │       ├── backend/        Rust crate，实现 harnix::ext::Extension（可选）
 │       ├── agent/          原生工具与场景，可以并进 backend（可选）
-│       └── ui/             pnpm 包：React 组件 + register()（可选）
+│       └── ui/             pnpm 包：React 组件 + register()（可选；模板带 spaces/hello/ui）
 ├── pnpm-workspace.yaml     packages: spaces/*/ui（不收 harnix/ui/packages/*，见下）
+├── pnpm-lock.yaml          应用自己的锁
+├── .gitignore
 ├── profiles/<app>.toml
 └── scripts/build.sh        pnpm build → cargo build
 ```
@@ -164,8 +166,9 @@ Cargo 这边要知道三件事：
 4. 打开启动链接，看到的是你在 `main.rs` 里列进去的第一方扩展的界面：模板列的是 `harnix::first_party::standard()`——
    Harnix app 的首页、会话、项目三个 space（[Harnix app](harnix-app.md)），头像即设置。
    底部的流程 space 只在你列了 `flow` 扩展时出现（§23）。
-5. 在 `spaces/` 下加第一个 space，在 `app/src/main.rs` 里 `.extension(...)` 加上它；它的界面入口
-   `spaces/<x>/ui/src/index.tsx` 由模板的 `scripts/build.sh` 自动接进构建（§8.2）。
+5. 模板带着一个 space：`spaces/hello/ui`（界面入口 `src/index.tsx`），以及应用自己的 pnpm 工作区
+   （`pnpm-workspace.yaml`、`pnpm-lock.yaml`）与 `.gitignore`。改它的名字，或在 `spaces/` 下再加一个，在
+   `app/src/main.rs` 里 `.extension(...)` 加上后端；界面入口 `spaces/<x>/ui/src/index.tsx` 由模板的 `scripts/build.sh` 自动接进构建（§8.2）。
 6. 在 profile 里写上 `[brand]`；不要某个第一方扩展就不列它，或者 `[extensions] off = ["observability"]`。
 
 ## 5. 后端部分（B）：写一个扩展
@@ -497,6 +500,9 @@ Agent 部分的第三方扩展可以是一个 Agix 插件，装到实例里，�
 - **进实例的两条路。** 用户经 `plugins.*` 装（来源是引擎的）；原生扩展随二进制带一个：
   `r.engine().agent_package(AgentPackage::new("名字").file("plugin.toml", ..).file(..))`。宿主把文件写到实例数据根下的 `host-plugins/<名>/`，引擎起来时当宿主的插件装上
   （`EmbedConfig.plugins`；spawn 的 daemon 经 `--plugin`），列出时 `source: "host"`，不能经协议卸、停；改它要等实例下次启动。
+  `r.engine().agent_package(..)` 只到 `main` 实例；space 自己的实例（`InstanceTemplate`）要在模板里给：
+  `InstanceTemplate::contribute(|e| { e.agent_package(..); })`。范例 `examples/hello-app/agent/`（`greet` 命令与 `phrase` 函数，随 greeter 的模板进它 space 的实例）。
+- **已知缺口。** 输入框的 `/` 菜单在 space 自己的实例上不列插件的命令；整行打全（`/greet zh Ada`）照样会跑。
 - **Agix 插件不调 Harnix。** 要用宿主的数据，由 B 经 `engine.plugin.call` 调它的函数（带或不带会话；算宿主的批准：会话要问的视同允许，deny 与 plan 照拦）。
 - **范围。** 作用于该实例的每个会话；收窄到扩展自己的 space 等 harnixai/Agix#100。
 - **界面模块。** Harnix 只读包里的 `[[x-harnix-ui]]` 段：贡献点 API 5 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和
@@ -779,7 +785,7 @@ r.strings('zh-CN', { 'hello-app.greeter': '问候' }, 'hello-app');
 ### 10.1 批准卡：这个动作必须由人点头
 
 引擎的权限管「这个工具能不能跑」；「这个业务动作要不要人确认」归你。用公开契约就能做，
-`examples/hello-app` 的 greeter 是一份能跑的范例（没有改 Harnix 的任何 crate）：
+`examples/hello-app` 的 greeter 是一份能跑的范例（没有改 Harnix 的任何 crate；也是三个部分的范例：B 在 `app/`，A 在 `agent/`——命令 `greet`、函数 `phrase`（由 `greeter.phrase` 调），C 在 `ui/`）：
 
 1. **请求**：你的代码要做那件事时，建一张票（id、会话、标题、状态、截止时间），存在你的扩展里。
    范例里是 `greeter.request_approval`。
@@ -1020,7 +1026,7 @@ pub trait Extension: Send + Sync + 'static {
 | `UiDecl`（`r.ui()`） | `.bundle(id)`（编进外壳的 UI 包认的扩展 id，缺省自己的 id）、`.surface(..)`、`.inline()`、`.module(..)`、`.point(PointDecl)`：扩展定义的贡献点，进生成的贡献点目录。后三项里的 `surface`、`inline` 是给扩展包的；原生扩展的界面是编进外壳的 UI 包，后端只声明哪个包是它的 |
 | `InstanceTemplate` | `InstanceTemplate::in_process(id, EngineProfile)` / `::spawn(id, EngineProfile)` / `::attach(id, AttachTo)`，再 `.data_root(pattern)`、`.param(name)`、`.ui()`、`.max(n)`、`.inherit_providers()`、`.reap_on_stop()`、`.contribute(\|e\| …)`。全名 `<扩展 id>.<模板 id>`。实例的 id 就是建它时给的 `name`，全进程唯一；名字和参数只能是字母、数字、`-`、`_`、`.`，不能以 `.` 开头。`data_root` 默认 `{name}`，可用 `{name}` 和声明过的参数，在 `~/.<product_id>/instances/` 下；建过的实例记在 `kernel/instances.json`。`.ui()`：界面能按它建（只填 `param` 放开的参数）。`.max(n)`：至多 n 台。`.inherit_providers()`：这个模板的实例也看得到 `main` 的 provider（设置页配的）——建实例时、以及每次 `settings.setProvider` 之后，Harnix 把它们（`providers` 列表与 `model.order`）并进实例数据根的 `settings.json`（0600）再让它 `engine.config.reload`；Harnix 写过哪些 id 记在 `.inherited-providers.json`，只动这些，实例自己配的同名 provider、自己写的 `model.order` 不覆盖。密钥不复制：provider 的密钥在产品的密钥库里（§17.3），每台实例都向它要。`.reap_on_stop()`（缺省关）：停下或重启时收掉会话留下的进程。引擎跑的每条命令各自成一个会话（`setsid`），连同它放到后台的进程，所以收它们的是引擎自己：两种载体都在实例的全局设置层打开引擎的 `sandbox.reap_on_close`，引擎正常停下时停掉它命令的进程组（进程内实例只有这一层）；spawn 的模板再给 daemon 带 `--reap`，引擎把这些进程组记在数据根的 `daemon/groups/harnix.json`，daemon 被 `kill -9` 或崩溃后再起来时，新引擎先停掉上一次留下的，再建会话。spawn 的 daemon 本身也自成一个会话：它退出、被杀、崩溃或看护重启时，Harnix 把还留在 daemon 会话里的进程（命令之外的那些）TERM、等 1.5 s、KILL。daemon 在自己的会话里收不到终端的 Ctrl-C，退出照旧跟着 stdin 关闭走；命令里再 `setsid` 出去、离开了记下的进程组的进程收不到；实例视图带 `reap: true`。`.contribute(\|e\| …)`：两种载体都有的原生贡献。进程内模板把它并在载体自己的贡献之后；spawn 模板的贡献留在产品进程里：它的工具、钩子与门经通往 daemon 的链路提供、在这里作答，场景层的会话建在 daemon 的基础场景上并带上该层追加的东西；attach 的 daemon 没有。场景层不是引擎自己的场景，不列进 `EngineProfile.scenes`：列了的会被滤掉，当缺省场景则被拒 |
 | `TemplateCarrier` | `InProcess { engine }`（只有扩展的模板能带原生贡献）、`Spawn { engine, program: Option<PathBuf>, args }`（`None` = 本二进制的 `daemon` 子命令）、`Attach(AttachTo { socket \| tcp + token })` |
-| `EngineContribution`（`r.engine()`） | `.scene(SceneLayer)`、`.provider(Arc<dyn ToolProvider>)`、`.prompt_gate(Arc<dyn PromptGate>)`、`.agent_package(AgentPackage)`（扩展自带的 Agix 插件：`AgentPackage::new(name).file(path, bytes)`，要有 `plugin.toml`；§6.3） |
+| `EngineContribution`（`r.engine()`） | `.scene(SceneLayer)`、`.provider(Arc<dyn ToolProvider>)`、`.prompt_gate(Arc<dyn PromptGate>)`、`.agent_package(AgentPackage)`（扩展自带的 Agix 插件：`AgentPackage::new(name).file(path, bytes)`，要有 `plugin.toml`；§6.3。`r.engine()` 上的只到 `main` 实例，模板的实例在 `InstanceTemplate::contribute(\|e\| { e.agent_package(..); })` 里给） |
 | `engine::EngineProfile` | `scene = "harnix"`、`scenes = []`、`model = "claude-sonnet-4-6"`（没定义 provider 时引擎自带的 `anthropic` 用的模型）；`max_tokens`、`session_cap`、`session_idle_timeout_secs`、`permission_prompt_timeout_secs` 缺省不写：写了就在引擎的整个生命里压过每一层设置文件（引擎的 `cli` 层，设置页改不了它），不写就照设置（引擎的缺省分别是 32000、32、3600、300）；builder：`EngineProfile::new().scene(..).scenes(..).model(..)` |
 | `engine::Tool` 等 | `Tool`、`ToolSpec::new(name, description, schema)`（`.doc`、`.source`、`.read_only`、`.concurrency_safe`、`.destructive`）、`ToolCx`（`session_id()`、`root_session_id()`（委派会话发的调用是它的根会话）、`turn_id()`（根会话这一轮的 id，引擎没说时 `None`）、`turn()`（`TurnRef`）、`project()`、`cwd()`、`depth()`、`chain()`、`cancel()`、`progress()`）、`ToolOutput`、`ToolError`、`Permission::{Allow, Ask, Deny}`、`ToolProvider`、`ToolHook`、`ToolCallFacts`、`HookDecision`、`SceneLayer`（`.prompts_from(source)`）、`SceneBase::{builtin, builtin_with, named}`、`PromptText::{cached, plain}`（`.with_source(..)`、`.source()`，§6.1）、`PromptGate`、`PromptFacts`、`PromptDecision`、`Delivery`、读者 `engine::readers::{Recordings, Transcripts}` |
 

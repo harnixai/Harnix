@@ -124,7 +124,7 @@ agix/                  Agix（子模块）
 在 Harnix 的检出里跑 `node scripts/new-app.mjs <名字> <目录>` 建一个——它复制 `templates/app`、改名、写好 `[brand]`、打印接下来要敲的命令——
 把 `harnix/` 加成唯一的子模块（`git submodule update --init --recursive` 带上 Harnix 依赖的一切），
 照 [原生扩展](harnix-ext.md) 做：前半是指南，后半是它用到的每个接口。应用只认 Harnix——crate `harnix`、
-`@harnix/*` 的包——问题与需求都提 Harnix 的 issue。`examples/hello-app` 是一个完整的应用：两个 space、自己的实例、一个带结果卡片的
+`@harnix/*` 的包——问题与需求都提 Harnix 的 issue。`examples/hello-app` 是一个完整的应用：两个 space（其中一个是三个部分都有的扩展：后端、界面与自己的 Agix 插件——一条命令、一个后端调的函数）、自己的实例、一个带结果卡片的
 长任务、自己的 HTTP 路由和 WebSocket、一张审批卡片、自己的品牌。
 
 ```rust

@@ -715,7 +715,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 ## 12. 例子：showcase
 
 `examples/packages/showcase`（id `example.showcase`）每样东西一个：带方法、主题与两个 space 的后端，工具（回声、计数、读项目、慢的、被否决的……），
-事件钩子，Agent 包与 skill，进页面的模块与每一个面，四种行内点。[它的 README](../examples/packages/showcase/README.md) 说每一部分是什么、
+事件钩子，Agent 包（命令 `showcase-steps` 与函数 `describe`）与 skill，进页面的模块与每一个面，四种行内点。[它的 README](../examples/packages/showcase/README.md) 说每一部分是什么、
 怎么构建与打包。Harnix 的 LIVE 套件全拿它测。
 
 ---

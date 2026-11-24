@@ -341,6 +341,10 @@ Harnix 侧绕过。
 4. 在 `recordings/README.md` 的表里加一行：它演示什么、从哪一份改出来、改了什么。
 5. 用例建会话时带 `options: { recorder: { name: "<名字>" } }`。
 
+已有的手做录像里，`app-runext` 是模型调 `RunExt` 跑 showcase 插件的命令（`api/packages-agent-part.spec.ts`），从 `app-echo` 改出来。
+`ui/three-parts.spec.ts`（hello-app 的 greeter：三个部分）和 `ui/spaces.spec.ts` 一样要 hello-app 的发布构建
+（`examples/hello-app/scripts/build.sh`），没构建就跳过。
+
 ## 7. 覆盖表
 
 每个用例带两个标签：`@feature:<id>`（`tests/live/features.mjs` 里的一项）、

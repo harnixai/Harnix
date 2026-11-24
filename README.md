@@ -156,7 +156,7 @@ Make one with `node scripts/new-app.mjs <name> <dir>` in a Harnix checkout — i
 renames it, writes its `[brand]` and prints what to run next — add `harnix/` as its one submodule
 (`git submodule update --init --recursive` brings what Harnix is built on), and follow the [extension guide](docs/harnix-ext.md): a guide, then every interface it uses. An application names only Harnix — the crate `harnix`, the
 `@harnix/*` packages — and takes its problems and requests to Harnix's issues.
-`examples/hello-app` is a complete application: two spaces, its own instance, a long job with a result
+`examples/hello-app` is a complete application: two spaces, one of them an extension of all three parts (backend, frontend and its own Agix plugin: a command, and a function its backend calls), its own instance, a long job with a result
 card, its own HTTP route and WebSocket, an approval card and a brand.
 
 ```rust
