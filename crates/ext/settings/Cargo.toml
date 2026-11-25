@@ -1,6 +1,6 @@
 [package]
 name = "harnix-ext-settings"
-version      = "0.4.7-2026111901"
+version      = "0.4.8-2026112501"
 edition      = "2021"
 rust-version = "1.88"
 license      = "Apache-2.0"
