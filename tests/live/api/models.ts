@@ -88,7 +88,16 @@ export function requireProviders(ids: ProviderId[]): LiveProvider[] {
 export async function provideModels(
   api: TestClient,
   ids: ProviderId[],
-  { order = ids, keyStored = false }: { order?: ProviderId[]; keyStored?: boolean } = {},
+  {
+    order = ids,
+    keyStored = false,
+    reloaded,
+  }: {
+    order?: ProviderId[];
+    keyStored?: boolean;
+    /** Filled with every instance a write reloaded (`reloaded_instances`): the ones inheriting `main`'s providers. */
+    reloaded?: string[];
+  } = {},
 ): Promise<Record<ProviderId, LiveProvider>> {
   const providers = requireProviders(ids);
   const env = loadEnv();
@@ -97,11 +106,13 @@ export async function provideModels(
     // an engine that has none of the backend's environment (an extension's own).
     const { api_key_env, ...rest } = p.config;
     const config = keyStored ? { ...rest, api_key: env[api_key_env as string] ?? "" } : p.config;
-    await api.call("settings.setProvider", { provider_id: p.id, config });
+    const set = await api.call("settings.setProvider", { provider_id: p.id, config });
+    reloaded?.push(...(set.reloaded_instances ?? []));
   }
   // `default_provider` moves one to the front; going from the last to the first leaves `order`.
   for (const id of [...order].reverse()) {
-    await api.call("settings.setProvider", { provider_id: id, default_provider: id });
+    const set = await api.call("settings.setProvider", { provider_id: id, default_provider: id });
+    reloaded?.push(...(set.reloaded_instances ?? []));
   }
   const deadline = Date.now() + 15_000;
   for (;;) {

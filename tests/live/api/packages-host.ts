@@ -140,9 +140,10 @@ ${onCarrier(own)}${own}`,
  * engine was given it.)
  */
 export async function provideModel(api: TestClient): Promise<void> {
-  await provideModels(api, ["ds"], { keyStored: true });
-  const set = await api.call("settings.setProvider", { provider_id: "ds", default_provider: "ds" });
-  expect(set.reloaded_instances, "the extension's engine was not given the provider").toContain(`proc.${SHOWCASE_ID}`);
+  // Reloaded by the write that changed what it inherits: writing the same again changes nothing.
+  const reloaded: string[] = [];
+  await provideModels(api, ["ds"], { keyStored: true, reloaded });
+  expect(reloaded, "the extension's engine was not given the provider").toContain(`proc.${SHOWCASE_ID}`);
 }
 
 /** What the showcase's last `recall {later}` timer came to (its `state.recalled`), once it fired. */
