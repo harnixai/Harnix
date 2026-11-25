@@ -300,6 +300,15 @@ pub trait Kernel: Send + Sync {
         Err(RpcError::refused("this product runs no agent functions for packages"))
     }
 
+    /// The key of a model provider the process's own engine took from the product's `main`, which
+    /// it holds in memory only: the product's settings keep keys where the process cannot read
+    /// them. None when the product has none saved; refused for any provider it did not take, and
+    /// by a product that gives no keys.
+    async fn provider_key(&self, meta: CallMeta, provider: String) -> Result<Option<String>, RpcError> {
+        let _ = (meta, provider);
+        Err(RpcError::refused("this product gives an extension process no keys"))
+    }
+
     /// A tool call's progress, for whoever started it ([`ToolCall::call_id`]). A notification: it
     /// does not wait, and is told before the tool call's answer is.
     fn progress(&self, progress: Progress);

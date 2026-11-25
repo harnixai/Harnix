@@ -102,6 +102,16 @@ pub struct Adoption {
     notes_rx: Mutex<Option<mpsc::UnboundedReceiver<EngineNote>>>,
     /// The carrier was told it floods, this run.
     flooded: AtomicBool,
+    /// Where its process's engine is given keys from: of what it inherits, only.
+    keys: Option<InheritedKeys>,
+}
+
+/// The product's key store and `main`'s data root, beside the adopted engine's own: what its keys
+/// are looked up in and held to.
+pub(super) struct InheritedKeys {
+    pub store: Arc<harnix_engine::ProviderKeys>,
+    pub main_root: PathBuf,
+    pub data_root: PathBuf,
 }
 
 impl Adoption {
@@ -110,6 +120,7 @@ impl Adoption {
         spec: &Adopting,
         observer: Arc<dyn InstanceObserver<dyn EngineLink>>,
         turns: Arc<TurnChains>,
+        keys: Option<InheritedKeys>,
     ) -> Arc<Self> {
         let (notes, notes_rx) = mpsc::unbounded_channel();
         Arc::new_cyclic(|me| Self {
@@ -128,7 +139,22 @@ impl Adoption {
             notes,
             notes_rx: Mutex::new(Some(notes_rx)),
             flooded: AtomicBool::new(false),
+            keys,
         })
+    }
+
+    /// The key of `provider` for its process's own engine, which cannot read the product's store:
+    /// only for a provider it took from `main`, and none when nothing is saved for it. Its process
+    /// holds what it is given in memory.
+    pub fn provider_key(&self, provider: &str) -> Result<Option<String>, String> {
+        let Some(keys) = &self.keys else {
+            return Err(format!("`{}` inherits no providers", self.instance));
+        };
+        match harnix_engine::tiers::inherits_provider(&keys.main_root, &keys.data_root, provider) {
+            Ok(true) => keys.store.get(provider),
+            Ok(false) => Err(format!("`{}` did not take a provider `{provider}` from `main`", self.instance)),
+            Err(e) => Err(format!("which providers `{}` inherits: {e}", self.instance)),
+        }
     }
 
     pub fn instance(&self) -> &str {

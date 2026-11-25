@@ -278,6 +278,18 @@ pub fn inherit_providers(main_root: &Path, instance_root: &Path) -> std::io::Res
     Ok(changed)
 }
 
+/// Whether the instance at `instance_root` has `provider` from `main` (at `main_root`): `main` has
+/// it, and the instance took it rather than defining one of its own under that id. What an engine
+/// that cannot read the product's key store itself is given a key for.
+pub fn inherits_provider(main_root: &Path, instance_root: &Path, provider: &str) -> std::io::Result<bool> {
+    let main = read(&main_root.join("settings.json"))?;
+    let in_main = main
+        .get("providers")
+        .and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|p| p.get("id").and_then(Value::as_str) == Some(provider)));
+    Ok(in_main && strings(read(&instance_root.join(INHERITED))?.get("providers")).iter().any(|id| id == provider))
+}
+
 fn strings(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
@@ -660,6 +672,9 @@ mod tests {
         assert_eq!(s["providers"][1]["base_url"], json!("own"), "the instance's own provider was overwritten");
         assert_eq!(s["model"]["order"], json!(["a"]));
         assert_eq!(s["memory"]["enabled"], json!(true));
+        // Given a key for what it took from `main`, not for one of its own under the same id.
+        let inherits = |p: &str| inherits_provider(&main, &instance, p).unwrap();
+        assert_eq!((inherits("a"), inherits("shared"), inherits("mine"), inherits("other")), (true, false, false, false));
 
         write(&main.join("settings.json"), json!({"providers": []}));
         assert!(inherit_providers(&main, &instance).unwrap());
@@ -668,6 +683,7 @@ mod tests {
         assert_eq!(ids, ["mine", "shared"]);
         assert!(s.get("model").is_none());
         assert!(!inherit_providers(&main, &instance).unwrap(), "nothing to change, and it changed");
+        assert!(!inherits("a"), "`main` no longer has it");
     }
 
     #[test]

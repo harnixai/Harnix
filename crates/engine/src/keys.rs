@@ -98,6 +98,18 @@ impl ProviderKeys {
     }
 }
 
+/// What an engine asks for a provider's key its variable does not give: the product's store, or,
+/// in an extension's process, the product over that process's wire.
+pub trait KeyLookup: Send + Sync + std::fmt::Debug {
+    fn key(&self, provider: &str) -> Result<Option<String>, String>;
+}
+
+impl KeyLookup for ProviderKeys {
+    fn key(&self, provider: &str) -> Result<Option<String>, String> {
+        self.get(provider)
+    }
+}
+
 /// Where it keeps them, never what.
 impl std::fmt::Debug for ProviderKeys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

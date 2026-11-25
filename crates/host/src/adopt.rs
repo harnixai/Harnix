@@ -71,6 +71,10 @@ impl AdoptedEngine for Adopted {
         self.0.turn_chain(session)
     }
 
+    fn provider_key(&self, provider: &str) -> Result<Option<String>, String> {
+        self.0.provider_key(provider)
+    }
+
     fn notes(&self) -> Option<mpsc::UnboundedReceiver<EngineNote>> {
         let mut from = self.0.notes()?;
         let (to, notes) = mpsc::unbounded_channel();

@@ -461,7 +461,15 @@ impl InstanceRegistry {
                 tracing::warn!(instance = %id, error = %e, "the inherited providers were not written");
             }
         }
-        let adoption = Adoption::new(id.clone(), &spec, self.observer().clone(), self.factory.turns.clone());
+        let keys = match (spec.inherit_providers, &self.factory.keys, &self.factory.providers_from) {
+            (true, Some(store), Some(main_root)) => Some(adopt::InheritedKeys {
+                store: store.clone(),
+                main_root: main_root.clone(),
+                data_root: spec.data_root.clone(),
+            }),
+            _ => None,
+        };
+        let adoption = Adoption::new(id.clone(), &spec, self.observer().clone(), self.factory.turns.clone(), keys);
         self.factory.turns.watch(&id, adoption.clone());
         // Handed to the hub as any daemon's link is: the hub alone takes its events, and its calls
         // go through the process's recorder, so its sessions record — or, in replay, play back.

@@ -396,6 +396,12 @@ pub trait AdoptedEngine: Send + Sync {
 
     /// What it tells its carrier, from now on; the first caller gets it.
     fn notes(&self) -> Option<mpsc::UnboundedReceiver<EngineNote>>;
+
+    /// The key of `provider` its process's engine asks for: only one it took from `main`
+    /// ([`AdoptSpec::inherit_providers`]), and none when the product has none saved. Never logged.
+    fn provider_key(&self, provider: &str) -> Result<Option<String>, String> {
+        Err(format!("`{}` is given no keys: `{provider}`", self.instance()))
+    }
 }
 
 /// What an adopted engine tells its carrier.

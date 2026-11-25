@@ -932,7 +932,7 @@ interface host {
 | 包的界面（iframe） | 自己的 `<id>.*`，`[interface] calls` 列出的（白名单里的） | 外壳先对清单查名字，路由器取交集并按范围收窄（§6.3） |
 | 会话（Agent） | 不直接调方法；用包的工具 | 引擎的权限，一律先问人 |
 
-模式 3 的进程里每个调用也都在产品的路由表里判，而且产品从不信进程报上来的东西：`proc.register` 只许是同意记录的子集，`proc.fetch` 的 `net` 在产品侧判，复核不过记一条审计（subject `ext:<id>`）。
+模式 3 的进程里每个调用也都在产品的路由表里判，而且产品从不信进程报上来的东西：`proc.register` 只许是同意记录的子集，`proc.fetch` 的 `net` 在产品侧判，`proc.provider_key`（它自己的引擎要 provider 的密钥）只给它从 `main` 继承来的 provider，复核不过记一条审计（subject `ext:<id>`）。包的组件调不到 `proc.provider_key`：它不在 WIT 里，只有进程里的引擎要。
 
 ## 19. profile：`[ext.packages]` 与 `[ext."<id>"]`
 

@@ -55,7 +55,7 @@ pub async fn serve_daemon(args: DaemonArgs) -> anyhow::Result<()> {
     if args.reap {
         config = config.reaping();
     }
-    config.keys = args.keys.clone().map(harnix_engine::ProviderKeys::new);
+    config.keys = args.keys.clone().map(|place| harnix_engine::ProviderKeys::new(place) as std::sync::Arc<dyn harnix_engine::KeyLookup>);
     config.plugins = args.plugins.clone();
     harnix_engine::serve_daemon(config, args.exit_with_stdin).await
 }

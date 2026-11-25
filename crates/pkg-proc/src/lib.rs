@@ -27,6 +27,7 @@
 
 mod agent;
 mod answer;
+mod keys;
 mod local;
 pub mod args;
 #[cfg(feature = "probe")]
@@ -159,6 +160,8 @@ where
         WireOptions::default(),
     );
     let kernel: Arc<dyn Kernel> = Arc::new(KernelClient(Arc::new(weak.expect("made with the wire")) as Arc<dyn Wire>));
+    // Its own engine asks the product for the keys of the providers it inherits.
+    let keys = Arc::new(keys::WireKeys::new(kernel.clone(), tokio::runtime::Handle::current()));
     // With an engine of its own, its tool calls' progress and turn chains stay here.
     let local = match (&options.engine, &options.run) {
         (Some(_), Some(_)) => Some(Local::new(&options.ext, kernel.clone())),
@@ -185,7 +188,7 @@ where
     let engine = match (local, options.engine) {
         (Some(local), Some(stream)) => {
             local.host_is(&host);
-            match serve_engine(&options.ext, &local, options.run.as_deref().unwrap_or(Path::new(".")), stream).await {
+            match serve_engine(&options.ext, &local, keys.clone(), options.run.as_deref().unwrap_or(Path::new(".")), stream).await {
                 Ok(engine) => Some(engine),
                 Err(e) => {
                     wire.close("the extension process could not be set up").await;
@@ -205,6 +208,13 @@ where
         return Err(anyhow!("the product refused this extension process: {}", e.message));
     }
     tracing::debug!(ext = %options.ext, "the product answered proc.hello");
+    // Up before the hello, its engine had no keys: it builds its providers' clients again now.
+    if let Some(engine) = &engine {
+        keys.open();
+        if let Err(e) = engine.reload_settings().await {
+            tracing::warn!(ext = %options.ext, error = %e.message, "its engine did not read its settings again for its providers' keys");
+        }
+    }
 
     tokio::pin!(until);
     let (why, shut_down) = tokio::select! {
@@ -241,11 +251,19 @@ where
 }
 
 /// The process's own engine, built on `run/engine/` with the package's tools in its sessions, and
-/// served to the product on `stream` for as long as the stream stays open.
-async fn serve_engine(ext: &str, local: &Arc<Local>, run: &Path, stream: tokio::net::UnixStream) -> anyhow::Result<Arc<InProcessEngine>> {
+/// served to the product on `stream` for as long as the stream stays open. The keys of the
+/// providers it inherits it asks the product for ([`keys::WireKeys`]).
+async fn serve_engine(
+    ext: &str,
+    local: &Arc<Local>,
+    keys: Arc<keys::WireKeys>,
+    run: &Path,
+    stream: tokio::net::UnixStream,
+) -> anyhow::Result<Arc<InProcessEngine>> {
     let root = run.join("engine");
     std::fs::create_dir_all(&root).with_context(|| format!("its engine's data root {}", root.display()))?;
-    let config = EngineConfig::from_profile(&EngineProfile::new(), &root);
+    let mut config = EngineConfig::from_profile(&EngineProfile::new(), &root);
+    config.keys = Some(keys);
     let engine = Engine::start(config).await.with_context(|| format!("the engine of `{ext}`"))?;
     // The package's tools are offered on this process's own link to its engine: the product's
     // connection only reads and drives its sessions.

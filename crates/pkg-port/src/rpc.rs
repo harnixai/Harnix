@@ -142,6 +142,7 @@ wire!(Kernel, KernelClient, serve_kernel, told_kernel, {
     fetch(Fetch) -> Fetched;
     turn_chain(TurnRef) -> TurnChain;
     call_function(CallFunction) -> Value;
+    provider_key(String) -> Option<String>;
 } notify {
     progress(Progress);
 });

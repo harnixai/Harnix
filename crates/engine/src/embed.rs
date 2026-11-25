@@ -25,7 +25,7 @@ use tokio::task::JoinHandle;
 
 use crate::daemon_link::{Connection, DaemonLink};
 use crate::host::HostSide;
-use crate::keys::ProviderKeys;
+use crate::keys::KeyLookup;
 
 /// What the engine answers a request a connection has no room for: an answer of the link's is
 /// sent again then.
@@ -51,7 +51,7 @@ pub struct EngineConfig {
     pub session_idle_timeout_secs: Option<u64>,
     pub permission_prompt_timeout_secs: Option<u64>,
     /// Where the providers' keys are: what the engine asks for a key the environment does not have.
-    pub keys: Option<Arc<ProviderKeys>>,
+    pub keys: Option<Arc<dyn KeyLookup>>,
     /// The host's own plugin packages, each an unpacked directory with its `plugin.toml`: the
     /// extensions' Agent parts, written out by [`write_agent_packages`].
     pub plugins: Vec<PathBuf>,
@@ -161,13 +161,13 @@ impl EngineConfig {
     }
 }
 
-/// The product's key store as the engine asks it: a key for a provider whose variable the
+/// The product's keys as the engine asks for them: a key for a provider whose variable the
 /// environment does not have.
-struct KeySource(Arc<ProviderKeys>);
+struct KeySource(Arc<dyn KeyLookup>);
 
 impl agix::contracts::credentials::CredentialSource for KeySource {
     fn api_key(&self, provider_id: &str, _config: &agix::settings::ProviderConfig) -> Result<agix::contracts::credentials::Secret, String> {
-        match self.0.get(provider_id)? {
+        match self.0.key(provider_id)? {
             Some(key) => Ok(agix::contracts::credentials::Secret::new(key)),
             None => Err("no key saved in the product's settings".to_string()),
         }

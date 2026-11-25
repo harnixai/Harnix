@@ -48,6 +48,7 @@ use harnix_carrier_shared::sync::lock;
 /// What a process says, as the audit names a refusal of it.
 const REGISTER: &str = "proc.register";
 const FETCH: &str = "proc.fetch";
+const PROVIDER_KEY: &str = "proc.provider_key";
 
 /// A `[[tool]]`, as the port carries it.
 pub(crate) fn declared_tool(t: &harnix_pkg::manifest::Tool) -> ToolDef {
@@ -521,6 +522,19 @@ impl Kernel for Connection {
             _ => Vec::new(),
         };
         Ok(TurnChain { instance: t.instance, session_id: t.session_id, chain })
+    }
+
+    /// For its own engine, which reads what it inherits from `main`'s settings but not the
+    /// product's key store: a key of a provider it took from `main`, and nothing else.
+    async fn provider_key(&self, _meta: CallMeta, provider: String) -> Result<Option<String>, RpcError> {
+        let Some(engine) = &self.engine else {
+            return Err(refused(format!("`{}` runs no engine of its own to give a key to", self.package)));
+        };
+        engine.provider_key(&provider).map_err(|why| {
+            tracing::warn!(package = %self.package, %provider, %why, "an extension process asked for a provider's key it is not given");
+            self.handle.refused(PROVIDER_KEY, "a key of a provider it did not inherit");
+            refused(why)
+        })
     }
 
     fn progress(&self, p: Progress) {

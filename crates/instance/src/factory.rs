@@ -172,7 +172,7 @@ impl Factory {
         let host = HostSide::new(id, self.chains(), &contrib).map_err(anyhow::Error::msg)?;
         let profile = engine_scenes(id, profile, host.layers())?;
         let mut config = EngineConfig::from_profile(&profile, &data_root).named(&self.names);
-        config.keys = self.keys.clone();
+        config.keys = self.keys.clone().map(|keys| keys as Arc<dyn harnix_engine::KeyLookup>);
         config.plugins = harnix_engine::write_agent_packages(&data_root, contrib.agent_packages())?;
         let engine = Engine::start(config).await?;
         let facts = Facts::from(&engine);
