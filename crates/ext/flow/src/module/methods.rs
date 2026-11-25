@@ -523,7 +523,7 @@ async fn run_sessions(cx: &Call, rec: &crate::RunRecord) -> Answer {
     if let Err(e) = &listed {
         tracing::warn!(run = rec.id, error = %e.message, "a main session's tasks not listed");
     }
-    // The engine lists a session's sub-agents only while it is in memory (`session.tasks`'s
+    // The engine lists a session's sub-agents only while it is in memory (`engine.session.tasks`'s
     // `active`): once it has let the main session go, the run's own `agents` are what remains.
     let tasks_active = listed.as_ref().ok().and_then(|v| v.get("active")).and_then(Value::as_bool).unwrap_or(false);
     let tasks: Vec<Value> = listed

@@ -148,7 +148,7 @@ test("a sub-agent station: the host starts the task's sub-agent under the main s
 
   // The main session's task frames: one agent task, tagged `flow:<run>/<station>/<task>@<token>` —
   // while the engine still has the main session in memory; once it lets it go it lists none
-  // (`session.tasks`'s `active`), and the run's own record below is what says it.
+  // (`engine.session.tasks`'s `active`), and the run's own record below is what says it.
   const sessions = await api.call("flow.sessions", { run });
   expect(sessions.main).toEqual(ref(session));
   expect(typeof sessions.tasks_active).toBe("boolean");
