@@ -353,7 +353,7 @@ command?: string | null,
  */
 cwd?: string | null, 
 /**
- * `command`: how long it may run (default 600, at most 3600).
+ * `command`: how long it may run (default 600, at most 600: the longest a call to Harnix's engine takes).
  */
 timeout_seconds?: number | null, };
 
