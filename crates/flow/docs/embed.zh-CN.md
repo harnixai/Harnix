@@ -195,7 +195,7 @@ Feature：
 派工器把 `output` 存成 `gate-<gate>.log` 再判：退出码 0 通过，detail 是输出的末尾；别的退出码、超时、`error` 都失败；`note`
 是宿主加进 detail 的一行（命令在哪跑的）。在本机跑命令的宿主只给命令它环境里的基本项（`PATH`、`HOME`、语言区域……），每条命令
 一个自己的进程组，到时间整组杀掉：`tests/common/mod.rs` 和 `examples/flowctl.rs` 各带一个这样的 `LocalCommands`；宿主测自己的 `Commands` 时用
-`CommandRun::new` 起一个。Harnix 经它的引擎跑门禁的命令，在引擎的沙箱里、按引擎的权限；时限超过引擎 120 秒的在它自己的进程里跑
+`CommandRun::new` 起一个。Harnix 经它的引擎跑门禁的命令，在引擎的沙箱里、按引擎的权限；门禁的时限至多 600 秒（`MAX_GATE_SECONDS`），正是引擎一次调用的上限
 （`docs/harnix-ext.md`）。
 
 ### 它在项目里写在哪：`ProjectLayout`

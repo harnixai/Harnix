@@ -478,6 +478,8 @@ fn parts_are_checked_on_their_own() {
     assert!(problems(PartKind::Gate, "t", "{name: t, kind: command, command: make test}").contains("not turned on"));
     let on = packs().command_gates();
     assert!(part_problems(PartKind::Gate, "t", "{name: t, kind: command, command: make test}", &on).is_empty());
+    assert!(part_problems(PartKind::Gate, "t", "{name: t, kind: command, command: make, timeout_seconds: 600}", &on).is_empty());
+    assert!(part_problems(PartKind::Gate, "t", "{name: t, kind: command, command: make, timeout_seconds: 601}", &on).join("; ").contains("between 1 and 600"));
     assert!(problems(PartKind::Gate, "t", "{name: t, kind: command, command: make, tool: count}").contains("go with a tool gate"));
     assert!(problems(PartKind::Gate, "nope", "{name: nope, kind: host}").contains("no check named nope"));
     assert_eq!(problems(PartKind::Gate, "lint", "{name: lint, kind: host}"), "");

@@ -4,8 +4,8 @@
 //! [`HarnixCommands`] gives it to the engine: the extension's own Agix plugin (its Agent part,
 //! [`agent_package`]) has one function, `harnix-flow.command`, which runs the command line through
 //! the engine's Bash — in its sandbox, under its permissions and the project's rules — called with
-//! `engine.plugin.call`. A call to the engine may take at most [`ENGINE_CALL_LIMIT`]; a gate allowed
-//! longer runs here instead ([`run_here`], `sh -c` on this machine), and its detail says so.
+//! `engine.plugin.call`. A call to the engine may take at most [`ENGINE_CALL_LIMIT`], which is as long
+//! as a gate may be allowed (`MAX_GATE_SECONDS`): every command gate runs in the engine.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,19 +22,15 @@ use crate::runner::{CommandResult, CommandRun, Commands};
 pub const AGENT_PLUGIN: &str = "harnix-flow";
 pub const COMMAND_FUNCTION: &str = "harnix-flow.command";
 
-/// The longest a call to the engine may take (`plugin.call`'s `timeout_ms`); a command gate
-/// allowed longer runs in this process. The one place that splits the two: when the engine takes
-/// longer calls (harnixai/Agix#106), raising it moves those gates into the engine.
-pub const ENGINE_CALL_LIMIT: Duration = Duration::from_secs(120);
+/// The longest a call to the engine may take (`plugin.call`'s `timeout_ms`, capped by the engine
+/// at 600 s); a command gate's longest time (`MAX_GATE_SECONDS`) is the same.
+pub const ENGINE_CALL_LIMIT: Duration = Duration::from_secs(600);
 
 /// What the engine is given beyond a command's own time, for the call around it.
 const CALL_MARGIN: Duration = Duration::from_secs(5);
 
 /// What the command line prints last: the command's exit status, after this.
 const EXIT_MARK: &str = "__harnix_flow_gate_exit=";
-
-/// The note on a gate that ran here rather than in the engine.
-pub(crate) const RAN_HERE: &str = "ran in the flow extension's process, not in the engine:      a call to the engine may take at most 120 s (harnixai/Agix#106)";
 
 /// The extension's Agent part: an Agix plugin of one function, `harnix-flow.command`, which the
 /// extension calls to run a command gate's command. A function is the host's to call, never in a
@@ -78,7 +74,7 @@ impl EngineCall for ByContext {
     }
 }
 
-/// Command gates in Harnix: through the engine up to [`ENGINE_CALL_LIMIT`], here beyond it.
+/// Command gates in Harnix: all through the engine.
 pub(crate) struct HarnixCommands {
     engine: Arc<dyn EngineCall>,
 }
@@ -92,11 +88,6 @@ impl HarnixCommands {
 #[async_trait::async_trait]
 impl Commands for HarnixCommands {
     async fn run(&self, c: CommandRun) -> CommandResult {
-        if c.timeout > ENGINE_CALL_LIMIT {
-            let mut r = run_here(&c.command, &c.cwd, &c.env, c.timeout).await;
-            r.note = Some(RAN_HERE.into());
-            return r;
-        }
         match self.engine.call("engine.plugin.call", call_params(&c)).await {
             Ok(answer) => answered(&answer),
             Err(e) => CommandResult { error: Some(format!("the engine did not take it: {}", e.message)), ..Default::default() },
@@ -173,76 +164,6 @@ pub(crate) fn answered(answer: &Value) -> CommandResult {
     CommandResult { exit, output: format!("{printed}{stderr}"), ..Default::default() }
 }
 
-/// What a command run here keeps of this process's environment.
-const BASICS: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM", "SHELL"];
-/// How much of each output stream is read and held at most.
-const READ: usize = 64 * 1024;
-
-/// A command run on this machine: `sh -c` in its directory, with the run's environment and only
-/// the basics of this process's (`PATH`, `HOME`, the locale, `TMPDIR`…) — no provider key, no hook
-/// secret. It runs in a process group of its own, killed whole when it runs out of time; the end
-/// of each output stream is kept.
-pub(crate) async fn run_here(command: &str, cwd: &std::path::Path, env: &[(String, String)], timeout: Duration) -> CommandResult {
-    use tokio::io::AsyncReadExt;
-    let failed = |e: String| CommandResult { error: Some(e), ..Default::default() };
-    let mut cmd = tokio::process::Command::new("sh");
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(cwd)
-        .env_clear()
-        .envs(env.iter().map(|(k, v)| (k, v)))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    for k in BASICS {
-        if let Some(v) = std::env::var_os(k) {
-            cmd.env(k, v);
-        }
-    }
-    #[cfg(unix)]
-    cmd.process_group(0);
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(e) => return failed(format!("it did not start: {e}")),
-    };
-    let pid = child.id();
-    let tail = |r: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>| async move {
-        let mut kept: Vec<u8> = vec![];
-        let Some(mut r) = r else { return kept };
-        let mut buf = [0u8; 8192];
-        while let Ok(n) = r.read(&mut buf).await {
-            if n == 0 {
-                break;
-            }
-            kept.extend_from_slice(&buf[..n]);
-            if kept.len() > 2 * READ {
-                kept.drain(..kept.len() - READ);
-            }
-        }
-        kept
-    };
-    let out = tail(child.stdout.take().map(|o| Box::new(o) as _));
-    let err = tail(child.stderr.take().map(|o| Box::new(o) as _));
-    let waited = tokio::time::timeout(timeout, async { tokio::join!(out, err, child.wait()) }).await;
-    let Ok((o, e, status)) = waited else {
-        // The whole group: a test runner's children too.
-        #[cfg(unix)]
-        if let Some(pid) = pid {
-            let _ = std::process::Command::new("kill").arg("-KILL").arg(format!("-{pid}")).status();
-        }
-        let _ = child.kill().await;
-        return CommandResult { timed_out: true, ..Default::default() };
-    };
-    let status = match status {
-        Ok(s) => s,
-        Err(e) => return failed(format!("it was lost: {e}")),
-    };
-    let mut output = String::from_utf8_lossy(&o).into_owned();
-    output.push_str(&String::from_utf8_lossy(&e));
-    CommandResult { exit: status.code(), output, ..Default::default() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,7 +210,7 @@ mod tests {
         let line = p["input"]["command"].as_str().unwrap();
         assert!(line.starts_with("export FLOW_RUN='r-1' FLOW_STATION='it'\\''s'\n(\nmake test\n)\n"), "{line}");
         let at_most = call_params(&run_of("x", ENGINE_CALL_LIMIT, dir.path()));
-        assert_eq!((at_most["input"]["timeout_ms"].clone(), at_most["timeout_ms"].clone()), (json!(120_000), json!(120_000)));
+        assert_eq!((at_most["input"]["timeout_ms"].clone(), at_most["timeout_ms"].clone()), (json!(600_000), json!(600_000)));
     }
 
     /// The line as the engine's Bash would run it: the run in its variables, its exit status read
@@ -337,10 +258,9 @@ mod tests {
         }
     }
 
-    /// Up to what the engine takes, a gate is the engine's; one allowed longer runs here, and says
-    /// so.
+    /// Every gate is the engine's, however long; a time over what the engine takes is cut to it.
     #[tokio::test]
-    async fn a_gate_longer_than_the_engine_takes_runs_here_and_says_so() {
+    async fn every_gate_runs_in_the_engine_with_no_note() {
         let dir = tempfile::tempdir().unwrap();
         let engine = Arc::new(Engine {
             asked: Mutex::new(vec![]),
@@ -350,41 +270,15 @@ mod tests {
         let r = commands.run(run_of("make", ENGINE_CALL_LIMIT, dir.path())).await;
         assert_eq!((r.exit, r.output.as_str(), r.note), (Some(0), "built", None));
         assert_eq!(engine.asked.lock().unwrap()[0].0, "engine.plugin.call");
-        let r = commands.run(run_of(r#"echo here "$FLOW_RUN""#, ENGINE_CALL_LIMIT + Duration::from_secs(1), dir.path())).await;
-        assert_eq!((r.exit, r.output.as_str()), (Some(0), "here r-1\n"));
-        assert_eq!(r.note.as_deref(), Some(RAN_HERE));
-        assert_eq!(engine.asked.lock().unwrap().len(), 1, "the engine was not asked");
+        let r = commands.run(run_of("make", ENGINE_CALL_LIMIT + Duration::from_secs(1), dir.path())).await;
+        assert_eq!((r.exit, r.note), (Some(0), None));
+        let asked = engine.asked.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[1].1["timeout_ms"], json!(600_000));
+        assert_eq!(asked[1].1["input"]["timeout_ms"], json!(600_000));
     }
 
     fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
-    }
-
-    /// In its directory, with the run's environment and nothing of this process's but the basics.
-    #[tokio::test]
-    async fn a_command_here_sees_the_run_and_the_basics_only() {
-        std::env::set_var("HARNIX_FLOW_LOCAL_TEST_SECRET", "not for gates");
-        let dir = tempfile::tempdir().unwrap();
-        let r = run_here(
-            r#"test -z "$HARNIX_FLOW_LOCAL_TEST_SECRET" && test -n "$PATH" && test "$(pwd -P)" = "$(cd "$FLOW_WORKSPACE" && pwd -P)" && echo built "$FLOW_RUN"; echo warned >&2"#,
-            dir.path(),
-            &env(&[("FLOW_RUN", "r-1"), ("FLOW_WORKSPACE", dir.path().to_str().unwrap())]),
-            Duration::from_secs(30),
-        )
-        .await;
-        assert_eq!((r.exit, r.output.as_str(), r.timed_out, r.error), (Some(0), "built r-1\nwarned\n", false, None));
-        let r = run_here("echo nope >&2; exit 3", dir.path(), &[], Duration::from_secs(30)).await;
-        assert_eq!((r.exit, r.output.as_str()), (Some(3), "nope\n"));
-    }
-
-    #[tokio::test]
-    async fn a_command_here_that_runs_too_long_is_killed() {
-        let dir = tempfile::tempdir().unwrap();
-        let started = std::time::Instant::now();
-        let r = run_here("sleep 30", dir.path(), &[], Duration::from_secs(1)).await;
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert!(r.timed_out && r.exit.is_none());
-        let r = run_here("true", &dir.path().join("missing"), &[], Duration::from_secs(1)).await;
-        assert!(r.error.unwrap().contains("did not start"));
     }
 }

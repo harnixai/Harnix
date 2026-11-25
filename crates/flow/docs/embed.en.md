@@ -263,7 +263,7 @@ them only the basics of its environment (`PATH`, `HOME`, the locale…), runs ea
 group of its own and kills the group when time is up: `tests/common/mod.rs` and
 `examples/flowctl.rs` each carry such a `LocalCommands`; `CommandRun::new` starts one for a host's
 own tests. Harnix runs a gate's command through its engine, in the engine's sandbox and under its
-permissions, and one allowed longer than the engine's 120 s in its own process
+permissions; a gate's time is at most 600 s (`MAX_GATE_SECONDS`), the longest call the engine takes
 (`docs/harnix-ext.md`).
 
 ### Where it writes for a project: `ProjectLayout`

@@ -358,8 +358,8 @@ impl FlowBuilder {
 
     /// Let `command` gates run: a gate of the pack then runs a command in the run's workspace by
     /// default — through the engine, in its sandbox and under its permissions, by the extension's
-    /// Agix plugin; one whose timeout is longer than the engine takes ([`ENGINE_CALL_LIMIT`]) on
-    /// this machine, in this process. Off unless turned on.
+    /// Agix plugin, within the longest call the engine takes ([`ENGINE_CALL_LIMIT`]), which is as
+    /// long as a gate may be allowed. Off unless turned on.
     pub fn command_gates(mut self, on: bool) -> Self {
         self.command_gates = on;
         self

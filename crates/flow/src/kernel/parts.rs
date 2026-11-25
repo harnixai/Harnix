@@ -650,7 +650,7 @@ pub enum GateKind {
 }
 
 /// The longest a command gate may run.
-pub const MAX_GATE_SECONDS: u64 = 3600;
+pub const MAX_GATE_SECONDS: u64 = 600;
 /// How long a command gate runs when it does not say.
 pub const DEFAULT_GATE_SECONDS: u64 = 600;
 
@@ -686,7 +686,7 @@ pub struct GateDef {
     /// `command`: where it runs; the run's workspace when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
-    /// `command`: how long it may run (default 600, at most 3600).
+    /// `command`: how long it may run (default 600, at most 600: the longest a call to Harnix's engine takes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<u64>,
 }

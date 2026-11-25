@@ -162,7 +162,7 @@ async function gateRun(name: string, gate: string, project: string): Promise<{ d
   }
 }
 
-test("a gate with a short timeout runs in the engine, with no note; one allowed longer than the engine's 120 s runs here and says so", TAGS, async () => {
+test("a command gate runs in the engine with no note, whether its timeout is short or a few minutes", TAGS, async () => {
   const project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-gate-")));
   try {
     // Where it ran is told by the note alone. The environment tells nothing here: the engine's Bash
@@ -179,15 +179,16 @@ test("a gate with a short timeout runs in the engine, with no note; one allowed 
     expect(engine.check.detail).not.toContain("ran in the flow extension's process");
     expect(engine.check.detail).not.toContain("not in the engine");
 
-    // Here the command has only the basics of this process's environment.
-    const here = await gateRun(
-      "gate-ran-here",
-      "name: gate-ran-here\nkind: command\ntimeout_seconds: 300\ncommand: 'test -z \"$HARNIX_CREDENTIAL_PROBE_KEY\" && echo ran here'\n",
+    // A longer time (the engine takes calls up to 600 s) is the engine's too.
+    const long = await gateRun(
+      "gate-long",
+      "name: gate-long\nkind: command\ntimeout_seconds: 300\ncommand: echo also in the engine\n",
       project,
     );
-    expect(here.check, JSON.stringify(station(here.done, "a"))).toMatchObject({ status: "pass" });
-    expect(here.check.detail).toContain("ran here");
-    expect(here.check.detail).toContain("ran in the flow extension's process, not in the engine");
+    expect(long.check, JSON.stringify(station(long.done, "a"))).toMatchObject({ status: "pass" });
+    expect(long.check.detail).toContain("also in the engine");
+    expect(long.check.detail).not.toContain("ran in the flow extension's process");
+    expect(long.check.detail).not.toContain("not in the engine");
   } finally {
     rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
@@ -196,7 +197,6 @@ test("a gate with a short timeout runs in the engine, with no note; one allowed 
 test("a command gate writes under the project (target/) but not outside it: the engine's rules refuse that", TAGS, async () => {
   const project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-gate-")));
   rmSync(OUTSIDE_PROBE, { force: true });
-  // Within the engine's 120 s, so both run in the engine (a gate's default, 600 s, runs here).
   try {
     const inside = await gateRun(
       "gate-writes-target",

@@ -1927,7 +1927,7 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | `.ensure_ms(ms)` | 站的模板实例等它 ready 的上限，缺省 60000，至少 1000 |
 | `.programs(impl Programs)` / `.tools(impl Tools)` / `.gates(impl Gates)` | 应用的程序（`kind: program`）、只读工具（`tool` 门禁）、检查（`host` 门禁，名字也要进目录） |
 | `.lease_ms(ms)` / `.tick_ms(ms)` | 扩展自己执行工作项时持的租约（干活时续），缺省 600000、至少 1000；多久找一次过期的租约，缺省 1000、至少 50 |
-| `.command_gates(bool)` | 让 `command` 门禁跑命令（缺省关）：经引擎，在它的沙箱里、按它与项目的权限（扩展的 Agix 插件 `harnix-flow` 的函数 `harnix-flow.command`，`engine.plugin.call`）；时限超过引擎一次调用的上限（`ENGINE_CALL_LIMIT`，120 秒）的在扩展的进程里 `sh -c`，门禁结果写明 |
+| `.command_gates(bool)` | 让 `command` 门禁跑命令（缺省关）：经引擎，在它的沙箱里、按它与项目的权限（扩展的 Agix 插件 `harnix-flow` 的函数 `harnix-flow.command`，`engine.plugin.call`）；引擎一次调用至多 600 秒（`ENGINE_CALL_LIMIT`），门禁的时限至多也是 600 秒，所以都经引擎 |
 | `.hook_transport(Arc<dyn HookTransport>)` | 钩子的 webhook 怎么发出：缺省 `HarnixWebhooks`；应用自己的出网策略（只许哪些主机、代理、自己的队列，或者干脆不发）就是这里给的一个 transport |
 | `.guarded_tools(…)` | 受限工具：没有权限说话时由流程的执行语义 `guard` 定（`auto`，缺省：在项目里放行；`strict`：拒绝），缺省引擎的 shell、文件编辑、notebook、解释器 |
 | `.authorizer(impl Authorizer)` | 谁能做什么（确认、认领、交付、编辑流程……，以及 `flow-author` 的工具读流程、读运行、试运行），`who` 交给它解释 |
@@ -1941,9 +1941,9 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 最后打印它的退出码——所以命令在引擎的沙箱里、按引擎与项目的规则跑：deny 照拦，要问人的直接失败（宿主的调用没人替它答）。
 所以清单要 `engine.functions`。A 里只有这一样，因为别的都不该进去：函数不进模型的工具表，所以「A 作用于实例的每个会话」对它无碍；
 `/flow` 要回调 `flow.start`，是 Agix 调 Harnix，留在前端；规则与协议层是按运行钉住的动态文本，留在协议层；子 Agent 站用用户写的
-`agent_type`，不另加；写流程的指南已有 `flow_guide` 工具，做成 skill 会进实例的每个会话。引擎一次调用至多 120 秒
-（`ENGINE_CALL_LIMIT`，harnixai/Agix#106），时限更长的门禁（门禁缺省 600 秒）在扩展的进程里 `sh -c`，只给命令基本的几个环境变量，
-门禁结果的 detail 写明它在本地跑、为什么。
+`agent_type`，不另加；写流程的指南已有 `flow_guide` 工具，做成 skill 会进实例的每个会话。引擎一次调用至多 600 秒
+（`ENGINE_CALL_LIMIT`，`plugin_call_long`），门禁的时限缺省 600 秒、至多 600 秒（流程校验拦更长的），所以每个命令门禁都经引擎跑，
+没有在扩展进程里另跑的分支。
 
 **Agix 插件带的流程包。** 插件在自己的 `plugin.toml` 里写引擎不读的 `x-` 段：
 
