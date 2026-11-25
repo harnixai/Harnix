@@ -169,7 +169,8 @@ const served = (rows: any[]) => [...new Set(rows.map((c) => `${c.provider}/${c.m
 
 /**
  * What a run's host-started sub-agents leave, for each task of `station` named in `ids`: the engine's
- * agent task under the main session, tagged for the flow task; the task's own session, the sub-agent's,
+ * agent task under the main session, tagged for the flow task, while the engine still has that
+ * session in memory; the task's own session, the sub-agent's,
  * listed among the run's agents and not the main session; and the tokens counted on the task.
  */
 async function subAgentFacts(done: View, station: string, ids: string[]): Promise<any[]> {
@@ -183,8 +184,9 @@ async function subAgentFacts(done: View, station: string, ids: string[]): Promis
     const t = task(done, station, id);
     expect(t.session, `${id} has no session of its own`).toEqual(expect.any(String));
     expect(t.session, id).not.toBe(mainRef);
+    // The engine lists the main session's agent tasks only while it has the session in memory.
     const tag = frames.map((f: any) => f.detail?.tag as string).find((g: string) => g?.startsWith(`flow:${run}/${station}/${id}@`));
-    expect(tag, `${id}: no agent task tagged for it in ${JSON.stringify(frames).slice(0, 600)}`).toBeTruthy();
+    if (sessions.tasks_active) expect(tag, `${id}: no agent task tagged for it in ${JSON.stringify(frames).slice(0, 600)}`).toBeTruthy();
     const agent = agents.find((a: any) => a.flow?.task === id);
     expect(agent, `${id}: not among the run's agents ${JSON.stringify(agents)}`).toBeTruthy();
     expect(`${agent.instance}/${agent.agent_session_id}`, id).toBe(t.session);
