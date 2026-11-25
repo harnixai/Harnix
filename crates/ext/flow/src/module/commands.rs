@@ -114,17 +114,19 @@ pub(crate) fn call_params(c: &CommandRun) -> Value {
     })
 }
 
-/// The line the engine's Bash runs: the run's variables exported, the command in a subshell of its
-/// own (an `exit` in it ends only that), then its exit status printed after [`EXIT_MARK`].
+/// What a command keeps of the engine's environment: the engine's Bash inherits the application's,
+/// its secrets with it, and a gate is given none of them.
+const BASICS: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM", "SHELL"];
+
+/// The line the engine's Bash runs: the command under `sh -c` in a subshell of its own (an `exit`
+/// in it ends only that), with the run's variables and nothing of the engine's environment but
+/// [`BASICS`], then its exit status printed after [`EXIT_MARK`].
 pub(crate) fn command_line(command: &str, env: &[(String, String)]) -> String {
     let quote = |v: &str| format!("'{}'", v.replace('\'', r"'\''"));
-    let mut line = String::new();
-    if !env.is_empty() {
-        let vars: Vec<String> = env.iter().map(|(k, v)| format!("{k}={}", quote(v))).collect();
-        line.push_str(&format!("export {}\n", vars.join(" ")));
-    }
-    line.push_str(&format!("(\n{command}\n)\nprintf '\\n{EXIT_MARK}%s\\n' \"$?\""));
-    line
+    // `${V+"V=$V"}` is one word when V is set and none when it is not.
+    let mut words: Vec<String> = BASICS.iter().map(|k| format!("${{{k}+\"{k}=${k}\"}}")).collect();
+    words.extend(env.iter().map(|(k, v)| format!("{k}={}", quote(v))));
+    format!("(\nexec env -i {} sh -c {}\n)\nprintf '\\n{EXIT_MARK}%s\\n' \"$?\"", words.join(" "), quote(command))
 }
 
 /// What became of the command, from the engine's answer to `plugin.call`.
@@ -208,7 +210,8 @@ mod tests {
         assert_eq!(p["permission_rules"], json!([{"source": "session", "behavior": "allow", "tool_name": "Bash"}]));
         assert_eq!((p["input"]["timeout_ms"].clone(), p["timeout_ms"].clone()), (json!(30_000), json!(35_000)));
         let line = p["input"]["command"].as_str().unwrap();
-        assert!(line.starts_with("export FLOW_RUN='r-1' FLOW_STATION='it'\\''s'\n(\nmake test\n)\n"), "{line}");
+        assert!(line.starts_with("(\nexec env -i ${PATH+\"PATH=$PATH\"}"), "{line}");
+        assert!(line.contains(" FLOW_RUN='r-1' FLOW_STATION='it'\\''s' sh -c 'make test'\n)\n"), "{line}");
         let at_most = call_params(&run_of("x", ENGINE_CALL_LIMIT, dir.path()));
         assert_eq!((at_most["input"]["timeout_ms"].clone(), at_most["timeout_ms"].clone()), (json!(600_000), json!(600_000)));
     }
@@ -227,6 +230,24 @@ mod tests {
         }, "logs": []});
         let r = answered(&answer);
         assert_eq!((r.exit, r.output.as_str(), r.timed_out, r.error), (Some(3), "it's\noops\n", false, None));
+    }
+
+    /// What the engine's Bash inherits from the application stays out of the command; the basics
+    /// and the run's own variables are there.
+    #[tokio::test]
+    async fn the_command_sees_none_of_the_engines_environment_but_the_basics() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = command_line(r#"echo "secret=[$HARNIX_CREDENTIAL_X] run=[$FLOW_RUN] home=[$HOME]""#, &env(&[("FLOW_RUN", "r-1")]));
+        let out = tokio::process::Command::new("bash")
+            .arg("-c")
+            .arg(&line)
+            .env("HARNIX_CREDENTIAL_X", "not for gates")
+            .env("HOME", "/h")
+            .current_dir(dir.path())
+            .output()
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("secret=[] run=[r-1] home=[/h]\n"), "{out:?}");
     }
 
     #[test]

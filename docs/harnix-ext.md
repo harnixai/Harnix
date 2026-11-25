@@ -1939,8 +1939,8 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 **flow 的 Agent 部分。** `harnix-ext-flow` 也是三个部分的扩展：B 是上面的一切，C 是 `@harnix/flow` 的界面，A 是它用
 `r.engine().agent_package(…)` 带上的 Agix 插件 `harnix-flow`（`harnix_ext_flow::module::agent_package`），装在 `main` 上，只有一个
 `[[function]]`：`harnix-flow.command`。命令门禁由 B 经 `engine.plugin.call` 调它（不带会话，用 `cwd` 指门禁的目录；`writes: true`；
-这次调用的 `permission_rules` 只放行 Bash），函数用 `tools.Bash` 跑扩展拼好的命令行——运行的变量 `export` 出来，命令放在子 shell 里，
-最后打印它的退出码——所以命令在引擎的沙箱里、按引擎与项目的规则跑：deny 照拦，要问人的直接失败（宿主的调用没人替它答）。
+这次调用的 `permission_rules` 只放行 Bash），函数用 `tools.Bash` 跑扩展拼好的命令行——命令在子 shell 里经 `env -i … sh -c` 跑，只带运行的变量与
+`PATH`、`HOME` 这几个基本的环境变量（引擎的 Bash 继承应用的环境，应用的密钥不给门禁），最后打印它的退出码——所以命令在引擎的沙箱里、按引擎与项目的规则跑：deny 照拦，要问人的直接失败（宿主的调用没人替它答）。
 所以清单要 `engine.functions`。A 里只有这一样，因为别的都不该进去：函数不进模型的工具表，所以「A 作用于实例的每个会话」对它无碍；
 `/flow` 要回调 `flow.start`，是 Agix 调 Harnix，留在前端；规则与协议层是按运行钉住的动态文本，留在协议层；子 Agent 站用用户写的
 `agent_type`，不另加；写流程的指南已有 `flow_guide` 工具，做成 skill 会进实例的每个会话。引擎一次调用至多 600 秒
