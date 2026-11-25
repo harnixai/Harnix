@@ -61,29 +61,33 @@ pub const PLUGIN_LIST: &str = "plugin.list";
 
 /// What a daemon must say it has (`daemon.ping`'s `capabilities`) for a link to take it: the
 /// tools and hooks a connection registers, a session's own `attended`, `skill_dirs` and settings
-/// (`options.settings`: its effort, permission mode and rules, and the scene layer's prompt), its
-/// recorded calls and search, the entries a host appends, a host tool's own `permit`, a
-/// sub-agent's own provider, a sub-agent the host starts (`session.startAgent`) with a token budget
-/// of its own, the task and session a sub-agent's question names (`prompt_task`), the plugins'
-/// functions a host calls (`plugin.call`), and the hooks a connection registered asked about such a
-/// call made with no session (without that, the call waits out its timeout).
+/// (`options.settings`: its effort, permission mode and rules, and the scene layer's prompt, one
+/// block per source), its recorded calls, their search and one sent again, the entries a host
+/// appends, a host tool's own `permit`, a sub-agent's own provider, a sub-agent the host starts
+/// (`session.startAgent`) with a token budget of its own, the task and session a sub-agent's
+/// question names, and the plugins' functions a host calls (`plugin.call`) for up to ten minutes,
+/// with the connection's hooks asked about one made with no session (without that, it waits out
+/// its timeout).
 pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "host_tool_provider",
     "host_tool_permit",
     "subagent_provider",
     "session_settings",
+    "prompt_append_blocks",
     "host_hooks",
     "host_tool_progress",
     "session_attended",
     "session_skill_dirs",
     "session_calls",
     "session_search",
+    "session_rerun",
     "extension_entries",
     "host_agents",
     "agent_token_budget",
     "prompt_task",
     "plugin_functions",
     "plugin_call_hooks",
+    "plugin_call_long",
 ];
 
 /// The two notifications an engine sends.
@@ -291,7 +295,7 @@ impl EngineOps for AgixOps {
         self.call(SESSION_SET_MODEL, set_model_params(session, choice)).await
     }
 
-    async fn set_prompt(&self, session: &str, append: Option<Option<String>>, override_text: Option<Option<String>>) -> Answer<Value> {
+    async fn set_prompt(&self, session: &str, append: Option<Option<Vec<harnix_engine_link::AppendBlock>>>, override_text: Option<Option<String>>) -> Answer<Value> {
         let mut params = json!({"session_id": session});
         if let Some(append) = append {
             params["append"] = json!(append);
@@ -641,12 +645,13 @@ fn set_up(mut params: Value, setup: &SessionSetup) -> Value {
         if let Some(on) = scene.auto_name {
             options.insert("auto_name".into(), json!(on));
         }
-        if let Some(append) = scene.prompt_append() {
+        let blocks = harnix_engine_link::append_blocks(Some(scene), None);
+        if !blocks.is_empty() {
             let settings = options.entry("settings").or_insert_with(|| json!({}));
             if !settings.is_object() {
                 *settings = json!({});
             }
-            settings["prompt"] = json!({"append": append});
+            settings["prompt"] = json!({"append": blocks});
         }
         // Nobody answers a session that is unattended: its own tools run without an ask, each
         // entry allowing that tool alone (`permit`); a deny or an ask in any settings layer still
@@ -1688,6 +1693,7 @@ mod tests {
             SceneLayer::new("probe", SceneBase::builtin("harnix"))
                 .prompt(PromptText::plain("one"))
                 .prompt(PromptText::cached("two"))
+                .prompts_from("harnix:probe")
                 .tool(tool.clone())
                 .auto_name(false),
         );
@@ -1696,7 +1702,7 @@ mod tests {
         assert_eq!(sent["scene"], "harnix");
         let options = &sent["options"];
         assert_eq!((&options["model"], &options["attended"], &options["auto_name"]), (&json!("m"), &json!(true), &json!(false)));
-        assert_eq!(options["settings"]["prompt"], json!({"append": "one\n\ntwo"}));
+        assert_eq!(options["settings"]["prompt"], json!({"append": [{"name": "harnix:probe", "text": "one"}, {"name": "harnix:probe.2", "text": "two"}]}));
         assert_eq!(options["host_tools"][0]["name"], "Probe");
         assert!(options["host_tools"][0].get("permit").is_none(), "an attended one's tool is asked about");
         assert!(options.get("skill_dirs").is_none());
@@ -1783,8 +1789,9 @@ mod tests {
             }
         }
         let ops = AgixOps(Arc::new(Echo));
-        let sent = ops.set_prompt("s", Some(Some("a".into())), None).await.unwrap();
-        assert_eq!(sent, json!({"method": "session.setPrompt", "params": {"session_id": "s", "append": "a"}}));
+        let blocks = harnix_engine_link::append_blocks(None, Some("a"));
+        let sent = ops.set_prompt("s", Some(Some(blocks)), None).await.unwrap();
+        assert_eq!(sent, json!({"method": "session.setPrompt", "params": {"session_id": "s", "append": [{"name": "session", "text": "a"}]}}));
         let sent = ops.set_prompt("s", Some(None), Some(Some("o".into()))).await.unwrap();
         assert_eq!(sent["params"], json!({"session_id": "s", "append": null, "override": "o"}));
     }
