@@ -44,7 +44,12 @@ pub const PROTOCOL_VERSION: u32 = 5;
 /// Still 4, within the same unreleased version: a twelfth kernel point (`conversation.view`:
 /// another view of the centre beside the conversation — a trajectory, say) and the host API's
 /// `conversation` (which view is in front). Additive again: nothing a module for 4 used moved.
-pub const CONTRIB_API_VERSION: u32 = 4;
+///
+/// 5: a thirteenth kernel point (`conversation.follower`: code that follows the open conversation
+/// — the shell calls every follower when one opens and disposes them when it closes or another
+/// opens — handed `{instance, sessionId, insert, subscribe, isLoading}`; for UI packages compiled
+/// into the shell and runtime modules, not a frame's surface). Additive.
+pub const CONTRIB_API_VERSION: u32 = 5;
 
 /// How the five channel semantics are carried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

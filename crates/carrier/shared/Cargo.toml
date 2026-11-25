@@ -7,14 +7,14 @@ license      = "Apache-2.0"
 publish      = false
 description  = "What the two package carriers share: the roster of running packages, their interface entries, their tools' shape and the /ext/<id>/ui/ route"
 
-# What `harnix-carrier-wasm` (packages in this process) and `harnix-carrier-proc` (packages in
+# What `harnix-carrier-inproc` (packages in this process) and `harnix-carrier-proc` (packages in
 # processes of their own) do the same way: what a running package is, the roster of them and
 # whose progress is heard, what the page is told of an interface, how a tool and its reply look to
 # a session, and the route under `/ext/<id>/`. What differs (how a call reaches the package)
 # stays in each carrier. Names no VM, no process and neither carrier.
 [dependencies]
-harnix-wasm-port  = { workspace = true }
-harnix-package    = { workspace = true }
+harnix-pkg-port  = { workspace = true }
+harnix-pkg    = { workspace = true }
 harnix-ext        = { workspace = true }
 async-trait = { workspace = true }
 http        = { workspace = true }

@@ -30,6 +30,7 @@ mod context;
 mod credentials;
 mod descriptor;
 mod extension;
+mod feed;
 pub mod http;
 mod instances;
 mod internal;
@@ -41,8 +42,8 @@ pub mod ui;
 
 /// The number the documentation and `--version` print for this interface. Not a compile-time
 /// check — an assertion an author writes against it is always true — compatibility is the
-/// crate's version: from 0.4.4 on this interface only grows.
-pub const EXT_API_VERSION: u32 = 1;
+/// crate's version: it goes up when the interface breaks, and between two of them it only grows.
+pub const EXT_API_VERSION: u32 = 2;
 
 pub use bulk::{Bulk, UploadGrant};
 pub use call::{Call, Deadline};
@@ -53,6 +54,7 @@ pub use descriptor::{
     TopicCompute, TopicDecl,
 };
 pub use extension::{ErasedExtension, Extension, ExtensionSet, MigrateContext, MigrationReport};
+pub use feed::{FeedItem, TurnFeed};
 pub use instances::Instances;
 pub use manifest::Manifest;
 pub use registrar::Registrar;
@@ -66,8 +68,13 @@ pub use topics::{TopicStream, TopicValue, Topics};
 /// the contract's words, which are this interface's.
 pub use harnix_contract::s1::{
     caps, codes, Access, CallMeta, Capability, CapabilitySpec, ChainLink, DefaultInstance, ExtId, IdError,
-    InstanceTrust, PackageCarrier, RowScope, RpcError, SessionRef, SpaceDecl, Subject, Trust, CONTRIB_API_VERSION,
-    MAIN_INSTANCE,
+    InstanceTrust, PackageCarrier, RowScope, RpcError, SessionRef, SpaceDecl, Subject, Trust, TurnRef,
+    CONTRIB_API_VERSION, MAIN_INSTANCE,
+};
+/// What [`ExtensionContext::turns`] feeds: the hub's content-free records of turns and tasks.
+pub use harnix_contract::s1::{
+    CompactRecord, ProviderSwitch, SessionRecord, StepRecord, TaskRecord, ToolRecord, TurnErrorRecord, TurnRecord,
+    RECORDS_CAPACITY,
 };
 /// The largest frame a connection carries: what an answer has to fit in.
 pub use harnix_contract::s1::MAX_FRAME_BYTES;

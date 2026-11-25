@@ -65,7 +65,7 @@ function full(method: string): unknown {
     case "settings.mcp.context":
       return { servers: [{ name: "github", tools: [{ name: "mcp__github__issues", tokens: 120, schema_bytes: 900 }], instructions: "Use issues.", status: { state: "connected", tool_count: 1, auth: { state: "none" } } }] };
     case "harnix-app.sessions.projectStatus":
-      return { project_root: "/p", trust: "untrusted", categories: ["hooks", "mcp"], withheld: [{ key: "hooks_config", category: "hooks", name: null }, { key: "mcp_servers.github", category: "mcp", name: "github" }] };
+      return { project_root: "/p", trust: "untrusted", categories: ["hooks", "mcp"], withheld: [{ key: "hooks", category: "hooks", name: null }, { key: "mcp.servers.github", category: "mcp", name: "github" }] };
     case "harnix-app.projects.trust":
       return { project_root: "/p", trust: "trusted", withheld: [] };
     default:
@@ -110,6 +110,36 @@ describe("the context tab", () => {
     expect(container.querySelector('[data-testid="context-report-absent"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="context-withheld"]')).toBeNull();
     expect(container.querySelectorAll('[data-testid="context-skill"]')).toHaveLength(2);
+  });
+
+  it("draws what the engine says of the session: its scripts' runs that did not take, its plugins' health, what it has spent", async () => {
+    const engine_session = {
+      scripts: {
+        calls: 3, applied: 1, no_change: 1, failed: 1, refused: 0, dropped: 0,
+        recent: [
+          { point: "prompt.assemble", script: "/p/.agix/scripts/x.js", entry: "onAssemble", turn: 2, outcome: "failed", detail: "script exceeded its 100ms budget" },
+          { point: "prompt.assemble", script: "/p/.agix/scripts/x.js", turn: 1, outcome: "applied" },
+        ],
+      },
+      health: { status: "degraded", checks: [{ name: "db", status: "degraded", summary: "did not answer within 5s" }] },
+      usage: { input_tokens: 10, output_tokens: 2, cache_creation_input_tokens: 3, cache_read_input_tokens: 5 },
+    };
+    const s = scripted((method) => (method === "observability.context" ? { ...CONTEXT, engine_session } : full(method)));
+    const { container } = drawn(s.host, "context");
+    await act(tick);
+    const runs = container.querySelectorAll('[data-testid="context-script-run"]');
+    expect([...runs].map((r) => r.getAttribute("data-outcome"))).toEqual(["failed"]);
+    expect(runs[0]?.textContent).toContain("x.js");
+    expect(container.querySelector('[data-testid="context-health"]')?.getAttribute("data-status")).toBe("degraded");
+    expect(container.querySelectorAll('[data-testid="context-health-check"]')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="context-spent-tokens"]')?.textContent).toContain("20");
+  });
+
+  it("without the engine's report of the session, has none of its three parts", async () => {
+    const s = scripted(full);
+    const { container } = drawn(s.host, "context");
+    await act(tick);
+    for (const id of ["context-scripts", "context-health", "context-spent"]) expect(container.querySelector(`[data-testid="${id}"]`), id).toBeNull();
   });
 
   it("declined, the project is not trusted; a part that fails says so without taking the tab", async () => {
@@ -163,6 +193,21 @@ describe("the usage tab", () => {
     fireEvent.click(container.querySelector('[data-testid="usage-open-trajectory"]')!);
     expect(s.shown).toEqual([TRAJECTORY_VIEW]);
     expect(s.opened).toEqual([]);
+  });
+
+  it("splits the last turn that ended three ways, as the engine split it", async () => {
+    const s = scripted((method) => (method === "observability.usage" ? usage : method === "observability.turns" ? turns : NOT_DECLARED), { current: session });
+    const { container } = drawn(s.host, "usage");
+    await act(tick);
+    expect(container.querySelector('[data-testid="usage-last-turn"]')).toBeNull();
+    await act(async () => {
+      s.event("other", { kind: "turn_complete", usage_breakdown: { own: { input_tokens: 9 } } });
+      s.event("s1", { kind: "turn_complete", stop_reason: "end_turn", usage_breakdown: { own: { input_tokens: 100, output_tokens: 20 }, side: { input_tokens: 5 }, delegates: { input_tokens: 30, cache_read_input_tokens: 70 } } });
+    });
+    const part = (p: string) => container.querySelector(`[data-testid="usage-last-turn"] [data-part="${p}"]`)?.textContent;
+    expect(part("own")).toContain("120");
+    expect(part("side")).toContain("5");
+    expect(part("delegates")).toContain("100");
   });
 
   it("with no recording says so, and opens another session's trajectory where it belongs", async () => {

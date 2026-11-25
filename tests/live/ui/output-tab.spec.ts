@@ -30,7 +30,7 @@ async function counting(page: Page): Promise<string> {
   await open(page, backend.url);
   await toSessions(page);
   await page.evaluate(() =>
-    (window as any).harnix.app.create({ scene: "code", options: { recorder: { name: "streams-output" }, permission_mode: "default" } }),
+    (window as any).harnix.app.create({ scene: "code", options: { recorder: { name: "streams-output" }, settings: { permissions: { mode: "default" } } } }),
   );
   await expect(page.getByTestId("conv-input")).toBeEnabled();
   await say(page, "Start watching the counter");

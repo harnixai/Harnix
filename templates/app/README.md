@@ -14,8 +14,18 @@ scripts/build.sh
 is a Harnix issue, whatever layer it turns out to live in.
 
 Rename `myapp` (in `app/Cargo.toml`, `app/src/main.rs`, `profiles/`,
-`scripts/build.sh`), then add your first module: see
-`harnix/docs/harnix-ext.md`.
+`scripts/build.sh`, `spaces/hello/ui/`) — `node harnix/scripts/new-app.mjs <name> <dir>` does it for
+you — then add your first extension: see `harnix/docs/harnix-ext.md`.
+
+`spaces/hello/ui/` is a starter space: an interface package whose `src/index.tsx` registers one
+space (its centre the conversation, one right-column tab). `scripts/build.sh` compiles every
+`spaces/<x>/ui/src/index.tsx` into the shell, after installing the application's own pnpm workspace
+(`pnpm-workspace.yaml`, `spaces/*/ui`; `@harnix/react` comes in with `link:` from `harnix/`). With
+no backend its sessions run on the `main` instance; rename it, or give it a backend extension
+beside it (`spaces/<x>/backend/`), declare the space there and add the extension in
+`app/src/main.rs`.
+
+A bare `cargo build` or `cargo test` builds `app/` alone (`default-members`), not Harnix's crates.
 
 The profile's `[brand]` is your product's names: `product_id` names its state directory
 (`~/.myapp`) and its directory in each project (`.myapp/`, where the engine's project settings and

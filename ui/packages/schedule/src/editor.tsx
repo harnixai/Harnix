@@ -13,7 +13,8 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { CONFLICT, type Schedule, type Scene } from "@harnix/core";
+import { CONFLICT, type Scene } from "@harnix/core";
+import type { Schedule } from "./generated/schedule";
 import { DialogBody, DialogFoot, t, useHello, useT, type HostApi, type Registry } from "@harnix/react";
 
 import { baseName, errorCode, errorText, sessionName } from "./common";

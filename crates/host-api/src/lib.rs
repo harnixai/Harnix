@@ -20,7 +20,7 @@ use harnix_contract::ChainLink;
 pub use harnix_contract::SkillSource;
 use harnix_engine_api::ToolProvider;
 use harnix_ext::http::RouteHandler;
-use harnix_ext::{ExtensionContext, ExtensionDescriptor, Rpc, Service};
+use harnix_ext::{ExtensionContext, ExtensionDescriptor, Rpc, Service, TurnRecord};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
@@ -65,6 +65,31 @@ pub trait SettingsFiles: Send + Sync {
     fn global(&self, instance: &str) -> Option<PathBuf>;
     /// One scene's tier's `settings.json`.
     fn scene(&self, instance: &str, scene: &str) -> Option<PathBuf>;
+}
+
+/// The model providers' keys, as the service a context hands out to an extension granted
+/// `engine.config.write`: `cx.service::<ProviderKeyStore>()`. A key is never in an engine's
+/// settings: the product keeps them, and every engine it runs asks it for one its provider's
+/// variable does not give. The engine reads a key when it builds the provider's client, so a key
+/// written here reaches it on its next `engine.config.reload`.
+pub struct ProviderKeyStore;
+
+impl ProviderKeyStore {
+    /// What the host that provides it checks the asking extension for.
+    pub const CAPABILITY: Capability = caps::ENGINE_CONFIG_WRITE;
+}
+
+impl Service for ProviderKeyStore {
+    const NAME: &'static str = "harnix.provider-keys";
+    type Handle = dyn ProviderKeyring;
+}
+
+/// The product's store of the providers' keys, by provider id.
+pub trait ProviderKeyring: Send + Sync {
+    /// Save `key` for `provider`; `None` (or blank) forgets it.
+    fn set(&self, provider: &str, key: Option<&str>) -> Result<(), String>;
+    /// Whether a key is saved for `provider`. Never the key.
+    fn present(&self, provider: &str) -> bool;
 }
 
 /// What the host does for one host component. Every registration and every process it starts
@@ -371,6 +396,12 @@ pub trait AdoptedEngine: Send + Sync {
 
     /// What it tells its carrier, from now on; the first caller gets it.
     fn notes(&self) -> Option<mpsc::UnboundedReceiver<EngineNote>>;
+
+    /// The key of `provider` its process's engine asks for: only one it took from `main`
+    /// ([`AdoptSpec::inherit_providers`]), and none when the product has none saved. Never logged.
+    fn provider_key(&self, provider: &str) -> Result<Option<String>, String> {
+        Err(format!("`{}` is given no keys: `{provider}`", self.instance()))
+    }
 }
 
 /// What an adopted engine tells its carrier.
@@ -773,17 +804,24 @@ pub trait Carrier: Send + Sync + 'static {
     /// says nothing is. Its descriptor — the carrier's handlers over its manifest and its consent
     /// — is registered through `host`'s registrar while it starts, before its own start code runs:
     /// that code already acts as it.
-    async fn start(&self, host: &dyn HostApi, cx: &ExtensionContext, app: Installed) -> Rpc<Running>;
+    async fn start(&self, host: &dyn HostApi, cx: &ExtensionContext, package: Installed) -> Rpc<Running>;
 
     async fn stop(&self, id: &ExtId, why: StopReason);
 
     /// Take out what it placed for a package outside its own directory (an agent package, skills).
-    async fn unplace(&self, cx: &ExtensionContext, app: &Installed) -> Rpc<Value>;
+    async fn unplace(&self, cx: &ExtensionContext, package: &Installed) -> Rpc<Value>;
 
     async fn status(&self, id: &ExtId) -> Value;
 
     /// A generation number: when it changes, the component reads the carriers' status again.
     fn changed(&self) -> watch::Receiver<u64>;
+
+    /// A turn of the running package `id`'s own space settled, as the hub recorded it: what the
+    /// package's `turn.settled` says of how it ended. A notification; a package that is not
+    /// running, or not up, is not told.
+    fn turn_settled(&self, id: &ExtId, turn: &TurnRecord) {
+        let _ = (id, turn);
+    }
 }
 
 /// One installed package, as its component hands it to a carrier: everything checked already.

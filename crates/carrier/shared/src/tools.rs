@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use harnix_ext::engine::{Cancel, HookDecision, Permission, ToolError, ToolOutput, ToolSpec};
 use harnix_ext::{caps, codes, Capability};
-use harnix_package::manifest::Manifest;
-use harnix_wasm_port::{CallMeta, Control, Failure, HookReply, RpcError, ToolDef, ToolReply};
+use harnix_pkg::manifest::Manifest;
+use harnix_pkg_port::{CallMeta, Control, Failure, HookReply, RpcError, ToolDef, ToolReply};
 use serde_json::json;
 
 use crate::registry::Loaded;
@@ -28,7 +28,7 @@ use crate::registry::Loaded;
 /// The provider's name in every session.
 pub const NAME: &str = "harnix-packages";
 
-pub use harnix_package::MAX_NOTE;
+pub use harnix_pkg::MAX_NOTE;
 
 /// Which of a session's tool calls a package's `events` export is offered, as the product decides
 /// it from what was consented to.
@@ -58,12 +58,12 @@ impl EventScope {
     }
 }
 
-/// Whether `app`'s `events` is offered the call of `tool` (by the name a session calls it): asked
+/// Whether `package`'s `events` is offered the call of `tool` (by the name a session calls it): asked
 /// before the call is sent to it, by either carrier.
-pub fn offered(app: &Loaded, tool: &str) -> bool {
-    match app.events {
+pub fn offered(package: &Loaded, tool: &str) -> bool {
+    match package.events {
         EventScope::None => false,
-        EventScope::Own => app.tools.iter().any(|def| app.tool_name(&def.name) == tool),
+        EventScope::Own => package.tools.iter().any(|def| package.tool_name(&def.name) == tool),
         EventScope::All => true,
     }
 }
@@ -87,11 +87,11 @@ pub async fn cancellable<T>(
     }
 }
 
-/// What the engine registers for one of `app`'s tools.
-pub fn tool_spec(app: &Loaded, def: &ToolDef) -> ToolSpec {
-    let name = app.tool_name(&def.name);
+/// What the engine registers for one of `package`'s tools.
+pub fn tool_spec(package: &Loaded, def: &ToolDef) -> ToolSpec {
+    let name = package.tool_name(&def.name);
     let schema = serde_json::from_str(&def.input_schema).unwrap_or_else(|_| json!({"type": "object"}));
-    let mut spec = ToolSpec::new(&name, &def.description, schema).source(&format!("ext:{}", app.id));
+    let mut spec = ToolSpec::new(&name, &def.description, schema).source(&format!("ext:{}", package.id));
     if let Some(doc) = &def.doc {
         spec = spec.doc(doc);
     }
@@ -104,45 +104,45 @@ pub fn tool_spec(app: &Loaded, def: &ToolDef) -> ToolSpec {
     spec
 }
 
-/// What the person is asked before one of `app`'s tools runs.
-pub fn permission(app: &Loaded, tool: &str) -> Permission {
+/// What the person is asked before one of `package`'s tools runs.
+pub fn permission(package: &Loaded, tool: &str) -> Permission {
     Permission::Ask(format!(
         "The package `{}` wants to run its tool `{tool}`",
-        app.title.as_deref().unwrap_or(&app.id)
+        package.title.as_deref().unwrap_or(&package.id)
     ))
 }
 
 /// A package's reply to a tool call, as the tool's output.
-pub fn tool_output(app: &str, reply: Result<ToolReply, RpcError>) -> Result<ToolOutput, ToolError> {
+pub fn tool_output(package: &str, reply: Result<ToolReply, RpcError>) -> Result<ToolOutput, ToolError> {
     match reply {
         Ok(ToolReply::Output { content, structured, is_error }) => {
             let out = if is_error { ToolOutput::error(content) } else { ToolOutput::text(content) };
             Ok(out.with_structured(structured))
         }
         Ok(ToolReply::Failed { failure: Failure::Cancelled, .. }) => Err(ToolError::Cancelled),
-        Ok(ToolReply::Failed { message, .. }) => Ok(ToolOutput::error(format!("{app}: {message}"))),
+        Ok(ToolReply::Failed { message, .. }) => Ok(ToolOutput::error(format!("{package}: {message}"))),
         Err(e) if e.code == codes::METHOD_NOT_FOUND => Err(ToolError::NotFound(e.message)),
-        Err(e) => Ok(ToolOutput::error(format!("{app}: {}", e.message))),
+        Err(e) => Ok(ToolOutput::error(format!("{package}: {}", e.message))),
     }
 }
 
 /// A package's `events` reply to `tool.before` for the tool `tool`, as the engine's decision.
-pub fn hook_decision(app: &str, tool: &str, reply: HookReply) -> HookDecision {
+pub fn hook_decision(package: &str, tool: &str, reply: HookReply) -> HookDecision {
     match reply {
         HookReply::Proceed => HookDecision::Proceed,
         HookReply::Block(reason) => {
-            tracing::info!(package = %app, tool = %tool, %reason, "a package refused a tool call");
-            HookDecision::Block(format!("refused by the package `{app}`: {reason}"))
+            tracing::info!(package = %package, tool = %tool, %reason, "a package refused a tool call");
+            HookDecision::Block(format!("refused by the package `{package}`: {reason}"))
         }
-        HookReply::AddContext(note) => match harnix_package::note_for(app, tool, &note) {
+        HookReply::AddContext(note) => match harnix_pkg::note_for(package, tool, &note) {
             Some(note) => HookDecision::AddContext(note),
             None => {
-                tracing::debug!(package = %app, tool = %tool, "a note for another's tool; left out");
+                tracing::debug!(package = %package, tool = %tool, "a note for another's tool; left out");
                 HookDecision::Proceed
             }
         },
         HookReply::Failed(failure) => {
-            tracing::warn!(package = %app, tool = %tool, %failure, "a package's event hook failed; the call goes on");
+            tracing::warn!(package = %package, tool = %tool, %failure, "a package's event hook failed; the call goes on");
             HookDecision::Proceed
         }
     }
@@ -153,17 +153,17 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use harnix_package::manifest::Interface;
-    use harnix_package::signature::Trust;
+    use harnix_pkg::manifest::Interface;
+    use harnix_pkg::signature::Trust;
     use serde_json::Value;
 
     use crate::registry::DEFAULT_TIMEOUT;
 
     fn manifest(events: &str) -> Manifest {
         Manifest::parse(&format!(
-            "[app]\nid = \"acme.a\"\nversion = \"1.0.0\"\nharnix_api = {}\npublisher = \"acme\"\n\n\
-             [[component]]\nname = \"tools\"\nworld = \"harnix:ext/tools-ext@1.0.0\"\n{events}",
-            harnix_package::manifest::HARNIX_API
+            "[extension]\nid = \"acme.a\"\nversion = \"1.0.0\"\nharnix_api = {}\npublisher = \"acme\"\n\n\
+             [[component]]\nname = \"tools\"\nworld = \"harnix:ext/tools-ext@3.0.0\"\n{events}",
+            harnix_pkg::manifest::HARNIX_API
         ))
         .unwrap()
     }
@@ -212,13 +212,13 @@ mod tests {
 
     #[test]
     fn a_package_is_offered_its_own_tools_calls_unless_granted_every_one() {
-        let own_tool = harnix_package::tool_name("acme.a", "search");
-        let another_s = harnix_package::tool_name("acme.b", "search");
+        let own_tool = harnix_pkg::tool_name("acme.a", "search");
+        let another_s = harnix_pkg::tool_name("acme.b", "search");
         let own = loaded(EventScope::Own);
         assert!(offered(&own, &own_tool));
         assert!(!offered(&own, "Bash"));
         assert!(!offered(&own, &another_s));
-        assert!(!offered(&own, &harnix_package::tool_name("acme.a", "other")), "only a tool it declared");
+        assert!(!offered(&own, &harnix_pkg::tool_name("acme.a", "other")), "only a tool it declared");
         let all = loaded(EventScope::All);
         assert!(offered(&all, "Bash") && offered(&all, &another_s) && offered(&all, &own_tool));
         let none = loaded(EventScope::None);

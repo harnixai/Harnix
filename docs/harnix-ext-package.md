@@ -20,7 +20,7 @@
 
 ```sh
 # 一次：打包工具（带编译器）与 WASM 目标
-cargo build --release -p harnix-package --features compile --bin harnix-pack
+cargo build --release -p harnix-pkg --features dev --bin harnix-pack   # dev 含 compile，多一个 dev 子命令
 rustup target add wasm32-wasip2
 
 # 1. 起一个包：清单、一个带工具 hello 的 tools-ext 组件（component/）、README
@@ -39,7 +39,18 @@ printf '[ext.packages]\ndev = true\n' > dev.toml
 
 5. 从任何客户端（或测试里的 `connect(backend)`，§11）：`packages.installFile {"path": "/abs/path/acme.notes-0.1.0.hxext"}`。
    答 `{id, version, trust: "unsigned", …}`；新建的会话里就有工具 `ext__acme_notes__hello`，每次调用先问人。
-6. 改了代码：`packages.uninstall {"id": "acme.notes"}`，再 `pack`、`installFile`。要发布：签名（§8）、交给商店（§9）。
+6. **开发循环**：别手动卸了再装，让 `harnix-pack dev` 盯着目录：
+
+   ```sh
+   export HARNIX_TOKEN=$(cat <状态目录>/token)      # 进程令牌；变量名用 --token-env 改
+   harnix-pack dev acme-notes --url http://127.0.0.1:<端口>
+   ```
+
+   每次目录里的文件变了（轮询修改时间，不加依赖；`build/`、`target/` 不算）：有组件就先编，再打包，
+   再 `packages.installFile {path, replace: true}` 换到在跑的 Harnix 上（同 id 走更新的路，**版本号不变也行**，数据与同意记录保留；
+   进程要开着 `[ext.packages] dev = true`，没开就拒），然后打印这个包在 `packages.list` 里的那一行和它最近的
+   `observability.extensions.log`。一轮失败（编不过、被拒）只打印原因，接着盯。`--once` 只跑一轮就退出。
+   要发布：签名（§8）、交给商店（§9）。
 
 要后端（方法、主题、定时器）就把清单的 `world` 换成 `backend-ext`、实现 `backend`（§4 的例子）；要界面加 `ui/` 与 `[[surface]]`（§6）。
 
@@ -52,7 +63,7 @@ printf '[ext.packages]\ndev = true\n' > dev.toml
 
 | 部分 | 是什么 | 在哪跑 |
 |---|---|---|
-| 后端与工具 | 一个 WASM 组件（WIT `harnix:ext@1.0.0`）：常驻的后端（方法、主题、定时器、订阅），给 Agent 的工具，工具调用的观察与否决 | 模式 2：产品进程里的 wasmtime，每个包一台虚拟机；模式 3：它自己的进程（§4） |
+| 后端与工具 | 一个 WASM 组件（WIT `harnix:ext@3.1.0`）：常驻的后端（方法、主题、定时器、订阅），给 Agent 的工具，工具调用的观察与否决 | 模式 2：产品进程里的 wasmtime，每个包一台虚拟机；模式 3：它自己的进程（§4） |
 | Agent 能力 | `agent/`：一个 Agix 插件（skill、agent 类型、场景、QuickJS 脚本） | 模式 2：装进清单声明的产品实例；模式 3：装进它自己进程里的 Agix（§5） |
 | 界面 | `ui/`：iframe 里的页面，经桥借外壳的手；外壳照清单画的行内点；受信发布者另可以带进页面的模块 | 浏览器（§6） |
 | 清单 | `harnix-ext.toml`：它是什么、要什么能力、有哪些方法、主题与工具、界面放在哪 | 安装时读、给人看（§3） |
@@ -60,6 +71,19 @@ printf '[ext.packages]\ndev = true\n' > dev.toml
 扩展包建在原生之上：装上一个包，内核里就多一个扩展，信任是「同意」（`Consent`：同意记录里的 `calls` 加它自己 space 的范围），
 而不是原生扩展的「出身」。它出现在 `harnix.extensions` 与诊断里，和原生扩展列在一起（载体 `wasm` 或 `process`）。
 管包的是原生扩展 `packages`（宿主组件）：装、升、卸、同意、启停、清数据，把每个启用的包登记成扩展。
+
+### 一个包的三个部分
+
+一个扩展是一个身份（同意记录、审计记在它名下），一个包带至多三个部分，任意组合；只有 `agent/` 的包就是一个只有 A 部分的扩展。
+
+| 部分 | 包里的 | 清单 | 本文 | 载体 |
+|---|---|---|---|---|
+| **B 后端部分** | WASM 组件：方法、主题、定时器、订阅，给 Agent 的工具，事件钩子；`call-function` 调自己的 A 部分 | `[[component]]`、`[[tool]]`、`[backend]`、`[[method]]`、`[[topic]]`、`[[space]]`、`[events]`（§3.3–§3.5） | §4 | **只有 B 有载体**：同进程（`harnix-carrier-inproc`）或自己的进程（`harnix-carrier-proc`、`harnix-pkg-proc`） |
+| **A Agent 部分** | `agent/`：一个 Agix 插件（提示词与场景、skill、agent 类型、脚本与钩子、`[[command]]`、`[[function]]`、`[[mcp]]`、`x-harnix-*`） | `[agent]`（§3.7） | §5 | 随载体：装进产品实例（模式 2）或包自己的 Agix（模式 3） |
+| **C 前端部分** | `ui/`：iframe 面与声明式行内点；受信发布者另有进页面的模块 | `[interface]`、`[[surface]]`、`[inline]`、`[[ui]]`（§3.6） | §6 | 浏览器，与载体无关 |
+
+B 给 Agent 工具与事件钩子，**不碰提示词**（那是 A 的）。方向只有 Harnix → Agix：Agix 插件调不到 Harnix，也调不到包（没有宿主 JS 库，没有回调）；B 用 `call-function` 调 A 的函数。
+原生一侧的同一套部分见 [原生扩展](harnix-ext.md) 开头与 §6；三种模式里各部分在哪见 [应用开发](app-development.md) §0。
 
 ### 两种载体的差异
 
@@ -99,7 +123,7 @@ spawn 出来的 daemon 实例不起虚拟机：这个包的工具由主进程在
 
 ```text
 包的界面（隔离 iframe，connect-src 'none'）
-   │ 桥：MessageChannel，harnix-ui-bridge@2
+   │ 桥：MessageChannel，harnix-ui-bridge@3
    ▼
 外壳 ── 页面的 Harnix 连接 ──▶ 准入 ──▶ 路由表 ──▶ 载体的处理者 ──▶ 后端 handle()
    ▲                                                                        │
@@ -113,6 +137,8 @@ spawn 出来的 daemon 实例不起虚拟机：这个包的工具由主进程在
 | 包驱动 Agent | `host.call("harnix.session.create" / "harnix.session.send", …)` → 准入 → 中枢 → 引擎 | 主体 `ext:<id>`，只到同意记录的 `calls`，且收窄到它自己的 space |
 | Agent 用包的工具 | 模型调 `ext__<id>__<tool>` → 引擎的权限（一律先问人）→ 新建调用实例；spawn 的实例同样，工具由父进程在 socket 上提供 | 权限照常；宿主函数按能力查 |
 | 包听引擎的动静 | `host.subscribe("harnix.sessions.status")` → `backend.on-topic`；要否决工具调用，用 `events` | 可订的主题按 `calls`；`events` 缺省只看到自己工具的调用（`[events]`） |
+| 包调自己 Agent 部分的函数 | `host.call-function("describe", …)` → 产品（`packages` 持 `engine.functions`）→ `engine.plugin.call` `<插件名>.describe` → 引擎跑 `[[function]]` | 只够得着自己插件的函数；会话必须是自己 space 的；不传 `permission_rules`；调用进记录 |
+| 包听自己会话的轮次 | `[events] on` → 宿主以包的名义订 `harnix.sessions.status`（开始）、`packages` 转来中枢对这一轮的记录（结束与 `outcome`）→ `events.on-event("turn.settled", …)` | 只有自己 space 的会话；通知，答案不读 |
 
 **会话不直接调 `<id>.*`。** Agent 用的是包的工具；工具要后端的状态，就 `host.call` 自己的方法。
 
@@ -140,16 +166,16 @@ Harnix 与 Agix 一一对应地发布，wasmtime 只在 Harnix 发布时变，�
 ## 3. 清单 `harnix-ext.toml`
 
 **严格读。** 包能有的一切都是下面的一节或一个字段，别的按名字拒：清单也是安装时给人看的东西，一行没人读的字是白给人看的——
-或者是有人以为已经给出去的一项能力。节与字段只增不改。完整的字段表见 §14。节的全集：`app`、`capabilities`、`component`、`tool`、`config`、`ui`、`agent`、
+或者是有人以为已经给出去的一项能力。节与字段只增不改。完整的字段表见 §14。节的全集：`extension`、`capabilities`、`component`、`tool`、`config`、`ui`、`agent`、
 `method`、`topic`、`space`、`inline`、`interface`、`surface`、`backend`、`events`。
 
-### 3.1 `[app]`
+### 3.1 `[extension]`
 
 ```toml
-[app]
+[extension]
 id = "acme.notes"        # <发布者>.<名字>：点分的段，小写字母、数字、-，字母开头；第一段不能是保留字，也不能是产品链进的原生扩展的 id
 version = "1.2.0"        # x.y.z，可带 -<预发布>
-harnix_api = 2           # 扩展包接口的大版本，要等于这个 Harnix 的（HARNIX_API）
+harnix_api = 3           # 扩展包接口的大版本，要等于这个 Harnix 的（HARNIX_API）
 title = "Notes"          # 可选
 publisher = "acme"       # 就是 id 的第一段
 description = "…"        # 可选
@@ -180,14 +206,14 @@ fs = ["${data}", "${project}"]   # ${data}：自己的数据目录 /data，读�
   **模式 3 的网络出口由产品侧判**（`proc.fetch`，先于出口策略）：沙箱本身不拦网络，进程直接开的连接不在这条防线里，威胁模型写在 [应用开发](app-development.md) 的安全性一节。
 - **`net` 怎么判**：请求的 URL 照真正发送时的规则（WHATWG）解析一次，只许 `http`/`https`，按解析出的主机（不分大小写，不看端口，
   userinfo 不算主机）对 `net` 精确匹配，发出去的就是这次解析的结果——不另外按字符串切一遍（`\`、`@` 一类写法骗不过去）。
-  包的宿主在请求离开它之前判一次，产品在发送处用同一个函数再判一次（`harnix_package::egress::allowed`）。
+  包的宿主在请求离开它之前判一次，产品在发送处用同一个函数再判一次（`harnix_pkg::egress::allowed`）。
 
 ### 3.3 `[[component]]`、`[[tool]]` 与 `[backend]`
 
 ```toml
 [[component]]                    # 至多一个
 name = "notes"                   # wasm/<name>.<指纹>.cwasm
-world = "harnix:ext/backend-ext@1.0.0"   # 或 harnix:ext/tools-ext@1.0.0
+world = "harnix:ext/backend-ext@3.0.0"   # 或 harnix:ext/tools-ext@3.0.0
 memory_mb = 64                   # 1–4096，缺省 64
 timeout_ms = 30000               # 100–600000，缺省 30000
 
@@ -206,7 +232,7 @@ idle_secs = 600                  # 60–86400，缺省 600
 ```
 
 ```toml
-[events]                         # 只在有组件时；它的 events 导出（§4）看到哪些工具调用
+[events]                         # 只在有组件时；它的 events 导出（§4）看到哪些工具调用，`on = [...]` 要哪些轮次事件
 tools = "own"                    # own（缺省）：只有它自己的工具；all：每个会话的每一次工具调用，连同输入
 ```
 
@@ -226,7 +252,7 @@ tools = "own"                    # own（缺省）：只有它自己的工具；
 ```toml
 [[method]]                       # <id>.<name>，后端的 handle 答
 name = "notes.add"
-subject = "device"               # 谁能调：device（缺省）、module（别的扩展）、kernel，或几个；包自己总能调
+subject = "device"               # 谁能调：device（缺省）、extension（别的扩展）、kernel，或几个；包自己总能调
 description = "Pin a note"       # 可选
 [method.params]                  # 可选：一份 JSON Schema，参数先对它校验，不符答 INVALID_PARAMS
 type = "object"
@@ -241,7 +267,7 @@ scene = "harnix"                 # 可选：新会话的场景
 instance = "main"                # 可选：一台已有的实例
 ```
 
-方法与主题只有 `backend-ext` 能声明。`subject` 的三个值对应路由表一行的访问：`device` 是配对过的设备，`module` 是别的扩展，`kernel` 是内核；
+方法与主题只有 `backend-ext` 能声明。`subject` 的三个值对应路由表一行的访问：`device` 是配对过的设备，`extension` 是别的扩展，`kernel` 是内核；
 没有列的一律不给。方法、主题、space 在包启动时登记进路由表、中枢的主题与 `harnix.spaces.list`，
 停用或卸载时撤下：之后的调用答 `METHOD_NOT_FOUND`（和从没有过一样）或 `EXTENSION_UNAVAILABLE`（包还在、现在答不了），在途的照常做完，主题的订阅者收到 `harnix.topic_ended`。
 名字的所有者是已登记的、与它整段前缀匹配的最长 id：与任何原生扩展或已登记的包重叠就拒，原生优先（§22）。space 长什么样由界面给（§6）。
@@ -278,14 +304,14 @@ center = "hidden"                # hidden（缺省）| minimized | chat（中区
 tool = "search"
 title = "Search · {input.query}"
 
-[[ui]]                           # 进页面的 ES 模块，同 Agix 插件的 [[ui]]：只对受信发布者生效
+[[ui]]                           # 进页面的 ES 模块，同 Agix 插件的 [[x-harnix-ui]]：只对受信发布者生效
 point = "home.card"
 module = "notes.js"
-api_version = 4                  # 等于贡献点 API（CONTRIB_API_VERSION）
+api_version = 5                  # 等于贡献点 API（CONTRIB_API_VERSION）
 ```
 
 各节的意思在 §6。`[interface] calls` 里不能写外壳自己的家族（`packages.*`、`plugins.*`、`settings.*`、`devices.*`、`harnix.instances.*`、`system.*`、`harnix.bulk.*`、
-`harnix.session.answerer`、`harnix-app.prefs.*`、`harnix.topics.subscribe`、`harnix.session.attach`、`observability.calls` 等，见 `harnix_package::surface`），写了就拒；
+`harnix.session.answerer`、`harnix-app.prefs.*`、`harnix.topics.subscribe`、`harnix.session.attach`、`observability.calls` 等，见 `harnix_pkg::surface`），写了就拒；
 白名单之外的名字运行时也拒。
 
 **一个 space 的左栏只有一种**：要么是外壳的会话列表（可以用 `[[inline.sidebar_group]]` 分组），要么是包自己的 `space.sidebar` 面。
@@ -295,15 +321,15 @@ api_version = 4                  # 等于贡献点 API（CONTRIB_API_VERSION）
 
 ```toml
 [agent]
-install_into = ["main"]        # agent/ 装进哪些实例：system，或安装时已经存在的实例的 id；缺省 ["main"]
+install_into = ["main"]        # agent/ 装进哪些实例：`main`，或安装时已经存在的实例的 id；缺省 ["main"]
                                # 模式 3 里 agent/ 装进它自己的引擎：这里列的实例照样在安装时核对，此外不起作用
 ```
 
 `install_into` 在安装时核对，**两种载体都是**，同一句拒绝；模式 2 里它决定 agent 包装在哪，模式 3 里装完就没有别的作用（它的工具到所有进程内实例，与这个字段无关）。
 
-## 4. 后端：WIT `harnix:ext@1.0.0`
+## 4. 后端部分（B）：WIT `harnix:ext@3.1.0`
 
-组件对着 `crates/wasm/wit/ext.wit` 写（`harnix-pack new` 拷一份到 `component/wit/ext.wit`）。两个 world，各有一个带 `events` 的版本：
+组件对着 `crates/pkg-vm/wit/ext.wit` 写（`harnix-pack new` 拷一份到 `component/wit/ext.wit`）。两个 world，各有一个带 `events` 的版本：
 
 ```wit
 world tools-ext          { import host; export tools; }
@@ -321,7 +347,7 @@ world backend-ext-events { include backend-ext; export events; }
 | `events`（可选） | `on-event(event, payload-json) -> hook-decision`：`proceed`、`block(理由)`、`add-context(一段话)` | 每次一个调用 Store |
 | `backend` | `init(config-json)`、`handle(method, params-json, caller-json) -> result<string, ext-error>`、`on-topic(topic, value-json)`、`on-timer(id)`、`stop()` | 常驻 Store |
 
-一个后端组件的样子（清单写 `world = "harnix:ext/backend-ext@1.0.0"`，声明了方法 `notes.add` 与主题 `notes`；完整的见 showcase 的
+一个后端组件的样子（清单写 `world = "harnix:ext/backend-ext@3.0.0"`，声明了方法 `notes.add` 与主题 `notes`；完整的见 showcase 的
 `component/src/lib.rs`）：
 
 ```rust
@@ -376,8 +402,24 @@ export!(Ext);
 
 **宿主函数**（`interface host`，每一个都是查能力的地方）：`log`、`now-ms`、`config`、`progress`、`http-request`（`net`）、`secret`（`env`）、
 `kv-get` / `kv-set` / `kv-delete`（`storage_mb`）、`call`（`calls`）、`publish`、`subscribe` / `unsubscribe`（只后端，`calls`）、`set-timer` /
-`cancel-timer`（只后端）。签名见 §15。**没有文件 API**：文件走 WASI，只在 `fs` 预开的 `/data`、`/project` 里——把路径检查重写成宿主函数，
+`cancel-timer`（只后端）、`call-function`（自己 Agent 部分的函数，不要新的能力，见下）。签名见 §15。**没有文件 API**：文件走 WASI，只在 `fs` 预开的 `/data`、`/project` 里——把路径检查重写成宿主函数，
 正是这类检查悄悄出错的方式。
+
+**`call-function`**（`3.1.0` 起）：后端与工具、事件的实例都能调**自己 Agent 部分的函数**——`agent/plugin.toml` 里的 `[[function]]`（Agix 的
+`docs/runext.md` §12，QuickJS），由引擎跑，传 JSON、拿回 JSON。方向只有 Harnix → Agix：Agent 部分的代码调不到包，函数里没有回调包的办法。
+
+| 参数 | 说明 |
+|---|---|
+| `name` | 函数在自己插件里的名字（`[[function]] name`：1–32 个小写字母、数字、`-`，字母开头），**不带插件名、不带点**；宿主补上 `agent/plugin.toml` 的 `[plugin] name`，所以只够得着自己插件的函数 |
+| `input-json` | 函数的 `input` |
+| `session` | 在这个会话的环境里跑（它的项目、规则、工作目录）；必须是包**自己 space** 里的会话，别的 space 的拒（产品在会话所在处判断）。不给就在包自己的数据目录里跑，不进任何会话 |
+| `writes` | 让函数写它声明过的 `writes` 范围，不多；缺省 `false` |
+| `timeout-ms` | 比引擎的上限更短；缺省引擎的，至多 120000 |
+
+答的是函数的返回值（JSON 文本）；函数自己出错、被拒（deny 规则、plan 模式、要问人的一律失败）、超时都是 `err`。宿主**从不**传 `permission_rules`：
+包不能放宽引擎的规则，包能做的只有引擎本来就让这次调用做的。清单不用为它列任何能力——Agent 部分本来就是安装时展示过的一部分；调用照常进记录
+（`engine.plugin.call` 是改东西的调用，由 `packages` 以自己的名义发出，所以 `packages` 要持 `engine.functions`；产品没授予它，调用答「拒绝」并说明）。
+模式 2 在包装 agent 的那台实例（`[agent] install_into` 的第一个）上调，模式 3 在包自己的引擎上调。
 
 **规矩**：
 
@@ -399,11 +441,11 @@ export!(Ext);
 - **调用 Store 不 `init`。** 它们要的包状态，向后端 `host.call` 要；配置用 `host.config()` 读。
 - **工具的权限照常。** `tool-def.read-only` 只用于调度，宿主不因为组件说自己无害就放宽权限。
 
-**稳定性**：在一个 `harnix_api` 之内，函数与类型只增不改（新函数是这个包的补丁版本，老组件照样链接）；**已有记录的字段与变体的分支冻结**
+**稳定性**：在一个 `harnix_api` 之内，函数与类型只增不改（新函数是这个包的次版本：`3.1.0` 加了 `call-function` 与 `turn.*` 事件，老组件照样链接；清单的 `world` 仍写 `@3.0.0`）；**已有记录的字段与变体的分支冻结**
 （组件模型的类型在链接时按结构检查，记录加一个字段就是另一个类型，老组件全链接不上）。要长的形状一律是 JSON 字符串
 （`params-json`、`caller-json`、`config-json`、`payload-json`），那里只加字段、不认识的字段忽略。别的变化是新的 `harnix_api`。
 
-## 5. Agent 部分
+## 5. Agent 部分（A）
 
 下面是模式 2 的样子：Agix 插件装进产品的实例。模式 3 里它装在包自己的进程里，产品的实例用它的工具时，调用经扩展线到它的进程（§1 的差异表）。
 
@@ -418,6 +460,13 @@ export!(Ext);
   包的 skill 的信任同 Agix 插件包（来源是包的签名），`allowed-tools` 只认收窄的写法；会话自己的同名 skill 优先——用户层与受信项目里的同名 skill 把它遮住。
 - **QuickJS 脚本**挂在 Agix 的扩展点上，没有 I/O，和包的虚拟机之间**没有通道**：要有逻辑的钩子，写成 WASM 的 `events`。QuickJS 只限资源，
   不是隔离边界：它的信任来自签名（§7），不来自沙箱。
+- **`[[function]]`** 是只给宿主用的函数（Agix 的 `docs/runext.md` §12）：包的后端、工具、事件用 `host.call-function`（§4）按名字调，传 JSON、拿回 JSON；
+  不进模型的工具表。Agent 部分对包**没有**通道：它的代码调不到包，只有这一个方向（Harnix → Agix）。模型也要用的逻辑另声明 `[[command]]`。
+  包给 Agent 的东西分三份：A = Agent 部分（提示词、skill、命令、函数……，Agix 的插件），B = 后端（WASM：给 Agent 的工具、事件钩子，**不碰提示词**），
+  C = 前端（界面）。
+- **`agent/` 里还能有什么**：`[[command]]`（`RunExt`，模型与人都能用）、`[[mcp]]`（外部系统）、脚本与钩子（`tool.around`、`prompt.block`……），
+  以及宿主的段 `x-harnix-*`（`[[x-harnix-ui]]`、`[x-harnix-flows]`：Harnix 读，引擎不管）。用哪种机制见 [原生扩展](harnix-ext.md) §6.4；工具调用上几个钩子的先后见 §6.5。
+- **范围。** 模式 2 里 `agent/` 作用于它装进的实例的每个会话；收窄到包自己的 space 要等 harnixai/Agix#100（skill 已经按 space 给）。
 - **工具名**：会话里叫 `ext__<id>__<tool>`，只把 id 里的 `.` 换成 `_`，`-` 与工具名照原样（引擎的工具名收字母、数字、`_` 与 `-`，且以字母开头），
   例如 `ext__acme_notes__search`、`ext__acme_my-notes__do-it`；全名至多 64 个字符。id 里没有 `_`，所以两个包的名字碰不到一起，装包时照样查：
   一个包的工具名映射后撞了包内或已装包的，装不上；一个提供者的包工具合起来超过 64 个，也装不上。清单里 `[[tool]] name` 的字符规则不变。
@@ -434,7 +483,7 @@ export!(Ext);
   所以会话里叫同一个名字，`/project`、进度与事件钩子都有，权限照常（每次调用先问人）。daemon 没有回头调本进程 HTTP 端点的路径，也就没有给它发的凭据。
   attach 的 daemon 是别人的，什么都不登记。
 
-## 6. 界面
+## 6. 前端部分（C）：界面
 
 ### 6.1 怎么跑：进页面，还是进 iframe
 
@@ -444,7 +493,7 @@ export!(Ext);
 | `unsigned`（只在开发模式） | 同上 |
 | `trusted`（受信发布者签全） | **进页面**：它的 `[[ui]]` 模块，和编译期的界面同权限（要 `ui.page` 能力）；`[interface] isolate = true`，或者它没有 `[[ui]]` 模块时，也进 iframe |
 
-这条规则只有一处（`harnix_package::runs_in_frames`）。进页面的模块与页面同级（[概念与架构](concept_and_architecture.md)），
+这条规则只有一处（`harnix_pkg::runs_in_frames`）。进页面的模块与页面同级（[概念与架构](concept_and_architecture.md)），
 所以只给受信发布者。两种载体一样；只有模式 3 的扩展，它的会话内容按不受信内容画。
 
 ### 6.2 面
@@ -462,6 +511,9 @@ export!(Ext);
 | `settings.section` | 设置里的一节 | 设置打开到它 | 设置关上 |
 | `home.card` | 新对话输入框下的一张卡（自动高度） | 空页显示它 | 离开 |
 | `modal` | 外壳画的对话框（`openModal`） | 打开 | 关上 |
+| `sidebar.tab` | 右栏的一种页签（种类 `<id>.<面的 id>`，进指南页；框收到 `{address, params, session}`） | 打开这种页签 | 关掉页签 |
+| `conversation.view` | 中区对话之外的一个视图，只在它自己的某个 space 在前台时 | 切到它 | 切走 |
+| 别的扩展定义的点（`<扩展 id>.<名字>`） | 定义方在 `definePoint` 时写了 `accepts: {surface: true}` 才收（如 `harnix-app.home.panels`）；框收到定义方给的上下文里能转成 JSON 的部分，按内容定高 | 定义方画它 | 定义方不画了 |
 
 - **iframe**：`sandbox="allow-scripts allow-forms"`，不给 `allow-same-origin`（不透明源，读不到页面的令牌、存储与 cookie），不给
   `allow-popups`、`allow-top-navigation`（外链只经 `openLink`）。`allow-forms` 不是多余的：没有它，表单的 `submit` 事件根本不触发，
@@ -484,7 +536,7 @@ export!(Ext);
 ### 6.3 桥与 `@harnix/ext-sdk`
 
 页面加载完，外壳经 `postMessage` 交给它一个 `MessageChannel` 端口（只此一次、只给这个 frame），之后一切走端口：请求、应答、事件。
-协议是 `harnix-ui-bridge@2`；页面先说 `hello`，外壳答它是哪个面、外观、它的 space 当前的会话。协议的定义就是
+协议是 `harnix-ui-bridge@3`；页面先说 `hello`，外壳答它是哪个面、外观、它的 space 当前的会话。协议的定义就是
 `ui/packages/ext-sdk/src/protocol.ts`（两边都 import 它）。
 
 `@harnix/ext-sdk` 是页面一侧的小 SDK，不依赖框架：
@@ -509,7 +561,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 **页面拿不到的**：页面的令牌、外壳的连接、DOM、别的扩展的名字、剪贴板（`copy` 由外壳写）。它只能请外壳去做，外壳只做清单让它请的：
 
 - **数据**：自己的 `<id>.*`，加上 `[interface] calls` 列出的；主题同样（`topic:<名>`）。`[interface] calls` 是一张**白名单**
-  （外壳 `@harnix/ext-sdk` 的 `admits` 与 `harnix_package::surface::admits` 是同一条规则），外壳先对清单查名字，
+  （外壳 `@harnix/ext-sdk` 的 `admits` 与 `harnix_pkg::surface::admits` 是同一条规则），外壳先对清单查名字，
   然后每个调用与订阅都**带着这个扩展的 id** 进路由器：路由器取「页面（一台设备）能做的 ∩ 清单列出的」，再按这一行的范围收窄到它自己的 space 与那里的会话。
   收窄在服务端，不靠外壳：
 
@@ -521,7 +573,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 
 - **会话**：只在包自己的 space 里：`harnix.session.create` 建的会话归它的第一个 `[[space]]`，`session.open` 只开它自己 space 的会话；
   经 `call` 打会话的名字同样只到它自己 space 的会话（上表）。
-- **外壳的手**：`spaces.switch`、`details.open` / `details.show`（只画它自己 `kinds` 的项）、`secondary.open` / `close`、`settings.open`（它自己的节）、
+- **外壳的手**：`spaces.switch`、`sidebar.openTab` / `sidebar.openResource`（右栏：只开它自己的页签种类，`openTab` 也选它自己 space 的页签）、`secondary.open` / `close`、`settings.open`（它自己的节）、
   `composer.insert`、`badge`（落在它自己 space 的入口上）、`notify`、`copy`、`openModal`（它自己的模态框）、`confirm`、`openLink`、`upload`。
   `confirm` 是外壳画的对话框，包造不出假的确认；`openLink` 要 `[interface] links`，每次先问人；`upload` 由外壳代传，答落盘路径，给下一条消息当附件。
 - **被拒**的请求答 `refused`，记进设置 → 诊断的「最近被拒的界面请求」（这一页的，刷新就清零）。
@@ -540,6 +592,8 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 | `[[inline.flow_block]]` | 包写的某种扩展条目（`kind` 是条目的事件名；条目的命名空间就是它的扩展 id）画成卡片：标题、Markdown 正文、键值行（至多 12）、按钮（至多 4，调它自己给设备的方法，可先 `confirm`，完了显示 `done`） | 画卡片；点按钮经页面的连接调方法。要写条目，`calls` 里得有 `harnix.session.entries.append` |
 | `[[inline.command]]` | 一条 `/` 命令或一个 `@` 来源 | 命令菜单照常，候选来自后端方法 `<id>.complete`（要声明它） |
 | `[[inline.sidebar_group]]` | 它的某个 space 怎么给会话分组：按 `scene`、按会话行的某个字段（`field`），或问后端方法（`method`：`{space, sessions}` → `{groups}`）；`other` 是哪组都不进的 | 外壳排、画 |
+| `[[inline.session_action]]` | 会话上的一个操作：标题、字形，放在会话头（`header`）或菜单（`menu`），点了调它自己的方法，带 `{instance, session_id, space}`，可先 `confirm` | 外壳画按钮、调方法 |
+| `[[inline.shortcut]]` | 一个快捷键：键（一个，或 `{mac, other}`）、标题，调它自己的方法，或打开它自己的面（`modal:<id>`、`sidebar.tab:<id>`） | 外壳登记、在命令面板里列出 |
 
 文本可以是一个字符串，或按语言给（`{ en = "…", zh-CN = "…" }`）。每一项都对着清单的其余部分查：按钮与分组的方法要是它给设备的，命令要有
 `complete`，卡片要有 `harnix.session.entries.append`，工具行的工具要是清单 `[[tool]]` 列出的。命令与按方法分组会在安装披露里写明「它会知道你为它的
@@ -547,7 +601,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 
 ### 6.6 `[[ui]]`：进页面的模块
 
-受信发布者的界面可以是进页面的 ES 模块，写法同 Agix 插件的 `[[ui]]`（贡献点 API 3，从页面的 import map 拿 React，见 [原生扩展](harnix-ext.md)）。
+受信发布者的界面可以是进页面的 ES 模块，写法同 Agix 插件的 `[[x-harnix-ui]]`（贡献点 API 5，从页面的 import map 拿 React，见 [原生扩展](harnix-ext.md)）。
 它们和编译期的界面同权限，所以只对 `trusted` 生效；商店与未签名的包里的 `[[ui]]` 不跑，它们的面跑。showcase 两样都带：受信时跑模块，
 否则跑面。
 
@@ -609,14 +663,14 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
   点了带 `allow_downgrade` 去问，披露里那条降级警示同意了才回去。
 - **卸载**：`packages.uninstall {id}`：停下，撤掉安装放进去的一切（Agix 插件、skill、界面），删掉它的目录，连同数据。
 - **清数据**：`packages.clearData {id}`：只删它存的东西（`run/` 下的数据目录与 kv）；在跑的先停、清完再起（`init` 从空开始）。
-- **从文件装**：`packages.installFile {path}`：签了的验签后装；未签名的只在 `[ext.packages] dev = true` 时装。
+- **从文件装**：`packages.installFile {path, replace?}`：签了的验签后装；未签名的只在 `[ext.packages] dev = true` 时装。`replace: true` 也只在 `dev` 时认：同 id 已装就走更新的路换上这个文件（版本号相同也行），数据与记录里的同意保留；没开 `dev` 就拒。
 - **界面**：设置 → 扩展包（`@harnix/packages`：装、升、卸、启停、同意、数据大小与清空；披露是一个模态框），设置 → 诊断里的「扩展包运行状况」（只看，[Harnix app](harnix-app.md) §12.1）。
   模式 3 的行带「无沙箱」标记（沙箱没套上时），`off` 与 `unavailable` 标红并带原因。
 - 产品可以换自己的商店（`[ext.packages] store`）与受信发布者，也可以不开商店，只用开发模式的 `installFile`。
 
 ## 10. `harnix-pack` 工具
 
-作者与商店用的命令行（`cargo build --release -p harnix-package --features compile --bin harnix-pack`，带编译器）：
+作者与商店用的命令行（`cargo build --release -p harnix-pkg --features compile --bin harnix-pack`，带编译器；要 `dev` 子命令用 `--features dev`，它含 `compile`）：
 
 | 命令 | 做什么 |
 |---|---|
@@ -630,6 +684,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 | `index <商店目录> --key <商店钥> [--name <名字>] [--days <天数>]` | 商店用：从 `packages/*.hxext` 写出 `index.json`，签好，`--days` 天后过期（缺省 14） |
 | `sign-index <index.json> --key <商店钥> [--days <天数> \| --expires <时间>]` | 商店用：改过目录（撤一个版本、提高 `min_version`）之后重签；没改也要在过期前重签再发 |
 | `fingerprint` | 打印这个引擎的指纹 |
+| `dev <包目录> --url <地址> [--token-env <变量>] [--once]`（feature `dev`） | 开发循环：目录里的文件一变就编、打包，再 `packages.installFile {path, replace: true}` 换到在跑的 Harnix 上（要它开着 `[ext.packages] dev = true`），打印这个包在 `packages.list` 的行与最近的扩展日志；令牌从 `--token-env` 指的变量读（缺省 `HARNIX_TOKEN`）；`--once` 只跑一轮（§0） |
 
 工具链：`rustup target add wasm32-wasip2`；rustc 的 wasip2 链接器直接出组件，不需要别的工具。
 
@@ -660,7 +715,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 ## 12. 例子：showcase
 
 `examples/packages/showcase`（id `example.showcase`）每样东西一个：带方法、主题与两个 space 的后端，工具（回声、计数、读项目、慢的、被否决的……），
-事件钩子，Agent 包与 skill，进页面的模块与每一个面，四种行内点。[它的 README](../examples/packages/showcase/README.md) 说每一部分是什么、
+事件钩子，Agent 包（命令 `showcase-steps` 与函数 `describe`）与 skill，进页面的模块与每一个面，四种行内点。[它的 README](../examples/packages/showcase/README.md) 说每一部分是什么、
 怎么构建与打包。Harnix 的 LIVE 套件全拿它测。
 
 ---
@@ -671,12 +726,12 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 
 | 名字 | 现在 | 在哪 | 什么时候升 |
 |---|---|---|---|
-| 扩展包接口 | `2` | 清单的 `[app] harnix_api`；`harnix_package::HARNIX_API` | 破坏性的变化（改签名、删函数、新的必需导出、清单的改名）。不等就拒装 |
-| WIT 包 | `harnix:ext@1.0.0` | `crates/wasm/wit/ext.wit` | 只增函数时升补丁版本；老组件照样链接 |
-| 桥 | `harnix-ui-bridge@2` | `@harnix/ext-sdk/protocol` 的 `PROTOCOL` | 协议有不兼容的变化 |
+| 扩展包接口 | `3` | 清单的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 破坏性的变化（改签名、删函数、新的必需导出、清单的改名）。不等就拒装 |
+| WIT 包 | `harnix:ext@3.1.0` | `crates/pkg-vm/wit/ext.wit` | 大版本等于 `harnix_api`；只增函数、事件时升次版本，老组件照样链接 |
+| 桥 | `harnix-ui-bridge@3` | `@harnix/ext-sdk/protocol` 的 `PROTOCOL` | 协议有不兼容的变化 |
 | SDK | `0.1.0` | `@harnix/ext-sdk` 的 `SDK_VERSION`，`hello` 时带给外壳 | |
-| 贡献点 API | `4` | `[[ui]]` 的 `api_version`；`harnix_contract::CONTRIB_API_VERSION` | 进页面的模块的契约变了 |
-| 扩展线 | `1` | `harnix_wasm_port::EXT_WIRE_VERSION` | 模式 3 的产品与扩展进程之间那条线变了；两端是同一次构建，不应用自己碰 |
+| 贡献点 API | `5` | `[[ui]]` 的 `api_version`；`harnix_contract::CONTRIB_API_VERSION` | 进页面的模块的契约变了 |
+| 扩展线 | `1` | `harnix_pkg_port::EXT_WIRE_VERSION` | 模式 3 的产品与扩展进程之间那条线变了；两端是同一次构建，不应用自己碰 |
 | 签名 / 目录格式 | `harnix-ext-signatures@1` / `harnix-store-index@1` | `SIGNATURES` / `index.json` 的 `format` | |
 
 扩展包接口 `HARNIX_API` 与原生的扩展 API（`EXT_API_VERSION`）是两个数：前者是包的清单与 WIT，后者是 Rust 的 `harnix-ext`。完整的版本表在 [原生扩展](harnix-ext.md)。
@@ -685,11 +740,11 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 
 | 节 · 字段 | 类型 | 缺省 | 规则 |
 |---|---|---|---|
-| `[app] id` | string | 必填 | `<发布者>.<名字>`，点分，每段小写字母、数字、`-`，字母开头；至少两段；第一段不是保留字（`harnix`、`engine`、`ext`、`topic`、`route`、`proc`、`ctl`、`agix`），不是产品的原生扩展 id |
-| `[app] version` | string | 必填 | `x.y.z`，可带 `-<字母数字与 .>`，至多 64 |
-| `[app] harnix_api` | int | 必填 | 等于 `HARNIX_API`（2） |
-| `[app] publisher` | string | 必填 | id 的第一段 |
-| `[app] title`、`description` | string | 无 | |
+| `[extension] id` | string | 必填 | `<发布者>.<名字>`，点分，每段小写字母、数字、`-`，字母开头；至少两段；第一段不是保留字（`harnix`、`engine`、`ext`、`topic`、`route`、`proc`、`ctl`、`agix`），不是产品的原生扩展 id |
+| `[extension] version` | string | 必填 | `x.y.z`，可带 `-<字母数字与 .>`，至多 64 |
+| `[extension] harnix_api` | int | 必填 | 等于 `HARNIX_API`（3） |
+| `[extension] publisher` | string | 必填 | id 的第一段 |
+| `[extension] title`、`description` | string | 无 | |
 | `[capabilities] net` | [string] | `[]` | 精确的主机名：不含 `/ : @ *` 与空格；本机与局域网的地址披露为 `net_local`，商店不副署 |
 | `[capabilities] env` | [string] | `[]` | 字母、数字、`_`；值来自 profile 的 `[ext.packages.secrets."<id>"]` |
 | `[capabilities] storage_mb` | int | 0 | `fs` 有 `${data}` 时要大于 0 |
@@ -697,7 +752,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | `[capabilities] fs` | [string] | `[]` | 以 `${data}` 或 `${project}` 开头；模式 3 没有 `${project}` |
 | `[[component]]` | 表数组 | 无 | 至多一个 |
 | `… name` | string | 必填 | 小写字母、数字、`-`，至多 64 |
-| `… world` | string | 必填 | `harnix:ext/tools-ext@1.0.0` 或 `harnix:ext/backend-ext@1.0.0` |
+| `… world` | string | 必填 | `harnix:ext/tools-ext@3.0.0` 或 `harnix:ext/backend-ext@3.0.0` |
 | `… memory_mb` | int | 64 | 1–4096 |
 | `… timeout_ms` | int | 30000 | 100–600000 |
 | `[[tool]] name` | string | 必填 | 字母、数字、`_`、`-`，包内唯一；`ext__<id 的 . 换成 _>__<name>` 至多 64 字符，映射后不撞别的工具；只在有 `[[component]]` 时 |
@@ -706,10 +761,11 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | `… input_schema` | 表 | 必填 | JSON Schema，对象（写成 TOML） |
 | `… read_only`、`concurrency_safe` | bool | false | 只用于调度 |
 | `[events] tools` | string | `own` | `own` 或 `all`；只在有组件时；`all` 进披露 |
+| `[events] on` | string[] | `[]` | 要的轮次事件：`turn.started`、`turn.settled`；非空时 `calls` 必须列 `topic:harnix.sessions.status`；只在有组件、且组件导出了 `events` 时有用（§15） |
 | `[backend] resident` | string | `always` | `always` 或 `on-demand`；不是缺省值时只有 backend-ext 能写 |
 | `[backend] idle_secs` | int | 600 | 60–86400 |
 | `[[method]] name` | string | 必填 | 点分，字母、数字、`_`、`-`，至多 128，唯一；只有 backend-ext |
-| `… subject` | string 或 [string] | `"device"` | `device`、`module`（别的扩展）、`kernel` |
+| `… subject` | string 或 [string] | `"device"` | `device`、`extension`（别的扩展）、`kernel` |
 | `… description` | string | 无 | |
 | `… params` | 表 | 无 | 一份 JSON Schema（写成 TOML） |
 | `[[topic]] name`、`description` | string | | 同方法名的规则；只有 backend-ext |
@@ -719,8 +775,8 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | `[interface] isolate` | bool | false | |
 | `[interface] calls` | [string] | `[]` | 白名单里的名字（§6.3）；外壳自己的家族、别的名字都拒 |
 | `[interface] links` | bool | false | |
-| `[[surface]] point` | string | 必填 | `space`、`space.sidebar`、`space.tab`、`space.secondary`、`details.panel`、`settings.section`、`home.card`、`modal` |
-| `… id` | string | 点名 | 小写字母、数字、`-`；`space.tab`、`settings.section`、`modal` 必填；同一点（与 space）里唯一 |
+| `[[surface]] point` | string | 必填 | `space`、`space.sidebar`、`space.tab`、`space.secondary`、`details.panel`、`settings.section`、`home.card`、`modal`、`sidebar.tab`、`conversation.view`，或别的扩展定义、肯收面的点 `<扩展 id>.<名字>`（存不存在、收不收由页面上的定义方判） |
+| `… id` | string | 点名 | 小写字母、数字、`-`；`space.tab`、`settings.section`、`modal`、`sidebar.tab` 必填；同一点（与 space）里唯一 |
 | `… page` | string | — | `ui/` 下的 `.html`；只有 `center = "chat"` 的 space 没有 |
 | `… title` | string 或 `{en, zh-CN}` | 无 | |
 | `… space` | string | — | `space*` 的面必填，是自己的 space；别的点不许写 |
@@ -732,7 +788,9 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | `[[inline.flow_block]]` | `kind`、`icon?`、`title`、`body?`、`field[] {label, value}`、`button[] {label, method, params?, confirm?, done?}` | | `kind` 点分、唯一；至多 12 个字段、4 个按钮；文本至多 200 字，正文 4000 |
 | `[[inline.command]]` | `trigger`（`/` 或 `@`）、`name`、`description?` | | 要有 `[[method]] name = "complete"` |
 | `[[inline.sidebar_group]]` | `space?`、`by`（`scene` / `field` / `method`）、`field?`、`method?`、`other?` | | `space` 是自己的 `[[space]]`（缺省包的 id），每个 space 一次；不能和那个 space 的 `space.sidebar` 并存 |
-| `[[ui]]` | `point`、`module`、`api_version` | | `module` 是 `ui/` 下的 `.js`；`api_version` 等于贡献点 API（4） |
+| `[[inline.session_action]]` | `id`、`title`、`icon?`、`method`、`at`（`header` / `menu`）、`confirm?` | | `method` 是它给设备的方法；`id` 唯一，至多 8 个 |
+| `[[inline.shortcut]]` | `id`、`title`、`keys`（一个键，或 `{mac, other}`）、`scope?`，`method` 与 `surface` 恰好一个 | | 光秃秃的键、`Escape`、复制粘贴的键不收；`surface` 是它自己的 `modal:<id>` 或 `sidebar.tab:<id>`；至多 8 个 |
+| `[[ui]]` | `point`、`module`、`api_version` | | `module` 是 `ui/` 下的 `.js`；`api_version` 等于贡献点 API（5） |
 | `[agent] install_into` | [string] | `["main"]` | `main`，或安装时已有的实例的 id；两种载体都在安装时核对，同一句拒绝 |
 
 ## 15. WIT
@@ -755,6 +813,8 @@ interface host {
   unsubscribe: func(topic: string, params-json: string);
   set-timer: func(id: string, after-ms: u64) -> result<_, string>;               // 只后端；有数量上限，不过重启
   cancel-timer: func(id: string);
+  call-function: func(name: string, input-json: string, session: option<string>,
+                      writes: bool, timeout-ms: option<u32>) -> result<string, string>;   // 自己 Agent 部分的函数；不要能力
 }
 ```
 
@@ -774,7 +834,24 @@ interface host {
 |---|---|---|---|
 | `tool.before` | 会话的一次工具调用执行之前、权限检查之前（模式 2：产品的进程内实例与 spawn 的 daemon 里都有；模式 3：在它自己的引擎里，产品实例上的过线，§5） | `{tool, input, session_id, depth}`：`tool` 是会话里的名字（自己的是 `ext__<id>__<工具>`）；`input` 是调用的参数；`depth` 是子 Agent 的层数（0 是会话自己） | `proceed` 照常；`block(理由)` 这次调用不执行，模型收到「refused by the package `<id>`: 理由」；`add-context(话)` 照常执行，话（至多 2000 字）在模型的下一步之前作为 system-reminder 交给它，只对它自己的工具。钩子陷阱、超时都当 `proceed` |
 
-`[events] tools = "own"`（缺省）只给它自己工具的调用；`"all"` 给每个会话的每一次工具调用，是一项要进披露的能力（§3.3、§9）。今天只有这一个事件；
+`[events] tools = "own"`（缺省）只给它自己工具的调用；`"all"` 给每个会话的每一次工具调用，是一项要进披露的能力（§3.3、§9）。
+
+**轮次事件**（`3.1.0` 起，清单 `[events] on = ["turn.started", "turn.settled"]` 里写了才有；只给包**自己 space** 的会话）：
+
+| `event` | 什么时候 | `payload-json` | 答 |
+|---|---|---|---|
+| `turn.started` | 自己 space 的一个会话开始了一轮 | `{instance, session_id, turn_id}` | 通知：答案不读 |
+| `turn.settled` | 那一轮结束了（好、坏或被打断都算） | `{instance, session_id, turn_id, outcome}`；`outcome` 是 `{stop_reason, usage, usage_breakdown, api_calls, tool_calls}`（`tool_calls` 是次数；中枢没听到的项为 `null`），没拿到这一轮的记录时整个为 `null`（下） | 同上 |
+
+**开始**：宿主以包的名义订 `harnix.sessions.status`（中枢按包自己的 space 裁剪，`on` 非空时清单必须在 `calls` 里列 `topic:harnix.sessions.status`，否则拒装），
+看一个会话带的 `turn_id` 出现来认：包起来时已经在跑的轮不报 `turn.started`；一轮在中枢重算状态那一小会儿里开始又结束，看不到它开始。
+
+**结束**：中枢每一轮收尾时记一条无内容的记录（名字、次数、用量、耗时）；`packages` 被授予 `sessions.observe`（`PACKAGES_GRANTS` 里有），
+把 space 是这个包 id 的那些轮经载体交给包的宿主，宿主据此报 `turn.settled`，带 `outcome`。记录早于中枢重算状态，所以先到；太短、没看到开始的一轮
+也照样报结束。没等到记录、会话状态里这一轮已经没了的（产品没授予 `packages` 这项能力、借给这个 space 的别处会话、记录在路上丢了），这时报，`outcome`
+为 `null`。一轮只报一次结束；同一会话下一轮顶替上一轮时先报 `turn.settled` 再报 `turn.started`。只有这五项过线：这一轮的步骤、工具、项目路径留在产品里。事件一个一个按序进 `on-event`（每次一个调用 Store），错误只记日志，不影响别的。
+这个订阅和后端自己对同一主题的 `subscribe` 互不影响：状态值只在后端自己订过时才进 `on-topic`。
+
 以后加的事件名照样列在这里，所以组件对不认识的事件答 `proceed`。
 
 ## 16. `packages.*`
@@ -785,7 +862,7 @@ interface host {
 | 方法 | 参数 | 答 | 要知道的 |
 |---|---|---|---|
 | `list` | — | 快照（下） | |
-| `installFile` | `path` | `{id, version, title, enabled, trust, source: "file", installed}` | 未签名的要 `[ext.packages] dev = true`；同 id 已装就拒（先卸载）；全有或全无 |
+| `installFile` | `path`、`replace?` | `{id, version, title, enabled, trust, source: "file", installed}` | 未签名的要 `[ext.packages] dev = true`；同 id 已装就拒（先卸载），除非 `replace: true` 且开着 `dev`（换上，数据与同意保留，答 `{id, version, from, source: "file", updated, …}`）；全有或全无 |
 | `catalog` | — | `{name, expires, store, fingerprint, packages: [{id, title, publisher, description, min_version, latest, installable, capabilities, versions: [{version, harnix_api, installable, revoked, engines}], installed?, installed_revoked?}]}` | 目录没签、签名不对、过期都拒；`installed` 是这里装着的版本，`installed_revoked` 是商店撤了它的理由（没撤是 `null`），也记进安装记录 |
 | `install` | `id`，`version?`，`consent?` | 第一次（或同意过期）：`{id, version, consent: "required", digest, disclosure, changed}`；同意对得上：`{id, version, title, enabled: true, trust, source: "store", installed}` | 已装就拒（用 `update`）；全有或全无 |
 | `update` | `id`，`version?`，`consent?`，`allow_downgrade?` | 已是最新：`{id, version, latest, up_to_date: true}`；多要能力或降级：同 `install` 的第一步；否则 `{id, version, from, downgrade, title, enabled, trust, updated}` | 数据保留，失败放回原版本；降级要 `allow_downgrade: true` |
@@ -838,7 +915,7 @@ interface host {
 | 主题 | 参数 | 值 | 什么时候推 |
 |---|---|---|---|
 | `packages.list` | — | 同 `packages.list` 方法 | 载体的代际号动了（宿主每次启停、调用结束、投递、休眠、计数都让它动）才重读各包的状态，没动也至多 10 秒重读一次（虚拟机自己变的，比如内存）；清单的描述按（id, 版本）缓存。变了才推；只有设备能订 |
-| `packages.progress` | — | `{app, tool, session_id, tool_use_id, text}`（`tool` 是 `ext__…` 全名） | 进程内会话的工具调用每次 `host.progress`；模式 3 的是 `proc.progress` 转来的 |
+| `packages.progress` | — | `{package, tool, session_id, tool_use_id, text}`（`tool` 是 `ext__…` 全名） | 进程内会话的工具调用每次 `host.progress`；模式 3 的是 `proc.progress` 转来的 |
 | `harnix.spaces` | — | 同 `harnix.spaces.list` | 包加减 space 时；内核的主题，总在 |
 | `<id>.<主题>` | 无 | 后端 `host.publish` 的值 | 设备与任何扩展可订，除非清单的主题另有 `Access`（0.4.4 的包主题缺省如此） |
 
@@ -849,13 +926,13 @@ interface host {
 | 谁 | 能调 | 怎么判 |
 |---|---|---|
 | 设备（页面、外壳） | `<id>.<方法>`，`subject` 含 `device` 的 | 路由表的行，和原生扩展的方法同一个准入点、同一套审计 |
-| 别的扩展 | `subject` 含 `module` 的 | 同上 |
+| 别的扩展 | `subject` 含 `extension` 的 | 同上 |
 | 内核 | 都能 | |
 | 包自己（`ext:<id>`） | 自己的全部方法；同意记录里 `calls` 列出的方法与主题（`topic:`）；再收窄到它自己的 space | 信任是 `Consent`：这个主体**只**到 `calls` 与自己的名字，设备能调的没列就不给；范围之外答 `REFUSED{reason: "scope"}`、白名单之外答 `reason: "outside_calls"`，记审计，进 `calls.refused` |
 | 包的界面（iframe） | 自己的 `<id>.*`，`[interface] calls` 列出的（白名单里的） | 外壳先对清单查名字，路由器取交集并按范围收窄（§6.3） |
 | 会话（Agent） | 不直接调方法；用包的工具 | 引擎的权限，一律先问人 |
 
-模式 3 的进程里每个调用也都在产品的路由表里判，而且产品从不信进程报上来的东西：`proc.register` 只许是同意记录的子集，`proc.fetch` 的 `net` 在产品侧判，复核不过记一条审计（subject `ext:<id>`）。
+模式 3 的进程里每个调用也都在产品的路由表里判，而且产品从不信进程报上来的东西：`proc.register` 只许是同意记录的子集，`proc.fetch` 的 `net` 在产品侧判，`proc.provider_key`（它自己的引擎要 provider 的密钥）只给它从 `main` 继承来的 provider，复核不过记一条审计（subject `ext:<id>`）。包的组件调不到 `proc.provider_key`：它不在 WIT 里，只有进程里的引擎要。
 
 ## 19. profile：`[ext.packages]` 与 `[ext."<id>"]`
 
@@ -880,10 +957,10 @@ greeting = "hi"
 `[ext.packages]` 拒绝不认识的键（也没有自己的开关：要关掉整个 `packages`，在 `[extensions] off` 里写它的 id，或者构建时不链它）；
 `[ext.packages.secrets."<id>"]` 与 `[ext."<id>"]` 下的键由包自己定。`[ext."<id>"]` 只有 id 是扩展包形状（两段以上）、又没有原生扩展认领的节才交给 `packages`；
 别的未认领的节启动时被拒绝。受信发布者的钥写错了进程起不来，并说是哪个发布者（不然一个笔误就是悄悄地谁也不信）。内置的商店公钥是
-`harnix_package::store::STORE_KEYS`。
+`harnix_pkg::store::STORE_KEYS`。
 装配方可以用 `Packages::store_keys` 换商店钥（只给测试的 mock 商店用，profile 换不了）。
 
-## 20. 桥：`harnix-ui-bridge@2` 与 `HarnixExt`
+## 20. 桥：`harnix-ui-bridge@3` 与 `HarnixExt`
 
 消息三种：`{kind: "request", id, method, params?}`、`{kind: "response", id, result? | error?}`、`{kind: "event", name, data?}`。
 
@@ -898,7 +975,7 @@ greeting = "hi"
 | `subscribe(topic, params, fn)` | `subscribe` / `unsubscribe` | 返回取消函数，带 `.ready`（被拒时 reject） |
 | `session.current() / open(ref) / create({scene?, options?}) / onChange(fn)` | `session.*` | 它的 space 打开的会话；`SessionRef = {instance, sessionId}` |
 | `spaces.switch(space)` | `spaces.switch` | |
-| `details.open(tab?)`、`details.show(item)` | `details.*` | `item.kind` 是它自己的 `<id>.<名字>` |
+| `sidebar.openTab(kind, options?)`、`sidebar.openResource(address, options?)` | `sidebar.*` | 右栏：`kind` 是它自己的 `<id>.<名字>`（它 `[[surface]] point = "sidebar.tab"` 的页签，或它 space 的页签）；`openResource` 的 `kind` 也只能是它自己的 |
 | `secondary.open(params?, title?)`、`secondary.close()` | `secondary.*` | |
 | `settings.open(section?)` | `settings.open` | |
 | `composer.insert(text)` | `composer.insert` | |

@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+# The engine's OTLP export; off unless the build asks for it.
+otel = ["harnix/otel"]
+
 [dependencies]
 harnix = { workspace = true }
 anyhow = { workspace = true }

@@ -8,10 +8,10 @@
 //! one section the engine has no opinion about.
 //!
 //! ```toml
-//! [[ui]]                    # a same-origin ES module the browser imports
+//! [[x-harnix-ui]]                    # a same-origin ES module the browser imports
 //! point  = "tool.row"
 //! module = "rows.js"        # under the package's ui/
-//! api_version = 4           # precompiled, imports `react` and `@harnix/react` from the page
+//! api_version = 5           # precompiled, imports `react` and `@harnix/react` from the page
 //! ```
 //!
 //! The engine's manifest parser ignores sections it does not know, so this
@@ -83,14 +83,15 @@ pub struct UiEntry {
     pub module: String,
 }
 
-/// Only this one section. Everything else in the manifest is the engine's.
+/// Only this one section (Agix reserves `x-` sections for hosts). Everything else in the manifest
+/// is the engine's.
 #[derive(Debug, Default, Deserialize)]
 struct Sections {
-    #[serde(default)]
+    #[serde(default, rename = "x-harnix-ui")]
     ui: Vec<UiEntry>,
 }
 
-/// Read one package's `[[ui]]` section.
+/// Read one package's `[[x-harnix-ui]]` section.
 ///
 /// A package without one is not an error and not a warning — most packages
 /// are engine-only, and that is the ordinary case.
@@ -242,10 +243,10 @@ mod tests {
             [[mcp]]
             name = "gh"
 
-            [[ui]]
+            [[x-harnix-ui]]
             point = "tool.row"
             module = "rows.js"
-            api_version = 4
+            api_version = 5
             "#,
         );
         let read = read(dir.path(), "p", "1.0.0", true).expect("contributes");
@@ -290,7 +291,7 @@ mod tests {
             version = "1.0.0"
             api_version = "1"
 
-            [[ui]]
+            [[x-harnix-ui]]
             point = "tool.row"
             module = "rows.js"
             api_version = {}
@@ -317,7 +318,7 @@ mod tests {
             version = "1.0.0"
             api_version = "1"
 
-            [[ui]]
+            [[x-harnix-ui]]
             point = "tool.row"
             module = "rows.js"
             api_version = {CONTRIB_API_VERSION}
@@ -348,7 +349,7 @@ mod tests {
             version = "1.0.0"
             api_version = "1"
 
-            [[ui]]
+            [[x-harnix-ui]]
             point = "tool.row"
             module = "rows.js"
             "#,
@@ -375,10 +376,10 @@ mod tests {
             version = "1.0.0"
             api_version = "1"
 
-            [[ui]]
+            [[x-harnix-ui]]
             point = "tool.row"
             module = "rows.js"
-            api_version = 4
+            api_version = 5
             "#,
         );
         let listed = serde_json::json!({"plugins": [
@@ -401,10 +402,10 @@ mod tests {
             version = "1.0.0"
             api_version = "1"
 
-            [[ui]]
+            [[x-harnix-ui]]
             point = "tool.row"
             module = "host/fold.js"
-            api_version = 4
+            api_version = 5
             "#,
         );
         let read = read(dir.path(), "p", "1.0.0", true).expect("declares something");
@@ -423,10 +424,10 @@ mod tests {
             version = "1.0.0"
             api_version = "1"
 
-            [[ui]]
+            [[x-harnix-ui]]
             point = "tool.row"
             module = "../../../etc/passwd"
-            api_version = 4
+            api_version = 5
             "#,
         );
         let read = read(dir.path(), "p", "1.0.0", true).expect("declares something");
@@ -447,10 +448,10 @@ mod tests {
             version = "1.0.0"
             api_version = "1"
 
-            [[ui]]
+            [[x-harnix-ui]]
             point = "tool.row"
             module = "gone.js"
-            api_version = 4
+            api_version = 5
             "#,
         );
         let read = read(dir.path(), "p", "1.0.0", true).expect("declares something");

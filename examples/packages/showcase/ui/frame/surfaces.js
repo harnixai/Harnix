@@ -178,7 +178,7 @@
             counter,
             button(s("heartbeat"), { testid: "showcase-heartbeat-start", onClick: () => run("timer.start", { ms: 300, times: 3 }) }),
             ticks,
-            button(s("heartbeatTab"), { testid: "showcase-open-tab", onClick: () => app.details.open("heartbeat") }),
+            button(s("heartbeatTab"), { testid: "showcase-open-tab", onClick: () => app.sidebar.openTab("heartbeat") }),
           ),
           h(
             "div",

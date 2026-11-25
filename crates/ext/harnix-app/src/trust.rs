@@ -30,19 +30,20 @@ pub(crate) const TOPIC: &str = "trust";
 pub(crate) const CATEGORIES: &[&str] =
     &["hooks", "mcp", "permissions", "sandbox", "models", "telemetry", "plugins", "agents", "skills", "other"];
 
-/// The kind a key the engine says waits on trust is, by its first segment.
+/// The kind a key the engine says waits on trust is, by its first segment (`skills.allow_shell`
+/// is a setting, `skills/deploy` a skill, so that one is told apart by its separator).
 pub(crate) fn category(key: &str) -> &'static str {
+    if key == "skills.allow_shell" {
+        return "permissions";
+    }
     let head = key.split(['.', '/', '(']).next().unwrap_or(key);
     match head {
-        "hooks_config" | "scripts" => "hooks",
-        "mcp_servers" => "mcp",
-        "permission_mode"
-        | "allow_client_permission_override"
-        | "disable_skill_shell_execution"
-        | "permission_rules" => "permissions",
-        "sandbox" => "sandbox",
-        "providers" | "default_provider" | "task_models" | "model" => "models",
-        "telemetry_url" | "recorder" | "instruction_file" => "telemetry",
+        "hooks" | "scripts" => "hooks",
+        "mcp" => "mcp",
+        "permissions" => "permissions",
+        "sandbox" | "files" | "web" => "sandbox",
+        "providers" | "model" => "models",
+        "telemetry" | "recorder" | "prompt" => "telemetry",
         "plugins" => "plugins",
         "agents" => "agents",
         "skills" => "skills",
@@ -50,13 +51,23 @@ pub(crate) fn category(key: &str) -> &'static str {
     }
 }
 
-/// The one thing a key names, when it names one: the server of `mcp_servers.github`, the type of
-/// `agents/reviewer`, the rule of `permission_rules.allow(Bash(git:*))`.
+/// The one thing a key names, when it names one: the server of `mcp.servers.github`, the provider
+/// of `providers.local`, the type of `agents/reviewer`, the rule of
+/// `permissions.allow(Bash(git:*))`, the toolchain group of `sandbox.cache_dirs.cargo`.
 fn named(key: &str) -> Option<String> {
-    let at = key.find(['.', '/'])?;
-    let rest = &key[at + 1..];
-    let rest = rest.strip_prefix("allow(").and_then(|r| r.strip_suffix(')')).unwrap_or(rest);
-    (!rest.is_empty()).then(|| rest.to_string())
+    let rule = |rest: &str| rest.strip_suffix(')').map(str::to_string);
+    let name = if let Some(rest) = key.strip_prefix("mcp.servers.").or_else(|| key.strip_prefix("providers.")) {
+        Some(rest.to_string())
+    } else if let Some(rest) = key.strip_prefix("permissions.allow_exact(") {
+        rule(rest)
+    } else if let Some(rest) = key.strip_prefix("permissions.allow(") {
+        rule(rest)
+    } else if let Some(rest) = key.strip_prefix("agents/").or_else(|| key.strip_prefix("skills/")) {
+        Some(rest.to_string())
+    } else {
+        key.strip_prefix("sandbox.").filter(|r| r.starts_with("cache_dirs.")).map(str::to_string)
+    };
+    name.filter(|n| !n.is_empty())
 }
 
 /// The engine's status of a project, with what this extension adds to it (the module's head).
@@ -214,24 +225,25 @@ mod tests {
     #[test]
     fn each_key_the_engine_lists_falls_in_one_category() {
         for (key, kind) in [
-            ("hooks_config", "hooks"),
+            ("hooks", "hooks"),
             ("scripts", "hooks"),
-            ("mcp_servers.github", "mcp"),
-            ("permission_mode", "permissions"),
-            ("allow_client_permission_override", "permissions"),
-            ("disable_skill_shell_execution", "permissions"),
-            ("permission_rules.allow(Bash(git:*))", "permissions"),
-            ("sandbox.network_mode", "sandbox"),
-            ("sandbox.cache_directories.cargo", "sandbox"),
+            ("mcp.servers.github", "mcp"),
+            ("permissions.mode", "permissions"),
+            ("permissions.client_may_loosen", "permissions"),
+            ("skills.allow_shell", "permissions"),
+            ("permissions.allow(Bash(git:*))", "permissions"),
+            ("permissions.allow_exact(Bash(ls))", "permissions"),
+            ("sandbox.network.proxy", "sandbox"),
+            ("sandbox.cache_dirs.cargo", "sandbox"),
+            ("files.extra_dirs", "sandbox"),
+            ("web.allowed_domains", "sandbox"),
             ("providers.local", "models"),
-            ("default_provider", "models"),
-            ("task_models.title", "models"),
-            ("model.base_url", "models"),
-            ("model.auth_token", "models"),
-            ("telemetry_url", "telemetry"),
+            ("model.order", "models"),
+            ("telemetry.otlp_endpoint", "telemetry"),
             ("recorder", "telemetry"),
-            ("instruction_file", "telemetry"),
+            ("prompt.instruction_files", "telemetry"),
             ("plugins.enabled", "plugins"),
+            ("plugins.allow", "plugins"),
             ("agents/reviewer", "agents"),
             ("skills/deploy", "skills"),
             ("something_new", "other"),
@@ -243,20 +255,24 @@ mod tests {
 
     #[test]
     fn a_key_says_the_one_thing_it_names() {
-        assert_eq!(named("mcp_servers.github").as_deref(), Some("github"));
+        assert_eq!(named("mcp.servers.github").as_deref(), Some("github"));
+        assert_eq!(named("providers.local").as_deref(), Some("local"));
         assert_eq!(named("agents/reviewer").as_deref(), Some("reviewer"));
-        assert_eq!(named("permission_rules.allow(Bash(git:*))").as_deref(), Some("Bash(git:*)"));
-        assert_eq!(named("sandbox.cache_directories.cargo").as_deref(), Some("cache_directories.cargo"));
-        assert_eq!(named("hooks_config"), None);
+        assert_eq!(named("permissions.allow(Bash(git:*))").as_deref(), Some("Bash(git:*)"));
+        assert_eq!(named("permissions.allow_exact(Bash(ls))").as_deref(), Some("Bash(ls)"));
+        assert_eq!(named("sandbox.cache_dirs.cargo").as_deref(), Some("cache_dirs.cargo"));
+        assert_eq!(named("hooks"), None);
+        assert_eq!(named("permissions.mode"), None);
+        assert_eq!(named("model.order"), None);
     }
 
     #[test]
     fn an_untrusted_project_has_everything_withheld_and_a_trusted_one_nothing() {
-        let status = |trust: &str| json!({"project_root": "/p", "trust": trust, "requires_trust": ["skills/deploy", "hooks_config", "mcp_servers.github"]});
+        let status = |trust: &str| json!({"project_root": "/p", "trust": trust, "requires_trust": ["skills/deploy", "hooks", "mcp.servers.github"]});
         let untrusted = described(status("untrusted"));
         assert_eq!(untrusted["categories"], json!(["hooks", "mcp", "skills"]));
         assert_eq!(untrusted["withheld"].as_array().unwrap().len(), 3);
-        assert_eq!(untrusted["items"][2], json!({"key": "mcp_servers.github", "category": "mcp", "name": "github"}));
+        assert_eq!(untrusted["items"][2], json!({"key": "mcp.servers.github", "category": "mcp", "name": "github"}));
         // The engine's own fields are kept as it said them.
         assert_eq!(untrusted["requires_trust"], status("untrusted")["requires_trust"]);
 

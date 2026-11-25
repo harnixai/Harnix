@@ -36,7 +36,7 @@
 /// The library's Rust interface — the traits a host implements, what they hand it, the names
 /// offered here, how the stores and packs are built (`tests/surface.rs`). It goes up by one with
 /// a change that breaks a host; additions leave it.
-pub const FLOW_API_VERSION: u32 = 1;
+pub const FLOW_API_VERSION: u32 = 2;
 
 /// The format a flow definition and its parts are read in: their optional `format:` (1 when
 /// absent). One written in a later format is refused whole.
@@ -63,7 +63,7 @@ pub use dryrun::{Mocks, Sandbox};
 pub use kernel::def::{
     definition_schema, Assert, Executor, ExitCond, FlowDef, Guard, InputDef, MainSession,
     OnUnmet, Retry, SessionBinding, Station, TaskSpec, Work, DEFAULT_OUTPUT_DIR, DEFAULT_REWORK_LIMIT,
-    EFFORTS, MAIN_SESSION_KEY, MAX_REWORK_LIMIT,
+    EFFORTS, MAIN_SESSION_KEY, MAX_REWORK_LIMIT, MAX_TOKEN_BUDGET,
 };
 pub use kernel::engine::{
     view, worktree_may_end, CreateIn, Engine, Prepared, DEFAULT_LEASE_MS, DEFAULT_RETRIES, MAX_LEASE_MS, MAX_SUBFLOW_DEPTH,
@@ -80,7 +80,7 @@ pub use kernel::parts::{
 };
 pub use kernel::protocol::{agent_tag, ask_rules, skill_body, STRUCTURED_OUTPUT_TOOL};
 pub use kernel::run::{
-    run_schema, Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, ForcedRec, History, Lease, ParentRef,
+    run_schema, Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, Correlation, DeleteRec, ForcedRec, History, Lease, ParentRef,
     AskRec, PauseRec, Phase, RunQuery, RunRecord, RunStatus, RunSummary, RunView, StationRec,
     StationStatus, TaskRec, TaskStatus, Trigger, Usage, Workspace, WorktreeEnd, WorktreeOutcome,
     WorktreeRec, AGENT_KIND, DEVICE_KIND, FLOW_KIND,

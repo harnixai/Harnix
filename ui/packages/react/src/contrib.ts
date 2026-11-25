@@ -1,7 +1,7 @@
 /**
  * 贡献点注册表（概念 §5.6）：界面上哪些地方可以由内建、UI 包或运行期包填，以及怎么填。
  *
- * v4 的十二个内核点：
+ * v5 的十三个内核点：
  *
  * | 点 | 形状 | 怎么用 |
  * |---|---|---|
@@ -17,10 +17,13 @@
  * | `sidebar.tab` | `id`、`kind`、`title(address?)`、`render()`，可选的 `patterns`、`priority`、`canOpen`、`guide`、`multiple`、`keepMounted`、`pinned`、`scope` | 右栏的页签类型（`sidebar.ts`）：资源地址按优先级档、模式长度、注册顺序认领；一个 `kind` 至多一份 extension 加一份 builtin，extension 生效 |
  * | `shortcut` | `id`、`title()`、`run(ctx)`，可选的 `keys`、`scope`、`enabled()` | 一条有快捷键的命令（`shortcuts.ts`）：设置里列出、可改键；一个键按下时焦点所在处的先于全局的，再按注册顺序；`id` 在全页唯一 |
  * | `conversation.view` | `id`、`title()`、`render(session)`，可选的 `match(session)`、`order` | 中间区里对话之外的一种视图：有会话打开、有注册方时顶上出现「对话 \| …」的切换，全部按 `order` 再按注册顺序；每个会话各记自己的选择 |
+ * | `conversation.follower` | `id`、`follow(handle) → () => void` | 跟着打开的会话跑：外壳在一个会话打开时调每一个（`handle`：`instance`、`sessionId`、`insert(type, data)`、`subscribe(fn)`、`isLoading()`），会话关闭或换掉时调它们返回的收尾；只给编进外壳的 UI 包与运行期模块，iframe 面没有 |
  *
  * 扩展还可以定义自己的点（`definePoint("<扩展 id>.<名>")`），别的包往里注册；注册进还没定义的点先挂着，全部注册完
  * （`settle`）还没人定义就丢掉并记进诊断，给了 `orElse` 的调它。一个扩展激活时注册的（`activate`）记在它名下，
  * 它停用时整批撤下（`withdraw`）；它的 `register` 返回的函数（订阅、计时器的收尾）这时一起调。
+ * 定义者给了 `accepts: { surface: true }`，扩展包才能在清单里用 `[[surface]] point = "<它的点>"` 往里放一个面；
+ * 没给的点，包的声明被拒并记进诊断（外壳代包注册时带 `declared: "surface"`，由注册表对着定义判断）。
  *
  * 不是贡献点、但同样按 owner 记的还有三样：令牌覆盖（`tokens`）、语言包（`strings`）与图标（`icons`）。
  *
@@ -51,6 +54,7 @@ export const POINTS = [
   "sidebar.tab",
   "shortcut",
   "conversation.view",
+  "conversation.follower",
 ] as const;
 export type Point = (typeof POINTS)[number];
 
@@ -70,6 +74,32 @@ export interface ConversationView {
   order?: number;
   /** The centre while it is chosen. */
   render(session: SessionRef): ReactNode;
+}
+
+/**
+ * What a follower is handed for one opened conversation: enough to read the session's recording
+ * and put a row of its own into the flow, and nothing of the controller beyond that.
+ */
+export interface FollowHandle {
+  instance: string;
+  sessionId: string;
+  /** A custom block of `type` into the flow (drawn by a `flow.block`); false while the session is still loading. */
+  insert(type: string, data: unknown): boolean;
+  /** The session's state changed (every event). Returns the unsubscribe. */
+  subscribe(fn: () => void): () => void;
+  /** Whether the session's history is still being read. */
+  isLoading(): boolean;
+}
+
+/**
+ * Something that follows the open conversation (a diagnostic that writes rows into the flow, say).
+ * The shell calls `follow` for every registration when a conversation opens and calls what it
+ * returned when the conversation closes or another opens. Only UI packages compiled into the shell
+ * and runtime modules may register one: a frame's surface cannot.
+ */
+export interface ConversationFollower {
+  id: string;
+  follow(handle: FollowHandle): () => void;
 }
 
 /** 右栏详情里打开的东西：一行工具调用、一次请求信封，或贡献自己的。 */
@@ -315,6 +345,7 @@ export interface Contributions {
   "sidebar.tab": SidebarTabType;
   shortcut: ShortcutCommand;
   "conversation.view": ConversationView;
+  "conversation.follower": ConversationFollower;
 }
 
 /** What a registration may give: a settings section may declare its fields in place of drawing itself. */
@@ -329,10 +360,24 @@ export type SettingsNeed = "models";
 export const SETTINGS_HOSTS = ["diagnostics"] as const;
 export type SettingsHost = (typeof SETTINGS_HOSTS)[number];
 
-/** What a point an extension defines is: how its contributions are used. */
+/**
+ * What a point an extension defines is: how its contributions are used.
+ *
+ * `accepts` is the definer's opt-in for contributions an installed package declares in its
+ * manifest rather than registers in code: without it, a package naming the point is refused.
+ * `surface: true` takes a package's `[[surface]]` on the point, which the shell registers as
+ * `{ id, title(), order?, wide?, render(context) }` — `render` draws the package's frame, handed
+ * the data part of `context` (what survives JSON), so a point that accepts surfaces reads those
+ * four members of its contributions and nothing more.
+ */
 export interface PointSpec {
   kind: "register" | "render" | "fold";
+  accepts?: { surface?: true };
 }
+
+/** What a package's declaration is, when the registry is told it is not code: which of a point's
+ *  `accepts` it needs. */
+export type Declared = "surface";
 
 /** What a package's `register` (or an `orElse`) may answer: called when its batch is withdrawn —
  *  the topics it follows, its timers, stopped with what it registered. */
@@ -343,6 +388,10 @@ export interface RegisterOptions {
   /** Called, in place of registering, when no one has defined the point by the time every
    *  registration is done: fill a place of your own instead. */
   orElse?: () => unknown;
+  /** The registration is a package's manifest declaration, made by the shell for it: the point
+   *  must say it `accepts` that, or the registration is refused (or dropped when the point is
+   *  defined later). */
+  declared?: Declared;
 }
 
 const SHAPE: { [P in Point]: string[] } = {
@@ -358,12 +407,13 @@ const SHAPE: { [P in Point]: string[] } = {
   "sidebar.tab": ["title", "render"],
   shortcut: ["title", "run"],
   "conversation.view": ["title", "render"],
+  "conversation.follower": ["follow"],
 };
 
 const ACTION_PLACES: readonly string[] = ["header", "menu", "tool", "arg", "message"];
 const SPACE_GROUPS = ["sidebar", "center", "conversation", "details", "store"] as const;
 
-const FIELD_TYPES: readonly string[] = ["toggle", "select", "number", "text", "secret", "list", "rules", "route"];
+const FIELD_TYPES: readonly string[] = ["toggle", "select", "number", "text", "secret", "list"];
 
 /** What is wrong with a settings section's `fields`; null when nothing. */
 function fieldsError(fields: unknown): string | null {
@@ -437,6 +487,7 @@ interface Meta {
   /** The extension whose activation made it: what `withdraw` takes back. */
   batch: string | null;
   orElse?: () => unknown;
+  declared?: Declared;
   /** `settle` has decided it: kept, or dropped into the diagnostics. */
   settled: boolean;
 }
@@ -448,7 +499,7 @@ interface Defined {
 }
 
 export class Registry {
-  /** Every registration, by point name: the kernel's twelve, and whatever else was named — a point an
+  /** Every registration, by point name: the kernel's thirteen, and whatever else was named — a point an
    *  extension defines, or one nobody has defined yet. */
   private readonly entries = new Map<string, Entry<Point>[]>(POINTS.map((p) => [p, []]));
   private readonly meta = new WeakMap<object, Meta>();
@@ -505,9 +556,13 @@ export class Registry {
         if (held) return this.refuse({ point, owner, id: c.id, reason: `\`${c.id}\` is already a command (${held.owner})` });
       }
     }
+    const defined = this.defined.get(point);
+    if (options.declared && defined && !defined.spec.accepts?.[options.declared]) {
+      return this.refuse({ point, owner, id: c.id, reason: `the point \`${point}\` does not take a package's ${options.declared}s: its definer has not said it \`accepts\` them` });
+    }
     const entry = { ...(c as object), owner } as Entry<Point>;
     // A kernel point and one already defined take it as it is; any other waits for its definer.
-    this.meta.set(entry, { batch: this.batch, orElse: options.orElse, settled: kernel || this.defined.has(point) });
+    this.meta.set(entry, { batch: this.batch, orElse: options.orElse, declared: options.declared, settled: kernel || this.defined.has(point) });
     let list = this.entries.get(point);
     if (!list) this.entries.set(point, (list = []));
     list.push(entry);
@@ -532,8 +587,21 @@ export class Registry {
     if (spec?.kind !== "register" && spec?.kind !== "render" && spec?.kind !== "fold") {
       return this.refuse({ point: name, owner: by, reason: "a point's kind is register, render or fold" });
     }
-    this.defined.set(name, { owner: by, spec: { kind: spec.kind } });
-    for (const entry of this.entries.get(name) ?? []) this.meta.get(entry)!.settled = true;
+    const accepts = spec.accepts;
+    if (accepts !== undefined && (!accepts || typeof accepts !== "object" || Object.keys(accepts).some((k) => k !== "surface") || (accepts.surface !== undefined && accepts.surface !== true))) {
+      return this.refuse({ point: name, owner: by, reason: "a point's `accepts` is `{ surface?: true }`" });
+    }
+    this.defined.set(name, { owner: by, spec: { kind: spec.kind, ...(accepts?.surface ? { accepts: { surface: true as const } } : {}) } });
+    const list = this.entries.get(name) ?? [];
+    for (const entry of [...list]) {
+      const meta = this.meta.get(entry)!;
+      meta.settled = true;
+      // A package's declaration that came before its point: kept only if the point takes it.
+      if (meta.declared && !accepts?.[meta.declared]) {
+        list.splice(list.indexOf(entry), 1);
+        this.refuse({ point: name, owner: entry.owner, id: entry.id, reason: `the point \`${name}\` does not take a package's ${meta.declared}s: its definer has not said it \`accepts\` them` });
+      }
+    }
     this.changed();
     return true;
   }
@@ -544,8 +612,8 @@ export class Registry {
   }
 
   /** The points extensions defined, and who defined each. */
-  definitions(): { name: string; owner: string; kind: PointSpec["kind"] }[] {
-    return [...this.defined].map(([name, d]) => ({ name, owner: d.owner, kind: d.spec.kind }));
+  definitions(): { name: string; owner: string; kind: PointSpec["kind"]; accepts?: PointSpec["accepts"] }[] {
+    return [...this.defined].map(([name, d]) => ({ name, owner: d.owner, kind: d.spec.kind, ...(d.spec.accepts ? { accepts: d.spec.accepts } : {}) }));
   }
 
   /** Every registration of a point, in order; none while the point is not defined. */

@@ -40,10 +40,11 @@ test.afterEach(() => api?.close());
 /** The provider ids an instance's engine has, as it says. */
 async function providerIds(instance: string): Promise<string[]> {
   const answer = await api.call("fleet.providers", { instance });
-  return Object.keys(answer.providers ?? {});
+  // Agix 0.4 answers a list of rows, each with its id.
+  return (answer.providers ?? []).map((p: { id: string }) => p.id);
 }
 
-const CONFIG = { api_type: "anthropic", api_key: "sk-inherited", default_model: "m-1" };
+const CONFIG = { vendor: "anthropic", api: "anthropic", api_key: "sk-inherited", tiers: { strong: "m-1" } };
 
 test("an inheriting instance sees a provider the moment it is set, and loses it when deleted", TAGS, async () => {
   await api.call("fleet.ensure_many", { template: "fleet.heir", name: "heir-1", count: 1 });

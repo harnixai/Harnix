@@ -459,6 +459,9 @@ describe("引擎协议", () => {
   it("解析视图：认得的照意思读，认不出的是 other", () => {
     expect(parseSessionEvent({ kind: "text_delta", text: "hi" })).toEqual({ kind: "text", text: "hi" });
     expect(parseSessionEvent({ kind: "tool_result", id: "t1", is_error: true })).toEqual({ kind: "tool_result", toolUseId: "t1", isError: true });
+    expect(parseSessionEvent({ kind: "turn_complete", stop_reason: "end_turn" })).toEqual({ kind: "turn_complete", stopReason: "end_turn" });
+    const own = { input_tokens: 3, output_tokens: 1 };
+    expect(parseSessionEvent({ kind: "turn_complete", usage: own, usage_breakdown: { own, side: {}, delegates: {} } })).toEqual({ kind: "turn_complete", stopReason: null, usage: own, usageBreakdown: { own, side: {}, delegates: {} } });
     expect(parseSessionEvent({ kind: "brand_new" })).toEqual({ kind: "other", raw: "brand_new" });
     expect(parseSessionEvent(null)).toEqual({ kind: "other", raw: "" });
   });

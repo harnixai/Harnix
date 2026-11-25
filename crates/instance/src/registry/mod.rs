@@ -330,6 +330,11 @@ impl InstanceRegistry {
         self.factory.recording.replay_from()
     }
 
+    /// The product's store of the model providers' keys, which every engine built here asks.
+    pub fn keys(&self) -> Option<Arc<harnix_engine::ProviderKeys>> {
+        self.factory.keys.clone()
+    }
+
     /// Facts about one listed instance. The hub asks this holding none of its locks.
     /// The readers of what `id`'s engine writes down, while it is listed and built.
     pub fn readers(&self, id: &str) -> Option<Readers> {
@@ -447,7 +452,7 @@ impl InstanceRegistry {
         std::fs::create_dir_all(&spec.data_root)
             .map_err(|e| RpcError::new(codes::INTERNAL_ERROR, format!("{}: {e}", spec.data_root.display())))?;
         // Before its process first starts, and kept by every merge of providers after.
-        if let Err(e) = adopt::command_sandbox(&spec.data_root, spec.sandboxed) {
+        if let Err(e) = harnix_engine::tiers::command_sandbox(&spec.data_root, spec.sandboxed) {
             tracing::warn!(instance = %id, error = %e, "its engine's command sandbox was not set");
         }
         let facts = Facts { data_root: spec.data_root.clone(), ..Facts::default() };
@@ -456,7 +461,15 @@ impl InstanceRegistry {
                 tracing::warn!(instance = %id, error = %e, "the inherited providers were not written");
             }
         }
-        let adoption = Adoption::new(id.clone(), &spec, self.observer().clone(), self.factory.turns.clone());
+        let keys = match (spec.inherit_providers, &self.factory.keys, &self.factory.providers_from) {
+            (true, Some(store), Some(main_root)) => Some(adopt::InheritedKeys {
+                store: store.clone(),
+                main_root: main_root.clone(),
+                data_root: spec.data_root.clone(),
+            }),
+            _ => None,
+        };
+        let adoption = Adoption::new(id.clone(), &spec, self.observer().clone(), self.factory.turns.clone(), keys);
         self.factory.turns.watch(&id, adoption.clone());
         // Handed to the hub as any daemon's link is: the hub alone takes its events, and its calls
         // go through the process's recorder, so its sessions record — or, in replay, play back.

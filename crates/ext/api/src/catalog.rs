@@ -71,7 +71,7 @@ pub struct Point {
     pub frequency: Frequency,
 }
 
-/// The twelve points the interface is built out of.
+/// The thirteen points the interface is built out of.
 ///
 /// The number is part of the design (concept §5.6): one more is an argument to
 /// be made, not a commit to be pushed. The ninth, `session.action`, was argued:
@@ -87,7 +87,11 @@ pub struct Point {
 /// typed) is not it. The twelfth, `conversation.view`: the centre shows a session as its
 /// conversation, and a trajectory (the session's calls by turn) is the same session another way —
 /// a view of the centre, switched to at its top, which no `space` member or right-column tab
-/// could carry: it takes the conversation's place, it does not sit beside it. Every one of them is drawn by a built-in
+/// could carry: it takes the conversation's place, it does not sit beside it. The thirteenth,
+/// `conversation.follower`: the shell's own code followed the open conversation to read a diagnostic
+/// into it (the request envelopes), which a package that owns the recording could not do without the
+/// shell naming it — something that follows a conversation as it opens and closes is none of the
+/// above, and is asked for by the shell at every opening. Every one of them is drawn by a built-in
 /// registration **and asked for by the shell**, which is what makes the count
 /// honest — a seam nothing uses is not a seam, it is a line in this list.
 /// It has happened: five of the seven points there were once went unasked.
@@ -176,13 +180,20 @@ pub const POINTS: &[Point] = &[
         when: "有会话打开的中间区画出时，以及切换时",
         frequency: Frequency::PerInteraction,
     },
+    Point {
+        id: "conversation.follower",
+        kind: PointKind::Register,
+        what: "跟着打开的会话跑的一段代码：拿到会话的读写柄（往流里插一行、订阅状态），会话关闭或换掉时收尾；只给编进外壳的 UI 包与运行期模块",
+        when: "一个会话打开时；它关闭或换掉时收尾",
+        frequency: Frequency::PerSession,
+    },
 ];
 
 pub fn point(id: &str) -> Option<&'static Point> {
     POINTS.iter().find(|p| p.id == id)
 }
 
-/// A point a first-party extension defines for the others to fill, beside the shell's twelve and not
+/// A point a first-party extension defines for the others to fill, beside the shell's thirteen and not
 /// counted among them: the extension declares it (`UiDecl::point`) and its UI package defines it.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
@@ -226,7 +237,7 @@ pub const EXTENSION_POINTS: &[ExtensionPoint] = &[
         owner: "harnix-app",
         id: "harnix-app.home.panels",
         kind: PointKind::Render,
-        what: "首页的一个区块（`{id, title(), order?, wide?, render(context)}`）：全局统计、待我处理、最近会话、最近任务、定时、用量",
+        what: "首页的一个区块（`{id, title(), order?, wide?, render(context)}`）：全局统计、待我处理、最近会话、最近任务、定时、用量；扩展包也可以在清单里 `[[surface]] point = \"harnix-app.home.panels\"` 放一个面（`accepts: { surface: true }`）",
         when: "首页画出时",
         frequency: Frequency::PerInteraction,
     },
@@ -334,10 +345,10 @@ mod tests {
         assert_eq!(points_of("flow").count(), 2);
     }
 
-    /// Twelve, and adding one is a decision (concept §5.6).
+    /// Thirteen, and adding one is a decision (concept §5.6).
     #[test]
-    fn the_interface_has_twelve_points() {
-        assert_eq!(POINTS.len(), 12);
+    fn the_interface_has_thirteen_points() {
+        assert_eq!(POINTS.len(), 13);
     }
 
     /// Nothing here may fire per streaming delta — the whole reason frequency

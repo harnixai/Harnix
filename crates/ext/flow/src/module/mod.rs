@@ -5,6 +5,8 @@
 //! mod.rs       Flow, its builder, FlowHandle; the Extension impl (spaces, engine, start, stop)
 //! state.rs     what the extension's methods, scenes, topics and host share
 //! host.rs      HarnixSessionHost: the runner's sessions, through the hub
+//! commands.rs  how a command gate's command runs: in the engine, through the extension's Agix plugin
+//! hooks.rs     HarnixWebhooks: how a flow's webhooks go out
 //! scenes.rs    the scene wrappers: flow-* (flow_state, flow_submit, flow_propose)
 //! author.rs    flow-author: the library's authoring tools in a scene, a conversation's focus
 //! methods.rs   flow.* — the device methods
@@ -31,8 +33,11 @@
 //! ```
 
 mod author;
+mod commands;
+mod hooks;
 mod host;
 mod methods;
+mod plugin_packs;
 mod publish;
 mod scenes;
 mod state;
@@ -49,19 +54,21 @@ use crate::dryrun::{Sandbox, SandboxConfig};
 use crate::kernel::engine::{Engine, DEFAULT_LEASE_MS};
 use crate::kernel::host::{Authorizer, Event, Gates, Outcome, Packs, Programs, RunStore, Tools, WorkItem};
 use crate::kernel::FlowError;
-use crate::runner::{CatalogPacks, EndError, MainRecordingFn, RecordingFn, Runner, RunnerConfig};
+use crate::runner::{CatalogPacks, EndError, HookTransport, MainRecordingFn, RecordingFn, Runner, RunnerConfig};
 use crate::store::FileStore;
 
 pub use crate::kernel::protocol::matches_any;
 pub use crate::runner::DEFAULT_GUARDED;
 pub use author::{AUTHOR_PROMPT, AUTHOR_SCENE, AUTHOR_TOOLS, NO_FOCUS};
+pub use commands::{agent_package, AGENT_PLUGIN, COMMAND_FUNCTION, ENGINE_CALL_LIMIT};
+pub use hooks::HarnixWebhooks;
 pub use scenes::{TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
 pub use state::{session_name, session_ref};
 
 use state::{Config, ConversationRecordingFn, Shared};
 
 /// The extension's id: methods and topics are `flow.*`, its templates `flow.<id>`.
-pub const MODULE_ID: &str = "flow";
+pub const EXTENSION_ID: &str = "flow";
 
 /// What a run's worktree branch is named under in Harnix: `harnix/flow/<run>`, apart from the
 /// engine's own `harnix/worktree-*`. A branded product's is `<its lowercase name>/flow`.
@@ -132,12 +139,13 @@ struct RunnerParts {
     guarded: Vec<String>,
     recording: Option<RecordingFn>,
     main_recording: Option<MainRecordingFn>,
+    hook_transport: Arc<dyn HookTransport>,
     lease_ms: u64,
     tick_ms: u64,
 }
 
 impl RunnerParts {
-    fn config(&self, sh: &Shared) -> RunnerConfig {
+    fn config(&self, sh: &Arc<Shared>) -> RunnerConfig {
         RunnerConfig {
             profiles: sh.cfg.scenes.clone(),
             submit_profiles: sh.cfg.scenes.iter().cloned().collect(),
@@ -145,6 +153,7 @@ impl RunnerParts {
             project_profiles: sh.cfg.project_scenes.clone(),
             guarded: self.guarded.clone(),
             command_gates: self.command_gates,
+            commands: Some(Arc::new(commands::HarnixCommands::new(sh.clone()))),
             lease_ms: self.lease_ms,
             tick_ms: self.tick_ms,
             hook_headers: HOOK_HEADERS.into(),
@@ -152,7 +161,7 @@ impl RunnerParts {
             main_recording: self.main_recording.clone(),
             programs: self.programs.clone(),
             gates: self.gates.clone(),
-            hook_transport: None,
+            hook_transport: Some(self.hook_transport.clone()),
             trust: sh.projects.clone(),
         }
     }
@@ -208,6 +217,7 @@ pub struct FlowBuilder {
     main_recording: Option<MainRecordingFn>,
     conversation_recording: Option<ConversationRecordingFn>,
     main_scene: Option<String>,
+    hook_transport: Option<Arc<dyn HookTransport>>,
     lease_ms: u64,
     tick_ms: u64,
 }
@@ -233,6 +243,7 @@ impl Default for FlowBuilder {
             main_recording: None,
             conversation_recording: None,
             main_scene: None,
+            hook_transport: None,
             lease_ms: DEFAULT_LEASE_MS,
             tick_ms: 1000,
         }
@@ -345,8 +356,10 @@ impl FlowBuilder {
         self
     }
 
-    /// Let `command` gates run: a gate of the pack then runs a command on this host, in the run's
-    /// workspace by default. Off unless turned on.
+    /// Let `command` gates run: a gate of the pack then runs a command in the run's workspace by
+    /// default — through the engine, in its sandbox and under its permissions, by the extension's
+    /// Agix plugin, within the longest call the engine takes ([`ENGINE_CALL_LIMIT`]), which is as
+    /// long as a gate may be allowed. Off unless turned on.
     pub fn command_gates(mut self, on: bool) -> Self {
         self.command_gates = on;
         self
@@ -406,6 +419,15 @@ impl FlowBuilder {
         self
     }
 
+    /// How the hooks' webhooks go out: [`HarnixWebhooks`] by default (HTTP from this process, through
+    /// the environment's proxy, none for this machine). The application's own egress policy for
+    /// hooks — an allow list of hosts, a proxy, a queue of its own, or none at all — is a
+    /// transport given here.
+    pub fn hook_transport(mut self, transport: Arc<dyn HookTransport>) -> Self {
+        self.hook_transport = Some(transport);
+        self
+    }
+
     /// The lease the runner holds on the tasks it carries out (it renews it while working).
     pub fn lease_ms(mut self, ms: u64) -> Self {
         self.lease_ms = ms.max(1000);
@@ -423,7 +445,7 @@ impl FlowBuilder {
             self.scenes = builtin_scenes().into_iter().map(|(base, project)| (base, Some(project))).collect();
         }
         let (events, _) = broadcast::channel(1024);
-        let own_templates: Vec<String> = self.templates.iter().map(|t| format!("{MODULE_ID}.{}", t.id)).collect();
+        let own_templates: Vec<String> = self.templates.iter().map(|t| format!("{EXTENSION_ID}.{}", t.id)).collect();
         let sh = Arc::new(Shared::new(Config {
             space: self.space.clone(),
             instance: FLOW_INSTANCE.to_string(),
@@ -449,6 +471,7 @@ impl FlowBuilder {
             guarded: self.guarded.clone(),
             recording: self.recording.clone(),
             main_recording: self.main_recording.clone(),
+            hook_transport: self.hook_transport.clone().unwrap_or_else(|| Arc::new(HarnixWebhooks::new())),
             lease_ms: self.lease_ms,
             tick_ms: self.tick_ms,
         };
@@ -534,28 +557,33 @@ impl Extension for Flow {
     type Config = ();
 
     fn manifest(&self) -> Manifest {
-        Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
+        Manifest::new(EXTENSION_ID, env!("CARGO_PKG_VERSION"))
             .title("Flows")
             .disclosure(
                 "runs flows: headless sessions in its space (or where a station places them, on \
-                 instances of its templates), the application's programs and gates (command gates \
-                 only when the application turned them on); answers its sessions' permission \
-                 questions from the flow's permissions; posts run events to the hooks' URLs; \
-                 writes run records and saved flows where the application said; names the sessions \
-                 it opens and lists a run's sub-agents",
+                 instances of its templates), the application's programs and gates; a command gate \
+                 (only when the application turned them on) runs its command through the engine, \
+                 in the engine's sandbox and under its permissions, by the extension's own Agix \
+                 plugin `harnix-flow` — one allowed longer than the engine's 120 s runs in this \
+                 process instead; answers its sessions' permission questions from the flow's \
+                 permissions; posts run events to the hooks' URLs; writes run records and saved \
+                 flows where the application said; names the sessions it opens and lists a run's \
+                 sub-agents",
             )
             // Naming a run's main session and a flow's conversation; a main session's sub-agents
-            // and other tasks.
-            .requires([caps::ENGINE_CONTROL, caps::ENGINE_INSPECT])
+            // and other tasks; a command gate's call of its own plugin's function.
+            .requires([caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS])
     }
 
     fn register(&self, r: &mut Registrar<'_, ()>) {
-        // On the main instance: the wrapped scenes and `flow-author`.
+        // On the main instance: the wrapped scenes, `flow-author`, and the extension's Agent part —
+        // the Agix plugin whose function runs a command gate's command.
         let engine = r.engine();
         for s in &self.scenes {
             engine.scene(s.clone());
         }
         engine.scene(self.author.clone());
+        engine.agent_package(agent_package());
         for template in &self.templates {
             r.template(template.clone());
         }
@@ -569,7 +597,7 @@ impl Extension for Flow {
         r.topic("focus").param("instance").param("session_id");
         r.topic("dry_runs");
         // Its UI package defines a task row's badges and the other ways to start a flow, for others to fill.
-        for point in catalog::points_of(MODULE_ID) {
+        for point in catalog::points_of(EXTENSION_ID) {
             r.ui().point(point.decl());
         }
     }
@@ -600,6 +628,8 @@ impl Extension for Flow {
             .with_lease_ms(cfg.lease_ms)
             .with_guarded(cfg.guarded.clone())
             .with_submit_scenes(cfg.profiles.clone())
+            // A sub-agent task's sub-agent is the host's to start (`engine.session.startAgent`).
+            .with_host_agents(true)
             .with_workspaces(cx.data_dir().join("workspaces"))
             .with_layout(layout);
         if let Some(m) = &cfg.main_profile {
@@ -636,7 +666,10 @@ impl Extension for Flow {
             }
         }
         publish::publish_all(&self.sh).await;
+        self.sh.refresh_plugins().await;
         publish::publish_defs(&self.sh).await;
+        // Nothing says when plugins are installed or removed, so their packs are looked for again now and then.
+        tokio::spawn(plugin_packs::follow(self.sh.clone()));
         publish::publish_dry(&self.sh, None).await;
         // What the runner changes goes out on the topics; its events to the handle's subscribers.
         tokio::spawn(publish::follow(self.sh.clone(), runner.changes()));
@@ -746,6 +779,26 @@ mod tests {
         assert!(why.contains("Note*") && why.contains("ns__*"), "{why}");
         // The catalog carries what is guarded, for validation.
         assert_eq!(ok.packs.catalog().guarded, ["Bash", "mcp__db__*"]);
+    }
+
+    /// Hooks go out through the extension's own HTTP client unless the application gives a
+    /// transport of its own.
+    #[test]
+    fn the_hooks_transport_is_harnixs_unless_the_application_gives_one() {
+        struct Nowhere;
+        #[async_trait::async_trait]
+        impl HookTransport for Nowhere {
+            async fn post(&self, _: &str, _: &[(String, String)], _: Vec<u8>) -> Result<u16, String> {
+                Err("not here".into())
+            }
+        }
+        let transport = |flow: &Flow| lock(&flow.runner).as_ref().unwrap().config(&flow.sh).hook_transport.unwrap();
+        let mine: Arc<dyn HookTransport> = Arc::new(Nowhere);
+        let given = Flow::builder().hook_transport(mine.clone()).build();
+        assert!(Arc::ptr_eq(&transport(&given), &mine));
+        let default = Flow::builder().build();
+        assert!(!Arc::ptr_eq(&transport(&default), &mine));
+        assert_eq!(lock(&default.runner).as_ref().unwrap().config(&default.sh).hook_headers, HOOK_HEADERS);
     }
 
     #[test]

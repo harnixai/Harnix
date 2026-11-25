@@ -328,9 +328,9 @@ impl RouteTable {
     ///   first).
     ///
     /// On any refusal nothing was written.
-    pub fn install_package(&mut self, app: &str, rows: Vec<Row>) -> Result<(), TableError> {
-        self.check_package(app, rows.iter().map(Row::name))?;
-        let id = ExtId::package(app).map_err(|_| TableError::Namespace(app.to_string()))?;
+    pub fn install_package(&mut self, package: &str, rows: Vec<Row>) -> Result<(), TableError> {
+        self.check_package(package, rows.iter().map(Row::name))?;
+        let id = ExtId::package(package).map_err(|_| TableError::Namespace(package.to_string()))?;
         self.register(&id, IdKind::Package)?;
         if let Err(e) = self.install(&Owner::extension(id.clone()), rows) {
             self.extensions.remove(&id);
@@ -341,9 +341,9 @@ impl RouteTable {
 
     /// What [`RouteTable::install_package`] would refuse, without writing anything: for a caller
     /// that has more to set up before the rows go in.
-    pub fn check_package<'a>(&self, app: &str, names: impl IntoIterator<Item = &'a str>) -> Result<(), TableError> {
-        let Ok(id) = ExtId::package(app) else {
-            return Err(TableError::Namespace(app.to_string()));
+    pub fn check_package<'a>(&self, package: &str, names: impl IntoIterator<Item = &'a str>) -> Result<(), TableError> {
+        let Ok(id) = ExtId::package(package) else {
+            return Err(TableError::Namespace(package.to_string()));
         };
         let mut scratch = RouteTable {
             rows: BTreeMap::new(),
@@ -353,7 +353,7 @@ impl RouteTable {
         scratch.register(&id, IdKind::Package)?;
         let mut seen = BTreeSet::new();
         for name in names {
-            if names::short_name(app, name).is_none() {
+            if names::short_name(package, name).is_none() {
                 return Err(TableError::Namespace(name.to_string()));
             }
             if self.taken(name) || !seen.insert(name) {

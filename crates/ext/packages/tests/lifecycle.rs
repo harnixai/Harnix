@@ -20,16 +20,19 @@ fn package(dir: &Path, id: &str, calls: &[&str], more: &str) -> PathBuf {
     std::fs::write(
         src.join("harnix-ext.toml"),
         format!(
-            "[app]\nid = \"{id}\"\nversion = \"1.0.0\"\nharnix_api = 2\npublisher = \"acme\"\ntitle = \"Board\"\n\n\
+            "[extension]\nid = \"{id}\"\nversion = \"1.0.0\"\nharnix_api = 3\npublisher = \"acme\"\ntitle = \"Board\"\n\n\
              [capabilities]\ncalls = [{calls}]\n\n[[space]]\nid = \"{id}\"\n{more}"
         ),
     )
     .unwrap();
     std::fs::write(src.join("ui/page.html"), "<!doctype html>").unwrap();
     let out = dir.join(format!("{id}.hxext"));
-    harnix_package::package::zip_dir(&src, &out).unwrap();
+    harnix_pkg::package::zip_dir(&src, &out).unwrap();
     out
 }
+
+/// The tests set the process's directory and state directory: one at a time.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn listed<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
     list["packages"].as_array()?.iter().find(|a| a["id"] == id)
@@ -37,6 +40,7 @@ fn listed<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
 
 #[tokio::test]
 async fn a_package_is_installed_registered_switched_and_taken_out() {
+    let _one = ONE_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
     std::env::set_current_dir(dir.path()).unwrap();
     std::env::set_var("HARNIX_STATE_DIR", dir.path().join("state"));
@@ -105,4 +109,63 @@ async fn a_package_is_installed_registered_switched_and_taken_out() {
     assert!(listed(&list, "acme.board").is_none());
     assert!(list["registered"].as_array().unwrap().is_empty(), "{list}");
     kernel.shutdown().await;
+}
+
+/// `installFile {replace}`: refused without `dev`; with it, the installed package of that id is
+/// replaced the update's way, its data kept, and a version that is not new is replaced too.
+#[tokio::test]
+async fn replace_needs_dev_and_keeps_the_data() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for dev in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        std::env::set_var("HARNIX_STATE_DIR", dir.path().join("state"));
+        let app = harnix::App::builder()
+            .extensions(harnix::first_party::standard_with(harnix::first_party::packages()));
+        let profile = format!("[ext.packages]\ndev = {dev}\n");
+        let kernel = harnix::testing::Kernel::start_with(app, dir.path(), Some(&profile)).await.expect("starts");
+        let device = Subject::device("d");
+        let call = |method: &'static str, params: Value| {
+            let kernel = &kernel;
+            let device = device.clone();
+            async move { kernel.call(device, method, params).await }
+        };
+        let board = package(dir.path(), "acme.board", &[], "");
+        if !dev {
+            let e = call("packages.installFile", json!({"path": board, "replace": true})).await.unwrap_err();
+            assert_eq!(e.code, codes::REFUSED);
+            assert!(e.message.contains("dev = true"), "{}", e.message);
+            assert!(!dir.path().join("state/ext/acme.board").exists());
+            kernel.shutdown().await;
+            continue;
+        }
+        // Not installed yet: `replace` installs.
+        call("packages.installFile", json!({"path": board, "replace": true})).await.unwrap();
+        let data = dir.path().join("state/ext/acme.board/run/data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("keep.txt"), "kept").unwrap();
+        // Without `replace`, a second install is still refused.
+        let e = call("packages.installFile", json!({"path": board})).await.unwrap_err();
+        assert_eq!(e.code, codes::REFUSED);
+        // The same version over itself.
+        let again = call("packages.installFile", json!({"path": board, "replace": true})).await.unwrap();
+        assert_eq!((again["id"].as_str(), again["version"].as_str(), again["source"].as_str()), (Some("acme.board"), Some("1.0.0"), Some("file")), "{again}");
+        assert_eq!(std::fs::read_to_string(data.join("keep.txt")).unwrap(), "kept");
+        assert!(dir.path().join("state/ext/acme.board/1.0.0/harnix-ext.toml").exists());
+        assert!(!dir.path().join("state/ext/acme.board/1.0.0.replaced").exists());
+        // Another version: the old one's files go.
+        let src = dir.path().join("src-acme.board/harnix-ext.toml");
+        let manifest = std::fs::read_to_string(&src).unwrap().replace("1.0.0", "1.1.0");
+        std::fs::write(&src, manifest).unwrap();
+        let next = dir.path().join("next.hxext");
+        harnix_pkg::package::zip_dir(&dir.path().join("src-acme.board"), &next).unwrap();
+        let moved = call("packages.installFile", json!({"path": next, "replace": true})).await.unwrap();
+        assert_eq!(moved["version"], "1.1.0");
+        assert!(!dir.path().join("state/ext/acme.board/1.0.0").exists());
+        assert_eq!(std::fs::read_to_string(data.join("keep.txt")).unwrap(), "kept");
+        let list = call("packages.list", json!({})).await.unwrap();
+        let entry = listed(&list, "acme.board").expect("listed");
+        assert_eq!((entry["version"].as_str(), entry["enabled"].as_bool()), (Some("1.1.0"), Some(true)), "{entry}");
+        kernel.shutdown().await;
+    }
 }

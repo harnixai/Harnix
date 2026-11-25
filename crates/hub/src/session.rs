@@ -26,6 +26,8 @@ pub(crate) struct QueueItem {
     /// The calls the send was made on behalf of, the sender's own included: what the turn it
     /// starts is on behalf of.
     pub chain: harnix_kernel::Chain,
+    /// Who the turn it starts is on behalf of, as its record says (`wire::TurnRecord::origin`).
+    pub origin: Option<String>,
 }
 
 impl QueueItem {
@@ -90,6 +92,10 @@ pub(crate) struct SessionState {
     /// The running turn's answer and tool calls, as its events went by: what settling reports as
     /// `outcome.text` and `outcome.tool_calls` (ipdrun-41).
     pub answer: Answer,
+    /// What the running turn came to so far, for its record.
+    pub tally: crate::tally::Tally,
+    /// The project the session works in, as the engine last said: what its turns' records name.
+    pub project_root: Option<String>,
 }
 
 /// What a turn said, which tools it called and which files they wrote, gathered from its events.
@@ -174,8 +180,19 @@ pub(crate) async fn route_event(
     if extension {
         state.replay.hold_to(crate::links::EXTENSION_BUFFER_FRAMES);
     }
+    if state.running_turn.is_some() && !turn_id.is_empty() {
+        state.tally.take(kind, crate::now_ms());
+    }
     match kind {
-        SessionEventKind::Compacted => state.compacted = true,
+        // The transcript is the compacted one from here, shorter than where the turn began: the
+        // turn's history is cut where the compaction left it, and its frames before are in that.
+        SessionEventKind::Compacted { .. } => {
+            state.compacted = true;
+            if let Some(after) = event.get("messages_after").and_then(Value::as_u64) {
+                state.replay.clear();
+                state.history_total_before_turn = after;
+            }
+        }
         // What was drawn past the point it went back to is gone, its frames with it; the frame
         // itself goes to whoever watches, and no one catches up on it.
         SessionEventKind::Rewound { messages } => {
@@ -312,8 +329,18 @@ impl Hub {
     ) -> Result<Option<u64>, RpcError> {
         let session_id = key.1.as_str();
         let subscribed = {
-            let guard = self.inner.lock().await;
-            guard.sessions.get(key).is_some_and(|s| s.subscribed)
+            let mut guard = self.inner.lock().await;
+            let root = info.project_root().and_then(Value::as_str).map(str::to_string);
+            match guard.sessions.get_mut(key) {
+                Some(state) => {
+                    state.project_root = root;
+                    state.subscribed
+                }
+                None => {
+                    guard.sessions.entry(key.clone()).or_default().project_root = root;
+                    false
+                }
+            }
         };
         if subscribed {
             return Ok(None);
@@ -532,6 +559,22 @@ mod tests {
         let resolved = SessionEventKind::AskResolved { prompt_id: "p1".into(), answered: false };
         route_event(&inner, "main", "s", "t", &resolved, json!({"kind": "prompt_resolved"}), false).await;
         assert_eq!(pending(&inner).await, ["p2"]);
+    }
+
+    /// A compaction in a running turn moves where its history is cut to what the compaction left,
+    /// and the frames before it, which that holds, are not caught up on.
+    #[tokio::test]
+    async fn a_compaction_cuts_the_turns_history_where_it_left_the_transcript() {
+        let inner = Arc::new(InnerLock::default());
+        let key = ("main".to_string(), "s".to_string());
+        route_event(&inner, "main", "s", "t", &asked("p1"), json!({"kind": "prompt"}), false).await;
+        inner.lock().await.sessions.get_mut(&key).unwrap().history_total_before_turn = 17;
+        let compacted = SessionEventKind::Compacted { tokens_before: Some(9000), tokens_after: Some(2000) };
+        route_event(&inner, "main", "s", "t", &compacted, json!({"kind": "compact", "messages_before": 17, "messages_after": 10}), false).await;
+        let guard = inner.lock().await;
+        let state = &guard.sessions[&key];
+        assert_eq!((state.history_total_before_turn, state.compacted), (10, true));
+        assert_eq!(state.replay.snapshot().len(), 1, "only the compaction's own frame");
     }
 
     /// The first answer claims its ask; a second while it is on its way, or one to an ask nobody

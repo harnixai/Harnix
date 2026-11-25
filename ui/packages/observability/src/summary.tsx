@@ -1,12 +1,16 @@
 /**
- * The usage summary (`UsageSummaryTab`, for whoever has a page for it): what every session of every instance has used
- * over the last days — totals, a bar a day, and tables by project, by day and by model — summed from
- * the recordings (`observability.usage.daily`), and below them the sections other packages add to
- * the point this package defines, `observability.usage.section` (the flows, by flow).
+ * The usage summary (`UsageSummaryTab`, for whoever has a page for it): what was used over the last
+ * days — totals, a bar a day, and tables by project, by day and by model — and below them the
+ * sections other packages add to the point this package defines, `observability.usage.section`
+ * (the flows, by flow).
  *
- * A recording covers a session's latest run only, so these are not totals over every run; a
- * sleeping instance gives what was read of it before. The sessions asked about are those the
- * instances list (`harnix.instances`, `harnix.instances.sessions`) that were active in the window.
+ * Where the product has the usage ledger (the `metrics` extension, in `harnix.hello`'s list), the
+ * figures are what was actually used since the ledger began (`metrics.usage`, `metrics.tools`,
+ * `ledger.tsx`), with the three-way split, tables by provider and by scene, and the slowest tools.
+ * Otherwise they are summed from the recordings (`observability.usage.daily`): a recording covers
+ * a session's latest run only, so these are not totals over every run; a sleeping instance gives
+ * what was read of it before. The sessions asked about are those the instances list
+ * (`harnix.instances`, `harnix.instances.sessions`) that were active in the window.
  */
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
@@ -23,6 +27,7 @@ import {
 } from "@harnix/core";
 import { Bars, Contributed, FigureTable, compact, millis, useContributions, useT, type FigureColumn, type HostApi } from "@harnix/react";
 
+import { hasLedger, readLedger, slowTools, type LedgerExtras, type LedgerTool } from "./ledger.tsx";
 import { Failure, type Observed } from "./shared.tsx";
 
 /** The point this package defines: a section of the 用量 tab. */
@@ -58,6 +63,10 @@ interface Summary {
   unread: string[];
   /** Sessions whose figures are the ones read before (their instance sleeps). */
   stale: number;
+  /** Where the figures come from: the usage ledger, or the recordings. */
+  source: "ledger" | "recordings";
+  /** What only the ledger says. */
+  extras?: LedgerExtras;
 }
 
 /** A topic's first value, or undefined when none comes in time. */
@@ -121,7 +130,22 @@ export async function readSummary(host: HostApi, offset: number, now = Date.now(
   );
   // The backend's window when it answered (the same unless a midnight came between).
   const window = windowDays(since, SUMMARY_DAYS, offset);
-  return { since, days: window, sessions, breakdown: breakdownUsage(sessions, window), unread: unread.sort(), stale };
+  return { since, days: window, sessions, breakdown: breakdownUsage(sessions, window), unread: unread.sort(), stale, source: "recordings" };
+}
+
+/** The summary from the usage ledger where the product has it, else from the recordings; a ledger
+ *  that does not answer falls back to the recordings too. */
+export async function readUsage(host: HostApi, offset: number, now = Date.now()): Promise<Summary> {
+  if (hasLedger(host)) {
+    try {
+      const read = await readLedger(host, SUMMARY_DAYS, offset);
+      const breakdown: UsageBreakdown = { totals: read.totals, byProject: read.byProject, byDay: read.byDay, byModel: read.byModel };
+      return { since: read.since, days: read.days, sessions: [], breakdown, unread: [], stale: 0, source: "ledger", extras: read.extras };
+    } catch {
+      /* the recordings, then */
+    }
+  }
+  return readSummary(host, offset, now);
 }
 
 /** The last part of a path, for a project's name. */
@@ -140,7 +164,7 @@ export function UsageSummaryTab({ observed }: { observed: Observed }) {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    readSummary(host, localOffsetMinutes())
+    readUsage(host, localOffsetMinutes())
       .then((s) => alive && (setSummary(s), setError(null)))
       .catch((e: unknown) => alive && setError(e ?? "error"))
       .finally(() => alive && setLoading(false));
@@ -160,6 +184,13 @@ export function UsageSummaryTab({ observed }: { observed: Observed }) {
           {loading ? tr("usageAll.reading") : tr("usageAll.refresh")}
         </button>
       </div>
+      {summary?.source === "ledger" ? (
+        <div className="note" data-testid="usage-summary-ledger">
+          {summary.extras?.recordedSince
+            ? tr("usageAll.ledger", { since: new Date(summary.extras.recordedSince).toLocaleDateString() })
+            : tr("usageAll.ledgerEmpty")}
+        </div>
+      ) : null}
       {error ? <Failure error={error} testId="usage-summary-failed" /> : null}
       {summary ? <Figures summary={summary} /> : null}
       {context
@@ -170,7 +201,7 @@ export function UsageSummaryTab({ observed }: { observed: Observed }) {
           ))
         : null}
       <div className="note" data-testid="usage-summary-note">
-        {tr("usageAll.covers")}
+        {tr(summary?.source === "ledger" ? "usageAll.ledgerCovers" : "usageAll.covers")}
       </div>
     </div>
   );
@@ -217,6 +248,7 @@ function figureColumns<R extends UsageRow>(tr: ReturnType<typeof useT>, sessions
 function Figures({ summary }: { summary: Summary }) {
   const tr = useT();
   const { totals, byProject, byDay, byModel } = summary.breakdown;
+  const extras = summary.extras;
   const cells: [string, string, string][] = [
     ["sessions", tr("usageAll.col.sessions"), String(totals.sessions)],
     ["calls", tr("usageAll.col.calls"), totals.auxiliary ? `${totals.calls} +${totals.auxiliary}` : String(totals.calls)],
@@ -251,6 +283,7 @@ function Figures({ summary }: { summary: Summary }) {
         </div>
       ) : null}
       {summary.stale ? <div className="note">{tr("usageAll.stale", { count: summary.stale })}</div> : null}
+      {extras ? <LedgerNotes extras={extras} /> : null}
       <div className="label">{tr("usageAll.perDay")}</div>
       <Bars
         testId="usage-summary-bars"
@@ -281,6 +314,28 @@ function Figures({ summary }: { summary: Summary }) {
             columns={[named(tr("usageAll.col.model"), (r) => r.key || tr("usageAll.noModel")), ...rest]}
             sort={{ column: "total", descending: true }}
           />
+          {extras ? (
+            <>
+              <div className="label">{tr("usageAll.byProvider")}</div>
+              <FigureTable
+                testId="usage-by-provider"
+                rows={extras.byProvider}
+                rowKey={(r) => r.key}
+                dataKey={(r) => r.key}
+                columns={[named(tr("usageAll.col.provider"), (r) => r.key || tr("usageAll.noModel")), ...rest]}
+                sort={{ column: "total", descending: true }}
+              />
+              <div className="label">{tr("usageAll.byScene")}</div>
+              <FigureTable
+                testId="usage-by-scene"
+                rows={extras.byScene}
+                rowKey={(r) => r.key}
+                dataKey={(r) => r.key}
+                columns={[named(tr("usageAll.col.scene"), (r) => r.key || tr("usageAll.noScene")), ...rest]}
+                sort={{ column: "total", descending: true }}
+              />
+            </>
+          ) : null}
           <div className="label">{tr("usageAll.byDay")}</div>
           <FigureTable
             testId="usage-by-day"
@@ -290,8 +345,61 @@ function Figures({ summary }: { summary: Summary }) {
             columns={[named(tr("usageAll.col.day"), (r) => r.key), ...rest]}
             sort={{ column: "key", descending: true }}
           />
+          {extras && extras.tools.length ? <SlowTools tools={extras.tools} /> : null}
         </>
       )}
+    </>
+  );
+}
+
+/** What only the ledger says: the three-way split of the totals, records it lost, that it is off. */
+function LedgerNotes({ extras }: { extras: LedgerExtras }) {
+  const tr = useT();
+  const parts = extras.parts;
+  const sum = (u: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | undefined) =>
+    (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
+  return (
+    <>
+      {parts ? (
+        <div className="note" data-testid="usage-summary-parts">
+          {tr("usageAll.parts", {
+            own: compact(sum(parts.own)),
+            side: compact(sum(parts.side)),
+            delegates: compact(sum(parts.delegates)),
+            tasks: compact(sum(parts.tasks)),
+            unsplit: compact(sum(parts.unsplit)),
+          })}
+        </div>
+      ) : null}
+      {extras.dropped ? (
+        <div className="note warn" data-testid="usage-summary-dropped">
+          {tr("usageAll.dropped", { count: extras.dropped })}
+        </div>
+      ) : null}
+      {extras.enabled ? null : (
+        <div className="note warn" data-testid="usage-summary-off">
+          {tr("usageAll.ledgerOff")}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The tools slowest at their 95th percentile, with how often each failed. */
+function SlowTools({ tools }: { tools: readonly LedgerTool[] }) {
+  const tr = useT();
+  const ms = (v: number | null) => (v === null ? "—" : millis(v));
+  const columns: FigureColumn<LedgerTool>[] = [
+    { id: "name", label: tr("usageAll.col.tool"), value: (r) => r.name },
+    { id: "calls", label: tr("usageAll.col.calls"), numeric: true, value: (r) => r.calls, render: (r) => String(r.calls) },
+    { id: "errors", label: tr("usageAll.col.errorRate"), numeric: true, value: (r) => r.error_rate, render: (r) => `${Math.round(r.error_rate * 100)}%`, title: (r) => tr("obs.stat.errors", { count: r.errors }) },
+    { id: "p50", label: "p50", numeric: true, value: (r) => r.p50_ms ?? 0, render: (r) => ms(r.p50_ms) },
+    { id: "p95", label: "p95", numeric: true, value: (r) => r.p95_ms ?? 0, render: (r) => ms(r.p95_ms) },
+  ];
+  return (
+    <>
+      <div className="label">{tr("usageAll.slowTools")}</div>
+      <FigureTable testId="usage-slow-tools" rows={slowTools(tools)} rowKey={(r) => r.name} dataKey={(r) => r.name} columns={columns} sort={{ column: "p95", descending: true }} />
     </>
   );
 }

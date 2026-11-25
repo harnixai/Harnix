@@ -69,6 +69,14 @@ pub struct AuditEntry {
     /// The extension whose page in a frame made a device's call: `ext:<id>`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// The session's turn the call was made for, by its id: a call an extension's tool made, and
+    /// every call made while handling it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
+    /// The row says a call it lets through is worth keeping (`Access::consequential`), not only a
+    /// refusal: what a durable sink files.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub consequential: bool,
 }
 
 /// What a runtime change to the table was, as an entry's `decision`.
@@ -148,6 +156,8 @@ impl Audit {
             call_id: None,
             parent: None,
             via: None,
+            turn: None,
+            consequential: false,
         });
     }
 
@@ -159,6 +169,7 @@ impl Audit {
         decision: Decision,
         reason: Option<&'static str>,
         session: Option<String>,
+        consequential: bool,
     ) {
         self.push(AuditEntry {
             subject: cx.subject.label(),
@@ -170,6 +181,8 @@ impl Audit {
             call_id: Some(cx.call_id.get()),
             parent: cx.parent.map(|p| p.get()),
             via: cx.on_behalf_of.as_ref().map(|ext| format!("ext:{ext}")),
+            turn: cx.turn.as_ref().map(|t| t.turn_id.clone()),
+            consequential,
         });
     }
 
@@ -191,6 +204,8 @@ impl Audit {
             call_id: None,
             parent: None,
             via: None,
+            turn: None,
+            consequential: false,
         });
     }
 
@@ -238,8 +253,8 @@ mod tests {
         let audit = Audit::default();
         let root = CallContext::root(Subject::Device { id: "d".into() }, None);
         let child = root.child(&harnix_contract::ExtId::native("system").unwrap(), false);
-        audit.record_call(&root, "system.compact", Decision::Allow, None, None);
-        audit.record_call(&child, "engine.session.compact", Decision::Allow, None, None);
+        audit.record_call(&root, "system.compact", Decision::Allow, None, None, false);
+        audit.record_call(&child, "engine.session.compact", Decision::Allow, None, None, false);
         let [inner, outer] = [&audit.recent(2)[0], &audit.recent(2)[1]];
         assert_eq!(outer.call_id, Some(root.call_id.get()));
         assert_eq!(outer.parent, None);
@@ -247,5 +262,20 @@ mod tests {
         assert_eq!(inner.subject, "ext:system");
         let json = serde_json::to_value(outer).unwrap();
         assert!(json.get("parent").is_none(), "{json}");
+        assert!(json.get("turn").is_none(), "a call made for no turn says none: {json}");
+    }
+
+    /// A call made for a turn, and one made while handling it, say which turn.
+    #[test]
+    fn a_call_made_for_a_turn_is_recorded_with_it() {
+        let audit = Audit::default();
+        let turn = harnix_kernel::TurnRef::new("main", "s", "t1");
+        let root = CallContext::root(Subject::extension(harnix_contract::ExtId::native("acme").unwrap()), None)
+            .for_turn(Some(turn));
+        let child = root.child(&harnix_contract::ExtId::native("system").unwrap(), false);
+        audit.record_call(&child, "engine.session.compact", Decision::Refuse("no"), None, Some("s".into()), false);
+        let entry = &audit.recent(1)[0];
+        assert_eq!(entry.turn.as_deref(), Some("t1"));
+        assert_eq!(serde_json::to_value(entry).unwrap()["turn"], "t1");
     }
 }

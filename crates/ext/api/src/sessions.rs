@@ -37,10 +37,12 @@ pub struct SessionSpec {
     model: Option<String>,
     effort: Option<String>,
     permission_mode: Option<String>,
-    permission_rules: Option<Value>,
+    ask: Vec<String>,
+    deny: Vec<String>,
     output_schema: Option<Value>,
     recording: Option<String>,
     session_id: Option<String>,
+    token_budget: Option<u64>,
 }
 
 impl SessionSpec {
@@ -98,13 +100,26 @@ impl SessionSpec {
         self
     }
 
+    /// The session's permission mode (`default`, `acceptEdits`, `plan`, `dontAsk`,
+    /// `bypassPermissions`). It can only be narrower than the settings': a wider one is held to
+    /// theirs.
     pub fn permission_mode(mut self, mode: &str) -> Self {
         self.permission_mode = Some(mode.to_string());
         self
     }
 
-    pub fn permission_rules(mut self, rules: Value) -> Self {
-        self.permission_rules = Some(rules);
+    /// Tools to be asked about before every call, as permission rules: a tool's name
+    /// (`Write`), a namespace for every tool under it (`mcp__db`), or a tool with what its call
+    /// must match (`Bash(git push:*)`). Added to the settings' own.
+    pub fn ask<S: Into<String>>(mut self, rules: impl IntoIterator<Item = S>) -> Self {
+        self.ask.extend(rules.into_iter().map(Into::into));
+        self
+    }
+
+    /// Tools refused, as permission rules in the same form. Added to the settings' own. There is
+    /// no way to allow more than the settings do from here: a session can only be narrower.
+    pub fn deny<S: Into<String>>(mut self, rules: impl IntoIterator<Item = S>) -> Self {
+        self.deny.extend(rules.into_iter().map(Into::into));
         self
     }
 
@@ -120,6 +135,41 @@ impl SessionSpec {
         self
     }
 
+    /// The tokens the session may spend from its creation on (the engine's
+    /// `session.token_budget`: input, cache written and output). Spent, each of its turns ends
+    /// with `stop_reason: "budget_exceeded"` and calls no model. It can only be narrower than the
+    /// settings'.
+    pub fn token_budget(mut self, tokens: u64) -> Self {
+        self.token_budget = Some(tokens);
+        self
+    }
+
+    /// What the session decides for itself over the settings: its reasoning effort, its
+    /// permission mode and rules, its token budget.
+    fn settings(&self) -> Option<Value> {
+        let mut settings = serde_json::Map::new();
+        if let Some(effort) = &self.effort {
+            settings.insert("model".into(), json!({"effort": effort}));
+        }
+        if let Some(tokens) = self.token_budget {
+            settings.insert("session".into(), json!({"token_budget": tokens}));
+        }
+        let mut permissions = serde_json::Map::new();
+        if let Some(mode) = &self.permission_mode {
+            permissions.insert("mode".into(), json!(mode));
+        }
+        if !self.ask.is_empty() {
+            permissions.insert("ask".into(), json!(self.ask));
+        }
+        if !self.deny.is_empty() {
+            permissions.insert("deny".into(), json!(self.deny));
+        }
+        if !permissions.is_empty() {
+            settings.insert("permissions".into(), Value::Object(permissions));
+        }
+        (!settings.is_empty()).then_some(Value::Object(settings))
+    }
+
     fn params(&self) -> Value {
         let mut options = serde_json::Map::new();
         let mut put = |k: &str, v: Option<Value>| {
@@ -129,9 +179,7 @@ impl SessionSpec {
         };
         put("provider", self.provider.clone().map(Value::from));
         put("model", self.model.clone().map(Value::from));
-        put("effort", self.effort.clone().map(Value::from));
-        put("permission_mode", self.permission_mode.clone().map(Value::from));
-        put("permission_rules", self.permission_rules.clone());
+        put("settings", self.settings());
         put("output_schema", self.output_schema.clone());
         put("recorder", self.recording.clone().map(|name| json!({"name": name})));
         let mut params = json!({"options": options});
@@ -879,8 +927,18 @@ mod tests {
             json!({"space": "work", "scene": "code", "options": {"model": "m", "recorder": {"name": "r"}}})
         );
         // Its own reasoning effort goes to the engine with the rest of its options.
-        assert_eq!(SessionSpec::new().effort("high").params(), json!({"options": {"effort": "high"}}));
+        assert_eq!(SessionSpec::new().effort("high").params(), json!({"options": {"settings": {"model": {"effort": "high"}}}}));
+        let guarded = SessionSpec::new().permission_mode("acceptEdits").ask(["Write", "mcp__db"]).deny(["Bash(rm:*)"]);
+        assert_eq!(
+            guarded.params(),
+            json!({"options": {"settings": {"permissions": {"mode": "acceptEdits", "ask": ["Write", "mcp__db"], "deny": ["Bash(rm:*)"]}}}})
+        );
         assert_eq!(SessionSpec::new().session_id("abc").params(), json!({"options": {}, "session_id": "abc"}));
+        // Its token budget is a setting of its own too.
+        assert_eq!(
+            SessionSpec::new().token_budget(300_000).effort("low").params(),
+            json!({"options": {"settings": {"model": {"effort": "low"}, "session": {"token_budget": 300_000}}}})
+        );
     }
 
     #[tokio::test]

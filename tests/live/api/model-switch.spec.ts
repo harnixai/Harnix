@@ -45,17 +45,18 @@ test("with model_switch, a space changes its own session's model", TAGS, async (
 test("a space changes its own session's effort and thinking, and gives them back to the settings", TAGS, async () => {
   const api = await connect(backend);
   try {
-    const created = await api.call("harnix.session.create", { space: "fleet", options: { effort: "low" } });
+    // The session's own layer of settings: Agix 0.4 takes effort there, not as an option of its own.
+    const created = await api.call("harnix.session.create", { space: "fleet", options: { settings: { model: { effort: "low" } } } });
     const session = { instance: created.instance, session_id: created.session_id, space: "fleet" };
     // Given when it was made: the session's own.
     const made = await api.call("engine.session.get", session).catch(() => null);
     if (made?.reasoning) expect(made.reasoning).toMatchObject({ effort: "low", effort_source: "session" });
     // Changed alone: the model is left as it is.
-    const changed = await api.call("harnix.session.setModel", { ...session, effort: "max", thinking_mode: "off" });
-    expect(changed).toMatchObject({ session_id: session.session_id, effort: "max", thinking_mode: "off" });
+    const changed = await api.call("harnix.session.setModel", { ...session, effort: "max", thinking: "off" });
+    expect(changed).toMatchObject({ session_id: session.session_id, effort: "max", thinking: "off" });
     // `null` gives one back.
     const back = await api.call("harnix.session.setModel", { ...session, effort: null });
-    expect(back).toMatchObject({ effort: null, thinking_mode: "off" });
+    expect(back).toMatchObject({ effort: null, thinking: "off" });
     // Nothing to change is refused, and so is an effort the engine does not know.
     expect((await api.refused("harnix.session.setModel", session))?.code).toBe(INVALID_PARAMS);
     expect((await api.refused("harnix.session.setModel", { ...session, effort: "extreme" }))?.code).toBe(INVALID_PARAMS);

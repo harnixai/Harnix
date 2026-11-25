@@ -76,16 +76,16 @@ test("a branded product keeps its own directory in each project: the engine's pr
     const at = { project_root: project };
     const field = async (key: string) => (await api.call("settings.describe", at)).fields.find((f: { key: string }) => f.key === key);
     mkdirSync(join(project, ".harnix"));
-    writeFileSync(join(project, ".harnix", "settings.json"), JSON.stringify({ permission_rules: [{ tool: "Bash(curl:*)", action: "deny" }] }));
+    writeFileSync(join(project, ".harnix", "settings.json"), JSON.stringify({ permissions: { deny: ["Bash(curl:*)"] } }));
     mkdirSync(join(project, ".acme"));
-    writeFileSync(join(project, ".acme", "settings.json"), JSON.stringify({ permission_rules: [{ tool: "Bash(wget:*)", action: "deny" }] }));
-    const read = await field("permission_rules");
+    writeFileSync(join(project, ".acme", "settings.json"), JSON.stringify({ permissions: { deny: ["Bash(wget:*)"] } }));
+    const read = await field("permissions.deny");
     expect(read.source).toBe("project");
     expect(JSON.stringify(read.tiers.project)).toContain("wget");
     expect(JSON.stringify(read.tiers.project)).not.toContain("curl");
     expect((await api.call("settings.describe", at)).paths.project).toBe(join(project, ".acme", "settings.json"));
     rmSync(join(project, ".harnix"), { recursive: true });
-    await api.call("settings.write", { tier: "project", changes: { permission_rules: [{ tool: "Bash(rm:*)", action: "deny" }] }, ...at });
+    await api.call("settings.write", { tier: "project", changes: { "permissions.deny": ["Bash(rm:*)"] }, ...at });
     expect(readFileSync(join(project, ".acme", "settings.json"), "utf8")).toContain("Bash(rm:*)");
 
     // A task's process directory, and the one line the flow adds to the directory's `.gitignore`.

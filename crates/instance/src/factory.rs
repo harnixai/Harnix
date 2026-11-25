@@ -25,7 +25,6 @@ pub struct Facts {
     /// The scene `session.create` uses when it names none.
     pub scene: Option<String>,
     pub model: Option<String>,
-    pub has_credentials: bool,
 }
 
 impl Facts {
@@ -44,7 +43,6 @@ impl From<&Engine> for Facts {
             active_scenes: engine.active_scenes.clone(),
             scene: Some(engine.scene.clone()),
             model: Some(engine.model.clone()),
-            has_credentials: engine.has_credentials,
         }
     }
 }
@@ -106,6 +104,9 @@ pub struct Factory {
     /// The directory every engine this process builds or spawns keeps in a project, and the name
     /// it goes by: the product's (`[brand]`). An attached daemon is somebody else's, named by them.
     pub names: harnix_engine_api::ProductNames,
+    /// The product's store of the model providers' keys, which every engine this process builds or
+    /// spawns asks. `None`: the environment only.
+    pub keys: Option<Arc<harnix_engine::ProviderKeys>>,
 }
 
 /// The hub's turns, as an engine's tool calls read them.
@@ -120,7 +121,11 @@ impl harnix_engine_link::ChainSource for TurnSource {
 impl Factory {
     pub fn new(credential: Resolve) -> anyhow::Result<Self> {
         let program = std::env::current_exe()?;
-        let socket_dir = std::env::temp_dir().join(format!("harnix-{}", std::process::id()));
+        // One directory a factory: a factory dropped takes its directory with it, and another in
+        // the same process (the tests make many) must not lose its own.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let socket_dir = std::env::temp_dir().join(format!("harnix-{}-{n}", std::process::id()));
         create_private_dir(&socket_dir)?;
         Ok(Self {
             program,
@@ -131,6 +136,7 @@ impl Factory {
             recording: Recording::new(None),
             turns: Arc::default(),
             names: harnix_engine_api::ProductNames::default(),
+            keys: None,
         })
     }
 
@@ -162,10 +168,13 @@ impl Factory {
         // `main` is built here and not through `build_with`: Harnix's defaults are written for it
         // too, its engine root being Harnix's own.
         std::fs::create_dir_all(&data_root)?;
-        harnix_defaults(id, &data_root);
+        self.harnix_defaults(id, &data_root);
         let host = HostSide::new(id, self.chains(), &contrib).map_err(anyhow::Error::msg)?;
         let profile = engine_scenes(id, profile, host.layers())?;
-        let engine = Engine::start(EngineConfig::from_profile(&profile, &data_root).named(&self.names)).await?;
+        let mut config = EngineConfig::from_profile(&profile, &data_root).named(&self.names);
+        config.keys = self.keys.clone().map(|keys| keys as Arc<dyn harnix_engine::KeyLookup>);
+        config.plugins = harnix_engine::write_agent_packages(&data_root, contrib.agent_packages())?;
+        let engine = Engine::start(config).await?;
         let facts = Facts::from(&engine);
         let here = InProcessEngine::start(engine, id, host).await?;
         let recorder = self.recording.of(id, Some(data_root.join("recordings")));
@@ -201,13 +210,10 @@ impl Factory {
         template: Option<&InstanceTemplate>,
     ) -> anyhow::Result<Built> {
         std::fs::create_dir_all(&data_root)?;
-        if !matches!(carrier, TemplateCarrier::Attach(_)) {
-            harnix_engine::strip_package_skills(&data_root);
-        }
         // Not for an engine somebody else runs: its settings are theirs. One built in this process
         // has them written by `in_process`.
         if matches!(carrier, TemplateCarrier::Spawn { .. }) {
-            harnix_defaults(id, &data_root);
+            self.harnix_defaults(id, &data_root);
         }
         if template.is_some_and(|t| t.inherit_providers) {
             if let Err(e) = self.inherit(&data_root) {
@@ -216,7 +222,7 @@ impl Factory {
         }
         let reap_on_stop = template.is_some_and(|t| t.reap_on_stop);
         if reap_on_stop {
-            crate::reap::engine_reaps(&data_root)?;
+            harnix_engine::tiers::engine_reaps(&data_root)?;
         }
         match carrier {
             TemplateCarrier::InProcess { engine } => {
@@ -238,6 +244,12 @@ impl Factory {
                 let host = HostSide::new(id, self.chains(), &contrib).map_err(anyhow::Error::msg)?;
                 let engine = &engine_scenes(id, engine, host.layers())?;
                 let mut argv = daemon_args(engine, &data_root, &socket);
+                if let Some(keys) = &self.keys {
+                    argv.extend(["--keys".to_string(), keys.place().to_arg()]);
+                }
+                for dir in harnix_engine::write_agent_packages(&data_root, contrib.agent_packages())? {
+                    argv.extend(["--plugin".to_string(), dir.display().to_string()]);
+                }
                 // This binary's daemon holds the instance's lock on its data root (ipdrun-08); a
                 // program of somebody else's gets the arguments it always got.
                 let lock = program.is_none().then(|| {
@@ -255,11 +267,6 @@ impl Factory {
                 } else {
                     SpawnOptions::default()
                 };
-                // Before the daemon reads its settings: what 0.4.3 wrote there to reach the
-                // packages' tools over MCP goes.
-                if let Err(e) = crate::servers::forget(&data_root) {
-                    tracing::warn!(instance = id, error = %e, "the MCP servers 0.4.3 wrote were not taken out");
-                }
                 // Its sessions record where its settings say, or under its data root, as the ones of
                 // an engine in this process do.
                 options.recorder = Some(self.recording.of(id, Some(data_root.join("recordings"))));
@@ -278,7 +285,6 @@ impl Factory {
                     active_scenes: harnix_engine::active_scenes(&engine.scene, &engine.scenes),
                     scene: Some(engine.scene.clone()),
                     model: Some(engine.model.clone()),
-                    ..Facts::default()
                 };
                 Ok(Built::supervised(daemon, facts))
             }
@@ -329,7 +335,7 @@ impl Factory {
 
     fn inherit(&self, data_root: &Path) -> std::io::Result<bool> {
         match &self.providers_from {
-            Some(from) => crate::inherit::merge(from, data_root),
+            Some(from) => harnix_engine::tiers::inherit_providers(from, data_root),
             None => Ok(false),
         }
     }
@@ -376,16 +382,19 @@ fn daemon_args(engine: &EngineProfile, data_root: &Path, socket: &Path) -> Vec<S
         scene,
         "--model".into(),
         engine.model.clone(),
-        "--max-tokens".into(),
-        engine.max_tokens.to_string(),
-        "--session-cap".into(),
-        engine.session_cap.to_string(),
-        "--session-idle-timeout".into(),
-        engine.session_idle_timeout_secs.to_string(),
-        "--permission-prompt-timeout".into(),
-        engine.permission_prompt_timeout_secs.to_string(),
         "--exit-with-stdin".into(),
     ];
+    let given = [
+        ("--max-tokens", engine.max_tokens.map(|n| n.to_string())),
+        ("--session-cap", engine.session_cap.map(|n| n.to_string())),
+        ("--session-idle-timeout", engine.session_idle_timeout_secs.map(|n| n.to_string())),
+        ("--permission-prompt-timeout", engine.permission_prompt_timeout_secs.map(|n| n.to_string())),
+    ];
+    for (flag, value) in given {
+        if let Some(value) = value {
+            argv.extend([flag.to_string(), value]);
+        }
+    }
     if !scenes.is_empty() {
         argv.push("--scenes".into());
         argv.push(scenes.join(","));
@@ -399,11 +408,23 @@ fn names_args(names: &harnix_engine_api::ProductNames) -> [String; 4] {
     ["--project-dir".into(), names.project_dir().into(), "--product-name".into(), names.product_name().into()]
 }
 
-/// What an instance of Harnix's own starts with where the engine's default is not Harnix's
-/// (`defaults`). Not written is not fatal: the engine's own default stands.
-fn harnix_defaults(id: &str, data_root: &Path) {
-    if let Err(e) = crate::defaults::telemetry_off(data_root) {
-        tracing::warn!(instance = id, error = %e, "the telemetry default was not written");
+impl Factory {
+    /// What an instance of Harnix's own starts with: its settings files moved to the keys the
+    /// engine reads, if they were written for an engine before 0.4, and Harnix's defaults where
+    /// the engine's are not Harnix's. Neither is fatal: the engine says what it could not read
+    /// (`daemon.doctor`), and its own default stands.
+    fn harnix_defaults(&self, id: &str, data_root: &Path) {
+        match harnix_engine::tiers::migrate(data_root, self.keys.as_deref()) {
+            Ok(moved) => {
+                for note in moved {
+                    tracing::info!(instance = id, "settings moved for the engine: {note}");
+                }
+            }
+            Err(e) => tracing::warn!(instance = id, error = %e, "the settings written for an older engine were not moved"),
+        }
+        if let Err(e) = harnix_engine::tiers::telemetry_off(data_root) {
+            tracing::warn!(instance = id, error = %e, "the telemetry default was not written");
+        }
     }
 }
 
@@ -579,7 +600,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (system, instance) = (dir.path().join("system"), dir.path().join("instance"));
         std::fs::create_dir_all(&system).unwrap();
-        std::fs::write(system.join("settings.json"), r#"{"providers": {"a": {"api_type": "anthropic"}}}"#).unwrap();
+        std::fs::write(system.join("settings.json"), r#"{"providers": [{"id": "a", "api": "anthropic"}]}"#).unwrap();
         let mut factory = Factory::new(Arc::new(|_: &str| None)).unwrap();
         let built = Facts {
             data_root: instance.clone(),

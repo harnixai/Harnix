@@ -1,0 +1,184 @@
+/* Devtools: the left column's panes and sessions, the centre's pane. Colours only from tokens. */
+
+.hx-dev,
+.hx-dev-pane-body,
+.hx-dev-section,
+.hx-dev-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hx-dev {
+  padding: 16px 20px;
+  gap: 12px;
+  overflow: auto;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.hx-dev-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hx-dev-head h2 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--label-primary);
+}
+
+.hx-dev-section + .hx-dev-section {
+  border-top: 1px solid var(--border-l1);
+  padding-top: 12px;
+}
+
+.hx-dev-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-secondary);
+}
+
+.hx-dev-faint {
+  color: var(--label-caption);
+  font-size: 12px;
+}
+
+.hx-dev-error {
+  color: var(--state-error);
+  font-size: 12px;
+}
+
+.hx-dev-bar,
+.hx-dev-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hx-dev-bar > .hx-dev-label {
+  flex: 1;
+}
+
+.hx-dev-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--label-secondary);
+  min-width: 0;
+}
+
+.hx-dev-wide {
+  flex-basis: 100%;
+}
+
+.hx-dev-field textarea,
+.hx-dev-field input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.hx-dev-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--label-secondary);
+}
+
+.hx-dev-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hx-dev-row {
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.hx-dev-time {
+  color: var(--label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hx-dev-kind {
+  color: var(--label-secondary);
+}
+
+.hx-dev-json {
+  max-height: 420px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.hx-dev-bad {
+  border-color: var(--state-error);
+}
+
+.hx-dev-panes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hx-dev-pane,
+.hx-dev-session {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--label-primary);
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.hx-dev-pane:hover,
+.hx-dev-session:hover {
+  background: var(--interactive-hover);
+}
+
+.hx-dev-pane.on,
+.hx-dev-session.on {
+  background: var(--state-info-soft);
+}
+
+.hx-dev-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-secondary);
+}
+
+.hx-dev-sessions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hx-dev-session-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

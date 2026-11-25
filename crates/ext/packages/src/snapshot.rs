@@ -51,7 +51,7 @@ pub(crate) async fn snapshot(state: &State, fresh: bool) -> Value {
     let mut packages = Vec::with_capacity(installed.len());
     let mut statuses = HashMap::new();
     for r in &installed {
-        let app_dir = state.package_dir(&r.id);
+        let package_dir = state.package_dir(&r.id);
         let cached = if reuse { lock(&state.looked).status.get(&r.id).cloned() } else { None };
         let (status, kept) = match cached {
             Some(cached) => cached,
@@ -75,7 +75,7 @@ pub(crate) async fn snapshot(state: &State, fresh: bool) -> Value {
             source: r.parts.get("source").cloned().unwrap_or(json!("file")),
             data_bytes: kept,
             runtime: PackageRuntime::read(status),
-            ext: described(state, r, &app_dir),
+            ext: described(state, r, &package_dir),
             sandbox: sandbox.as_ref().map(|s| s.mode.clone()),
             revoked: r.revoked.clone(),
             reason: r.reason.clone(),
@@ -101,12 +101,12 @@ pub(crate) async fn snapshot(state: &State, fresh: bool) -> Value {
 }
 
 /// What an installed version's manifest describes, read once per id and version.
-fn described(state: &State, record: &InstallRecord, app_dir: &Path) -> Option<PackageDescribed> {
+fn described(state: &State, record: &InstallRecord, package_dir: &Path) -> Option<PackageDescribed> {
     let key = (record.id.clone(), record.version.clone());
     if let Some(described) = lock(&state.looked).described.get(&key) {
         return described.clone();
     }
-    let described = harnix_package::acquire::describe(&app_dir.join(&record.version));
+    let described = harnix_pkg::acquire::describe(&package_dir.join(&record.version));
     // One that does not read yet (being unpacked, or broken) is asked again next time.
     if described.is_null() {
         return None;

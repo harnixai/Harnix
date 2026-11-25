@@ -130,7 +130,7 @@ messages: unknown[], model: string, max_tokens: number,
 /**
  * The engine's.
  */
-thinking_mode: unknown, 
+thinking: unknown, 
 /**
  * The engine's; `null` when none was set.
  */
@@ -196,7 +196,7 @@ export type Envelope = {
 /**
  * `initial`, `changed`, or `detail`.
  */
-reason: string, turn: number, step: number, ts: number, provider: string, model: string, max_tokens: number, thinking_mode: unknown, system: Array<SystemBlock>, tools: unknown[], };
+reason: string, turn: number, step: number, ts: number, provider: string, model: string, max_tokens: number, thinking: unknown, system: Array<SystemBlock>, tools: unknown[], };
 
 /**
  * What one session has used this run, per Agent: its own figures first, then each sub-agent's.

@@ -29,7 +29,7 @@ test.afterEach(() => api?.close());
 test("interrupt stops the running turn, drops the queue behind it, and runs next", TAGS, async () => {
   const { session_id } = await api.call("harnix.session.create", {
     project_root: api.project,
-    options: { recorder: { name: "asks-permission" }, permission_mode: "default" },
+    options: { recorder: { name: "asks-permission" }, settings: { permissions: { mode: "default" } } },
   });
   try {
     await api.call("harnix.session.attach", { session_id });
@@ -76,7 +76,7 @@ test("interrupt stops the running turn, drops the queue behind it, and runs next
 test("a steer followed by an interrupt: records whether the engine gives the message back or runs it", TAGS, async ({}, testInfo) => {
   const { session_id } = await api.call("harnix.session.create", {
     project_root: api.project,
-    options: { recorder: { name: "asks-permission" }, permission_mode: "default" },
+    options: { recorder: { name: "asks-permission" }, settings: { permissions: { mode: "default" } } },
   });
   try {
     await api.call("harnix.session.attach", { session_id });
@@ -115,7 +115,7 @@ test("an on_busy that is not one of the four is refused before anything is sent"
 test("a queued message is edited in place before it runs; one that has gone is refused", TAGS, async () => {
   const { session_id } = await api.call("harnix.session.create", {
     project_root: api.project,
-    options: { recorder: { name: "asks-permission" }, permission_mode: "default" },
+    options: { recorder: { name: "asks-permission" }, settings: { permissions: { mode: "default" } } },
   });
   try {
     await api.call("harnix.session.attach", { session_id });

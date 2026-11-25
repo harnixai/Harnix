@@ -29,6 +29,14 @@ describe("failureClass", () => {
     expect(failureClass(failureFacts(engine("engine_unreachable")))).toBe("engine_down");
   });
 
+  it("no provider in the route reachable is its own class; a busy session says whether a turn or background tasks hold it", () => {
+    expect(failureClass(failureFacts(engine("providers_unavailable")))).toBe("providers_unavailable");
+    const busy = (reason: string) => ({ code: -32015, message: "busy", data: { reason } });
+    expect(failureClass(failureFacts(busy("turn_running")))).toBe("session_busy_turn");
+    expect(failureClass(failureFacts(busy("background_tasks")))).toBe("session_busy_background");
+    expect(failureClass(failureFacts(busy("importing")))).toBeUndefined();
+  });
+
   it("no credentials is no model, whatever kind the engine put on it", () => {
     expect(failureClass(failureFacts(engine("no_credentials", "provider `default` has no key")))).toBe("no_model");
     expect(failureClass(failureFacts(engine("model_error", "missing api_key")))).toBe("no_model");

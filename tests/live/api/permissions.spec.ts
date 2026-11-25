@@ -5,7 +5,7 @@
 // a silent success rather than an error, because two people looking at the
 // same session both pressing "allow" is a normal thing to happen.
 //
-// # `permission_mode` is what turns any of this on
+// # `settings.permissions.mode` is what turns any of this on
 //
 // A session created without it gets the engine's `AllowAllPermission`: every
 // tool call proceeds and **no ask is ever emitted**. These tests used to
@@ -34,7 +34,7 @@ defineSuite("permissions", { feature: "sessions" }, {
       const created = await client.call("harnix.session.create", {
         scene: "harnix",
         project_root: client.project,
-        options: { permission_mode: "default" },
+        options: { settings: { permissions: { mode: "default" } } },
       }).catch(() => null);
       if (!created) inconclusive("no harnix scene in this build, so no tool to ask about");
 
@@ -95,7 +95,7 @@ defineSuite("permissions", { feature: "sessions" }, {
       const created = await client.call("harnix.session.create", {
         scene: "harnix",
         project_root: client.project,
-        options: { permission_mode: "default" },
+        options: { settings: { permissions: { mode: "default" } } },
       }).catch(() => null);
       if (!created) inconclusive("no harnix scene in this build, so no tool to ask about");
 

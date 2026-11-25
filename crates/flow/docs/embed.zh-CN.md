@@ -42,11 +42,11 @@ Feature：
 
 | feature | 缺省 | 带来 |
 |---|---|---|
-| `runner` | 开 | 派工器、`ScriptedHost`、一致性套件（`tokio-util`、`futures`；tokio 的 `time`、`process`、`macros`、`io-util`） |
-| `webhooks` | 开 | `Webhooks`，钩子的 HTTP 传输（`reqwest`，rustls）；关掉则宿主给自己的 `HookTransport`，不给就不投递钩子 |
+| `runner` | 开 | 派工器、`ScriptedHost`、一致性套件（`tokio-util`、`futures`；tokio 的 `time`、`macros`） |
 | `ts` | 关 | 给定义、运行记录这些类型派生 TypeScript 声明（`ts-rs`），宿主自己生成 |
 
-`default-features = false` 时这个 crate 只剩内核，和有派工器之前一样。
+`default-features = false` 时这个 crate 只剩内核，和有派工器之前一样。带不带派工器，它都不经网络发任何东西，也不跑流程的命令：
+钩子的投递和命令门禁的命令是宿主的（`HookTransport`、`Commands`，§2）。
 
 ### 依赖
 
@@ -65,10 +65,9 @@ Feature：
 | `libc` | `0.2` | macOS 上 `FileStore` 的落盘（`fsync`）；输出目录名里的本地日期 | 有 |
 | `tokio-util`（`rt`；feature `runner`） | `0.7` | 派工器的任务，跟踪、叫停 | 有 |
 | `futures`（feature `runner`） | `0.3` | 把会话读成一个帧流 | 有 |
-| `reqwest`（rustls，无缺省 feature；feature `webhooks`） | `0.12` | 钩子的 webhook | 有 |
 | `ts-rs`（可选，feature `ts`） | `12` | TypeScript 声明 | 有 |
 | 开发：`tempfile` | `3` | 测试的临时目录 | 有 |
-| 开发：`tokio`（`macros`、`test-util`） | `1` | `#[tokio::test]`、暂停的时间 | 有 |
+| 开发：`tokio`（`macros`、`test-util`、`process`、`io-util`） | `1` | `#[tokio::test]`、暂停的时间；测试和 `flowctl` 的 `LocalCommands` | 有 |
 | 开发：`syn`（`full`）、`quote` | `2`、`1` | `tests/surface.rs` 读源码 | 无 |
 
 两边都有的，版本写得一样（Harnix 的 `tests/crate-metadata.mjs` 查）。
@@ -79,7 +78,7 @@ Feature：
 
 | trait | 做什么 | 库里现成的 |
 |---|---|---|
-| `RunStore` | 运行记录与历史的读写；`commit` 必须原子、按 rev 比较 | `MemStore`、`FileStore::new(dir)`；`Hooked` 包一层，测试里改 id、拦提交 |
+| `RunStore` | 运行记录与历史的读写；`commit` 必须原子、按 rev 比较；`delete(run, rev)` 删掉一个运行（缺省拒绝） | `MemStore`、`FileStore::new(dir)`；`Hooked` 包一层，测试里改 id、拦提交 |
 | `Packs` | 流程包：流程、skill、规则、策略、门禁、钩子，以及目录（`Catalog`：这里认识哪些 scene、程序、门禁、工具……） | `MemPacks`（代码里给）、`DirPacks`（目录分层，`with_builtin`、`with_plugin`、`with_writable`）、`ProjectPacks`（项目自带的流程包，项目受信才读） |
 | `Authorizer` | 谁能做什么（确认、认领、交付、编辑流程……，以及编写工具读什么），`Actor` 由宿主解释 | `AllowAll` |
 | `Tools` | `tool` 门禁调的只读工具 | `NoTools` |
@@ -88,7 +87,10 @@ Feature：
 | `Clock` | 现在几点 | `SystemClock`、`FixedClock`、`ManualClock`（测试） |
 
 `Engine::new(store, packs)` 建引擎，`with_authorizer`、`with_tools`、`with_clock`、`with_lease_ms`、`with_retries`、
-`with_guarded`、`with_submit_scenes`、`with_main_scene`、`with_workspaces`、`with_layout` 配它。每个操作（`create`、`submit`、`confirm`、
+`with_guarded`、`with_submit_scenes`、`with_main_scene`、`with_host_agents`、`with_workspaces`、`with_layout` 配它。
+`with_host_agents(true)` 表示 `kind: agent` 工作项的子 Agent 由宿主自己起（`SessionHost::start_agent`，见下）：这种工作项不带
+会话键、用结构化输出交付、站的契约作 output schema，协议层是说给子 Agent 本身听的；关着（缺省）时照旧叫主 Agent 用它自己的
+`Agent` 工具交给子 Agent、拿结果用 `flow_submit` 交，在主会话的一轮里做。每个操作（`create`、`submit`、`confirm`、
 `tick`……）读、算、按 rev 提交，成功之后才交回一个 `Outcome { value, events, work, bookkeeping }`：
 
 - `events`：发生了什么（`EVENT_KINDS` 是全部的种类），宿主转给它的订阅者；
@@ -105,12 +107,14 @@ Feature：
 开起来或重新看住，再去找过期的租约；`stop(grace)` 让它的任务不再等（运行不取消——下次启动会接着做）。引擎每次调用的结果都经
 `apply`（结果没点名运行时用 `apply_for(run, ..)`，整个 Result 用 `settle(result)`）：事件广播出去（`events()`），碰到的运行投影进
 过程目录并告诉宿主（`changes()` → `Changed { runs, substantive }`，给要发主题的宿主），钩子得到通知，每个工作项起在派工器自己
-的任务上。`start_run(input, by)` 照派工器的做法启动一个运行（先问信任、建 worktree、占输出目录）；`end_worktree`、
-`ensure_main`、`hook_status`、`agents_of`、`run_of_session`、`set_trust`、`hear` 是宿主的方法会用到的其余几个。
+的任务上。`start_run(input, by)` 照派工器的做法启动一个运行（先问信任、建 worktree、占输出目录）；`delete_run(run, by)`
+删一个已结束的运行（§3）；`end_worktree`、`ensure_main`、`hook_status`、`agents_of`、`run_of_session`、`set_trust`、`hear`
+是宿主的方法会用到的其余几个。`set_agents_per_run(n)`（在 `start` 之前；缺省 `AGENTS_PER_RUN`，即 4）是派工器让宿主同时为一个
+运行起多少个子 Agent：其余的等位置，期间续租——比引擎在一个会话下同时跑的上限小，给主 Agent 自己起的子 Agent 留位置。
 
 `RunnerConfig` 是宿主提供给会话的和交进来的东西：`profiles`（定义里写的场景名，目录会列出来）、`submit_profiles`（其中用
 `flow_submit` 交付的）、`main_profile`、`project_profiles`（其会话需要项目的：没有项目的运行在自己的目录里做）、`guarded`
-（`DEFAULT_GUARDED`）、`command_gates`、`lease_ms`、`tick_ms`、`hook_headers`（投递头的前缀；Harnix 传 `X-Harnix`）、`recording`
+（`DEFAULT_GUARDED`）、`command_gates`、`commands`（命令门禁的命令怎么跑，见下）、`lease_ms`、`tick_ms`、`hook_headers`（投递头的前缀；Harnix 传 `X-Harnix`）、`recording`
 与 `main_recording`（回放的宿主用）、`programs`、`gates`、`hook_transport`，以及 `trust`（与流程包共用的 `Arc<ProjectTrust>`）。
 `CatalogPacks::new(&cfg, templates)` 把宿主的流程包包一层，加上派工器要往目录里添的东西（场景、守住的工具、命令门禁开没开、宿主
 自己的模板），并给每个项目一个视图（先 `set_layout`）。
@@ -129,15 +133,30 @@ Feature：
 | `note(id, Note)` | 往会话记录里写一张给人看的卡片（`flow_propose` 的提案） |
 | `project_trusted(root)` | 项目是否受信（Harnix 问它的引擎） |
 | `run_over(run)` | 运行结束了：宿主专为它做的东西可以收回（缺省什么都不做） |
+| `run_deleted(run, sessions)` | 运行在删除：它的会话（主会话、按键共用的、任务自己的）和宿主专为它留的东西可以删；续删时会再问一次，会话已经没了不算错（缺省什么都不做） |
+| `starts_agents()` | 宿主自己起不起子 Agent；引擎 `with_host_agents(true)` 时必须起，否则每个子 Agent 工作项都失败并说明（缺省 `false`） |
+| `start_agent(AgentSpec) -> AgentStarted { task, agent }` | 在 `spec.parent`（运行的主会话）下立刻起一个子 Agent；那里正跑着太多时答 `AgentError::Busy`（派工器过一会儿再起，不算失败），其余答 `AgentError::Host`（这次尝试失败）（缺省拒绝） |
+| `agent_task(parent, tag) -> Option<AgentTask>` | `parent` 下用 `tag` 起的最新一个子 Agent 现在的样子；宿主不知道时 `None`（缺省 `None`） |
+| `stop_agent(parent, task)` | 停掉它；已经结束的答 `Ok`（缺省什么都不做） |
 
 `OpenSpec` 带 `key`（任务自己的会话 `flow:<运行>/<站>/<任务>@<token>`，共享的 `flow:<运行>#<键>`，主会话 `flow:<运行>@main`）、
 `run`、`main`、`profile`、主会话的 `title`、`project_root`、`Placement`（模型、provider、`effort`，以及 `instance`/`template`/
 `params`/`space`——宿主自己解释的名字，不认识的要拒开，不能悄悄忽略）、`asks`（这些工具模式的每一次调用都必须作为 `Frame::Asked`
-送来）、`output_schema`（`Delivery::StructuredOutput` 时）、`delivery`、`shown_in`、`recording`，以及 `tools`（要注册的流程工具，§4）。
-它是 `#[non_exhaustive]`：只加字段，不删。
+送来）、`output_schema`（`Delivery::StructuredOutput` 时）、`delivery`、`shown_in`、`recording`、`tools`（要注册的流程工具，§4），以及
+`token_budget`（任务自己的会话：这一站的预算，每次尝试都一样，给能按会话设上限的引擎——Harnix 把它交给 Agix 的 `session.token_budget`；
+无论如何内核都按它把所有尝试合计起来管住这个任务）。它是 `#[non_exhaustive]`：只加字段，不删。引擎在预算处截住的一轮，最好报成带用量的
+`TurnEnd::Error { retryable: false, kind: TurnEnd::BUDGET_EXCEEDED, .. }`：这个任务失败、不再重试，花的 token 照记——记下的再少也一样，
+引擎可能一次模型都没调就截住（Agix 付不起的调用不发）。
 
 `Frame` 是宿主报告的会话动静：`TurnStarted { turn, text }`、`ToolCall`、`ToolResult`、`Asked { turn, ask, call, tool, paths, agent }`、
-`AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: TurnEnd, output, usage }` 和 `Lagged`。`TurnEnd` 是 `Done`、`Interrupted` 或
+`AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: TurnEnd, output, usage }`、`AgentTask(AgentTask)`、
+`AgentAsked { task, agent, ask, call, tool, paths }` 和 `Lagged`。两个 `Agent…` 帧是派工器让宿主起的子 Agent 的，出在父会话的帧里，
+不属于任何一轮（`turn()` 为 `None`）：`AgentTask` 在它起来、状态变了、结束时各来一次——`task`、`tag`、`agent`（它自己的会话）、
+`status`（`AgentStatus`：`Running`、`Waiting`（等回答）、`Done`、`Failed`、`Stopped`）、它用结构化输出交的 `output`、它自己的模型
+调用的 `usage`（结束时记到它的任务上，只记一次：父会话的轮次里不能再含它，Agix 就不含）、`error`；`AgentAsked` 是它问的权限问句，带它的 `task`，不知道时带它自己的会话 `agent`。`AgentSpec`
+（`#[non_exhaustive]`）是派工器起子 Agent 用的：`run`、`parent`、`tag`（`flow:<运行>/<站>/<任务>@<token>`，每次认领一个；同一次认领下
+为补正再起的子 Agent 用同一个）、`prompt`（协议层、规则、skill）、`description`、`agent_type`、`model`、`provider`、`output_schema`
+（站的契约，由引擎校验）、`disallowed_tools`（`flow_submit`）和 `token_budget`（留给收预算的引擎；Harnix 把它交给 Agix 的 `session.startAgent`，引擎截住的子 Agent 以 `failed`、`error` 以 `budget_exceeded` 开头结束，任务照样失败、不再重试）。`TurnEnd` 是 `Done`、`Interrupted` 或
 `Error { retryable, kind, message }`——不会好转的失败（没凭据）立刻让这次尝试失败；可能会好的（限流）当作一轮什么都没交。
 `HostError` 是 `Gone`（尝试失败：「the session went away」）、`Refused`（尝试失败并带原因）、`Unavailable`（派工器放弃、不记失败；
 租约过期后下次启动恢复）或 `Other`（记日志，当 `Unavailable`）。
@@ -154,9 +173,30 @@ Feature：
 - 只有权限问句作为 `Asked` 送来；要话的问句（模型的、MCP server 的）是人的。宿主为 spec 的 `asks` 点名的工具发 `Asked`，也为它自己
   拦下的（项目外的写、保留目录里的写）发。
 - 派工器只靠不再等来停，从不要求宿主取消。任务结束时轮还在跑的，打断并等它结束（30 秒），会话才给下一个任务。
+- 起子 Agent 的宿主把每个子 Agent 从起到结束都作为 `AgentTask` 报在父会话的帧里，带上它的 `tag`（至少带 `task`）；主 Agent 自己起的
+  子 Agent 照旧（`AgentStarted`、`AgentEnded`、带 `agent` 的 `ToolCall`）。子 Agent 的权限问句作为 `AgentAsked` 送来，带它的任务，
+  宿主只知道它的会话时带会话（Agix 的问句自带 `task_id` 与 `agent_session_id`）；认不出是哪个子 Agent
+  的问句不发 `AgentAsked`，留给人答。`answer` 发到父会话。收到 `Lagged` 后，派工器对它等着的每个子 Agent 问一次 `agent_task`；宿主
+  不认识了的，在同一次认领下再起一次。只有认领丢了（任务取消、过期、运行结束）派工器才调 `stop_agent`；派工器停下时子 Agent 照跑，
+  下次启动按 tag 接回。
 
 `ScriptedHost`（`runner::testing`）是按脚本（`Turn::{Ends, Runs, Asks, Errors}`，按站、主会话、共享键）答话的 `SessionHost`：
-有了它，派工器不用模型就能把整个流程包从头跑到尾（`tests/runner.rs`、`examples/flowctl.rs`）。
+有了它，派工器不用模型就能把整个流程包从头跑到尾（`tests/runner.rs`、`examples/flowctl.rs`）。`agent(station, starts)` 给它起的
+子 Agent 写脚本，每起一次用一个 `AgentScript::{Hands, Ends, Fails, Runs, Asks, Busy}`；`agents_started`、`agent_tasks`、
+`agents_running`、`agent_stops`、`finish_agent`、`forget_agent`（引擎重启过）是测试看它们、动它们用的。
+
+### 命令门禁的命令：`Commands`
+
+库不跑任何程序。`command` 门禁在宿主的 `Commands`（`runner::host`，`RunnerConfig.commands`）跑它的地方跑——本机，或引擎的
+沙箱；开了 `command_gates` 却没给 `Commands`，门禁失败（「the host runs no commands」）。命令以外的都是派工器的：解析门禁的
+`cwd`（相对的在运行的工作区下，不写就是工作区）并建好，写这一站的 `context.json`，交出
+`CommandRun { run, station, gate, command, cwd, env, timeout, project_root }`，`env` 里是运行——`FLOW_RUN`、`FLOW_STATION`、
+`FLOW_WORKSPACE`、`FLOW_CONTEXT_FILE`，小的时候还有 `FLOW_CONTEXT`。宿主答 `CommandResult { exit, output, timed_out, error, note }`；
+派工器把 `output` 存成 `gate-<gate>.log` 再判：退出码 0 通过，detail 是输出的末尾；别的退出码、超时、`error` 都失败；`note`
+是宿主加进 detail 的一行（命令在哪跑的）。在本机跑命令的宿主只给命令它环境里的基本项（`PATH`、`HOME`、语言区域……），每条命令
+一个自己的进程组，到时间整组杀掉：`tests/common/mod.rs` 和 `examples/flowctl.rs` 各带一个这样的 `LocalCommands`；宿主测自己的 `Commands` 时用
+`CommandRun::new` 起一个。Harnix 经它的引擎跑门禁的命令，在引擎的沙箱里、按引擎的权限；门禁的时限至多 600 秒（`MAX_GATE_SECONDS`），正是引擎一次调用的上限
+（`docs/harnix-ext.md`）。
 
 ### 它在项目里写在哪：`ProjectLayout`
 
@@ -205,7 +245,15 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
 ## 3. 存储、流程包，以及在项目里写什么
 
 - **运行**：一个 `RunStore`——`FileStore::new(dir)` 在 `dir` 里放 `<id>.json`、`<id>.history.jsonl`、`ids.json` 和 `FORMAT`；
-  `MemStore` 给测试和试运行。
+  `MemStore` 给测试和试运行。`RunQuery` 按流程、状态、主题、父运行、项目和 `ended_before`（毫秒；没结束的运行不匹配）筛。
+- **删除已结束的运行**：`Engine::mark_deleted(run, by)` 在一次提交里把它和它下面所有运行标成删除中（`RunRecord::deleting`）——
+  其中有还在跑的就拒绝，消息里写明是哪个、在什么阶段——按先子后父交回；标了的运行其他操作一律拒绝，`list` 也不列，除非
+  `RunQuery::deleting` 只要它们。之后 `Engine::forget(run)` 删掉记录与历史（`RunStore::delete`，事件 `run.deleted`），先子后父。
+  内核不碰文件：用派工器的宿主调 `Runner::delete_run(run, by)`，它做这两步，中间一个运行一个运行地收拾它留下的东西——派工器
+  为它记着的、它的会话（`SessionHost::run_deleted`）、过程目录、没有项目的运行自己的目录、worktree 与分支。worktree 有没提交的
+  改动（或输出目录里有 git 忽略的文件）、分支上有项目 `HEAD` 里没有的提交，就留下；没有项目的运行的目录里有交付物也留下；输出
+  目录从来不删。交回 `Deleted { runs: [DeletedRun { run, deleted, removed, kept, failed }] }`，每项是 `Item { what, path, branch, why }`。
+  `failed` 里有东西，这个运行就保持标记（`deleted: false`）：再删一次接着做，做过的每一步都已是做完的样子。
 - **流程包**：一个 `Packs`——`DirPacks::new([dirs…])` 从分层目录读 `flows/*.yaml`、`skills/<name>/SKILL.md`、`rules/*.md`、
   `policies/*.yaml`、`gates/*.yaml`、`hooks/*.yaml`（`with_writable` 指定可写的一层，`with_builtin` 垫一个 `MemPacks`，
   `with_plugin` 挂插件的只读一层，`with_catalog` 给宿主认识的名字）；派工器用 `CatalogPacks` 再包一层。
@@ -225,10 +273,11 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
   胜出；输了的流程记在 `withheld_flows` 里（`Withheld::Shadowed`，一个名字一条；这个名字照常提供、照常能启动，列表里也只有胜出的
   那一行），流程和件的明细在 `DirPacks::shadowed()`（`Shadowing { kind, name, plugin, by }`）。同一个插件名再挂一次，换掉它的目录。
   插件停用或卸载（目录没了，或宿主不带它重建流程包）之后，它的流程不再提供；已经在跑的运行照常跑完——定义、策略、门禁启动时就钉在
-  运行记录里；skill 和规则在派活时才读（进站时只钉摘要），插件带走的那份在之后的任务消息里就没有了。Harnix 自己这一版不挂插件。
-- **钩子**：运行的每个事件告诉流程包（和项目的）里想要它的钩子，经 `HookTransport` `POST` 出去，头是 `<前缀>-Event`、`-Delivery`、
-  `-Timestamp`，有 `secret_env` 时还有 `-Signature`（`<timestamp>.<body>` 的 HMAC-SHA256）；`Runner::hook_status()` 列出每个钩子和
-  它最近一次投递。
+  运行记录里；skill 和规则在派活时才读（进站时只钉摘要），插件带走的那份在之后的任务消息里就没有了。Harnix 自己挂：流程扩展读每个启用的 Agix 插件 `plugin.toml` 里的 `[x-harnix-flows] dir = "…"`（相对插件根目录，出了根目录的拒绝），对每个插件 `with_plugin`，插件装卸后在下一次读取时重建（`Packs::set_plugins` 换掉整组）。
+- **钩子**：运行的每个事件告诉流程包（和项目的）里想要它的钩子，经宿主的 `HookTransport`（`RunnerConfig.hook_transport`；一次尝试
+  至多 `HOOK_TIMEOUT`）`POST` 出去，头是 `<前缀>-Event`、`-Delivery`、`-Timestamp`，有 `secret_env` 时还有 `-Signature`
+  （`<timestamp>.<body>` 的 HMAC-SHA256）；`Runner::hook_status()` 列出每个钩子和它最近一次投递。库里没有 HTTP 客户端：不给
+  transport 就不投递，每个钩子的状态里写明。`flowctl` 把每次投递打印出来（`PrintHooks`）；Harnix 的流程扩展自己投递（`docs/harnix-ext.md`）。
 
 ## 4. 流程自己的工具，和它答的问句
 
@@ -281,15 +330,17 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 或等人时停下。拷走库的宿主原样跑它，就是「拷入后能加载示例包、校验、试运行」的验证。
 
 `harnix_flow::conformance::run_all(&Subject)` 是每个 `SessionHost` 都要做到的事，对着真宿主查：一个 key 只开一次；一次 send
-恰起一轮并且结束；空闲时 interrupt 是 `Ok`；问句送来并能被答；关掉的会话不在了；note 和信任问句有答复。宿主给出它的
-`Subject`——自己、一个场景、一句让会话答完就停的话，以及（能的话）一句让它调一个守住的工具的话——断言没有失败。`ScriptedHost`
+恰起一轮并且结束；空闲时 interrupt 是 `Ok`；问句送来并能被答；关掉的会话不在了；note 和信任问句有答复；起子 Agent 的宿主、
+`Subject` 又给了 `agent_prompt` 时，起一个子 Agent，它按 tag 报在父会话的帧里、交上输出、按 tag 找得回来。宿主给出它的
+`Subject`——自己、一个场景、一句让会话答完就停的话，以及（能的话）一句让它调一个守住的工具的话、一句让子 Agent 交一个对象的
+提示——断言没有失败。`ScriptedHost`
 用脚本跑它（`tests/conformance.rs`），套件本身因此也被查过；Harnix 对着它的中枢用录像跑。
 
 ## 6. 版本与格式
 
 | 号 | 现在 | 在哪 | 什么时候升 |
 |---|---|---|---|
-| `FLOW_API_VERSION` | `1` | `src/lib.rs` | 库的 Rust 接口有破坏性变化：宿主实现的 trait（含 `SessionHost`）、它们交出与收进的类型、根上的名字、存储与流程包的构造、派工器提供的东西。`tests/surface.rs` 守着这几张表 |
+| `FLOW_API_VERSION` | `2` | `src/lib.rs` | 库的 Rust 接口有破坏性变化：宿主实现的 trait（含 `SessionHost`）、它们交出与收进的类型、根上的名字、存储与流程包的构造、派工器提供的东西。`tests/surface.rs` 守着这几张表 |
 | `DEFINITION_FORMAT` | `1` | `src/lib.rs` | 流程定义与件的格式语义变了。只加带缺省的字段不升（定义拒收不认识的字段，旧库读到新字段会清楚地报错） |
 | `RUN_FORMAT` | `1` | `src/lib.rs` | 运行记录、历史、运行 id 的格式变了。`tests/golden.rs` 留着几个运行的记录与历史，跟着一起变 |
 
@@ -320,6 +371,53 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 ## 8. 版本与迁移
 
 一节一个 `FLOW_API_VERSION`，新的在上。
+
+### `FLOW_API_VERSION = 2`
+
+库不跑流程的命令，也不经网络发任何东西：命令门禁的命令和钩子的投递都是宿主的。
+
+破坏的地方，和宿主要做的：
+
+- **命令门禁在宿主跑命令的地方跑。** 新 trait **`Commands`**（`runner::host`）和 `CommandRun`（`#[non_exhaustive]`）、
+  `CommandResult`，经 `RunnerConfig.commands` 交进来。库自己不再 `sh -c`：开了 `command_gates` 的宿主要给一个 `Commands`，
+  否则每个命令门禁都失败（「the host runs no commands」）。想保持库原来的做法，照抄 `tests/common/mod.rs`（或
+  `examples/flowctl.rs`）里的 `LocalCommands`。用结构体字面量建 `RunnerConfig` 的宿主补上 `commands`（或以 `..Default::default()` 结尾）。
+- **钩子只经宿主的 transport 发出。** feature `webhooks`、类型 `Webhooks`、依赖 `reqwest` 都删了；`RunnerConfig.hook_transport`
+  是投递钩子的唯一途径（不给就不投递）。想保持原来的做法，在自己的 HTTP 客户端上写一个 `HookTransport`：照给的头和正文
+  `POST` 一次，一次尝试至多 `HOOK_TIMEOUT`，成功时答状态码，错误里不带 URL（它可能带 token），本机地址不走代理。
+  在 `Cargo.toml` 里点过这个 feature 的宿主把它去掉。
+- 派工器不再向 tokio 要进程（feature `runner` 不再打开 tokio 的 `process`、`io-util`）。
+
+新增：`HOOK_TIMEOUT`（`runner`），一次投递尝试至多多久；`CommandRun::new`。这一版里还有号仍是 1 时（Harnix 0.4.7 之后）加的：
+
+- **插件层可以在运行中换**：`DirPacks::set_plugins(列表)` 整个替换插件层（插件装上、停用、卸载之后重建它，不必重建整个 packs），
+  `DirPacks::plugin_list()` 读回现在挂着的；`Packs::set_plugins`（缺省什么都不做）让包着它的 `CatalogPacks` 也转得过去。
+  `with_plugin` 照旧。
+- **已结束的运行可以删**：`RunStore::delete`（缺省拒绝；`MemStore`、`FileStore`、`Hooked` 都实现了）、`RunRecord::deleting` 与
+  `DeleteRec { by, at }`（新，在根上）、`RunSummary::deleting`、`RunQuery::ended_before` 与 `RunQuery::deleting`、
+  `Engine::mark_deleted` 与 `Engine::forget`、`Op::DeleteRun`、事件 `run.deleted`。用结构体字面量建 `RunRecord` 的宿主补上这个字段。
+  派工器里：`Runner::delete_run`，`Deleted`、`DeletedRun`、`Item`（`#[non_exhaustive]`），`SessionHost::run_deleted`（缺省什么都不做），
+  `ScriptedHost::deleted`。
+- **子 Agent 工作项的子 Agent 可以由宿主自己起**：`Engine::with_host_agents` 与 `Engine::host_agents`、`Executor::turn_of_main`；
+  `SessionHost::starts_agents`、`start_agent`、`agent_task`、`stop_agent`（缺省都不起），以及 `AgentSpec` 与 `AgentTask`
+  （`#[non_exhaustive]`，`AgentSpec::new`、`AgentTask::new`）、`AgentStarted`、`AgentError`、`AgentStatus`；帧 `Frame::AgentTask`、
+  `Frame::AgentAsked`；`Runner::set_agents_per_run`、`Runner::agents_per_run` 与 `AGENTS_PER_RUN`；
+  `ScriptedHost::agent`、`starting_agents`、`agents_started`、`agent_tasks`、`agents_running`、`agent_stops`、`finish_agent`、
+  `spend_agent`、`forget_agent` 与 `AgentScript`；`Usage::budgeted`（输入、写入缓存的与输出：token 预算算的就是这些）；`Subject::agent_prompt` 和一致性检查 `a_sub_agent_is_started_and_hands_in`。引擎保持原样的宿主
+  什么都不用改：主 Agent 照旧转交子 Agent 工作项。
+- **token 预算**：`FlowDef`、`Station` 的 `token_budget`（至多 `MAX_TOKEN_BUDGET`，在根下新增；`DEFINITION_FORMAT` 不变），由
+  `Engine::account` 管：手上的任务用到这一站的预算就失败、不再重试，运行用到流程的预算就暂停一次（`PauseRec { by: flow:budget }`，
+  `run.paused` 带 `{reason: "budget", used, budget}`），`RunRecord::budget_paused_at`；`OpenSpec::token_budget`，以及设成任务还剩多少的
+  `AgentSpec::token_budget`。用结构体字面量构造 `RunRecord` 的宿主要补上这个字段。引擎在会话预算处截住的一轮是 kind 为
+  `TurnEnd::BUDGET_EXCEEDED` 的错误，不论记下多少 token，任务都失败、不再重试（`Engine::fail_for_good_from`）；`ScriptedHost` 里用
+  `Turn::Spent` 演这样一轮。
+- **历史记下一条从哪来**：`History::turn`（服务这个任务的会话的那一轮，在主会话里做的任务就是主会话的）、`History::agent_task` 与
+  `History::agent_session`（宿主为这个任务起的子 Agent），都可选，不知道就不写（`RUN_FORMAT` 不变）；`Correlation`（新，在根上），
+  以及写下它们的 `Engine::submit_from`、`fail_from`、`attach_session_from`、`account_from`，原来的方法什么都不写。轮次写在这一步所属运行的
+  每一条上，子 Agent 只写在它那个任务的条目上。派工器从一轮的帧和它起的子 Agent 填上它们；`FlowTools::call_in` 带上工具调用所在的那一轮
+  （`call` 不带）。加上会话的 id，它们就是按轮次、按任务的账本拿来关联的键。用结构体字面量构造 `History` 的宿主要补上这几个字段。
+- **运行的摘要列出它的会话**：`RunSummary::sessions`（与 `RunRecord::sessions`），会话键绑定的会话与每个工作项的会话，排好序，没有就不写——
+  读列表的一方拿它去问账本，不用一次次读每个运行。
 
 ### `FLOW_API_VERSION = 1`
 

@@ -3,12 +3,12 @@
  *
  * Its stylesheet (`kit.css`) is the shell's design tokens — the same file the shell's theme is —
  * and a handful of components drawn with them (`hk-*` classes). This module follows the shell
- * through the bridge (`follow(app)`: the theme, the token values in force, the language) and
+ * through the bridge (`follow(ext)`: the theme, the token values in force, the language) and
  * builds the components as plain DOM, so a page needs no framework to look native:
  *
  * ```js
- * const app = await HarnixExt.connect();
- * HarnixKit.follow(app);
+ * const ext = await HarnixExt.connect();
+ * HarnixKit.follow(ext);
  * document.body.append(
  *   HarnixKit.card({ title: "Notes", body: HarnixKit.empty("Nothing yet") }),
  *   HarnixKit.button("Add", { variant: "primary", onClick: add }),
@@ -20,7 +20,7 @@
 
 import type { Environment } from "@harnix/ext-sdk/protocol";
 
-/** What `follow` needs of a connected app (`HarnixExt` is one). */
+/** What `follow` needs of a connected extension (`HarnixExt` is one). */
 export interface Follows {
   readonly env: Environment;
   onEnv(fn: (env: Environment) => void): () => void;
@@ -42,9 +42,9 @@ export function applyEnv(env: Environment, root: HTMLElement = document.document
 }
 
 /** Apply the environment now and whenever it changes; returns the way to stop. */
-export function follow(app: Follows, root?: HTMLElement): () => void {
-  applyEnv(app.env, root);
-  return app.onEnv((env) => applyEnv(env, root));
+export function follow(ext: Follows, root?: HTMLElement): () => void {
+  applyEnv(ext.env, root);
+  return ext.onEnv((env) => applyEnv(env, root));
 }
 
 /* ── building blocks ──────────────────────────────────────────────────── */

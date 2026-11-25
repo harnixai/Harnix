@@ -20,7 +20,7 @@ pub mod scene;
 pub mod template;
 pub mod tool;
 
-pub use contribution::EngineContribution;
+pub use contribution::{AgentPackage, EngineContribution};
 pub use gate::{Delivery, PromptDecision, PromptFacts, PromptGate};
 pub use provider::{HookDecision, ToolCallFacts, ToolHook, ToolProvider, ToolsChanged, ToolsWatch};
 pub use scene::{BaseKind, BuiltinArgs, Interaction, LayerParts, PromptText, SceneBase, SceneLayer};
@@ -39,5 +39,6 @@ pub const PROJECT_DIR: &str = harnix_contract::s1::product::DEFAULT_PROJECT_DIR;
 /// names them (`[brand]`).
 pub use harnix_contract::s1::product::{NameError, ProductNames};
 
-/// A session's name and a call chain's link: the contract's words, in a tool call's context.
-pub use harnix_contract::s1::{ChainLink, SessionRef};
+/// A session's name, one of its turns and a call chain's link: the contract's words, in a tool
+/// call's context.
+pub use harnix_contract::s1::{ChainLink, SessionRef, TurnRef};

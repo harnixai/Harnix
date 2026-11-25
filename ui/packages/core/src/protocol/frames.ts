@@ -32,19 +32,6 @@ import type {
 import type { EventFrame, QueueFrame, RespondParams, SessionResync, TopicEnded, TopicFrame, TurnSettled } from "./generated/contract.ts";
 import type { Decision, HistoryPage, TaskRow } from "./engine.ts";
 import type { McpAuthDone, McpAuthStarted, McpContext, McpList } from "./generated/settings.ts";
-import type {
-  CreateParams,
-  Deleted,
-  History,
-  HistoryParams,
-  IdParams,
-  ListParams,
-  ModelDeleteParams,
-  Receipt,
-  Schedule,
-  ScheduleList,
-  UpdateParams,
-} from "./generated/schedule.ts";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -85,9 +72,10 @@ export type InstanceTrust = EngineTrust;
  * not cry wolf.
  */
 export function modelConfigured(engine: Partial<HelloEngine> | null | undefined): boolean {
-  const providers = engine?.providers;
-  if (!providers) return true;
-  return Object.keys(providers.providers ?? {}).length > 0 || engine?.has_credentials === true;
+  // The engine lists its own provider when none is set up, so a list is not a model: what counts
+  // is whether the provider a session goes to has a key. Unread providers say nothing.
+  if (!engine?.providers) return true;
+  return engine.has_credentials === true;
 }
 
 /* ── 方法表 ───────────────────────────────────────────────────────────── */
@@ -186,19 +174,6 @@ export interface Methods {
   "harnix.session.skills": { params: SessionKey; result: SessionSkills };
   /** 会话的轮次跑的 hook：设置三层的与本进程登记的，只有事件、种类、匹配，不带命令、地址、请求头。只开给设备。 */
   "harnix.session.hooks": { params: SessionKey; result: SessionHooks };
-  /** 定时（docs/harnix-app.md §9）：带 `space` 的调用只够得着那个 space 的定时；`model` 是模型在引擎里建的，只能删。 */
-  "schedule.list": { params: ListParams; result: ScheduleList };
-  "schedule.get": { params: IdParams; result: Schedule };
-  "schedule.create": { params: CreateParams; result: Schedule };
-  /** `revision` 是读到的那一版；有人改过就是 `CONFLICT`，`data.revision` 是现在的。 */
-  "schedule.update": { params: UpdateParams; result: Schedule };
-  "schedule.delete": { params: IdParams; result: Deleted };
-  "schedule.enable": { params: IdParams; result: Schedule };
-  "schedule.disable": { params: IdParams; result: Schedule };
-  /** 现在投一次（开着关着都行），下一次的时间不变；离上次投递不到一分钟时回执是 `skipped`、`min_interval`。 */
-  "schedule.runNow": { params: IdParams; result: Receipt };
-  "schedule.history": { params: HistoryParams; result: History };
-  "schedule.model.delete": { params: ModelDeleteParams; result: Deleted };
 }
 
 /** `settings.mcp.*` 定位到哪一对 (项目, 场景)：省略即引擎缺省的场景、无项目。 */

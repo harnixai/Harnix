@@ -27,8 +27,8 @@ const SESSIONS = [
 ];
 
 /** What hello says of the engine: a provider configured, or none. */
-const WITH_MODEL = { scene: "harnix", providers: { default_provider: "a", providers: { a: { default_model: "m" } } } };
-const NO_MODEL = { scene: "harnix", providers: { providers: {} } };
+const WITH_MODEL = { scene: "harnix", has_credentials: true, providers: { default_provider: "a", providers: { a: { default_model: "m", models: [], credential_present: true } } } };
+const NO_MODEL = { scene: "harnix", has_credentials: false, providers: { providers: {} } };
 
 function fakeHost(options: { engine?: unknown; workspaces?: unknown[] } = {}) {
   const modal = new Set<(open: boolean) => void>();

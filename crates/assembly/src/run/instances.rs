@@ -10,7 +10,7 @@ use harnix_engine_link::InstanceCarrier;
 use harnix_instance::{Built, DownLink, Factory, Facts, Ledger, Owner, Recording, RegistryConfig};
 use harnix_ext::Credentials;
 
-use crate::host::{lifecycle, Record};
+use harnix_host::{lifecycle, Record};
 use crate::paths::Roots;
 use crate::profile::Profile;
 
@@ -80,6 +80,9 @@ fn registry(
     factory.providers_from = Some(roots.engine.clone());
     factory.recording = recording;
     factory.names = names.clone();
+    // Every engine this process builds or spawns asks the product's key store for a key its
+    // provider's variable does not give.
+    factory.keys = Some(harnix_engine::ProviderKeys::new(roots.keys(names.product_name())));
     // What the extensions give every engine this process builds or spawns.
     factory.providers.extend(lifecycle::everywhere(records));
     let mut registry = RegistryConfig {

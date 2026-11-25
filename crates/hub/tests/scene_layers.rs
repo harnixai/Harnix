@@ -12,8 +12,10 @@ use harnix_engine_link::events::EngineEvent;
 use harnix_engine_link::link::{EngineControl, EngineIdentity, EngineLink, EventReceiver, InstanceCarrier, LinkStatus};
 use harnix_engine_link::ops::{codes, Answer, EngineOps, Entry, HistoryPage, Said, SessionCreated, SessionInfo, SessionSetup, Subscribed, Tasks, TurnInput};
 use harnix_engine_api::{PromptText, SceneBase, SceneLayer, Tool, ToolCx, ToolError, ToolOutput, ToolSpec};
-use harnix_engine_link::SceneLayers;
+use harnix_engine_link::{AppendBlock, SceneLayers};
 use harnix_hub::{Hub, HubCell, HubConfig, HubRow, Spaces};
+
+mod engine_table;
 use harnix_kernel::{CallContext, Handler, InstanceBook, InstanceObserver, InstanceTrust, Listed, Rpc};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
@@ -31,7 +33,7 @@ impl Tool for Probe {
 }
 
 /// A prompt's `(append, override)`, each present only when the call named it.
-type PromptAsked = (Option<Option<String>>, Option<Option<String>>);
+type PromptAsked = (Option<Option<Vec<AppendBlock>>>, Option<Option<String>>);
 
 /// An engine that remembers what it was asked to create and to prompt, and has `harnix`'s scene.
 struct FakeLink {
@@ -157,7 +159,7 @@ impl EngineOps for FakeLink {
     async fn set_model(&self, session: &str, _: &harnix_contract::wire::ModelChoice) -> Answer<Value> {
         Ok(described(session))
     }
-    async fn set_prompt(&self, session: &str, append: Option<Option<String>>, override_text: Option<Option<String>>) -> Answer<Value> {
+    async fn set_prompt(&self, session: &str, append: Option<Option<Vec<AppendBlock>>>, override_text: Option<Option<String>>) -> Answer<Value> {
         if *self.busy.lock().unwrap() {
             return Err(RpcError::with_data(codes::SESSION_BUSY, "a turn is running", json!({"reason": "turn_running"})));
         }
@@ -214,7 +216,7 @@ fn layers() -> SceneLayers {
     SceneLayers::new(&[
         SceneLayer::new("probe", SceneBase::builtin("harnix"))
             .name("{base} probe")
-            .prompt(PromptText::plain(LAYER_TEXT))
+            .prompt(PromptText::plain(LAYER_TEXT).with_source("harnix:probe"))
             .tool(tool)
             .auto_name(false),
         SceneLayer::new("strict", SceneBase::builtin("harnix")).requires_project(true),
@@ -226,9 +228,9 @@ impl Rig {
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let spaces = Spaces::load(dir.path().join("spaces.json"), vec![SpaceDecl::new("lab").scene("probe")], Default::default()).unwrap();
-        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default() });
+        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default(), engine_rows: engine_table::TABLE });
         let cell = HubCell::default();
-        let rows = Hub::rows(&cell)
+        let rows = Hub::rows(&cell, engine_table::TABLE)
             .into_iter()
             .filter_map(|row| match row {
                 HubRow::Method { name, handler: Some(h), .. } => Some((name, h)),
@@ -291,6 +293,11 @@ async fn a_layer_that_needs_a_project_refuses_a_session_with_none() {
     assert!(rig.call("harnix.session.create", json!({"scene": "strict"})).await.is_ok());
 }
 
+/// The blocks the engine is sent, each `(name, text)`.
+fn sent(blocks: &[(&str, &str)]) -> Option<Option<Vec<AppendBlock>>> {
+    Some(Some(blocks.iter().map(|(name, text)| AppendBlock { name: name.to_string(), text: text.to_string() }).collect()))
+}
+
 #[tokio::test]
 async fn the_callers_prompt_goes_behind_the_layers() {
     let rig = Rig::new().await;
@@ -298,7 +305,8 @@ async fn the_callers_prompt_goes_behind_the_layers() {
     let set = rig.call("harnix.session.setPrompt", json!({"session_id": "s1", "append": "mine"})).await.unwrap();
     assert_eq!((&set["append"], &set["scene_append"]), (&json!("mine"), &json!(LAYER_TEXT)));
     let prompted = |n: usize| rig.link.prompted.lock().unwrap()[n].clone();
-    assert_eq!(prompted(0), (Some(Some(format!("{LAYER_TEXT}\n\nmine"))), None));
+    // A block each, named by who gave it: the layer's, then the caller's.
+    assert_eq!(prompted(0), (sent(&[("harnix:probe", LAYER_TEXT), ("session", "mine")]), None));
     let got = rig.call("engine.session.get", json!({"session_id": "s1"})).await.unwrap();
     assert_eq!(got["prompt_append"], "mine");
 
@@ -307,14 +315,14 @@ async fn the_callers_prompt_goes_behind_the_layers() {
     assert_eq!(prompted(1), (None, Some(Some("all of it".into()))));
     // Cleared: the layer's text stays.
     rig.call("harnix.session.setPrompt", json!({"session_id": "s1", "append": null})).await.unwrap();
-    assert_eq!(prompted(2).0, Some(Some(LAYER_TEXT.into())));
+    assert_eq!(prompted(2).0, sent(&[("harnix:probe", LAYER_TEXT)]));
     let got = rig.call("engine.session.get", json!({"session_id": "s1"})).await.unwrap();
     assert!(got.get("prompt_append").is_none());
 
     // A session in no layer, cleared: back to the settings'.
     rig.call("harnix.session.create", json!({"scene": "harnix"})).await.unwrap();
     rig.call("harnix.session.setPrompt", json!({"session_id": "s2", "append": "x"})).await.unwrap();
-    assert_eq!(prompted(3).0, Some(Some("x".into())));
+    assert_eq!(prompted(3).0, sent(&[("session", "x")]));
     rig.call("harnix.session.setPrompt", json!({"session_id": "s2", "append": null})).await.unwrap();
     assert_eq!(prompted(4).0, Some(None));
 

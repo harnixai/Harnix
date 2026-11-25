@@ -11,8 +11,11 @@
  * no flow names it.
  */
 
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { type Backend, type TestClient, connect, expect, sleep, test } from "@harnix/testkit";
 
@@ -138,6 +141,87 @@ test("a command gate runs with none of the application's secrets, the run's cont
   } finally {
     await api.call("flow.delete", { name: "env-gated" }).catch(() => {});
     await api.call("flow.part.delete", { kind: "gate", name: "clean-env" }).catch(() => {});
+  }
+});
+
+// ── where a command gate runs, and what it may write ─────────────────────────
+
+const OUTSIDE_PROBE = "/tmp/harnix-gate-outside-probe.txt";
+
+/** One command gate on a flow of one station, run in a project of its own: the check it left. */
+async function gateRun(name: string, gate: string, project: string): Promise<{ done: View; check: any }> {
+  await api.call("flow.part.save", { kind: "gate", name, text: gate });
+  await api.call("flow.save", { yaml: `name: ${name}\nstations: [{id: a, exit: [{kind: gate, gate: ${name}}]}]` });
+  try {
+    const { run } = await api.call("flow.start", { flow: name, subject: "gate", project_root: project });
+    const done = await until(run, (v) => v.record.status === "finished" || station(v, "a")?.status === "unmet", "the gate is judged");
+    return { done, check: station(done, "a").checks.find((c: any) => c.kind === "gate") };
+  } finally {
+    await api.call("flow.delete", { name }).catch(() => {});
+    await api.call("flow.part.delete", { kind: "gate", name }).catch(() => {});
+  }
+}
+
+test("a command gate runs in the engine with no note, whether its timeout is short or a few minutes", TAGS, async () => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-gate-")));
+  try {
+    // Where it ran is told by the note alone. The environment tells nothing here: the engine's Bash
+    // has what the engine was started with less the engine's own credentials (Agix's
+    // `sandbox.env.mode`, `inherit` by default: agix/docs/settings.md), and the engine runs with the
+    // application's environment, so the application's variables are there too.
+    const engine = await gateRun(
+      "gate-in-engine",
+      "name: gate-in-engine\nkind: command\ntimeout_seconds: 30\ncommand: echo in the engine\n",
+      project,
+    );
+    expect(engine.check, JSON.stringify(station(engine.done, "a"))).toMatchObject({ status: "pass" });
+    expect(engine.check.detail).toContain("in the engine");
+    expect(engine.check.detail).not.toContain("ran in the flow extension's process");
+    expect(engine.check.detail).not.toContain("not in the engine");
+
+    // A longer time (the engine takes calls up to 600 s) is the engine's too.
+    const long = await gateRun(
+      "gate-long",
+      "name: gate-long\nkind: command\ntimeout_seconds: 300\ncommand: echo also in the engine\n",
+      project,
+    );
+    expect(long.check, JSON.stringify(station(long.done, "a"))).toMatchObject({ status: "pass" });
+    expect(long.check.detail).toContain("also in the engine");
+    expect(long.check.detail).not.toContain("ran in the flow extension's process");
+    expect(long.check.detail).not.toContain("not in the engine");
+  } finally {
+    rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("a command gate writes under the project (target/) but not outside it: the engine's rules refuse that", TAGS, async () => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-gate-")));
+  rmSync(OUTSIDE_PROBE, { force: true });
+  try {
+    const inside = await gateRun(
+      "gate-writes-target",
+      "name: gate-writes-target\nkind: command\ntimeout_seconds: 60\ncommand: 'mkdir -p target && echo built > target/gate-out.txt && echo wrote target'\n",
+      project,
+    );
+    expect(inside.check, JSON.stringify(station(inside.done, "a"))).toMatchObject({ status: "pass" });
+    expect(inside.check.detail).toContain("wrote target");
+    expect(readFileSync(join(project, "target", "gate-out.txt"), "utf8")).toBe("built\n");
+
+    const outside = await gateRun(
+      "gate-writes-outside",
+      `name: gate-writes-outside\nkind: command\ntimeout_seconds: 60\ncommand: 'echo no > ${OUTSIDE_PROBE} && echo wrote outside'\n`,
+      project,
+    );
+    expect(outside.check, JSON.stringify(station(outside.done, "a"))).toMatchObject({ status: "fail" });
+    // The detail quotes the command, then what it printed: the echo after the write never ran.
+    const printed = outside.check.detail.split("` exited with ")[1];
+    expect(printed, outside.check.detail).toEqual(expect.any(String));
+    expect(printed).not.toContain("wrote outside");
+    expect(outside.check.detail).not.toContain("not in the engine");
+    expect(existsSync(OUTSIDE_PROBE)).toBe(false);
+  } finally {
+    rmSync(OUTSIDE_PROBE, { force: true });
+    rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

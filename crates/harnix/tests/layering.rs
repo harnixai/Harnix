@@ -324,10 +324,8 @@ fn the_library_does_not_carry_the_empty_applications_flow_module() {
         "`crates/harnix` builds no binary: the Harnix app's `harnix` is `crates/cli`"
     );
     let cli = dependencies("cli");
-    assert!(
-        cli.contains("harnix") && cli.contains("harnix-ext-flow"),
-        "{cli:?}"
-    );
+    // The flow module comes through the facade (`harnix::first_party::flow`, feature `flow`).
+    assert!(cli.contains("harnix") && !cli.contains("harnix-ext-flow"), "{cli:?}");
     let cli_manifest =
         std::fs::read_to_string(workspace_root().join("crates/cli/Cargo.toml")).unwrap();
     assert!(
@@ -428,6 +426,112 @@ fn neither_the_hub_nor_the_authorizer_names_a_topology() {
     );
 }
 
+/// The skeleton does not spell the engine's method names. The engine's own crate declares which
+/// of them pass through the hub (`harnix_engine::PASSTHROUGH`), and the hub, the instance layer, the
+/// kernel, the router and the assembly read that table as data. A capability's name starts the
+/// same way (`engine.inspect`), and is the skeleton's own word.
+#[test]
+fn the_skeleton_spells_no_engine_method() {
+    let capabilities = ["engine.inspect", "engine.control", "engine.export", "engine.plugins", "engine.functions", "engine.mcp", "engine.config.read", "engine.config.write"];
+    let mut offenders = Vec::new();
+    for layer in ["hub", "instance", "kernel", "router", "assembly", "host"] {
+        let mut files = Vec::new();
+        rust_files(&workspace_root().join("crates").join(layer).join("src"), &mut files);
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for (line, literal) in engine_literals(&text) {
+                if !capabilities.contains(&literal.as_str()) {
+                    offenders.push(format!("{}:{line} spells `{literal}`", path.display()));
+                }
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "the skeleton names engine methods, which are the engine crate's table's:\n{}", offenders.join("\n"));
+}
+
+/// Every `.rs` file under `dir` that is not a test's: not `tests.rs`, nothing under `tests/`.
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|n| n != "tests") {
+                rust_files(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") && path.file_name().is_some_and(|n| n != "tests.rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The string literals of the code outside comments and `#[cfg(test)]` modules that start with
+/// `engine.` and a lowercase letter, with their line, whole.
+fn engine_literals(text: &str) -> Vec<(usize, String)> {
+    // `code_of` keeps the lines, so its braces say where a test module ends.
+    let code = code_of(text);
+    let mut skip_until: Option<usize> = None;
+    let mut depth = 0i32;
+    let mut armed = false;
+    let mut found = Vec::new();
+    for (n, (line, shown)) in text.lines().zip(code.lines()).enumerate() {
+        if skip_until.is_none() && shown.trim_start().starts_with("#[cfg(test)]") {
+            armed = true;
+            continue;
+        }
+        if armed || skip_until.is_some() {
+            depth += shown.matches('{').count() as i32 - shown.matches('}').count() as i32;
+            if armed && (depth > 0 || shown.contains('{')) {
+                skip_until = Some(n);
+                armed = false;
+            }
+            if armed && shown.trim_end().ends_with(';') {
+                armed = false;
+            }
+            if skip_until.is_some() && depth <= 0 {
+                skip_until = None;
+                depth = 0;
+            }
+            continue;
+        }
+        if line.trim_start().starts_with("//") {
+            continue;
+        }
+        // The line up to a trailing comment, which is not in a string.
+        let mut quoted = false;
+        let mut end = line.len();
+        let mut chars = line.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '\\' if quoted => {
+                    chars.next();
+                }
+                '"' => quoted = !quoted,
+                '/' if !quoted && chars.peek().is_some_and(|(_, n)| *n == '/') => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let mut rest = &line[..end];
+        while let Some(at) = rest.find("\"engine.") {
+            let after = &rest[at + 1..];
+            let literal: String = after.chars().take_while(|c| *c != '"').collect();
+            if literal.chars().nth("engine.".len()).is_some_and(|c| c.is_ascii_lowercase()) {
+                found.push((n + 1, literal));
+            }
+            rest = &rest[at + 1..];
+        }
+    }
+    found
+}
+
+#[test]
+fn engine_literals_are_found_in_code_and_not_in_what_a_test_says() {
+    let text = "let a = \"engine.session.get\"; // \"engine.config.set\"\nlet c = \"engine.inspect\";\nlet d = \"engineer\";\n#[cfg(test)]\nmod tests {\n    fn f() { let b = \"engine.scene.list\"; }\n}\nlet e = \"engine.daemon.ping\";\n";
+    let found: Vec<_> = engine_literals(text).into_iter().map(|(_, l)| l).collect();
+    assert_eq!(found, ["engine.session.get", "engine.inspect", "engine.daemon.ping"]);
+}
+
 /// Harnix links no interpreter, and runs WebAssembly in one place only.
 ///
 /// Extending the *agent* is Agix's: its carriers, its sandbox, its
@@ -436,14 +540,14 @@ fn neither_the_hub_nor_the_authorizer_names_a_topology() {
 /// extension do" would come from — so QuickJS is named nowhere here.
 ///
 /// A package's own backend and tools are Harnix's, and they run in
-/// WebAssembly, in `harnix-wasm` and nowhere else (crates/wasm/src/lib.rs).
+/// WebAssembly, in `harnix-pkg-vm` and nowhere else (crates/pkg-vm/src/lib.rs).
 /// Everything outside that crate reaches a component through its API, which
 /// names no wasmtime type, so this is a check on the boundary rather than on
 /// a convention.
 #[test]
-fn harnix_constructs_no_interpreter_and_runs_wasm_only_in_harnix_wasm() {
+fn harnix_constructs_no_interpreter_and_runs_wasm_only_in_harnix_pkg_vm() {
     let root = workspace_root().join("crates");
-    let wasm_crate = root.join("wasm");
+    let wasm_crate = root.join("pkg-vm");
     let mut offenders = Vec::new();
     let mut stack = vec![root];
     while let Some(dir) = stack.pop() {
@@ -474,19 +578,19 @@ fn harnix_constructs_no_interpreter_and_runs_wasm_only_in_harnix_wasm() {
     }
     assert!(
         offenders.is_empty(),
-        "QuickJS is Agix's, and wasmtime is `harnix-wasm`'s alone:\n{}",
+        "QuickJS is Agix's, and wasmtime is `harnix-pkg-vm`'s alone:\n{}",
         offenders.join("\n")
     );
 }
 
-/// `harnix-wasm` is the boundary between wasmtime and Harnix, and it is a
+/// `harnix-pkg-vm` is the boundary between wasmtime and Harnix, and it is a
 /// leaf: it defines the traits the host implements (`VmHost`, `KvStore`,
 /// `HttpFetcher`) instead of depending on the crates that will implement
 /// them, and it knows nothing of the engine. Anything else would let a
 /// component's runtime reach a layer through a type.
 #[test]
 fn the_wasm_runtime_depends_on_no_harnix_crate_and_nothing_of_agix() {
-    for name in dependencies("wasm") {
+    for name in dependencies("pkg-vm") {
         assert!(
             !name.starts_with("harnix"),
             "`wasm` depends on `{name}`; it is a leaf the host plugs services into"
@@ -516,21 +620,21 @@ const AGIX: &[&str] = &["agix", "daemon", "base", "model", "history", "scene", "
 ///
 /// | crate | holds | may not reach |
 /// |---|---|---|
-/// | `harnix-package` | manifest, package, signatures, store, disclosure, the `harnix-pack` tool | a VM, the kernel, Agix, an HTTP framework |
-/// | `harnix-wasm-port` | `Platform` and `Control`, and their serde types | anything but the contract |
-/// | `harnix-wasm-host` | lifecycle, registry, health, dispatch to the VM, idling | the kernel, the hub, Agix, an HTTP framework |
-/// | `harnix-carrier-wasm` | packages in this process: the port over an extension handle and context, their tools, `/ext/<id>/…` | — |
+/// | `harnix-pkg` | manifest, package, signatures, store, disclosure, the `harnix-pack` tool | a VM, the kernel, Agix, an HTTP framework |
+/// | `harnix-pkg-port` | `Platform` and `Control`, and their serde types | anything but the contract |
+/// | `harnix-pkg-host` | lifecycle, registry, health, dispatch to the VM, idling | the kernel, the hub, Agix, an HTTP framework |
+/// | `harnix-carrier-inproc` | packages in this process: the port over an extension handle and context, their tools, `/ext/<id>/…` | — |
 ///
 /// So the package and the host are the same code in a product's process and in a process of a
 /// package's own, and the port between the host and whatever it runs in is all either side
 /// sees of the other.
 #[test]
 fn the_application_layers_reach_only_down() {
-    let forbidden_above = ["harnix-hub", "harnix-instance", "harnix-authz", "harnix-transport", "harnix-assembly", "harnix-carrier-wasm", "axum", "wasmtime"];
+    let forbidden_above = ["harnix-hub", "harnix-instance", "harnix-authz", "harnix-transport", "harnix-assembly", "harnix-carrier-inproc", "axum", "wasmtime"];
     for (dir, allowed) in [
-        ("package", &["harnix-contract", "harnix-wasm"][..]),
-        ("wasm-port", &["harnix-contract"][..]),
-        ("wasm-host", &["harnix-contract", "harnix-package", "harnix-wasm-port", "harnix-wasm"][..]),
+        ("pkg", &["harnix-contract", "harnix-pkg-vm", "harnix-client"][..]),
+        ("pkg-port", &["harnix-contract"][..]),
+        ("pkg-host", &["harnix-contract", "harnix-pkg", "harnix-pkg-port", "harnix-pkg-vm"][..]),
     ] {
         for (name, optional) in normal_dependencies(dir) {
             assert!(
@@ -541,16 +645,24 @@ fn the_application_layers_reach_only_down() {
                 assert!(allowed.contains(&name.as_str()), "`{dir}` depends on `{name}`; it may name {allowed:?}");
             }
             // The packing tool compiles components: only it, behind `compile`, links the engine.
-            if dir == "package" && name == "harnix-wasm" {
-                assert!(optional, "`package` links `harnix-wasm` only for the packing tool");
+            if dir == "pkg" && name == "harnix-pkg-vm" {
+                assert!(optional, "`package` links `harnix-pkg-vm` only for the packing tool");
+            }
+            // `harnix-pack dev` talks to a running process: the light client, behind `dev`.
+            if dir == "pkg" && name == "harnix-client" {
+                assert!(optional, "`package` links `harnix-client` only for `harnix-pack dev`");
             }
         }
     }
-    // What else `wasm-port` may name, the runtime only behind `socket`, is `l20_wasm_port`.
-    let package = std::fs::read_to_string(workspace_root().join("crates/package/Cargo.toml")).unwrap();
+    // What else `pkg-port` may name, the runtime only behind `socket`, is `l20_pkg_port`.
+    let package = std::fs::read_to_string(workspace_root().join("crates/pkg/Cargo.toml")).unwrap();
     assert!(
-        package.contains("\"dep:harnix-wasm\"") && package.contains("required-features = [\"compile\"]"),
-        "the packing tool, and only it, brings `harnix-wasm` into `package`"
+        package.contains("\"dep:harnix-pkg-vm\"") && package.contains("required-features = [\"compile\"]"),
+        "the packing tool, and only it, brings `harnix-pkg-vm` into `package`"
+    );
+    assert!(
+        package.contains("dev = [\"compile\", \"dep:harnix-client\"]"),
+        "`harnix-client` comes into `package` behind `dev`, and `dev` is the packing tool's"
     );
 }
 
@@ -612,11 +724,11 @@ fn harnix_reads_only_its_own_manifest_section() {
 }
 
 /// The same rule's second reader. An extension package's `agent/` is an Agix package, installed
-/// by `engine.plugin.install` under the name and version its `plugin.toml` gives; `harnix-package`
+/// by `engine.plugin.install` under the name and version its `plugin.toml` gives; `harnix-pkg`
 /// reads those two keys of `[plugin]` and nothing else of the engine's manifest.
 #[test]
 fn a_plugin_applications_agent_package_is_read_for_its_name_and_version_only() {
-    let path = workspace_root().join("crates/package/src/package.rs");
+    let path = workspace_root().join("crates/pkg/src/package.rs");
     let text = std::fs::read_to_string(&path).expect("package.rs");
     // Code only, and not the tests: they write whole manifests to read them back.
     let code: String = text[..text.find("#[cfg(test)]").unwrap_or(text.len())]
@@ -670,10 +782,11 @@ fn dependencies_are_read_as_cargo_reads_them() {
 fn every_harnix_dependency_resolves() {
     let crates = [
         "assembly",
+        "host",
         "instance",
         "authz",
         "carrier/shared",
-        "carrier/wasm",
+        "carrier/inproc",
         "carrier/proc",
         "cli",
         "client",
@@ -683,9 +796,11 @@ fn every_harnix_dependency_resolves() {
         "engine-link",
         "ext/api",
         "ext/devices",
+        "ext/devtools",
         "ext/flow",
         "ext/harnix-app",
         "flow",
+        "ext/metrics",
         "ext/observability",
         "ext/packages",
         "ext/plugins",
@@ -698,12 +813,12 @@ fn every_harnix_dependency_resolves() {
         "router",
         "testapp",
         "transport",
-        "wasm",
-        "package",
-        "wasm-port",
-        "wasm-host",
+        "pkg-vm",
+        "pkg",
+        "pkg-port",
+        "pkg-host",
         "supervise",
-        "proc",
+        "pkg-proc",
     ];
     let known: BTreeSet<String> = crates
         .iter()
@@ -757,17 +872,18 @@ mod rules {
         pub const ENGINE: &str = "harnix-engine";
         pub const SUPERVISE: &str = "harnix-supervise";
         pub const ASSEMBLY: &str = "harnix-assembly";
+        pub const HOST: &str = "harnix-host";
         pub const EXT: &str = "harnix-ext";
         pub const HOST_API: &str = "harnix-host-api";
         pub const PACKAGES: &str = "harnix-ext-packages";
         pub const CARRIER_SHARED: &str = "harnix-carrier-shared";
-        pub const CARRIER_WASM: &str = "harnix-carrier-wasm";
+        pub const CARRIER_INPROC: &str = "harnix-carrier-inproc";
         pub const CARRIER_PROC: &str = "harnix-carrier-proc";
-        pub const PROC: &str = "harnix-proc";
-        pub const PACKAGE: &str = "harnix-package";
-        pub const WASM_PORT: &str = "harnix-wasm-port";
-        pub const WASM_HOST: &str = "harnix-wasm-host";
-        pub const WASM: &str = "harnix-wasm";
+        pub const PKG_PROC: &str = "harnix-pkg-proc";
+        pub const PKG: &str = "harnix-pkg";
+        pub const PKG_PORT: &str = "harnix-pkg-port";
+        pub const PKG_HOST: &str = "harnix-pkg-host";
+        pub const PKG_VM: &str = "harnix-pkg-vm";
         pub const CLIENT: &str = "harnix-client";
         pub const FACADE: &str = "harnix";
         pub const CLI: &str = "harnix-cli";
@@ -782,26 +898,30 @@ mod rules {
             "harnix-ext-plugins",
             "harnix-ext-observability",
             "harnix-ext-devices",
+            "harnix-ext-devtools",
+            "harnix-ext-metrics",
             "harnix-ext-flow",
             "harnix-ext-schedule",
         ];
         /// Every crate the workspace may have (C12).
         pub const ALL: &[&str] = &[
             CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE_LINK, ENGINE, SUPERVISE,
-            ASSEMBLY, EXT, HOST_API, PACKAGES, CARRIER_SHARED, CARRIER_WASM, CARRIER_PROC, PROC, PACKAGE, WASM_PORT,
-            WASM_HOST, WASM, CLIENT, FACADE, CLI, TESTAPP, FLOW,
+            ASSEMBLY, HOST, EXT, HOST_API, PACKAGES, CARRIER_SHARED, CARRIER_INPROC, CARRIER_PROC, PKG_PROC, PKG, PKG_PORT,
+            PKG_HOST, PKG_VM, CLIENT, FACADE, CLI, TESTAPP, FLOW,
             "harnix-ext-harnix-app",
             "harnix-ext-settings",
             "harnix-ext-plugins",
             "harnix-ext-observability",
             "harnix-ext-devices",
+            "harnix-ext-devtools",
+            "harnix-ext-metrics",
             "harnix-ext-flow",
             "harnix-ext-schedule",
         ];
         /// The skeleton: what no first-party extension, carrier or extension process is part of.
         pub const SKELETON: &[&str] = &[
             CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE_LINK, ENGINE, SUPERVISE,
-            ASSEMBLY,
+            ASSEMBLY, HOST,
         ];
     }
     use krate::*;
@@ -1142,9 +1262,17 @@ mod rules {
     fn l11_assembly() {
         let allowed = [
             CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE_LINK, ENGINE, EXT, HOST_API,
-            SUPERVISE,
+            SUPERVISE, HOST,
         ];
         depends(ASSEMBLY, &allowed, &agix_and(&[]), &[]);
+    }
+
+    /// The extension host is the assembly's lower half: it names what the assembly named for it,
+    /// and not the assembly.
+    #[test]
+    fn l11_host() {
+        let allowed = [CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE, EXT, HOST_API, SUPERVISE];
+        depends(HOST, &allowed, &agix_and(&[ASSEMBLY, ENGINE_LINK]), &[]);
     }
 
     #[test]
@@ -1179,63 +1307,63 @@ mod rules {
 
     #[test]
     fn l15_packages() {
-        let forbidden = agix_and(&[CARRIER_SHARED, CARRIER_WASM, CARRIER_PROC, WASM, WASM_HOST]);
-        depends(PACKAGES, &[EXT, HOST_API, PACKAGE], &forbidden, &[]);
+        let forbidden = agix_and(&[CARRIER_SHARED, CARRIER_INPROC, CARRIER_PROC, PKG_VM, PKG_HOST]);
+        depends(PACKAGES, &[EXT, HOST_API, PKG], &forbidden, &[]);
     }
 
     #[test]
     fn l16_carrier_shared() {
-        let forbidden = agix_and(&[CARRIER_WASM, CARRIER_PROC, WASM, WASM_HOST, PROC, ENGINE]);
-        depends(CARRIER_SHARED, &[EXT, HOST_API, WASM_PORT, PACKAGE], &forbidden, &[]);
+        let forbidden = agix_and(&[CARRIER_INPROC, CARRIER_PROC, PKG_VM, PKG_HOST, PKG_PROC, ENGINE]);
+        depends(CARRIER_SHARED, &[EXT, HOST_API, PKG_PORT, PKG], &forbidden, &[]);
     }
 
     #[test]
-    fn l16_carrier_wasm() {
-        depends(CARRIER_WASM, &[CARRIER_SHARED, EXT, HOST_API, WASM_HOST, WASM_PORT, PACKAGE], &agix_and(&[CARRIER_PROC]), &[]);
+    fn l16_carrier_inproc() {
+        depends(CARRIER_INPROC, &[CARRIER_SHARED, EXT, HOST_API, PKG_HOST, PKG_PORT, PKG], &agix_and(&[CARRIER_PROC]), &[]);
     }
 
     #[test]
     fn l17_carrier_proc() {
-        let forbidden = agix_and(&[CARRIER_WASM, WASM, WASM_HOST, PROC, ENGINE]);
-        depends(CARRIER_PROC, &[CARRIER_SHARED, EXT, HOST_API, WASM_PORT, PACKAGE], &forbidden, &[]);
+        let forbidden = agix_and(&[CARRIER_INPROC, PKG_VM, PKG_HOST, PKG_PROC, ENGINE]);
+        depends(CARRIER_PROC, &[CARRIER_SHARED, EXT, HOST_API, PKG_PORT, PKG], &forbidden, &[]);
     }
 
     #[test]
     fn l18_proc() {
-        depends(PROC, &[WASM_HOST, WASM, WASM_PORT, PACKAGE, ENGINE_API, ENGINE_LINK, ENGINE], &[], &[]);
+        depends(PKG_PROC, &[PKG_HOST, PKG_VM, PKG_PORT, PKG, ENGINE_API, ENGINE_LINK, ENGINE], &[], &[]);
     }
 
     #[test]
     fn l19_package() {
-        depends(PACKAGE, &[CONTRACT, WASM], &agix_and(&[KERNEL, EXT]), &[WASM]);
+        depends(PKG, &[CONTRACT, PKG_VM, CLIENT], &agix_and(&[KERNEL, EXT]), &[PKG_VM, CLIENT]);
     }
 
     #[test]
-    fn l20_wasm_port() {
-        depends(WASM_PORT, &[CONTRACT], &[], &[]);
-        for (dep, optional) in normal(WASM_PORT) {
+    fn l20_pkg_port() {
+        depends(PKG_PORT, &[CONTRACT], &[], &[]);
+        for (dep, optional) in normal(PKG_PORT) {
             if is_harnix(&dep) {
                 continue;
             }
             assert!(
                 ["async-trait", "serde", "serde_json", "tokio", "tokio-util"].contains(&dep.as_str()),
-                "`{WASM_PORT}` depends on `{dep}`: the boundary is serde types and async traits"
+                "`{PKG_PORT}` depends on `{dep}`: the boundary is serde types and async traits"
             );
             assert!(
                 optional || !["tokio", "tokio-util"].contains(&dep.as_str()),
-                "`{WASM_PORT}` depends on `{dep}`, and only behind the `socket` feature"
+                "`{PKG_PORT}` depends on `{dep}`, and only behind the `socket` feature"
             );
         }
     }
 
     #[test]
-    fn l21_wasm_host() {
-        depends(WASM_HOST, &[CONTRACT, PACKAGE, WASM_PORT, WASM], &agix_and(&[KERNEL, EXT]), &[]);
+    fn l21_pkg_host() {
+        depends(PKG_HOST, &[CONTRACT, PKG, PKG_PORT, PKG_VM], &agix_and(&[KERNEL, EXT]), &[]);
     }
 
     #[test]
     fn l22_wasm() {
-        depends(WASM, &[], &agix_and(&[]), &[]);
+        depends(PKG_VM, &[], &agix_and(&[]), &[]);
     }
 
     #[test]
@@ -1264,7 +1392,7 @@ mod rules {
             }
             // The flow library only for `ts`, which declares its types.
             let may_be_optional =
-                dep.starts_with(FIRST_PARTY_PREFIX) || dep.starts_with("harnix-carrier-") || dep == PROC || dep == FLOW;
+                dep.starts_with(FIRST_PARTY_PREFIX) || dep.starts_with("harnix-carrier-") || dep == PKG_PROC || dep == FLOW;
             assert!(may_be_optional, "`{FACADE}` depends on `{dep}`; of Harnix it names {always:?} and optional extras");
             assert!(optional, "`{FACADE}` depends on `{dep}`, and only optionally");
         }
@@ -1322,26 +1450,26 @@ mod rules {
 
     #[test]
     fn l25_the_wasm_runtime_is_reached_through_the_host() {
-        only_used_by(WASM, &[WASM_HOST, PROC, PACKAGE], &[PACKAGE]);
-        only_used_by(WASM_HOST, &[CARRIER_WASM, PROC], &[]);
-        assert!(member_names().iter().any(|n| n == WASM_HOST), "`{WASM_HOST}` does not exist (yet)");
+        only_used_by(PKG_VM, &[PKG_HOST, PKG_PROC, PKG], &[PKG]);
+        only_used_by(PKG_HOST, &[CARRIER_INPROC, PKG_PROC], &[]);
+        assert!(member_names().iter().any(|n| n == PKG_HOST), "`{PKG_HOST}` does not exist (yet)");
     }
 
     #[test]
     fn l25_the_shared_carrier_code_is_the_two_carriers_alone() {
-        only_used_by(CARRIER_SHARED, &[CARRIER_WASM, CARRIER_PROC], &[]);
+        only_used_by(CARRIER_SHARED, &[CARRIER_INPROC, CARRIER_PROC], &[]);
         assert!(member_names().iter().any(|n| n == CARRIER_SHARED), "`{CARRIER_SHARED}` does not exist (yet)");
     }
 
     #[test]
     fn l25_the_process_library_is_the_facades_alone() {
-        only_used_by(PROC, &[FACADE], &[FACADE]);
-        assert!(member_names().iter().any(|n| n == PROC), "`{PROC}` does not exist (yet)");
+        only_used_by(PKG_PROC, &[FACADE], &[FACADE]);
+        assert!(member_names().iter().any(|n| n == PKG_PROC), "`{PKG_PROC}` does not exist (yet)");
     }
 
     #[test]
     fn l25_supervision_is_the_instance_layers_and_the_assemblys() {
-        only_used_by(SUPERVISE, &[INSTANCE, ASSEMBLY], &[]);
+        only_used_by(SUPERVISE, &[INSTANCE, ASSEMBLY, HOST], &[]);
         assert!(member_names().iter().any(|n| n == SUPERVISE), "`{SUPERVISE}` does not exist (yet)");
     }
 
@@ -1350,7 +1478,7 @@ mod rules {
         // And the test application's, whose fake host registers a package as `packages` does; and
         // the settings extension's, for the transitional service that says where the engine's
         // settings tiers are (l14).
-        only_used_by(HOST_API, &[ASSEMBLY, PACKAGES, CARRIER_WASM, CARRIER_PROC, TESTAPP, "harnix-ext-settings"], &[]);
+        only_used_by(HOST_API, &[ASSEMBLY, HOST, PACKAGES, CARRIER_INPROC, CARRIER_PROC, TESTAPP, "harnix-ext-settings"], &[]);
         assert!(member_names().iter().any(|n| n == HOST_API), "`{HOST_API}` does not exist (yet)");
     }
 
@@ -1359,13 +1487,13 @@ mod rules {
         // The hub holds links, the instance layer builds them, the engine implements them, the
         // assembly asks a carrier's kind, and the extension process builds a link to its own
         // engine. No extension, host component or carrier: that is what makes it S3.
-        only_used_by(ENGINE_LINK, &[HUB, INSTANCE, ENGINE, ASSEMBLY, PROC], &[]);
+        only_used_by(ENGINE_LINK, &[HUB, INSTANCE, ENGINE, ASSEMBLY, PKG_PROC], &[]);
         assert!(member_names().iter().any(|n| n == ENGINE_LINK), "`{ENGINE_LINK}` does not exist (yet)");
     }
 
     #[test]
     fn l25_the_router_is_the_assemblys_alone() {
-        only_used_by(ROUTER, &[ASSEMBLY], &[]);
+        only_used_by(ROUTER, &[ASSEMBLY, HOST], &[]);
         assert!(member_names().iter().any(|n| n == ROUTER), "`{ROUTER}` does not exist (yet)");
     }
 
@@ -1410,6 +1538,7 @@ mod rules {
             (format!(".get({quoted})"), ".get()"),
             (format!(".get_mut({quoted})"), ".get_mut()"),
             (format!(".insert({quoted}"), ".insert("),
+            (format!(".entry({quoted})"), ".entry()"),
             (format!(".join({quoted})"), ".join()"),
             (format!("{quoted}:"), ":"),
         ];
@@ -1433,14 +1562,62 @@ mod rules {
 
     #[test]
     fn c01_the_skeleton_knows_no_first_party_extension_but_the_assembly() {
-        let scope: Vec<&str> = SKELETON.iter().copied().filter(|c| *c != ASSEMBLY).collect();
+        let scope: Vec<&str> = SKELETON.iter().copied().filter(|c| *c != ASSEMBLY && *c != HOST).collect();
         assert_knows_no_first_party(&scope);
         assert!(member_names().iter().any(|n| n == ASSEMBLY), "`{ASSEMBLY}` does not exist (yet)");
     }
 
     #[test]
     fn c01_the_assembly_knows_none_either() {
-        assert_knows_no_first_party(&[ASSEMBLY]);
+        assert_knows_no_first_party(&[ASSEMBLY, HOST]);
+    }
+
+    /// The extension interface (S1) reaches the kernel (S3) through one module: its seat in the
+    /// host, where the descriptor's methods answer as router rows and its context gets the
+    /// process's services. The kernel's traits are implemented for the interface's own types there
+    /// — Rust's orphan rule puts that impl in this crate or the kernel's — and nothing else of it
+    /// names the kernel, so the stable surface never shows a kernel type.
+    #[test]
+    fn s1_the_extension_interface_names_the_kernel_in_its_seat_alone() {
+        let mut offenders = Vec::new();
+        for (path, text) in sources(EXT) {
+            if path.components().any(|c| c.as_os_str() == "internal") {
+                continue;
+            }
+            if lex(&text, false).contains("harnix_kernel") {
+                offenders.push(rel(&path));
+            }
+        }
+        assert!(offenders.is_empty(), "only `src/internal/` names `harnix_kernel`:\n{}", offenders.join("\n"));
+    }
+
+    /// Nor any of their methods: what a first-party row is — worth keeping in the timeline, say —
+    /// its declarer says on the row (`Access::consequential`), and the skeleton reads the row.
+    #[test]
+    fn c01_the_skeleton_names_no_first_party_method() {
+        // The capability vocabulary (`devices.manage`) is the contract's to name, and the engine's
+        // crates speak of its settings and options (`settings.prompt`), not of an extension.
+        let scope: Vec<&str> = SKELETON.iter().copied().filter(|c| ![CONTRACT, ENGINE_LINK, ENGINE].contains(c)).collect();
+        let mut offenders = Vec::new();
+        for krate in &scope {
+            for (path, text) in sources(krate) {
+                if path.ends_with("tests.rs") {
+                    continue;
+                }
+                let code = lex(&text, true);
+                for id in FIRST_PARTY_IDS {
+                    let needle = format!("\"{id}.");
+                    for (at, _) in code.match_indices(&needle) {
+                        let literal = code[at + 1..].split('"').next().unwrap_or_default();
+                        // A file's name is not a method's.
+                        if !literal.ends_with(".json") {
+                            offenders.push(format!("{} names `{literal}`", rel(&path)));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "\n{}", offenders.join("\n"));
     }
 
     #[test]
@@ -1452,7 +1629,7 @@ mod rules {
             "strip_prefix(\"harnix.\")",
         ];
         // The one place that knows how a name is built.
-        says_nothing_of(&[ROUTER, HUB, ASSEMBLY, INSTANCE, TRANSPORT], &needles, true, &|p| p.ends_with("router/src/names.rs"));
+        says_nothing_of(&[ROUTER, HUB, ASSEMBLY, HOST, INSTANCE, TRANSPORT], &needles, true, &|p| p.ends_with("router/src/names.rs"));
     }
 
     #[test]
@@ -1514,7 +1691,8 @@ mod rules {
     /// literals, bar the ones that are plain words or a model API's block types.
     #[test]
     fn c04_agix_methods_and_frames_are_named_in_the_translation_table_alone() {
-        const PLAIN: &[&str] = &["prompt", "permission", "question", "compact", "withdrawn", "tool_use", "tool_result"];
+        // `mcp` is a settings section as well as the engine's module name.
+        const PLAIN: &[&str] = &["prompt", "permission", "question", "compact", "withdrawn", "tool_use", "tool_result", "mcp"];
         let quoted: Vec<String> =
             agix_names().into_iter().filter(|n| !PLAIN.contains(&n.as_str())).map(|n| format!("\"{n}\"")).collect();
         let needles: Vec<&str> = quoted.iter().map(String::as_str).collect();
@@ -1582,7 +1760,7 @@ mod rules {
 
     fn host_components_and_first_party() -> Vec<String> {
         let mut scope = first_party_members();
-        scope.extend([PACKAGES, CARRIER_SHARED, CARRIER_WASM, CARRIER_PROC, FLOW].iter().map(|s| s.to_string()));
+        scope.extend([PACKAGES, CARRIER_SHARED, CARRIER_INPROC, CARRIER_PROC, FLOW].iter().map(|s| s.to_string()));
         scope
     }
 
@@ -1624,7 +1802,7 @@ mod rules {
                 }
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 let mut forbidden = vec!["QuickJsEngine", "rquickjs"];
-                if name != WASM {
+                if name != PKG_VM {
                     forbidden.push("wasmtime");
                 }
                 for needle in forbidden {
@@ -1637,7 +1815,7 @@ mod rules {
         assert!(offenders.is_empty(), "\n{}", offenders.join("\n"));
     }
 
-    /// Harnix reads exactly the `[[ui]]` section of an Agix package's manifest.
+    /// Harnix reads exactly the `[[x-harnix-ui]]` section of an Agix package's manifest.
     fn assert_reads_only_ui(path: &Path) {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let start = text.find("struct Sections {").expect("the manifest reader's struct");
@@ -1682,7 +1860,7 @@ mod rules {
 
     #[test]
     fn c11_the_package_crate_reads_only_an_agent_plugins_name_and_version() {
-        assert_reads_only_plugin_name_and_version(&crate_dir(PACKAGE).join("src/package.rs"));
+        assert_reads_only_plugin_name_and_version(&crate_dir(PKG).join("src/package.rs"));
     }
 
     #[test]
@@ -2007,8 +2185,8 @@ pub struct OpenTuple(pub u8);
 
     #[test]
     fn the_rules_name_only_crates_that_are_listed() {
-        for name in [CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE, SUPERVISE, ASSEMBLY, EXT, HOST_API,
-            PACKAGES, CARRIER_SHARED, CARRIER_WASM, CARRIER_PROC, PROC, PACKAGE, WASM_PORT, WASM_HOST, WASM, CLIENT, FACADE, CLI, TESTAPP] {
+        for name in [CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE, SUPERVISE, ASSEMBLY, HOST, EXT, HOST_API,
+            PACKAGES, CARRIER_SHARED, CARRIER_INPROC, CARRIER_PROC, PKG_PROC, PKG, PKG_PORT, PKG_HOST, PKG_VM, CLIENT, FACADE, CLI, TESTAPP] {
             assert!(ALL.contains(&name), "`{name}` is in a rule and not in the list of crates");
         }
         for name in FIRST_PARTY {

@@ -24,23 +24,33 @@ mod host;
 mod host_hooks;
 mod host_tests;
 mod host_tools;
+pub mod keys;
 mod permits;
-mod legacy;
 pub mod readers;
 mod replay_link;
+mod rows;
+pub mod tiers;
 mod translate;
 
 pub use daemon_link::{Connection, DaemonLink, Endpoint, Refusal, Taken};
-pub use embed::{active_scenes, serve_daemon, Engine, EngineConfig, InProcessEngine};
+pub use embed::{active_scenes, serve_daemon, write_agent_packages, Engine, EngineConfig, InProcessEngine};
 pub use gate::WakeGate;
 pub use host::{Chains, HostSide};
-pub use legacy::strip_package_skills;
+pub use keys::{KeyLookup, KeyPlace, ProviderKeys};
 pub use replay_link::{Recorder, Recording, ReplayLink};
+pub use rows::PASSTHROUGH;
 pub use translate::REQUIRED_CAPABILITIES;
 
 /// The Agix this build links, as its manifest says (`build.rs`): for what asks before an engine
 /// is up. A running engine says it itself, in `daemon.ping`.
 pub const AGIX_VERSION: &str = env!("HARNIX_AGIX_VERSION");
+
+/// The optional engine features this build was compiled with, for `hello.engine.features`: a client
+/// that needs one (the settings page's OTLP endpoint) looks for it there.
+pub const FEATURES: &[&str] = &[
+    #[cfg(feature = "otel")]
+    "otel",
+];
 
 /// The protocol that Agix's daemon speaks: what a daemon this links to must speak too, and what
 /// `hello.engine_protocol` reports.

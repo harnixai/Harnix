@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use harnix_contract::s1::{ChainLink, SessionRef};
+use harnix_contract::s1::{ChainLink, SessionRef, TurnRef};
 use serde_json::Value;
 
 /// A tool a session can call.
@@ -206,10 +206,12 @@ impl std::error::Error for ToolError {}
 pub struct ToolCx {
     instance: String,
     session: String,
+    root: Option<String>,
     project: PathBuf,
     cwd: Option<PathBuf>,
     depth: u32,
     tool_use_id: String,
+    turn: Option<String>,
     cancel: Cancel,
     progress: Progress,
     chain: Vec<ChainLink>,
@@ -221,10 +223,12 @@ impl ToolCx {
         Self {
             instance: String::new(),
             session: session.to_string(),
+            root: None,
             project: PathBuf::new(),
             cwd: None,
             depth: 0,
             tool_use_id: tool_use_id.to_string(),
+            turn: None,
             cancel: Cancel::new(),
             progress: Progress::none(),
             chain: Vec::new(),
@@ -253,6 +257,20 @@ impl ToolCx {
         self
     }
 
+    /// The session a delegate that made the call works for: the root of its tree, the one whose
+    /// turn the call is part of.
+    pub fn with_root(mut self, session: &str) -> Self {
+        self.root = Some(session.to_string());
+        self
+    }
+
+    /// The turn the call is part of: the root session's, as the host named it when it started
+    /// the turn.
+    pub fn with_turn(mut self, turn_id: &str) -> Self {
+        self.turn = Some(turn_id.to_string());
+        self
+    }
+
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.cancel = cancel;
         self
@@ -271,6 +289,12 @@ impl ToolCx {
     /// The calling session's id.
     pub fn session_id(&self) -> &str {
         &self.session
+    }
+
+    /// The root session's id: the one whose turn the call is part of ([`turn_id`](Self::turn_id)).
+    /// The calling session's own unless a delegate made the call.
+    pub fn root_session_id(&self) -> &str {
+        self.root.as_deref().unwrap_or(&self.session)
     }
 
     /// The calling session: its instance and its id — what a call about it names.
@@ -297,6 +321,19 @@ impl ToolCx {
 
     pub fn tool_use_id(&self) -> &str {
         &self.tool_use_id
+    }
+
+    /// The id of the root session's turn the call is part of — the one the host gave the turn, so
+    /// the engine's recordings and telemetry name it too. `None` when the engine did not say: an
+    /// older engine, or a call made while the root session was idle (a delegate still running).
+    pub fn turn_id(&self) -> Option<&str> {
+        self.turn.as_deref()
+    }
+
+    /// The turn the call is part of, whole: the instance, the [root session](Self::root_session_id)
+    /// and the [turn's id](Self::turn_id) — what a call made on its behalf is keyed by.
+    pub fn turn(&self) -> Option<TurnRef> {
+        Some(TurnRef::new(self.instance.as_str(), self.root_session_id(), self.turn.as_deref()?))
     }
 
     /// Fired when the call should stop: its turn was interrupted, or the engine dropped it.

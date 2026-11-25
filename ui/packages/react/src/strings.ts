@@ -23,6 +23,9 @@ const FAIL_KEYS: Record<FailureClass, string> = {
   rate_limited: "rateLimited",
   overloaded: "overloaded",
   model_unavailable: "modelUnavailable",
+  providers_unavailable: "providersUnavailable",
+  session_busy_turn: "sessionBusyTurn",
+  session_busy_background: "sessionBusyBackground",
   context_too_long: "contextTooLong",
   egress_denied: "egressDenied",
   engine_down: "engineDown",
@@ -65,7 +68,7 @@ export interface HarnixUiStrings {
   /** A failure the interface has words for (what happened, what to do next); none for one it does not know. */
   explainFailure: (cls: FailureClass, facts: FailureFacts) => string | undefined;
   openModels: string;
-  stopReason: (reason: string) => string;
+  stopReason: (reason: string, message?: string) => string;
   /** 人的话被拒收（ipdrun-13）：`reason` 是理由；`text` 是被拒的那句，只在它不在流里时给（steer）。 */
   messageRefused?: (reason: string, text?: string) => string;
   /** The engine gave a steered message back: the turn ended before it was read. */
@@ -89,6 +92,7 @@ export interface HarnixUiStrings {
   subagent: string;
   subagentDone: string;
   permRequest: (tool: string) => string;
+  permOrigin: (command: string) => string;
   /** `decision` is one of the `permDecision*` texts of the same table. */
   permAnswered: (decision: string, tool: string) => string;
   permAllowOnce: string;
@@ -406,7 +410,8 @@ export function uiStrings(locale: Locale): HarnixUiStrings {
     turnFailed: (error) => s("turnFailed", { error }),
     explainFailure: (cls, facts) => (FAIL_KEYS[cls] ? failureWords(cls, facts, locale) : undefined),
     openModels: s("openModels"),
-    stopReason: (reason) => s("stopReason", { reason }),
+    stopReason: (reason, message) =>
+      reason === "budget_exceeded" ? (message ? s("stopBudgetSaid", { message }) : s("stopBudget")) : s("stopReason", { reason }),
     messageRefused: (reason, text) =>
       text ? (reason ? s("refusedTextBecause", { text, reason }) : s("refusedText", { text })) : reason ? s("refusedBecause", { reason }) : s("refused"),
     tokens: (count) => s("tokens", { count: count.toLocaleString() }),
@@ -414,6 +419,7 @@ export function uiStrings(locale: Locale): HarnixUiStrings {
     compacted: ({ before, after, saved }) =>
       before != null && after != null ? s(saved ? "compactedSaved" : "compactedCounts", { before, after, saved }) : s("compacted"),
     permRequest: (tool) => s("permRequest", { tool }),
+    permOrigin: (command) => s("permOrigin", { command }),
     permAnswered: (decision, tool) => 
       decision === allow
         ? s("permAnsweredAllow", { tool })

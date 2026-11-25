@@ -314,7 +314,14 @@ fn method_for<C, P, F, Fut>(
     m.method(name)
         .access(access)
         .describe(describe)
-        .handler(move |cx: Call, p: P| f(sh.clone(), packs.clone(), cx, p));
+        .handler(move |cx: Call, p: P| {
+            let (sh, packs) = (sh.clone(), packs.clone());
+            async move {
+                // Plugins come and go while this runs: what a method reads is what is installed now.
+                sh.refresh_plugins().await;
+                f(sh, packs, cx, p).await
+            }
+        });
 }
 
 /// The scheduler, which starts a project's task when its schedule says (`docs/harnix-app.md`
@@ -507,7 +514,7 @@ async fn run_sessions(cx: &Call, rec: &crate::RunRecord) -> Answer {
         })
         .collect();
     let Some(main) = rec.main_session().map(super::session_ref) else {
-        return Ok(json!({"main": null, "own": own, "tasks": [], "sidechains": []}));
+        return Ok(json!({"main": null, "own": own, "tasks": [], "tasks_active": false, "sidechains": []}));
     };
     let module = cx.ext();
     let target = json!({"instance": main.instance, "session_id": main.session_id});
@@ -516,6 +523,9 @@ async fn run_sessions(cx: &Call, rec: &crate::RunRecord) -> Answer {
     if let Err(e) = &listed {
         tracing::warn!(run = rec.id, error = %e.message, "a main session's tasks not listed");
     }
+    // The engine lists a session's sub-agents only while it is in memory (`engine.session.tasks`'s
+    // `active`): once it has let the main session go, the run's own `agents` are what remains.
+    let tasks_active = listed.as_ref().ok().and_then(|v| v.get("active")).and_then(Value::as_bool).unwrap_or(false);
     let tasks: Vec<Value> = listed
         .ok()
         .and_then(|v| v.get("tasks").and_then(Value::as_array).cloned())
@@ -559,7 +569,7 @@ async fn run_sessions(cx: &Call, rec: &crate::RunRecord) -> Answer {
         .collect();
     Ok(json!({
         "main": {"instance": main.instance, "session_id": main.session_id},
-        "own": own, "tasks": tasks, "sidechains": sidechains,
+        "own": own, "tasks": tasks, "tasks_active": tasks_active, "sidechains": sidechains,
     }))
 }
 
@@ -579,7 +589,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "list",
-        "runs, newest first: {flow?, status?, subject?, parent?, project?, limit?}; project: the runs of that project (its tasks)",
+        "runs, newest first: {flow?, status?, subject?, parent?, project?, ended_before?, deleting?, limit?}; project: the runs of that project (its tasks); ended_before: ended (finished or cancelled) before this epoch-ms instant; deleting: only the runs whose deletion did not finish, instead of the others",
         |sh, _, _, q: RunQuery| async move { to_value(engine(&sh)?.list(q).await.map_err(rpc_error)?) },
     );
     method_for(
@@ -848,10 +858,10 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "sessions",
-        "a run's sessions (xops-03 §2): {run} → {main, own: [{station, task, session}], agents: [the main session's sub-agents as its events showed them: {agent_session_id, instance, agent_type, tool_use_id, description, flow: {station, task}?, status}], tasks: [the engine's tasks of the main session], sidechains: [its sub-agents' sessions on disk]}",
+        "a run's sessions (xops-03 §2): {run} → {main, own: [{station, task, session}], agents: [the main session's sub-agents as its events showed them: {agent_session_id, instance, agent_type, tool_use_id, description, flow: {station, task}?, status}], tasks: [the engine's tasks of the main session], tasks_active: whether the engine had the main session in memory to list them (when not, only its scheduled tasks are there), sidechains: [its sub-agents' sessions on disk]}",
         |sh, _, cx, p: RunIn| async move {
             if in_sandbox(&sh, &p.run).await {
-                return Ok(json!({"main": null, "own": [], "tasks": [], "sidechains": []}));
+                return Ok(json!({"main": null, "own": [], "tasks": [], "tasks_active": false, "sidechains": []}));
             }
             let mut rec = engine(&sh)?.record(&p.run).await.map_err(rpc_error)?;
             // Every run has its main session; one that has none (made where the module was not
@@ -1021,6 +1031,20 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
             let value = change(&sh, Some(&p.run), r).await?;
             accepted(&cx, accepting, "cancel").await;
             Ok(value)
+        },
+    );
+    method(
+        m,
+        sh,
+        packs,
+        "run.delete",
+        "delete a run that is over, and every run under it, children first — refused while any of them is still going: its record and history, its sessions, its process directory, a run of no project's own directory, its worktree and branch unless they hold uncommitted changes or commits not merged into the project's HEAD; output directories are kept: {run} → {runs: [{run, deleted, removed, kept, failed}]}, each item {what, path?, branch?, why?}; a run with something in failed stays marked as being deleted, and deleting it again goes on",
+        |sh, _, cx, p: RunIn| async move {
+            if is_dry(&p.run) {
+                return Err(RpcError::invalid_params("a dry run is not kept: there is nothing to delete"));
+            }
+            let deleted = sh.runner()?.delete_run(&p.run, device(&cx)).await.map_err(rpc_error)?;
+            to_value(deleted)
         },
     );
     method(
@@ -1316,6 +1340,8 @@ fn def_info(engine: &Engine, packs: &dyn Packs, name: &str) -> Answer {
                 crate::Executor::Session { scene, .. } if !t.executor.in_main() => {
                     engine.delivery_of(scene)
                 }
+                // The sub-agent the host starts hands in by structured output.
+                crate::Executor::Agent { .. } if engine.host_agents() => crate::Delivery::StructuredOutput,
                 _ => crate::Delivery::FlowSubmit,
             };
             let text = protocol::render(&protocol::TaskContext {

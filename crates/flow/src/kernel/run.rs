@@ -253,6 +253,12 @@ impl Usage {
             + self.cache_read_input_tokens
             + self.cache_creation_input_tokens
     }
+
+    /// What a token budget counts, as the engine counts its own: input, what was written to the
+    /// cache, and output — what was read from the cache is not.
+    pub fn budgeted(&self) -> u64 {
+        self.input_tokens + self.cache_creation_input_tokens + self.output_tokens
+    }
 }
 
 /// A pause: who asked and when (xops-03 §3).
@@ -492,6 +498,22 @@ pub struct RunRecord {
     /// start, and what became of it once the run was over. A child run holds its parent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeRec>,
+    /// Set once someone asked for the run to be deleted (`Engine::mark_deleted`): what it left is
+    /// being taken away, and nothing else is done with it; the record goes last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleting: Option<DeleteRec>,
+    /// When the run was paused for reaching its flow's `token_budget`: it is paused for that
+    /// once, and goes on when resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_paused_at: Option<u64>,
+}
+
+/// Who asked for a run to be deleted, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DeleteRec {
+    pub by: Actor,
+    pub at: u64,
 }
 
 /// A run's worktree of its project (`docs/glossary.md`, 项目任务): outside the project, in the
@@ -829,7 +851,17 @@ impl RunRecord {
             trigger: self.trigger.clone(),
             shown_in: self.shown_in.clone(),
             worktree: self.worktree.clone(),
+            deleting: self.deleting.is_some(),
+            sessions: self.sessions(),
         }
+    }
+
+    /// [`RunSummary::sessions`].
+    pub fn sessions(&self) -> Vec<String> {
+        let keyed = self.session_keys.values().map(|b| b.id.as_str());
+        let tasks = self.stations.values().flat_map(|s| &s.tasks).filter_map(|t| t.session.as_deref());
+        let all: std::collections::BTreeSet<&str> = keyed.chain(tasks).filter(|s| !s.is_empty()).collect();
+        all.into_iter().map(String::from).collect()
     }
 }
 
@@ -879,6 +911,45 @@ pub struct History {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub detail: Value,
+    /// The turn it came from, of the session serving the task (the run's main session for a task
+    /// worked there), when the host said: with that session's id, the key a ledger of turns is
+    /// read by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
+    /// The host's task of the sub-agent it started for the entry's task (`SessionHost::start_agent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_task: Option<String>,
+    /// That sub-agent's own session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<String>,
+}
+
+/// What a step of a run came from, as the host names it, written into its history
+/// ([`History::turn`], [`History::agent_task`], [`History::agent_session`]). Opaque to the kernel.
+/// The turn goes on every entry of the run the step is about; the sub-agent only on those of its
+/// task.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Correlation {
+    pub turn: Option<String>,
+    pub agent_task: Option<String>,
+    pub agent_session: Option<String>,
+}
+
+impl Correlation {
+    /// A step that came from a session's turn.
+    pub fn turn(turn: impl Into<String>) -> Self {
+        Self { turn: Some(turn.into()), ..Self::default() }
+    }
+
+    /// A step that came from the sub-agent the host started for a task, under its task id there,
+    /// with its own session when known.
+    pub fn agent(task: impl Into<String>, session: Option<String>) -> Self {
+        Self { agent_task: Some(task.into()), agent_session: session, ..Self::default() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.turn.is_none() && self.agent_task.is_none() && self.agent_session.is_none()
+    }
 }
 
 /// A run for a list.
@@ -926,6 +997,15 @@ pub struct RunSummary {
     /// Its worktree, branch and what became of them (`RunRecord::worktree`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeRec>,
+    /// Being deleted (`RunRecord::deleting`): what it left is being taken away. A list leaves it
+    /// out unless asked ([`RunQuery::deleting`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleting: bool,
+    /// The sessions its record names, sorted: those its session keys are bound to (its main
+    /// session among them) and each task's (a sub-agent the host started is its task's). What a
+    /// ledger of turns and tasks is read by for the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
 }
 
 /// Which runs to list. Every field set must match.
@@ -940,6 +1020,13 @@ pub struct RunQuery {
     pub parent: Option<String>,
     /// Runs of this project (`project_root`, as the run was given it; a trailing `/` aside).
     pub project: Option<String>,
+    /// Runs that ended before this instant (epoch ms): finished or cancelled earlier. A run that
+    /// has not ended does not match.
+    pub ended_before: Option<u64>,
+    /// Runs being deleted, instead of the others: a list leaves them out unless this says so —
+    /// for a host taking up a deletion that did not finish.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub deleting: bool,
     /// The newest `limit` runs.
     pub limit: Option<usize>,
 }
@@ -958,6 +1045,10 @@ impl RunQuery {
                     .as_deref()
                     .is_some_and(|r| same_root(r, p))
             })
+            && self
+                .ended_before
+                .is_none_or(|t| s.finished_at.is_some_and(|f| f < t))
+            && self.deleting == s.deleting
     }
 
     /// Filter, order newest first, and cut to `limit` — what a store returns.

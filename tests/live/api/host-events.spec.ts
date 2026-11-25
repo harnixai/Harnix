@@ -28,12 +28,14 @@ function seedFailingMcp(scratch: string): void {
   const engine = join(scratch, "engine");
   mkdirSync(engine, { recursive: true });
   writeFileSync(join(engine, "settings.json"), JSON.stringify({
-    mcp_servers: {
-      // Valid configuration, unreachable binary.
-      [SERVER]: {
-        type: "stdio",
-        command: "/nonexistent/definitely-not-a-real-binary",
-        args: [],
+    mcp: {
+      servers: {
+        // Valid configuration, unreachable binary.
+        [SERVER]: {
+          type: "stdio",
+          command: "/nonexistent/definitely-not-a-real-binary",
+          args: [],
+        },
       },
     },
   }, null, 2));

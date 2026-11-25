@@ -25,7 +25,7 @@ test("an unanswered ask is refused when its time runs out, and the turn settles"
   expect(hello.permission_prompt_timeout_secs, "the client is told how long an ask lasts").toBe(2);
   const { session_id } = await api.call("harnix.session.create", {
     project_root: api.project,
-    options: { recorder: { name: "asks-permission" }, permission_mode: "default" },
+    options: { recorder: { name: "asks-permission" }, settings: { permissions: { mode: "default" } } },
   });
   try {
     await api.call("harnix.session.attach", { session_id });

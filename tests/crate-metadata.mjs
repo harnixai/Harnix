@@ -63,8 +63,8 @@ const constants = [
   ["扩展 API", "crates/ext/api/src/lib.rs", "EXT_API_VERSION"],
   ["贡献点 API", "crates/contract/src/handshake.rs", "CONTRIB_API_VERSION"],
   ["协议", "crates/contract/src/handshake.rs", "PROTOCOL_VERSION"],
-  ["扩展包接口", "crates/package/src/manifest.rs", "HARNIX_API"],
-  ["扩展线", "crates/wasm-port/src/lib.rs", "EXT_WIRE_VERSION"],
+  ["扩展包接口", "crates/pkg/src/manifest.rs", "HARNIX_API"],
+  ["扩展线", "crates/pkg-port/src/lib.rs", "EXT_WIRE_VERSION"],
   ["流程库 API", "crates/flow/src/lib.rs", "FLOW_API_VERSION"],
 ];
 for (const [row, file, name] of constants) {
@@ -106,5 +106,13 @@ const checkedOut = git("-C", "agix", "rev-parse", "HEAD");
 if (pinned !== checkedOut) fail(`agix/ is checked out at ${checkedOut.slice(0, 7)}, not the pinned ${pinned?.slice(0, 7)} (git submodule update)`);
 const agix = git("-C", "agix", "tag", "--points-at", pinned, "--list", "Agix-v*").split("\n").filter(Boolean);
 if (agix.length !== 1) fail(`the pinned Agix ${pinned?.slice(0, 7)} carries ${agix.length ? agix.join(", ") : "no Agix-v… tag"}, not exactly one release`);
+// The interface refuses an engine protocol it does not list: the pinned Agix's must be in it.
+const discovery = readFileSync(join(root, "agix", "crates", "assembly", "src", "discovery.rs"), "utf8");
+const protocol = discovery.match(/pub const INSTANCE_PROTOCOL_VERSION: u32 = (\d+);/)?.[1];
+const events = readFileSync(join(root, "ui", "packages", "core", "src", "protocol", "events.ts"), "utf8");
+const read = events.match(/export const ENGINE_PROTOCOLS: readonly number\[\] = \[([^\]]*)\]/)?.[1].split(",").map((n) => n.trim());
+if (!protocol) fail("agix/crates/assembly/src/discovery.rs no longer defines INSTANCE_PROTOCOL_VERSION");
+else if (!read) fail("ui/packages/core/src/protocol/events.ts no longer defines ENGINE_PROTOCOLS");
+else if (!read.includes(protocol)) fail(`the pinned Agix speaks protocol ${protocol}; @harnix/core's ENGINE_PROTOCOLS is [${read.join(", ")}] (ui/packages/core/src/protocol/events.ts)`);
 if (failed) process.exit(1);
 console.log(`ok — ${crates.length} crates, version ${[...seen.version.values()][0]}, on ${agix[0]}`);

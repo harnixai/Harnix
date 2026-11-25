@@ -13,7 +13,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Duration;
 
 use agix::embed::{EmbedConfig, EmbedError, Embedded};
 use harnix_contract::sync::lock;
@@ -26,6 +25,7 @@ use tokio::task::JoinHandle;
 
 use crate::daemon_link::{Connection, DaemonLink};
 use crate::host::HostSide;
+use crate::keys::KeyLookup;
 
 /// What the engine answers a request a connection has no room for: an answer of the link's is
 /// sent again then.
@@ -44,10 +44,17 @@ pub struct EngineConfig {
     /// a session up from one.
     pub scenes: Vec<String>,
     pub model: String,
-    pub max_tokens: u32,
-    pub session_cap: usize,
-    pub session_idle_timeout_secs: u64,
-    pub permission_prompt_timeout_secs: u64,
+    /// Given, each is fixed over every settings file (the engine's `cli` layer); not, the
+    /// settings say.
+    pub max_tokens: Option<u32>,
+    pub session_cap: Option<usize>,
+    pub session_idle_timeout_secs: Option<u64>,
+    pub permission_prompt_timeout_secs: Option<u64>,
+    /// Where the providers' keys are: what the engine asks for a key the environment does not have.
+    pub keys: Option<Arc<dyn KeyLookup>>,
+    /// The host's own plugin packages, each an unpacked directory with its `plugin.toml`: the
+    /// extensions' Agent parts, written out by [`write_agent_packages`].
+    pub plugins: Vec<PathBuf>,
     /// The engine's data root — settings tiers, transcripts, memory, skills.
     pub data_root: PathBuf,
     /// The project a session belongs to when it names none. `None` is this process's working
@@ -80,6 +87,8 @@ impl EngineConfig {
             session_cap: profile.session_cap,
             session_idle_timeout_secs: profile.session_idle_timeout_secs,
             permission_prompt_timeout_secs: profile.permission_prompt_timeout_secs,
+            keys: None,
+            plugins: Vec::new(),
             data_root: data_root.to_path_buf(),
             cwd: None,
             socket: None,
@@ -115,16 +124,84 @@ impl EngineConfig {
             }
         }
         config.model = self.model.clone();
-        config.max_tokens = self.max_tokens;
-        config.session_cap = self.session_cap;
-        config.session_idle_timeout = Duration::from_secs(self.session_idle_timeout_secs);
-        config.permission_prompt_timeout = Some(Duration::from_secs(self.permission_prompt_timeout_secs));
+        config.settings = self.cli_settings();
+        config.plugins = self.plugins.clone();
+        config.credentials = self.keys.clone().map(|keys| agix::embed::HostCredentials(Arc::new(KeySource(keys))));
         // The data root is guarded by Harnix's own lock on it (the instance's), not the engine's.
         config.instance = None;
         config.socket = self.socket.clone();
         config.groups_file = self.groups_file.clone();
         config
     }
+}
+
+impl EngineConfig {
+    /// What this engine is given over every settings file: only what the profile names, so the
+    /// settings page keeps the rest.
+    fn cli_settings(&self) -> Option<serde_json::Value> {
+        use serde_json::{json, Map, Value};
+        let mut settings = Map::new();
+        let mut put = |section: &str, key: &str, value: Value| {
+            let entry = settings.entry(section.to_string()).or_insert_with(|| json!({}));
+            entry[key] = value;
+        };
+        if let Some(n) = self.max_tokens {
+            put("model", "max_tokens", json!(n));
+        }
+        if let Some(n) = self.session_cap {
+            put("app", "session_cap", json!(n));
+        }
+        if let Some(n) = self.session_idle_timeout_secs {
+            put("app", "session_idle_timeout_secs", json!(n));
+        }
+        if let Some(n) = self.permission_prompt_timeout_secs {
+            put("permissions", "prompt_timeout_secs", json!(n));
+        }
+        (!settings.is_empty()).then_some(Value::Object(settings))
+    }
+}
+
+/// The product's keys as the engine asks for them: a key for a provider whose variable the
+/// environment does not have.
+struct KeySource(Arc<dyn KeyLookup>);
+
+impl agix::contracts::credentials::CredentialSource for KeySource {
+    fn api_key(&self, provider_id: &str, _config: &agix::settings::ProviderConfig) -> Result<agix::contracts::credentials::Secret, String> {
+        match self.0.key(provider_id)? {
+            Some(key) => Ok(agix::contracts::credentials::Secret::new(key)),
+            None => Err("no key saved in the product's settings".to_string()),
+        }
+    }
+}
+
+/// Write the extensions' agent packages out under `data_root`, each in a directory of its own
+/// (`host-plugins/<name>/`), replacing what an earlier start wrote, and answer the directories for
+/// [`EngineConfig::plugins`]. A package with a problem is refused with it.
+pub fn write_agent_packages(data_root: &Path, packages: &[harnix_engine_api::AgentPackage]) -> anyhow::Result<Vec<PathBuf>> {
+    let root = data_root.join("host-plugins");
+    // What an earlier start wrote and no extension gives now goes too.
+    if root.exists() {
+        std::fs::remove_dir_all(&root)?;
+    }
+    let mut dirs = Vec::new();
+    for package in packages {
+        if let Some(problem) = package.problem() {
+            anyhow::bail!(problem);
+        }
+        let dir = root.join(package.name());
+        if dirs.contains(&dir) {
+            anyhow::bail!("two agent packages are named `{}`", package.name());
+        }
+        for (path, contents) in package.files() {
+            let file = dir.join(path);
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&file, contents)?;
+        }
+        dirs.push(dir);
+    }
+    Ok(dirs)
 }
 
 /// Where an engine on `data_root` records its process groups: beside Agix's own records.
@@ -141,18 +218,14 @@ pub struct Engine {
     pub active_scenes: Vec<String>,
     /// The scene a session that names none is created in.
     pub scene: String,
-    /// The model name sessions get with nothing overriding it.
+    /// The model the engine's own provider runs, when the settings define none.
     pub model: String,
-    /// Whether an `ANTHROPIC_*` key was found at startup. False, with no provider configured,
-    /// means the UI should send the user to the settings page before a first turn.
-    pub has_credentials: bool,
 }
 
 impl Engine {
     /// Start the engine `config` describes.
     pub async fn start(config: EngineConfig) -> anyhow::Result<Engine> {
         let embed = config.embed();
-        let base = embed.scene.clone();
         let embedded = match Embedded::start(embed.clone()).await {
             Ok(embedded) => embedded,
             // Another engine in this process keeps the process's record, which takes this one's
@@ -166,36 +239,12 @@ impl Engine {
             Err(e) => anyhow::bail!("{e}"),
         };
 
-        // What the engine does not report, read the way it reads it: its global and scene tiers. A
-        // project's tier is that project's sessions', and the directory the process started in is
-        // no project of the person's; the data root stands in as the project, a directory that is
-        // never one.
-        let paths = agix::pool::StaticDaemonPaths::with_project(config.data_root.join("scenes").join(&base), config.data_root.clone())
-            .with_global(config.data_root.clone());
-        let loaded = agix::pool::load_daemon_config(&config.model, config.max_tokens, None, &base, &paths).settings;
-        let settings = &loaded.values;
-        // What a turn will actually use: with a provider router in play, `main` routes to that
-        // provider's model, and reporting the profile's instead would name a model no request
-        // ever reaches.
-        let model = settings
-            .default_provider
-            .as_ref()
-            .and_then(|id| settings.providers.get(id))
-            .and_then(|provider| provider.default_model.clone())
-            .unwrap_or_else(|| settings.model.model_name.clone());
-        // An empty variable is how a key is unset in a profile or a launcher: not a credential.
-        let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-        let has_credentials = set("ANTHROPIC_AUTH_TOKEN").or_else(|| set("ANTHROPIC_API_KEY")).is_some();
-        if !has_credentials && settings.providers.is_empty() {
-            tracing::warn!("no model credentials yet: add a provider from the settings page");
-        }
         Ok(Engine {
             embedded,
             data_root: config.data_root.clone(),
             active_scenes: active_scenes(&config.scene, &config.scenes),
             scene: config.scene.clone(),
-            model,
-            has_credentials,
+            model: config.model.clone(),
         })
     }
 
@@ -359,14 +408,15 @@ pub fn active_scenes(scene: &str, scenes: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use harnix_engine_link::{EngineEvent, EngineLink};
     use serde_json::json;
 
     fn config(dir: &Path) -> EngineConfig {
         let mut config = EngineConfig::from_profile(&EngineProfile::new(), dir);
         config.model = "test-model".into();
-        config.max_tokens = 1000;
-        config.session_cap = 4;
+        config.max_tokens = Some(1000);
+        config.session_cap = Some(4);
         config.cwd = Some(dir.to_path_buf());
         config
     }
@@ -406,6 +456,29 @@ mod tests {
         }
         assert_eq!(here.carrier(), InstanceCarrier::InProcess);
         here.shutdown().await;
+    }
+
+    /// An extension's agent package is written out under the data root and loaded as the host's
+    /// own plugin; a start after it is gone leaves nothing of it behind.
+    #[tokio::test]
+    async fn an_agent_package_is_the_hosts_own_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let package = harnix_engine_api::AgentPackage::new("demo-agent")
+            .file("plugin.toml", "[plugin]\nname = \"demo-agent\"\nversion = \"0.1.0\"\napi_version = \"0.1\"\n");
+        let mut config = config(&root);
+        config.plugins = write_agent_packages(&root, std::slice::from_ref(&package)).unwrap();
+        let here = started_with(config).await;
+        let listed = here.link().ops().passthrough("plugin.list", json!({})).await.unwrap();
+        let plugins = listed["plugins"].as_array().cloned().unwrap_or_default();
+        let ours = plugins.iter().find(|p| p["name"] == "demo-agent").unwrap_or_else(|| panic!("{listed}"));
+        assert_eq!(ours["source"], "host", "{ours}");
+        here.shutdown().await;
+        assert!(write_agent_packages(&root, &[]).unwrap().is_empty());
+        assert!(!root.join("host-plugins").exists());
+        // A name or a path the host would not write is refused before anything is.
+        let bad = harnix_engine_api::AgentPackage::new("x").file("plugin.toml", "").file("../out", "");
+        assert!(write_agent_packages(&root, &[bad]).unwrap_err().to_string().contains("plain names"));
     }
 
     /// A project's tier is its `.harnix/settings.json`; an `.agix/` beside it is not read.

@@ -18,7 +18,7 @@ use super::host::{ChangeSet, Event, Outcome, WorkItem};
 use super::parts::{GateKind, Pinned};
 use super::refs::{asserts_fail, context_in, resolve, resolve_str, station_output};
 use super::run::{
-    Actor, CheckRec, CheckStatus, History, Lease, ParentRef, RunRecord, RunStatus, StationRec,
+    Actor, CheckRec, CheckStatus, Correlation, History, Lease, ParentRef, RunRecord, RunStatus, StationRec,
     StationStatus, TaskRec, TaskStatus, Trigger, Workspace,
 };
 use super::validate::validate;
@@ -57,6 +57,15 @@ pub(crate) struct Fx {
     pub judge: BTreeSet<(String, String)>,
     pub advance: BTreeSet<String>,
     pub cross: VecDeque<Cross>,
+    /// What the operation came from, for the history of the run and task it is about.
+    pub keyed: Option<Keyed>,
+}
+
+/// An operation's [`Correlation`], with the run (and task) it is about.
+pub(crate) struct Keyed {
+    pub run: String,
+    pub task: Option<(String, String)>,
+    pub keys: Correlation,
 }
 
 struct Slot {
@@ -70,6 +79,8 @@ pub(crate) struct Txn<'e> {
     pub by: Actor,
     slots: BTreeMap<String, Slot>,
     pub fx: Fx,
+    /// Whether a run being deleted may be loaded: only marking runs deleted does.
+    pub deleting: bool,
 }
 
 impl<'e> Txn<'e> {
@@ -86,7 +97,20 @@ impl<'e> Txn<'e> {
                 judge: BTreeSet::new(),
                 advance: BTreeSet::new(),
                 cross: VecDeque::new(),
+                keyed: None,
             },
+            deleting: false,
+        }
+    }
+
+    /// Write `keys` into the history this operation leaves for `run` (and the task's).
+    pub fn keyed(&mut self, run: &str, task: Option<(&str, &str)>, keys: &Correlation) {
+        if !keys.is_empty() {
+            self.fx.keyed = Some(Keyed {
+                run: run.to_string(),
+                task: task.map(|(s, t)| (s.to_string(), t.to_string())),
+                keys: keys.clone(),
+            });
         }
     }
 
@@ -100,6 +124,10 @@ impl<'e> Txn<'e> {
             .load(id)
             .await?
             .ok_or_else(|| FlowError::NotFound(format!("run {id}")))?;
+        // A run being deleted is done with: nothing more happens to it.
+        if rec.deleting.is_some() && !self.deleting {
+            return Err(FlowError::Invalid(format!("run {id} is being deleted")));
+        }
         self.slots.insert(
             id.to_string(),
             Slot {
@@ -362,6 +390,8 @@ pub(crate) fn new_record(
         workspace: Workspace::Scratch,
         output_dir: None,
         worktree: None,
+        deleting: None,
+        budget_paused_at: None,
         def,
     }
 }
@@ -506,16 +536,35 @@ impl<'a> M<'a> {
     }
 
     pub fn log(&mut self, op: &str, station: Option<&str>, task: Option<&str>, detail: Value) {
+        let by = self.by.clone();
+        self.log_by(by, op, station, task, detail);
+    }
+
+    /// [`M::log`], for a step taken by someone other than whoever the transaction is for:
+    /// the flow's budget pausing a run as a turn's tokens are counted, say.
+    pub fn log_by(&mut self, by: Actor, op: &str, station: Option<&str>, task: Option<&str>, detail: Value) {
         self.rec.seq += 1;
+        let (mut turn, mut agent_task, mut agent_session) = (None, None, None);
+        if let Some(k) = self.fx.keyed.as_ref().filter(|k| k.run == self.rec.id) {
+            turn = k.keys.turn.clone();
+            let own = k.task.as_ref().is_some_and(|(s, t)| station == Some(s.as_str()) && task == Some(t.as_str()));
+            if own {
+                agent_task = k.keys.agent_task.clone();
+                agent_session = k.keys.agent_session.clone();
+            }
+        }
         self.fx.history.push(History {
             run: self.rec.id.clone(),
             seq: self.rec.seq,
             at: self.fx.now,
-            by: self.by.clone(),
+            by,
             op: op.to_string(),
             station: station.map(String::from),
             task: task.map(String::from),
             detail,
+            turn,
+            agent_task,
+            agent_session,
         });
     }
 
@@ -911,6 +960,15 @@ impl<'a> M<'a> {
 
     /// A task's attempt failed: back to ready while attempts remain, otherwise failed.
     pub fn task_failed(&mut self, sid: &str, tid: &str, error: String) {
+        self.fail_task(sid, tid, error, true);
+    }
+
+    /// A task failed with no attempt after this one, whatever its retries say.
+    pub fn task_failed_for_good(&mut self, sid: &str, tid: &str, error: String) {
+        self.fail_task(sid, tid, error, false);
+    }
+
+    fn fail_task(&mut self, sid: &str, tid: &str, error: String, may_retry: bool) {
         let attempts = self.spec(sid, tid).map_or(1, |s| s.attempts());
         let now = self.now();
         let retrying = {
@@ -920,7 +978,7 @@ impl<'a> M<'a> {
             t.ended_at = Some(now);
             t.error = Some(error.clone());
             t.lease = None;
-            let retrying = t.attempt < attempts;
+            let retrying = may_retry && t.attempt < attempts;
             t.status = if retrying {
                 TaskStatus::Ready
             } else {

@@ -25,6 +25,8 @@ sha2        = { workspace = true }
 # A session id derived from its key (v5), so opening a run's session is idempotent.
 uuid        = { workspace = true, features = ["v5"] }
 serde_yaml  = "0.9"
+# A plugin's manifest, for the one section the engine ignores.
+toml        = { workspace = true }
 # The module's tasks and timers.
 tokio       = { workspace = true }
 tracing     = { workspace = true }
@@ -37,7 +39,7 @@ futures     = { workspace = true }
 # The extension interface, and the scenes and tools it gives the engine in Harnix's words.
 harnix-ext      = { workspace = true }
 anyhow          = { workspace = true }
-# Hooks' webhooks (xops-04 §5).
+# Hooks' webhooks: the flow library has no HTTP client, the extension posts them (`module/hooks.rs`).
 reqwest         = { workspace = true }
 ts-rs           = { workspace = true, optional = true }
 

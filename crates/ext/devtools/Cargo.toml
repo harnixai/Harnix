@@ -1,0 +1,28 @@
+[package]
+name = "harnix-ext-devtools"
+version      = "0.4.7-2026111901"
+edition      = "2021"
+rust-version = "1.88"
+license      = "Apache-2.0"
+publish      = false
+description  = "Devtools: a session's raw frames, the engine's plugin functions called once, the turn records as they come, a recorded call edited and sent again, for whoever develops a product"
+
+[lib]
+name = "harnix_ext_devtools"
+
+# An extension like any other: it taps sessions, calls the engine and reads the hub's records
+# through its context, and names no other layer of Harnix. A product registers it only under a
+# profile that says `[dev] devtools = true` (`AppBuilder::devtools`).
+[dependencies]
+harnix-ext  = { workspace = true }
+anyhow      = { workspace = true }
+async-trait = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+tokio       = { workspace = true }
+tracing     = { workspace = true }
+
+[dev-dependencies]
+# `tests/registered.rs` starts a product on `harnix::testing::Kernel` with and without the dev switch.
+harnix   = { workspace = true, features = ["testing", "devtools"] }
+tempfile = { workspace = true }

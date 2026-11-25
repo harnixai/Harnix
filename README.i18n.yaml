@@ -2,7 +2,7 @@
 # confirmed-consistent state. Both languages carry equal authority; after editing either
 # side, bring the other along and re-record with:
 #   node tests/readme-pairing.mjs --write
-README.md: 842c6a27d34c969aba51d8b9ef82d4d1cb17cbbf
-docs/README.zh-CN.md: e6dd31a14fec17e26c0568cd5ddc9c2544844aad
-user-guide/README.md: 3a524d09155bcb9bdd44df6e9395c800031abb98
-user-guide/README.zh-CN.md: a20156f3da34df0538ca134b98ae5249fe9d56b1
+README.md: 5d6b381da8911b7eea38634994470465aa43a79e
+docs/README.zh-CN.md: c6e8c49ca8c814e21a3b146b71b25510e2b6f287
+user-guide/README.md: f4ed5def0e602befddfc265e20e661be15d11151
+user-guide/README.zh-CN.md: 7da0e2962b880f27df5310186125bc3fb012ce79

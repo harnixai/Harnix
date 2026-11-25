@@ -5,7 +5,7 @@
 //! of claims that are over dropped), the hooks are told, and each work item is started on its own
 //! task — a caller answers without waiting for a session. A work item's own engine calls come
 //! back through [`apply`] again. A program keeps its claim alive while it runs; a session task is
-//! `session.rs`'s, a gate `gate.rs`'s.
+//! `session.rs`'s, a sub-agent task the host starts `agent.rs`'s, a gate `gate.rs`'s.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -13,12 +13,13 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::agent::AgentJob;
 use super::session::{session_task, SessionJob};
 use super::state::TaskKey;
 use super::Runner;
 use crate::kernel::def::{Executor, MAIN_SESSION_KEY};
 use crate::kernel::host::{Delivery, Outcome, WorkItem};
-use crate::kernel::run::{Actor, RunQuery, RunStatus};
+use crate::kernel::run::{Actor, Correlation, RunQuery, RunStatus};
 use crate::kernel::FlowError;
 
 pub(crate) fn dispatcher() -> Actor {
@@ -37,6 +38,7 @@ pub(crate) async fn apply(rn: &Arc<Runner>, hint: Option<&str>, o: Outcome) {
     for e in &o.events {
         let _ = rn.events.send(e.clone());
         if matches!(e.kind.as_str(), "run.finished" | "run.cancelled") {
+            rn.state.drop_agent_slots(&e.run);
             let (rn2, run) = (rn.clone(), e.run.clone());
             rn.spawn(async move { rn2.host().run_over(&run).await });
         }
@@ -179,6 +181,24 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
             }
             match executor {
                 Executor::Program { step } => program_task(&rn, &key, &token, &step, item.as_ref()).await,
+                // No session key: the host starts its sub-agent (`Engine::with_host_agents`).
+                Executor::Agent { agent_type, description, .. } if session_key.is_none() => {
+                    let job = AgentJob {
+                        key: key.clone(),
+                        token: token.clone(),
+                        skill,
+                        skill_digest,
+                        rules,
+                        permissions,
+                        protocol: protocol.unwrap_or_default(),
+                        output_schema,
+                        placement: placement.unwrap_or_default(),
+                        agent_type,
+                        description,
+                        resume,
+                    };
+                    super::agent::agent_task(&rn, job).await
+                }
                 Executor::Session { .. } | Executor::Agent { .. } => {
                     let main = session_key.as_deref() == Some(MAIN_SESSION_KEY);
                     let scene = match (scene, executor) {
@@ -280,7 +300,18 @@ async fn program_task(rn: &Arc<Runner>, key: &TaskKey, token: &str, step: &str, 
 }
 
 pub(crate) async fn fail(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str) {
-    let r = rn.engine().fail(&key.run, &key.station, &key.task, token, error, dispatcher()).await;
+    fail_from(rn, key, token, error, &Correlation::default()).await;
+}
+
+/// [`fail`], for an attempt `from` failed (a turn, a sub-agent the host started).
+pub(crate) async fn fail_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
+    let r = rn.engine().fail_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
+    settle(rn, &key.run, "fail", r).await;
+}
+
+/// [`fail_from`] with no attempt after this one, whatever the station's retries say.
+pub(crate) async fn fail_for_good_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
+    let r = rn.engine().fail_for_good_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
     settle(rn, &key.run, "fail", r).await;
 }
 

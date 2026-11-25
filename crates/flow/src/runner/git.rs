@@ -202,22 +202,7 @@ pub(crate) fn snapshot(dir: &Path, own: Option<&str>, wkts: Option<&str>, messag
         return Ok(None);
     }
     let mut args = vec!["add".to_string(), "-A".into(), "--".into(), ".".into()];
-    if let Some(wkts) = wkts.filter(|w| dir.join(w).exists()) {
-        // As below: what git ignores already is not named.
-        if !holds(dir, &["check-ignore", "-q", &format!("{wkts}/")])? {
-            args.push(format!(":(exclude,literal){wkts}"));
-        }
-    }
-    if let Some(own) = own {
-        for entry in std::fs::read_dir(dir.join(own)).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            // What git ignores already (the engine's own `.gitignore` there names its local
-            // directories) is not added, and naming it in a pathspec makes `git add` fail.
-            if name != FLOWS_DIR && !holds(dir, &["check-ignore", "-q", &format!("{own}/{name}")])? {
-                args.push(format!(":(exclude,literal){own}/{name}"));
-            }
-        }
-    }
+    args.extend(not_the_runs(dir, own, wkts)?);
     run(dir, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
     if holds(dir, &["diff", "--cached", "--quiet"])? {
         return Ok(None);
@@ -230,6 +215,60 @@ pub(crate) fn snapshot(dir: &Path, own: Option<&str>, wkts: Option<&str>, messag
         return Err(said(&args, &o));
     }
     run(dir, &["rev-parse", "HEAD"]).map(Some)
+}
+
+/// The pathspecs that leave out of a worktree's changes what is not the run's work: the worktrees
+/// root's place in the repository (`wkts`), and what is in the project's data directory (`own`)
+/// besides its flows.
+fn not_the_runs(dir: &Path, own: Option<&str>, wkts: Option<&str>) -> Result<Vec<String>, String> {
+    let mut out = vec![];
+    if let Some(wkts) = wkts.filter(|w| dir.join(w).exists()) {
+        // As below: what git ignores already is not named.
+        if !holds(dir, &["check-ignore", "-q", &format!("{wkts}/")])? {
+            out.push(format!(":(exclude,literal){wkts}"));
+        }
+    }
+    if let Some(own) = own {
+        for entry in std::fs::read_dir(dir.join(own)).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // What git ignores already (the engine's own `.gitignore` there names its local
+            // directories) is not added, and naming it in a pathspec makes `git add` fail.
+            if name != FLOWS_DIR && !holds(dir, &["check-ignore", "-q", &format!("{own}/{name}")])? {
+                out.push(format!(":(exclude,literal){own}/{name}"));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Whether the worktree at `dir` holds work not committed — what [`snapshot`] would commit. A
+/// worktree no longer there holds none.
+pub(crate) fn dirty(dir: &Path, own: Option<&str>, wkts: Option<&str>) -> Result<bool, String> {
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    let mut args = vec!["status".to_string(), "--porcelain".into(), "--untracked-files=all".into(), "--".into(), ".".into()];
+    args.extend(not_the_runs(dir, own, wkts)?);
+    Ok(!run(dir, &args.iter().map(String::as_str).collect::<Vec<_>>())?.is_empty())
+}
+
+/// Whether `path` (relative to `dir`) holds files git ignores: what neither a commit nor
+/// [`dirty`] sees, and removing the worktree would lose.
+pub(crate) fn holds_ignored(dir: &Path, path: &str) -> Result<bool, String> {
+    if !dir.join(path).exists() {
+        return Ok(false);
+    }
+    let listed = run(dir, &["ls-files", "--others", "--ignored", "--exclude-standard", "--", &format!(":(literal){path}")])?;
+    Ok(!listed.is_empty())
+}
+
+/// How many commits `branch` has that the project's `HEAD` does not: 0 for a branch not there.
+pub(crate) fn unmerged(project: &Path, branch: &str) -> Result<u64, String> {
+    if !has_branch(project, branch)? {
+        return Ok(0);
+    }
+    let n = run(project, &["rev-list", "--count", &format!("HEAD..refs/heads/{branch}")])?;
+    n.parse().map_err(|_| format!("git rev-list --count said {n:?}"))
 }
 
 /// Remove the worktree at `path` of `project`'s repository, whatever it still holds, and forget
@@ -362,6 +401,40 @@ pub(crate) mod tests {
     pub(crate) fn commit_all(dir: &Path, message: &str) {
         run(dir, &["add", "-A", "--", ".", ":(exclude).harnix"]).unwrap();
         run(dir, &["commit", "-q", "-m", message]).unwrap();
+    }
+
+    #[test]
+    fn a_worktree_says_whether_it_holds_work_and_its_branch_how_far_it_is_ahead() {
+        if !have_git() {
+            return;
+        }
+        let r = repo();
+        let p = r.path();
+        let away = tempfile::tempdir().unwrap();
+        let wt = away.path().join("w");
+        let head = run(p, &["rev-parse", "HEAD"]).unwrap();
+        add_worktree(p, &wt, "harnix/flow/w", &head).unwrap();
+        let own = Some(".harnix");
+        assert!(!dirty(&wt, own, None).unwrap());
+        assert_eq!(unmerged(p, "harnix/flow/w").unwrap(), 0);
+        // What is in the data directory is not the run's work.
+        std::fs::create_dir_all(wt.join(".harnix/state")).unwrap();
+        std::fs::write(wt.join(".harnix/state/x"), "x").unwrap();
+        assert!(!dirty(&wt, own, None).unwrap());
+        std::fs::write(wt.join("b.txt"), "b\n").unwrap();
+        assert!(dirty(&wt, own, None).unwrap());
+        commit_all(&wt, "b");
+        assert!(!dirty(&wt, own, None).unwrap());
+        assert_eq!(unmerged(p, "harnix/flow/w").unwrap(), 1);
+        assert_eq!(unmerged(p, "harnix/flow/none").unwrap(), 0, "a branch not there has nothing");
+        // Files git ignores are not changes, but they are there.
+        std::fs::write(p.join(".git/info/exclude"), "out/\n").unwrap();
+        std::fs::create_dir_all(wt.join("out")).unwrap();
+        std::fs::write(wt.join("out/report.md"), "r\n").unwrap();
+        assert!(!dirty(&wt, own, None).unwrap());
+        assert!(holds_ignored(&wt, "out").unwrap());
+        assert!(!holds_ignored(&wt, "elsewhere").unwrap());
+        assert!(!dirty(&away.path().join("gone"), own, None).unwrap(), "no worktree, no work");
     }
 
     #[test]

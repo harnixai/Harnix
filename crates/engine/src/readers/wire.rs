@@ -109,7 +109,7 @@ pub(super) struct Request {
     pub provider: String,
     pub model: String,
     pub max_tokens: u32,
-    pub thinking_mode: Value,
+    pub thinking: Value,
     pub effort: Value,
     pub system: Vec<Value>,
     pub tools: Value,

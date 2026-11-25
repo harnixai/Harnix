@@ -32,19 +32,20 @@ function fakeHost() {
 }
 
 describe("@harnix/packages", () => {
-  it("registers its settings section and its diagnostics block, owned by the extension, and nothing else", async () => {
+  it("registers its group of the Extensions section and its diagnostics block, owned by the extension, and nothing else", async () => {
     const { host, calls } = fakeHost();
     const r = new Registry();
     r.activate(extension, () => register(r, host));
     expect(extension).toBe("packages");
     const sections = r.at("settings.section");
-    expect(sections.map((s) => [s.id, s.owner, s.within])).toEqual([
-      ["packages", "packages", undefined],
-      ["packages.runtime", "packages", "diagnostics"],
-    ]);
+    expect(sections.map((s) => [s.id, s.owner, s.within])).toEqual([["packages.runtime", "packages", "diagnostics"]]);
+    // The group waits for the point the settings package defines, and is kept once it does.
+    r.activate("settings", () => r.definePoint("settings.extensions.group", { kind: "render" }));
     r.settle();
     expect(r.refusals()).toEqual([]);
-    render(<HarnixUiProvider client={client} strings={en}>{sections[0]!.render()}</HarnixUiProvider>);
+    const groups = r.list<{ render(): React.ReactNode }>("settings.extensions.group");
+    expect(groups.map((g) => [g.id, g.owner])).toEqual([["packages", "packages"]]);
+    render(<HarnixUiProvider client={client} strings={en}>{groups[0]!.render()}</HarnixUiProvider>);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(calls).toEqual(["packages.list", "packages.catalog"]);
   });

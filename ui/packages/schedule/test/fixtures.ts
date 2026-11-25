@@ -1,6 +1,6 @@
 /** Schedules as the scheduler answers them, for the tests. */
 
-import type { Schedule } from "@harnix/core";
+import type { Schedule } from "../src/generated/schedule";
 
 export const ROOT = "/work/alpha";
 

@@ -8,7 +8,7 @@
 
 import type { UiView } from "@harnix/core";
 import { currentLocale } from "@harnix/react";
-import type { SurfacePoint } from "@harnix/ext-sdk/protocol";
+import { sizedToContent, type KernelSurfacePoint, type SurfacePoint } from "@harnix/ext-sdk/protocol";
 
 /** One package drawn in frames. */
 export interface PackageInterface {
@@ -49,7 +49,18 @@ export interface RefusedModule {
   reason: string;
 }
 
-const POINTS = new Set<SurfacePoint>(["space", "space.sidebar", "space.tab", "space.secondary", "details.panel", "settings.section", "home.card", "modal"]);
+const POINTS = new Set<KernelSurfacePoint>(["space", "space.sidebar", "space.tab", "space.secondary", "details.panel", "settings.section", "home.card", "sidebar.tab", "conversation.view", "modal"]);
+
+/** The kernel's points that are not a surface's to be on: another name written like a point is
+ *  one an extension defines, and the registry decides whether it takes surfaces. */
+const NOT_SURFACES = new Set(["tool.row", "flow.block", "sidebar.group", "command", "session.action", "shortcut"]);
+
+/** Whether a point name is one a package's surface may name: the kernel's, or `<extension>.<name>`. */
+export function isSurfacePoint(point: unknown): point is SurfacePoint {
+  if (typeof point !== "string") return false;
+  if (POINTS.has(point as KernelSurfacePoint)) return true;
+  return /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/.test(point) && !NOT_SURFACES.has(point);
+}
 
 interface Entry {
   plugin?: string;
@@ -76,7 +87,7 @@ export function interfacesOf(view: Pick<UiView, "contributions">): { packages: P
       continue;
     }
     const s = entry.surface;
-    if (!s || !POINTS.has(entry.point as SurfacePoint)) continue;
+    if (!s || !isSurfacePoint(entry.point)) continue;
     const i = entry.interface ?? {};
     let app = packages.get(id);
     if (!app) {
@@ -116,5 +127,5 @@ export function surfaceKey(decl: SurfaceDecl): string {
 
 /** Whether the shell sizes a point's frame to its content. */
 export function autoHeight(point: SurfacePoint): boolean {
-  return point === "home.card" || point === "settings.section" || point === "modal";
+  return sizedToContent(point);
 }

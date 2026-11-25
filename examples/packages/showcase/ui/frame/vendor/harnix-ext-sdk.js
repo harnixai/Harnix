@@ -1,6 +1,7 @@
 var HarnixExt = (function(exports) {
   "use strict";
-  const PROTOCOL = "harnix-ui-bridge@2";
+  const PROTOCOL = "harnix-ui-bridge@3";
+  const FILLING_POINTS = ["space", "space.sidebar", "space.tab", "space.secondary", "details.panel", "sidebar.tab", "conversation.view"];
   function pressChord(press) {
     return [press.ctrl && "Ctrl", press.alt && "Alt", press.shift && "Shift", press.meta && "Meta", press.code].filter(Boolean).join("+");
   }
@@ -11,6 +12,9 @@ var HarnixExt = (function(exports) {
     if (mod && !press.alt && press.key === "\\") return "sidebar";
     if (mod && !press.alt && press.key === "/") return "composer";
     return null;
+  }
+  function sizedToContent(point) {
+    return !FILLING_POINTS.includes(point);
   }
   function inDialog(point) {
     return point === "modal" || point === "settings.section";
@@ -60,16 +64,16 @@ var HarnixExt = (function(exports) {
   async function connect(options = {}) {
     const timeoutMs = options.timeoutMs ?? 1e4;
     const port = options.port ?? await shellPort(timeoutMs);
-    const app = new HarnixExt2(port);
+    const ext = new HarnixExt2(port);
     let timer;
     const welcome = await Promise.race([
-      app.request("hello", { sdk: SDK_VERSION }),
+      ext.request("hello", { sdk: SDK_VERSION }),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new BridgeError({ code: "timeout", message: "the shell did not answer hello" })), timeoutMs);
       })
     ]).finally(() => clearTimeout(timer));
-    app.welcome(welcome, options);
-    return app;
+    ext.welcome(welcome, options);
+    return ext;
   }
   class HarnixExt2 {
     /** @internal Use `connect()`. */
@@ -145,9 +149,10 @@ var HarnixExt = (function(exports) {
     spaces = {
       switch: (space) => this.request("spaces.switch", { space }).then(() => void 0)
     };
-    details = {
-      open: (tab) => this.request("details.open", { tab }).then(() => void 0),
-      show: (item) => this.request("details.show", { item }).then(() => void 0)
+    /** The right sidebar: answers the id of the tab it landed on. */
+    sidebar = {
+      openResource: (address, options) => this.request("sidebar.openResource", { address, options }).then((r) => r.tab),
+      openTab: (kind, options) => this.request("sidebar.openTab", { kind, options }).then((r) => r.tab)
     };
     secondary = {
       open: (params, title) => this.request("secondary.open", { params, title }).then(() => void 0),
@@ -427,11 +432,12 @@ var HarnixExt = (function(exports) {
               return { error: { code: "failed", message: e instanceof Error ? e.message : String(e) } };
             }
           }
-          if (["notify", "badge", "copy", "spaces.switch", "details.open", "details.show", "secondary.open", "secondary.close", "settings.open", "composer.insert", "session.open"].includes(method)) {
+          if (["notify", "badge", "copy", "spaces.switch", "secondary.open", "secondary.close", "settings.open", "composer.insert", "session.open"].includes(method)) {
             return { result: null };
           }
           if (method === "confirm" || method === "openLink") return { result: false };
           if (method === "openModal") return { result: null };
+          if (method === "sidebar.openResource" || method === "sidebar.openTab") return { result: { tab: "tab-1" } };
           return { error: { code: "unknown", message: `no request \`${method}\`` } };
         }
       }
@@ -493,6 +499,7 @@ var HarnixExt = (function(exports) {
     };
   }
   exports.BridgeError = BridgeError;
+  exports.FILLING_POINTS = FILLING_POINTS;
   exports.HarnixExt = HarnixExt2;
   exports.PROTOCOL = PROTOCOL;
   exports.SDK_VERSION = SDK_VERSION;
@@ -502,6 +509,7 @@ var HarnixExt = (function(exports) {
   exports.inDialog = inDialog;
   exports.pressChord = pressChord;
   exports.shellKey = shellKey;
+  exports.sizedToContent = sizedToContent;
   Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
   return exports;
 })({});

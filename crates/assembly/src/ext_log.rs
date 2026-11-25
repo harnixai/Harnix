@@ -2,12 +2,17 @@
 //! ring bounded per extension and in all (`harnix.extensions.log`, which a device reads through `observability.extensions.log`).
 //!
 //! A line is an extension's when the event names it — the `extension` field (the host's lines
-//! about it, and its process's stderr, `stream = "stderr"`), or `app` (a WebAssembly package's
+//! about it, and its process's stderr, `stream = "stderr"`), or `package` (a WebAssembly package's
 //! log and its carrier's lines about it) — or when it was logged inside the span the host opens
 //! around everything the extension is asked to do ([`harnix_kernel::EXTENSION_SPAN`]): a call, a
 //! topic, its start and stop. Work an extension spawns itself is outside that span unless it
 //! carries it along. Kept apart from the process's own log and its filter: `RUST_LOG` does not
 //! decide what an extension's log holds.
+//!
+//! A line is keyed by the spans it was logged in ([`Keys`]): the method call (`call`), and for a
+//! call of an extension's tool the session, its turn and the model's tool use (`session`, `turn`,
+//! `tool_use`). Each key is the innermost span's that has it: a call one extension makes from its
+//! tool into another is the other's call, still in the tool's turn.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
@@ -53,10 +58,38 @@ struct Ring {
     by: BTreeMap<String, VecDeque<ExtensionLogLine>>,
 }
 
+/// What a line is keyed by, from the spans it was logged in.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct Keys {
+    pub call_id: Option<String>,
+    pub session_id: Option<String>,
+    pub turn_id: Option<String>,
+    pub tool_use_id: Option<String>,
+}
+
+impl Keys {
+    /// What `outer` says that these do not: these are the inner span's.
+    fn under(&mut self, outer: &Keys) {
+        for (key, theirs) in [
+            (&mut self.call_id, &outer.call_id),
+            (&mut self.session_id, &outer.session_id),
+            (&mut self.turn_id, &outer.turn_id),
+            (&mut self.tool_use_id, &outer.tool_use_id),
+        ] {
+            if key.is_none() {
+                key.clone_from(theirs);
+            }
+        }
+    }
+}
+
 /// What one read asks for.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Query {
     pub extension: Option<String>,
+    /// Only lines keyed by this session, and by this turn.
+    pub session_id: Option<String>,
+    pub turn_id: Option<String>,
     /// The least severe level wanted.
     pub level: Option<Level>,
     /// Only lines after this `seq`.
@@ -66,7 +99,21 @@ pub(crate) struct Query {
 
 impl ExtLog {
     /// One line of `extension`'s, cut to [`LINE_BYTES`]; the oldest let go past the bounds.
+    #[cfg(test)]
     pub(crate) fn push(&self, extension: &str, level: Level, origin: ExtensionLogOrigin, target: &str, message: String) {
+        self.push_keyed(extension, level, origin, target, message, Keys::default())
+    }
+
+    /// One line of `extension`'s, keyed by `keys`.
+    pub(crate) fn push_keyed(
+        &self,
+        extension: &str,
+        level: Level,
+        origin: ExtensionLogOrigin,
+        target: &str,
+        message: String,
+        keys: Keys,
+    ) {
         let mut ring = self.ring.lock().unwrap_or_else(|e| e.into_inner());
         ring.last += 1;
         let line = ExtensionLogLine {
@@ -77,6 +124,10 @@ impl ExtLog {
             origin,
             target: target.to_string(),
             message: cut(message),
+            call_id: keys.call_id,
+            session_id: keys.session_id,
+            turn_id: keys.turn_id,
+            tool_use_id: keys.tool_use_id,
         };
         let lines = ring.by.entry(extension.to_string()).or_default();
         lines.push_back(line);
@@ -112,6 +163,8 @@ impl ExtLog {
         let ring = self.ring.lock().unwrap_or_else(|e| e.into_inner());
         let wanted = |line: &&ExtensionLogLine| {
             line.seq > query.after
+                && query.session_id.as_ref().is_none_or(|s| line.session_id.as_ref() == Some(s))
+                && query.turn_id.as_ref().is_none_or(|t| line.turn_id.as_ref() == Some(t))
                 && query.level.is_none_or(|least| level_of(&line.level).is_some_and(|l| l <= least))
         };
         let mut lines: Vec<ExtensionLogLine> = match &query.extension {
@@ -132,13 +185,16 @@ impl ExtLog {
     }
 }
 
-/// A read's parameters: `{extension?, level?, after?, limit?}`.
+/// A read's parameters: `{extension?, session_id?, turn_id?, level?, after?, limit?}`.
 pub(crate) fn query(params: &Value) -> Result<Query, RpcError> {
-    let extension = match params.get("extension") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
-        Some(_) => return Err(RpcError::invalid_params("`extension` is an extension's id")),
+    let id = |key: &str, what: &str| match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) if !id.is_empty() => Ok(Some(id.clone())),
+        Some(_) => Err(RpcError::invalid_params(format!("`{key}` is {what}"))),
     };
+    let extension = id("extension", "an extension's id")?;
+    let session_id = id("session_id", "a session's id")?;
+    let turn_id = id("turn_id", "a turn's id")?;
     let level = match params.get("level") {
         None | Some(Value::Null) => None,
         Some(Value::String(name)) => Some(
@@ -152,6 +208,8 @@ pub(crate) fn query(params: &Value) -> Result<Query, RpcError> {
     };
     Ok(Query {
         extension,
+        session_id,
+        turn_id,
         level,
         after: number("after")?.unwrap_or(0),
         limit: number("limit")?.map_or(READ_DEFAULT, |n| n.min(READ_MAX as u64) as usize),
@@ -208,7 +266,7 @@ fn wanted(meta: &Metadata<'_>) -> bool {
     if meta.is_span() {
         return meta.name() == EXTENSION_SPAN;
     }
-    *meta.level() <= Level::INFO || meta.fields().field("extension").is_some() || meta.fields().field("app").is_some()
+    *meta.level() <= Level::INFO || meta.fields().field("extension").is_some() || meta.fields().field("package").is_some()
 }
 
 /// Fills the ring from what is logged.
@@ -216,8 +274,11 @@ pub(crate) struct Capture {
     log: Arc<ExtLog>,
 }
 
-/// The extension an [`EXTENSION_SPAN`] is about, kept on the span.
-struct Owner(String);
+/// The extension an [`EXTENSION_SPAN`] is about, and what it keys a line by, kept on the span.
+struct Owner {
+    extension: String,
+    keys: Keys,
+}
 
 impl<S> Layer<S> for Capture
 where
@@ -227,33 +288,71 @@ where
         if attrs.metadata().name() != EXTENSION_SPAN {
             return;
         }
-        let mut fields = Fields::default();
+        let mut fields = SpanFields::default();
         attrs.record(&mut fields);
-        if let (Some(owner), Some(span)) = (fields.extension, ctx.span(id)) {
-            span.extensions_mut().insert(Owner(owner));
+        if let (Some(extension), Some(span)) = (fields.extension, ctx.span(id)) {
+            span.extensions_mut().insert(Owner { extension, keys: fields.keys });
         }
     }
 
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let mut fields = Fields::default();
         event.record(&mut fields);
-        let (owner, origin) = match (fields.extension.take(), fields.app.take()) {
-            (Some(id), _) if fields.stderr => (id, ExtensionLogOrigin::Process),
-            (Some(id), _) => (id, ExtensionLogOrigin::Host),
-            (None, Some(app)) => (app, ExtensionLogOrigin::Package),
-            (None, None) => {
-                // The innermost extension span: a call one extension makes into another is the
-                // other's while it answers.
-                let Some(scope) = ctx.event_scope(event) else { return };
-                let owner = scope.into_iter().find_map(|span| span.extensions().get::<Owner>().map(|o| o.0.clone()));
-                match owner {
-                    Some(id) => (id, ExtensionLogOrigin::Call),
-                    None => return,
+        // The extension spans it was logged in, innermost first: the innermost is whose it is (a
+        // call one extension makes into another is the other's while it answers), and each key
+        // is the innermost's that has one.
+        let mut within: Option<String> = None;
+        let mut keys = Keys::default();
+        if let Some(scope) = ctx.event_scope(event) {
+            for span in scope {
+                if let Some(owner) = span.extensions().get::<Owner>() {
+                    within.get_or_insert_with(|| owner.extension.clone());
+                    keys.under(&owner.keys);
                 }
             }
+        }
+        let (owner, origin) = match (fields.extension.take(), fields.package.take(), within) {
+            (Some(id), _, _) if fields.stderr => (id, ExtensionLogOrigin::Process),
+            (Some(id), _, _) => (id, ExtensionLogOrigin::Host),
+            (None, Some(package), _) => (package, ExtensionLogOrigin::Package),
+            (None, None, Some(id)) => (id, ExtensionLogOrigin::Call),
+            (None, None, None) => return,
         };
         let meta = event.metadata();
-        self.log.push(&owner, *meta.level(), origin, meta.target(), fields.text());
+        self.log.push_keyed(&owner, *meta.level(), origin, meta.target(), fields.text(), keys);
+    }
+}
+
+/// An extension span's fields: whose it is, and the keys it gives a line.
+#[derive(Default)]
+struct SpanFields {
+    extension: Option<String>,
+    keys: Keys,
+}
+
+impl SpanFields {
+    fn put(&mut self, field: &Field, value: String) {
+        let key = match field.name() {
+            "extension" => &mut self.extension,
+            "call" => &mut self.keys.call_id,
+            "session" => &mut self.keys.session_id,
+            "turn" => &mut self.keys.turn_id,
+            "tool_use" => &mut self.keys.tool_use_id,
+            _ => return,
+        };
+        if !value.is_empty() {
+            *key = Some(value);
+        }
+    }
+}
+
+impl Visit for SpanFields {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.put(field, value.to_string());
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.put(field, format!("{value:?}"));
     }
 }
 
@@ -264,7 +363,7 @@ struct Fields {
     message: String,
     rest: String,
     extension: Option<String>,
-    app: Option<String>,
+    package: Option<String>,
     stderr: bool,
 }
 
@@ -281,7 +380,7 @@ impl Fields {
         match field.name() {
             "message" => self.message = value,
             "extension" => self.extension = Some(value),
-            "app" => self.app = Some(value),
+            "package" => self.package = Some(value),
             "stream" => self.stderr = value == "stderr",
             // Whose process it was: the line is the extension's whatever its pid.
             "pid" => {}
@@ -329,7 +428,7 @@ mod tests {
         assert_eq!(read.extensions, [ExtensionLogCount { extension: "chatty".into(), lines: PER_EXTENSION }]);
         assert_eq!(read.dropped, 7);
         assert_eq!(read.last, (PER_EXTENSION + 7) as u64);
-        let first = log.read(&Query { limit: 1, extension: Some("chatty".into()), after: 0, level: None });
+        let first = log.read(&Query { limit: 1, extension: Some("chatty".into()), ..Query::default() });
         assert_eq!(first.lines[0].message, format!("chatty {}", PER_EXTENSION + 6), "the newest of what is asked");
     }
 
@@ -365,6 +464,61 @@ mod tests {
     }
 
     #[test]
+    fn a_read_filters_by_session_and_turn() {
+        let log = ExtLog::default();
+        let keyed = |session: &str, turn: Option<&str>| Keys {
+            session_id: Some(session.into()),
+            turn_id: turn.map(str::to_string),
+            ..Keys::default()
+        };
+        log.push_keyed("a", Level::INFO, ExtensionLogOrigin::Call, "t", "s1 t1".into(), keyed("s1", Some("t1")));
+        log.push_keyed("a", Level::INFO, ExtensionLogOrigin::Call, "t", "s1 t2".into(), keyed("s1", Some("t2")));
+        log.push_keyed("a", Level::INFO, ExtensionLogOrigin::Call, "t", "s2 idle".into(), keyed("s2", None));
+        log.push("a", Level::INFO, ExtensionLogOrigin::Call, "t", "nobody's".into());
+        let messages = |q: Query| log.read(&q).lines.into_iter().map(|l| l.message).collect::<Vec<_>>();
+        assert_eq!(messages(Query { session_id: Some("s1".into()), ..all() }), ["s1 t1", "s1 t2"]);
+        assert_eq!(messages(Query { turn_id: Some("t2".into()), ..all() }), ["s1 t2"]);
+        assert_eq!(messages(Query { session_id: Some("s2".into()), turn_id: Some("t1".into()), ..all() }), Vec::<String>::new());
+        // What a line is not keyed by is left out of it on the wire.
+        let wire = serde_json::to_value(&log.read(&all()).lines[3]).unwrap();
+        assert!(wire.get("session_id").is_none() && wire.get("call_id").is_none(), "{wire}");
+    }
+
+    /// Each key of a line is the innermost span's that has one: a call an extension's tool makes
+    /// into another extension is the other's call, in the tool's session and turn.
+    #[test]
+    fn a_line_is_keyed_by_the_innermost_span_with_each_key() {
+        let log = Arc::new(ExtLog::default());
+        let subscriber = tracing_subscriber::registry().with(layer(log.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            let tool = tracing::info_span!(EXTENSION_SPAN, extension = "acme", session = "s", turn = "t", tool_use = "u");
+            let _t = tool.enter();
+            tracing::info!("in the tool");
+            {
+                let call = tracing::info_span!(EXTENSION_SPAN, extension = "settings", call = %7);
+                let _c = call.enter();
+                tracing::info!("settings answers");
+                let again = tracing::info_span!(EXTENSION_SPAN, extension = "flow", call = %9);
+                let _a = again.enter();
+                tracing::info!(extension = "flow", "the host on flow");
+            }
+        });
+        let keys = |l: &ExtensionLogLine| {
+            (l.extension.clone(), l.call_id.clone(), l.session_id.clone(), l.turn_id.clone(), l.tool_use_id.clone())
+        };
+        let some = |s: &str| Some(s.to_string());
+        let lines: Vec<_> = log.read(&all()).lines.iter().map(keys).collect();
+        assert_eq!(
+            lines,
+            [
+                ("acme".into(), None, some("s"), some("t"), some("u")),
+                ("settings".into(), some("7"), some("s"), some("t"), some("u")),
+                ("flow".into(), some("9"), some("s"), some("t"), some("u")),
+            ]
+        );
+    }
+
+    #[test]
     fn a_long_line_is_cut_on_a_character() {
         let log = ExtLog::default();
         log.push("a", Level::INFO, ExtensionLogOrigin::Call, "t", "é".repeat(LINE_BYTES));
@@ -375,7 +529,10 @@ mod tests {
     #[test]
     fn the_parameters_are_checked() {
         let q = query(&serde_json::json!({"extension": "a", "level": "warn", "after": 3, "limit": 5000})).unwrap();
-        assert_eq!(q, Query { extension: Some("a".into()), level: Some(Level::WARN), after: 3, limit: READ_MAX });
+        assert_eq!(q, Query { extension: Some("a".into()), level: Some(Level::WARN), after: 3, limit: READ_MAX, ..Query::default() });
+        let q = query(&serde_json::json!({"session_id": "s", "turn_id": "t"})).unwrap();
+        assert_eq!((q.session_id.as_deref(), q.turn_id.as_deref()), (Some("s"), Some("t")));
+        assert!(query(&serde_json::json!({"turn_id": 7})).is_err());
         assert_eq!(query(&serde_json::json!({})).unwrap().limit, READ_DEFAULT);
         assert!(query(&serde_json::json!({"level": "loud"})).is_err());
         assert!(query(&serde_json::json!({"after": -1})).is_err());
@@ -400,7 +557,7 @@ mod tests {
                 tracing::warn!("settings answers flow's call");
             }
             tracing::info!(extension = "acme.proc", stream = "stderr", pid = 7, "from its stderr");
-            tracing::debug!(app = "acme.wasm", "a package's own debug line");
+            tracing::debug!(package = "acme.wasm", "a package's own debug line");
             tracing::error!(extension = "acme.proc", "the host on it");
         });
         let lines = log.read(&all()).lines;

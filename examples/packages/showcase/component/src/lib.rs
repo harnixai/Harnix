@@ -1,4 +1,4 @@
-//! The showcase's component: a `backend-ext` (`harnix:ext`, `crates/wasm/wit/ext.wit`) — a
+//! The showcase's component: a `backend-ext` (`harnix:ext`, `crates/pkg-vm/wit/ext.wit`) — a
 //! resident backend, and the agent's tools, each tool call in an instance of its own.
 //!
 //! # The backend
@@ -19,6 +19,7 @@
 //! | `recall {later?}` | a call back into its own backend while it answers: refused at once (`reentrant`); `later`, the same from a timer, told by `state` (`recalled`) |
 //! | `spin`, `crash` | what a timeout and a trap do to the instance |
 //! | `card.post {session_id, space, …}` | an entry in the flow of a session of its own space (`harnix.session.entries.append`), which the shell draws as the manifest's card |
+//! | `agent.describe {text, session_id?}` | `host.call-function`: a function of its own agent package (`describe`, in `agent/plugin.toml`), run by the agent engine — in the session's environment when one is given |
 //! | `complete {trigger, name, query}` | the candidates of its `/showcase` command and its `@notes` source |
 //! | `sessions.group {space, sessions}` | how its space's left column groups sessions: those it put a card in, and the rest |
 //!
@@ -40,10 +41,11 @@
 //!
 //! The `events` export (the `backend-ext-events` world) sees the calls of the showcase's own tools
 //! — the manifest's `[events]` says no more — and refuses the one its configuration names
-//! (`blocked_tool`).
+//! (`blocked_tool`). It is also told when a turn settles in one of its own spaces' sessions
+//! (`[events] on`): it logs it, and keeps the last one for `state` (`last_turn_settled`).
 
 wit_bindgen::generate!({
-    path: "../../../../crates/wasm/wit",
+    path: "../../../../crates/pkg-vm/wit",
     world: "backend-ext-events",
 });
 
@@ -57,6 +59,8 @@ use std::sync::Mutex;
 struct Showcase;
 
 const ID: &str = "example.showcase";
+/// Where the last settled turn is kept: events run in instances of their own, which keep nothing.
+const LAST_TURN: &str = "last_turn_settled";
 /// Where the notes are kept: the key-value store, so they outlive a recycled instance.
 const NOTES: &str = "notes";
 /// The sessions it put a card in, for `sessions.group`.
@@ -183,6 +187,7 @@ fn state() -> Value {
         "running_sessions": running,
         "started_ms": started,
         "recalled": memory(|m| m.recalled.clone()),
+        "last_turn_settled": stored(LAST_TURN).and_then(|b| serde_json::from_slice::<Value>(&b).ok()),
         "secret_set": host::secret("SHOWCASE_TOKEN").is_some(),
         // How long it is, so a test can tell the profile's from anything else of that name.
         "secret_length": host::secret("SHOWCASE_TOKEN").map_or(0, |s| s.len()),
@@ -333,6 +338,15 @@ impl Backend for Showcase {
                     "session_id": session_id,
                     "appended": serde_json::from_str::<Value>(&appended).unwrap_or(Value::Null),
                 })
+            }
+            "agent.describe" => {
+                // A function of its own agent package, by its name inside it: the host adds the
+                // plugin's. A session, when given, must be one of the application's own spaces'.
+                let session = params["session_id"].as_str();
+                let input = json!({"text": params["text"]}).to_string();
+                let answered = host::call_function("describe", &input, session, false, Some(3000))
+                    .map_err(|e| error(4, e))?;
+                serde_json::from_str::<Value>(&answered).unwrap_or(Value::Null)
             }
             "complete" => complete(&params),
             "sessions.group" => {
@@ -573,6 +587,14 @@ impl Tools for Showcase {
 
 impl Events for Showcase {
     fn on_event(event: String, payload: String) -> HookDecision {
+        if event == "turn.settled" {
+            // A notification: nothing it answers is read.
+            host::log("info", &format!("a turn settled: {payload}"));
+            if let Err(e) = host::kv_set(LAST_TURN, payload.as_bytes()) {
+                host::log("warn", &format!("the last turn was not kept: {e}"));
+            }
+            return HookDecision::Proceed;
+        }
         if event != "tool.before" {
             return HookDecision::Proceed;
         }

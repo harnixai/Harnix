@@ -116,7 +116,7 @@ export const RECORDED: Recorded[] = [
     name: "reviews-a-plan",
     scene: "code",
     profile: CODE,
-    options: { permission_mode: "plan" },
+    options: { settings: { permissions: { mode: "plan" } } },
     message:
       "Plan, and do not implement yet: a file plan-fixture.txt in the project containing the one line harnix-plan. Use no tool but ExitPlanMode — do not look at the file system first. Present the plan in your reply as a short markdown list under the heading Plan, then call ExitPlanMode. If I ask for changes, present the revised plan the same way and call ExitPlanMode again. Once I approve, reply with exactly the two words: plan approved — nothing else, and write no file.",
     answers: () => {

@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"thinking","text":"The user asks to call the vetoed tool. Let me call it.","signature":"ae8fb66f-e1e3-4e09-b579-87b0174874d1","provider":"anthropic"},{"type":"tool_use","id":"call_00_6DlrmHbOjl3e7GI5gbwK1398","name":"ext__example_showcase__vetoed","input":{}}]}

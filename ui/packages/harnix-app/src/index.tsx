@@ -67,7 +67,7 @@ export function register(r: Registry, host: HostApi): Dispose {
   // What waits on a person, from whoever says so: the hub's asks are this package's own source.
   r.definePoint(INBOX, { kind: "register" });
   // The home page's blocks, from whoever owns what they show.
-  r.definePoint(HOME_PANELS, { kind: "render" });
+  r.definePoint(HOME_PANELS, { kind: "render", accepts: { surface: true } });
   const store = new AppStore(host);
   store.start();
   const followed = { subscribe: store.subscribe, getSnapshot: store.getSnapshot };

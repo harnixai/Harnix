@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use harnix_package::inline::Inline;
+use harnix_pkg::inline::Inline;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

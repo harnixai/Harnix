@@ -15,8 +15,9 @@
 //! mirror of them would be a third copy with no check behind it either.
 //!
 //! Where a file goes: a type several UI packages read, or the shell, is `@harnix/core`'s; one a
-//! single first-party package reads could be generated into that package instead (the first-party
-//! packages do not import each other, `tests/ui-layering.mjs`).
+//! single first-party package reads is generated into that package (flow's, schedule's): the
+//! first-party packages do not import each other, and `@harnix/core` holds no extension's own
+//! types (`tests/ui-layering.mjs`, U5).
 #![cfg(feature = "ts")]
 
 use std::path::{Path, PathBuf};
@@ -166,6 +167,8 @@ fn contract(cfg: &Config) -> Generated {
         RewindResult,
         // The hub's frames.
         EventFrame, ToolCallOutcome, TurnOutcome, TurnSettled, QueueFrame, SessionResync, TopicFrame, TopicEnded,
+        // What a turn and a task came to: an observer of sessions' records.
+        StepRecord, ToolRecord, CompactRecord, ProviderSwitch, TurnErrorRecord, TurnRecord, TaskRecord, SessionRecord,
         // Feedback on an answer.
         Rating, FeedbackCategory, Feedback, FeedbackFiled, FeedbackNotice,
         // Answering a session's asks.
@@ -180,7 +183,7 @@ fn contract(cfg: &Config) -> Generated {
     Generated {
         path: "core/src/protocol/generated/contract.ts",
         text: joined(
-            header("import type { Decision, EngineEvent, Goal, PromptEvent, Scene, SessionInfo, SessionRow, Usage } from \"../engine.ts\";\n"),
+            header("import type { Decision, EngineEvent, Goal, PromptEvent, Scene, SessionInfo, SessionRow, TurnUsageBreakdown, Usage } from \"../engine.ts\";\n"),
             parts,
         ),
     }
@@ -205,14 +208,14 @@ fn readers(cfg: &Config) -> Generated {
 /// `harnix-ext-packages`: `packages.list`'s rows, with the manifest's `[inline]` they carry.
 fn packages(cfg: &Config) -> Generated {
     use harnix_ext_packages::wire::*;
-    use harnix_package::inline::{Button, Command, Field, FlowBlock, Inline, SidebarGroup, Text, ToolRow};
+    use harnix_pkg::inline::{Button, Command, Field, FlowBlock, Inline, Keys, SessionAction, Shortcut, SidebarGroup, Text, ToolRow};
     Generated {
         path: "core/src/protocol/generated/packages.ts",
         text: joined(
             header(""),
             declarations![cfg;
                 // The manifest's `[inline]`: what the shell draws for a package from its declaration alone.
-                Text, Inline, ToolRow, FlowBlock, Field, Button, Command, SidebarGroup,
+                Text, Inline, ToolRow, FlowBlock, Field, Button, Command, SidebarGroup, SessionAction, Keys, Shortcut,
                 // The list.
                 PackagesList, Unreadable, PackagesRuntime, Sandbox, PackageRow, PackageRuntime, CallStats, Refusal,
                 RecentError, PackageHealth, ProcessFacts, PackageDescribed, CapabilityLine, UiModuleDecl,
@@ -241,7 +244,7 @@ fn flow(cfg: &Config) -> Generated {
                 // The parts of a pack: permissions, policies, gates, hooks.
                 PartKind, Effect, Permission, Granted, PolicyDef, GateKind, GateDef, HookKind, HookDef, Pinned,
                 // The run record, its summary and view, its history.
-                Actor, RunStatus, StationStatus, TaskStatus, Lease, AskRec, Usage, TaskRec, PauseRec, CheckStatus,
+                Actor, RunStatus, StationStatus, TaskStatus, Lease, AskRec, Usage, TaskRec, PauseRec, DeleteRec, CheckStatus,
                 CheckRec, ConfirmRec, ForcedRec, StationRec, ParentRef, Workspace, Trigger, WorktreeEnd, WorktreeOutcome,
                 WorktreeRec, BoundSession, RunRecord, Phase,
                 History, RunSummary, RunQuery, RunView,
@@ -269,12 +272,11 @@ fn settings(cfg: &Config) -> Generated {
 }
 
 /// `harnix-ext-schedule`: the schedules `schedule.*` answer with and the topic `schedule.list`
-/// carries, and their params. In `@harnix/core`: the session menu, the project's overview and the
-/// home page all show them.
+/// carries, and their params. Only `@harnix/schedule` reads them.
 fn schedule(cfg: &Config) -> Generated {
     use harnix_ext_schedule::wire::*;
     Generated {
-        path: "core/src/protocol/generated/schedule.ts",
+        path: "schedule/src/generated/schedule.ts",
         text: joined(
             header(""),
             declarations![cfg;

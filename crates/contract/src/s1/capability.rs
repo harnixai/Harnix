@@ -108,10 +108,17 @@ pub mod caps {
     pub const ENGINE_CONFIG_WRITE: Capability = Capability::new("engine.config.write");
     /// Install, remove, switch and reload the engine's plugins.
     pub const ENGINE_PLUGINS: Capability = Capability::new("engine.plugins");
+    /// Call the functions of the engine's plugins (`[[function]]`): each runs in a session's
+    /// environment, through its whole tool pipeline, as the host's call.
+    pub const ENGINE_FUNCTIONS: Capability = Capability::new("engine.functions");
     /// Export a session, and import a bundle as new sessions.
     pub const ENGINE_EXPORT: Capability = Capability::new("engine.export");
     pub const ENGINE_MCP: Capability = Capability::new("engine.mcp");
     pub const RECORDINGS_READ: Capability = Capability::new("recordings.read");
+    /// Send a recorded call again to a real provider, its system blocks or messages edited, and be
+    /// told how the answer differs: nothing is written, the session is not changed. A developer's,
+    /// so no product grants it but under `[dev] devtools = true`.
+    pub const RECORDINGS_RERUN: Capability = Capability::new("recordings.rerun");
     pub const TRANSCRIPTS_READ: Capability = Capability::new("transcripts.read");
     /// Versions, uptime, memory, threads, the connected clients; each extension's log.
     pub const PROCESS_OBSERVE: Capability = Capability::new("process.observe");
@@ -124,6 +131,9 @@ pub mod caps {
     /// `harnix.feedback`). Nobody has it unless the product grants it: feedback leaves the
     /// session's log only through an extension the product chose.
     pub const FEEDBACK_READ: Capability = Capability::new("feedback.read");
+    /// Be fed the hub's record of every session's turns as they settle and tasks as they finish:
+    /// names, counts, usage and times, never what was said (`ExtensionContext::turns`).
+    pub const SESSIONS_OBSERVE: Capability = Capability::new("sessions.observe");
 
     /// Every one of them, as the kernel declares it.
     pub const KERNEL: &[CapabilitySpec] = &[
@@ -133,9 +143,12 @@ pub mod caps {
         CapabilitySpec::new("engine.config.read", "读引擎设置与 provider"),
         CapabilitySpec::new("engine.config.write", "写引擎设置与 provider，重读设置，交给继承它的实例"),
         CapabilitySpec::new("engine.plugins", "装、卸、启停、重读 Agix 插件"),
+        CapabilitySpec::new("engine.functions", "调 Agix 插件的函数：在一个会话的环境里跑，走它整条工具管线，算宿主的调用"),
         CapabilitySpec::new("engine.export", "导出、导入会话"),
         CapabilitySpec::new("engine.mcp", "给引擎加、改 MCP 服务器，登录远端的"),
         CapabilitySpec::new("recordings.read", "读模型调用录像与用量"),
+        CapabilitySpec::new("recordings.rerun", "把录像里的一次调用改过系统块或删过消息后重发给真实 provider，看新旧回答的差异：花 provider 的钱，不写录像、不改会话")
+            .native_only(),
         CapabilitySpec::new("transcripts.read", "读会话转录"),
         CapabilitySpec::new("process.observe", "版本、运行时长、内存、线程、已连接的客户端；各扩展的日志"),
         CapabilitySpec::new("devices.manage", "配对码、列设备、撤销设备"),
@@ -143,6 +156,8 @@ pub mod caps {
         CapabilitySpec::new("ui.page", "进页面的 ES 模块").package(),
         CapabilitySpec::new("events.all_tools", "看到每个会话的每一次工具调用").package_only(),
         CapabilitySpec::new("feedback.read", "收到人对回复的每一条反馈：评分、类别和备注原文，连同是哪个会话的哪一轮"),
+        CapabilitySpec::new("sessions.observe", "收到每个会话每一轮结束、每件任务完成时的记录：工具名、次数、用量、耗时、模型与 provider、项目路径，不含说了什么")
+            .native_only(),
     ];
 
     /// The kernel's declaration of `cap`, when it is the kernel's.
@@ -164,9 +179,11 @@ mod tests {
             caps::ENGINE_CONFIG_READ,
             caps::ENGINE_CONFIG_WRITE,
             caps::ENGINE_PLUGINS,
+            caps::ENGINE_FUNCTIONS,
             caps::ENGINE_EXPORT,
             caps::ENGINE_MCP,
             caps::RECORDINGS_READ,
+            caps::RECORDINGS_RERUN,
             caps::TRANSCRIPTS_READ,
             caps::PROCESS_OBSERVE,
             caps::DEVICES_MANAGE,
@@ -174,6 +191,7 @@ mod tests {
             caps::UI_PAGE,
             caps::EVENTS_ALL_TOOLS,
             caps::FEEDBACK_READ,
+            caps::SESSIONS_OBSERVE,
         ] {
             assert!(caps::kernel(&cap).is_some(), "{cap}");
         }
@@ -183,5 +201,9 @@ mod tests {
         assert_eq!(names.len(), caps::KERNEL.len());
         assert!(!caps::kernel(&caps::EVENTS_ALL_TOOLS).unwrap().is_native());
         assert!(caps::kernel(&caps::UI_PAGE).unwrap().is_package());
+        let observe = caps::kernel(&caps::SESSIONS_OBSERVE).unwrap();
+        assert!(observe.is_native() && !observe.is_package(), "a package is told its turns by its host, not fed every session's");
+        let rerun = caps::kernel(&caps::RECORDINGS_RERUN).unwrap();
+        assert!(rerun.is_native() && !rerun.is_package(), "a package never sends a recording to a provider");
     }
 }

@@ -2,8 +2,15 @@
 //!
 //! | space | interface | backend | Agent |
 //! |---|---|---|---|
-//! | `greeter` | a tab and a HOME card (`ui/`) | the `greeter` extension below | its own in-process instance, from the extension's template |
+//! | `greeter` | a tab and a HOME card (`ui/`) | the `greeter` extension below | its own in-process instance, from the extension's template, with the extension's Agix plugin (`agent/`) |
 //! | `notes` | a space (`ui/`) | — | the `system` instance |
+//!
+//! The greeter is an extension of all three parts (docs/harnix-ext.md, "一个扩展的三个部分"):
+//! its backend is the `Extension` below, its interface the module in `ui/`, compiled into the
+//! shell, and its Agent part an Agix plugin in `agent/`, carried in this binary and given to the
+//! instance its space runs on. The plugin has a command, `greet`, for the model and for a person
+//! (`/greet en Ada`), and a function, `phrase`, which the backend's `greeter.phrase` calls through
+//! `engine.plugin.call`. The calls go one way: the backend calls the plugin, never the reverse.
 //!
 //! The greeter also shows the two channels for what a call and a topic do not fit
 //! (docs/harnix-ext.md §9, §10.2): a long job whose progress is a topic with a parameter
@@ -22,6 +29,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use harnix::axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use harnix::axum::routing::get;
+use harnix::engine::AgentPackage;
 use harnix::ext::http::axum::router;
 use harnix::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -31,10 +39,19 @@ fn main() -> anyhow::Result<()> {
     harnix::App::builder()
         .name("hello-app", env!("CARGO_PKG_VERSION"))
         .extensions(harnix::first_party::standard())
-        // It needs no capability: its own topics, its own instance, entries in sessions.
+        // Its own topics, its own instance and entries in sessions need no capability; calling
+        // its own plugin's function does.
         .extension(Greeter::default())
-        .ungranted()
+        .grant([harnix::caps::ENGINE_FUNCTIONS])
         .run()
+}
+
+/// The greeter's Agent part: `agent/`, carried in the binary. The host writes it out under the
+/// instance's data root and the engine loads it as the host's own plugin when the instance starts.
+fn agent_part() -> AgentPackage {
+    AgentPackage::new("greeter")
+        .file("plugin.toml", include_str!("../../agent/plugin.toml"))
+        .file("greet.js", include_str!("../../agent/greet.js"))
 }
 
 #[derive(Default)]
@@ -47,6 +64,15 @@ struct Greeter {
 #[derive(Deserialize)]
 struct Greet {
     name: String,
+}
+
+#[derive(Deserialize)]
+struct Phrase {
+    instance: String,
+    session_id: String,
+    name: String,
+    #[serde(default)]
+    lang: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -64,11 +90,21 @@ impl Extension for Greeter {
     type Config = ();
 
     fn manifest(&self) -> Manifest {
-        Manifest::new("greeter", "0.1.0").disclosure("greets people, and runs its sessions on an instance of its own")
+        Manifest::new("greeter", "0.1.0")
+            .disclosure("greets people, and runs its sessions on an instance of its own")
+            // `greeter.phrase` calls the `phrase` function of its own Agix plugin.
+            .requires([harnix::caps::ENGINE_FUNCTIONS])
     }
 
     fn register(&self, m: &mut Registrar<'_, ()>) {
-        m.template(InstanceTemplate::in_process("desk", EngineProfile::new().scene("harnix")));
+        // The space's instance, with the extension's Agent part in it: its sessions have the
+        // `greet` command, and its engine the `phrase` function.
+        m.template(
+            InstanceTemplate::in_process("desk", EngineProfile::new().scene("harnix"))
+                .contribute(|engine| {
+                    engine.agent_package(agent_part());
+                }),
+        );
         m.space(SpaceDecl::new("greeter").instance("template:greeter.desk").scene("harnix"));
         m.topic("greeted").published();
         m.topic("job").param("job_id").published();
@@ -91,6 +127,35 @@ impl Extension for Greeter {
                     cx.ext().topics().publish("greeted", json!({}), json!({"count": n})).await?;
                     Ok(json!({"greeting": format!("hello, {}", p.name), "count": n}))
                 }
+            });
+
+        // The backend calling its own Agent part: the plugin's `phrase` function, run by the engine
+        // in the session's environment, as the host's call — not a turn, not in the conversation.
+        m.method("phrase").access(Access::device())
+            .describe("a greeting from the greeter's Agix plugin (its `phrase` function), run in a greeter session")
+            .schema(json!({"type": "object", "required": ["instance", "session_id", "name"], "properties": {
+                "instance": {"type": "string"}, "session_id": {"type": "string"}, "name": {"type": "string"},
+                "lang": {"enum": ["en", "zh"]}}}))
+            .handler(|cx: Call, p: Phrase| async move {
+                let answer = cx
+                    .call("engine.plugin.call", json!({
+                        "instance": p.instance,
+                        "session_id": p.session_id,
+                        "space": "greeter",
+                        "function": "greeter.phrase",
+                        "input": {"name": p.name, "lang": p.lang},
+                        "timeout_ms": 10_000,
+                    }))
+                    .await?;
+                // The engine answers `{ok, value}` or `{ok: false, error: {code, message}}`.
+                if answer["ok"].as_bool() == Some(true) {
+                    return Ok(answer["value"].clone());
+                }
+                let error = &answer["error"];
+                Err(RpcError::new(
+                    harnix::codes::REFUSED,
+                    format!("the plugin's `phrase` answered {}: {}", error["code"].as_str().unwrap_or("?"), error["message"].as_str().unwrap_or("")),
+                ))
             });
 
         let jobs = self.jobs.clone();

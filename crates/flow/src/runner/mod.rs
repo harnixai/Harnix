@@ -9,16 +9,20 @@
 //! questions in the runner's words.
 //!
 //! ```text
-//! host.rs      SessionHost and what goes over it: OpenSpec, Frame, TurnEnd, Decision, HostError
+//! host.rs      SessionHost and what goes over it: OpenSpec, Frame, TurnEnd, Decision, HostError;
+//!              Commands, which run a command gate's command
 //! state.rs     what the runner's tasks share: bindings, claims in hand, session locks, watches
 //! dispatch.rs  carrying out an Outcome: events, changes, hooks, and every work item handed on
 //! session.rs   a session task: opening (or finding) and binding its session, carrying the task
 //! turns.rs     a session task's turns: sending, judging, correcting, nudging, interrupting
+//! agent.rs     a sub-agent task the host starts: slots, starting, waiting, correcting, stopping
 //! main.rs      the run's main session, watched: questions answered, usage counted, sub-agents noted
-//! gate.rs      a gate's work item; `command` gates
-//! hooks.rs     webhooks: queues, retries, signatures; the transport a host may replace
+//!              and the news of those the runner started handed to their tasks
+//! gate.rs      a gate's work item; `command` gates around the host's commands
+//! hooks.rs     webhooks: queues, retries, signatures; the host's transport delivers them
 //! project.rs   a run's output directory and process directory in its project; starting a run
 //! worktree.rs  a run in a worktree of its project: made at start, merged, kept or discarded after
+//! delete.rs    deleting a run that is over, with what it left: sessions, directories, worktree
 //! git.rs       the git command line worktree.rs works through
 //! trust.rs     a project's own packs: whether the project is trusted, as the host says
 //! tools.rs     the flow's three tools: flow_state, flow_submit, flow_propose
@@ -33,6 +37,8 @@
 pub mod host;
 pub mod testing;
 
+mod agent;
+mod delete;
 mod dispatch;
 mod gate;
 mod git;
@@ -64,19 +70,19 @@ use crate::kernel::run::{Actor, RunRecord, WorktreeEnd};
 use crate::packs::{MemPacks, ProjectPacks, ProjectTrust};
 
 pub use host::{
+    AgentError, AgentSpec, AgentStarted, AgentStatus, AgentTask, CommandResult, CommandRun, Commands,
     Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId, SessionInfo, ToolSpec, TurnEnd, Watch,
 };
-pub use hooks::{HookTransport, QUEUE_KEPT};
+pub use agent::AGENTS_PER_RUN;
+pub use delete::{Deleted, DeletedRun, Item};
+pub use hooks::{HookTransport, QUEUE_KEPT, TIMEOUT as HOOK_TIMEOUT};
 pub use state::{Binding, TaskKey};
-pub use testing::{ScriptedHost, Turn};
+pub use testing::{AgentScript, ScriptedHost, Turn};
 pub use hooks::redact_url;
 pub use tools::{tool_specs, FlowTools, ToolReply, TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
 pub use trust::withheld;
 pub use turns::{NUDGE, NUDGE_STRUCTURED};
 pub use worktree::{info as worktree_info, EndError};
-
-#[cfg(feature = "webhooks")]
-pub use hooks::Webhooks;
 
 /// The tools that change something outside the conversation, as the engine Harnix runs on names
 /// them: the shell, the file editors, the notebook editor, the interpreters. What a flow task is
@@ -108,8 +114,11 @@ pub struct RunnerConfig {
     pub project_profiles: BTreeSet<String>,
     /// The tools refused to a task unless a permission allows them ([`DEFAULT_GUARDED`]).
     pub guarded: Vec<String>,
-    /// Whether `command` gates may run: they run a command on this machine.
+    /// Whether `command` gates may run: they run a command where the host's [`Commands`] run it.
     pub command_gates: bool,
+    /// How a `command` gate's command runs; with none, a command gate fails (the library runs no
+    /// program itself).
+    pub commands: Option<Arc<dyn Commands>>,
     /// The lease the runner holds on the tasks it carries out (renewed while it works).
     pub lease_ms: u64,
     /// How often expired leases are looked for.
@@ -123,8 +132,8 @@ pub struct RunnerConfig {
     pub programs: Option<Arc<dyn Programs>>,
     /// The application's own checks `host` gates name.
     pub gates: Option<Arc<dyn Gates>>,
-    /// How webhooks go out; [`Webhooks`] (feature `webhooks`) when none is given and the feature
-    /// is on, else no hook is delivered.
+    /// How webhooks go out: the host's, since the library sends nothing over the network. With
+    /// none, no hook is delivered (and each hook's status says so).
     pub hook_transport: Option<Arc<dyn HookTransport>>,
     /// Whether projects are trusted, as last heard: shared with the packs the engine reads
     /// ([`CatalogPacks`]), so a project's own flows are read only while it is.
@@ -140,6 +149,7 @@ impl Default for RunnerConfig {
             project_profiles: BTreeSet::new(),
             guarded: DEFAULT_GUARDED.iter().map(|s| s.to_string()).collect(),
             command_gates: false,
+            commands: None,
             lease_ms: DEFAULT_LEASE_MS,
             tick_ms: 1000,
             hook_headers: "X-Flow".into(),
@@ -181,6 +191,8 @@ pub struct Runner {
     tasks: TaskTracker,
     cancel: CancellationToken,
     tick: Mutex<Option<JoinHandle<()>>>,
+    /// How many sub-agents of one run the runner starts at once ([`Runner::set_agents_per_run`]).
+    agents_per_run: std::sync::atomic::AtomicUsize,
 }
 
 impl Runner {
@@ -201,6 +213,7 @@ impl Runner {
             tasks: TaskTracker::new(),
             cancel: CancellationToken::new(),
             tick: Mutex::new(None),
+            agents_per_run: std::sync::atomic::AtomicUsize::new(AGENTS_PER_RUN),
         });
         let _ = rn.tools.set(FlowTools::new(Arc::downgrade(&rn)));
         rn
@@ -263,6 +276,30 @@ impl Runner {
     /// branch, or discarded; recorded on the run. The outcome is not yet carried out.
     pub async fn end_worktree(&self, run: &str, how: WorktreeEnd, by: Actor) -> Result<Outcome, EndError> {
         worktree::end(&self.engine, run, how, by).await
+    }
+
+    /// Delete a run that is over, and every run under it (children first): refused while any of
+    /// them is still going. Each is marked first, then what it left is taken away — its sessions
+    /// (`SessionHost::run_deleted`), its process directory, its own directory when it had no
+    /// project, its worktree and branch unless they hold work not merged into the project's
+    /// `HEAD` — and its record last. Output directories are kept. What could not be taken away
+    /// leaves the run marked, said in `failed`; deleting it again goes on from there. The host is
+    /// told the runs changed.
+    pub async fn delete_run(self: &Arc<Self>, run: &str, by: Actor) -> crate::Result<Deleted> {
+        delete::delete(self, run, by).await
+    }
+
+    /// How many sub-agents of one run the runner has the host start at once
+    /// (`SessionHost::start_agent`); [`AGENTS_PER_RUN`] unless told otherwise. The others wait for
+    /// a slot, their claims renewed. Told before the runner starts: a run's slots are made when its
+    /// first sub-agent starts.
+    pub fn set_agents_per_run(&self, n: usize) {
+        self.agents_per_run.store(n.max(1), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// That number.
+    pub fn agents_per_run(&self) -> usize {
+        self.agents_per_run.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Open the run's main session if it has none (or the one it had is gone), and watch it.
@@ -364,7 +401,8 @@ impl Runner {
         for run in &runs {
             if let Ok(rec) = self.engine.record(run).await {
                 self.state.prune_bindings(run, |b| state::binding_current(&rec, b));
-                if substantive {
+                // A run being deleted has its process directory taken away, not written again.
+                if substantive && rec.deleting.is_none() {
                     project::project_run(&self.engine, &rec);
                 }
             }
@@ -448,6 +486,9 @@ impl CatalogPacks {
 }
 
 impl Packs for CatalogPacks {
+    fn set_plugins(&self, plugins: Vec<(String, std::path::PathBuf)>) {
+        self.inner().set_plugins(plugins);
+    }
     fn flows(&self) -> Vec<String> {
         self.inner().flows()
     }

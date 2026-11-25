@@ -1,0 +1,26 @@
+# The greeter's Agent part: an Agix plugin the greeter extension carries in its binary
+# (`AgentPackage`, app/src/main.rs) and gives the instance its space runs on. The engine reads,
+# checks and discloses all of it; Harnix only writes the files out. Nothing here calls Harnix:
+# the command and the function know what they are given, no more.
+
+[plugin]
+name = "greeter"
+version = "0.1.0"
+api_version = "0.1"
+description = "hello-app's greeter: a greeting, in English or Chinese"
+
+# For the model and for a person: `greet en Ada` through the RunExt tool, or `/greet en Ada`
+# typed in the composer, which runs here without a model call. It reads and writes nothing, so
+# every form of it is read-only and nobody is asked.
+[[command]]
+name = "greet"
+entry = "greet.js:main"
+description = "Greets someone: greet en <name>, greet zh <name>"
+read_only = ["", "help", "en", "zh"]
+
+# For the greeter's backend only (`greeter.phrase`, through `engine.plugin.call`): never in the
+# model's tools.
+[[function]]
+name = "phrase"
+entry = "greet.js:phrase"
+description = "The greeting for a name in a language, and where it ran"

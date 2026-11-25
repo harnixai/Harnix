@@ -23,9 +23,7 @@ mod cli;
 mod ext_log;
 mod pairing;
 mod gate;
-mod host;
 mod kernel_rows;
-mod package_table;
 mod paths;
 mod process;
 mod profile;
@@ -38,9 +36,9 @@ use std::sync::Arc;
 use harnix_contract::s1::Capability;
 use harnix_ext::{Credentials, Extension, ExtensionSet};
 
-use host::Entry;
+use harnix_host::Entry;
 
-pub use host::{ExtensionStatus, MethodStatus};
+pub use harnix_host::{ExtensionStatus, MethodStatus};
 
 /// The version of Harnix this binary was built with.
 pub const HARNIX_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -58,6 +56,7 @@ impl App {
             name: "harnix".into(),
             version: HARNIX_VERSION.into(),
             entries: Vec::new(),
+            dev_entries: Vec::new(),
             credentials: None,
             args: None,
             child_entries: Vec::new(),
@@ -82,7 +81,7 @@ pub mod testing {
     pub use harnix_kernel::GrantTable;
     pub use harnix_router::Router;
 
-    use crate::host::Entry;
+    use harnix_host::Entry;
 
     /// The extensions registered, and the router over the kernel's rows and theirs. Nothing behind
     /// the kernel's rows is up: a call the router lets through to one answers `INTERNAL_ERROR`, and
@@ -126,21 +125,22 @@ pub mod testing {
         /// What the host checks of a package's descriptor registered while the process runs,
         /// against these rows: `Ok` where it would go on to install it.
         pub fn check_package(&self, d: &harnix_ext::ExtensionDescriptor, caps: &[Capability]) -> Result<(), RpcError> {
-            crate::host::dynamic::check(d, caps, &self.router)
+            harnix_host::dynamic::check(d, caps, &self.router)
         }
     }
 
     /// The name a session sees a package's tool by, as the host's check of a descriptor spells it:
-    /// a test holds it to `harnix_package::tool_name`.
+    /// a test holds it to `harnix_pkg::tool_name`.
     pub fn session_tool_name(id: &str, tool: &str) -> String {
-        crate::host::dynamic::session_tool_name(id, tool)
+        harnix_host::dynamic::session_tool_name(id, tool)
     }
 
     /// The route table a product would serve, without starting anything: every row, in the shape
     /// the method-table snapshot pins.
     pub fn describe(app: crate::AppBuilder) -> anyhow::Result<Value> {
         let dir = tempfile_dir()?;
-        // Under a profile that writes nothing: the product's own defaults stand.
+        // Under a profile that writes nothing: the product's own defaults stand, and its developer
+        // tools are not registered.
         let mut profile = crate::profile::Profile::default();
         profile.shell.model_switch = Some(app.model_switch);
         let (table, grants, _) = crate::run::register_only(app.entries, &profile, &dir)?;
@@ -215,7 +215,7 @@ pub mod testing {
 
         /// Stop it: the extensions in reverse, then the hub and the instances.
         pub async fn shutdown(self) {
-            crate::host::lifecycle::stop(&self.started.records).await;
+            harnix_host::lifecycle::stop(&self.started.records).await;
             self.started.hub.shutdown().await;
             self.started.instances.shutdown().await;
         }
@@ -231,6 +231,9 @@ pub struct AppBuilder {
     pub(crate) version: String,
     /// The product's extensions, in order, each with what it is granted.
     pub(crate) entries: Vec<Entry>,
+    /// The product's developer tools: registered after `entries`, and only when the profile says
+    /// `[dev] devtools = true`.
+    pub(crate) dev_entries: Vec<Entry>,
     pub(crate) credentials: Option<Arc<dyn Credentials>>,
     pub(crate) args: Option<Vec<OsString>>,
     pub(crate) child_entries: Vec<(String, ChildEntry)>,
@@ -295,6 +298,17 @@ impl AppBuilder {
     pub fn extensions(mut self, set: ExtensionSet) -> Self {
         for (e, granted) in set.into_parts() {
             self.entries.push(Entry { ext: e, granted });
+        }
+        self
+    }
+
+    /// The product's developer tools, each granted what the set says: linked into its build, and
+    /// registered — after every other extension, in this order — only when the profile says
+    /// `[dev] devtools = true`. Without that line they are not there at all: no methods, no space,
+    /// nothing in the route table. `harnix::first_party::devtools()` is Harnix's.
+    pub fn devtools(mut self, set: ExtensionSet) -> Self {
+        for (e, granted) in set.into_parts() {
+            self.dev_entries.push(Entry { ext: e, granted });
         }
         self
     }

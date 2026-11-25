@@ -17,7 +17,7 @@
 //! What the carrier is told back ([`EngineNote`]): each turn the hub starts and settles on the
 //! engine, with the chain it runs on behalf of, and an engine that kept flooding.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -28,7 +28,6 @@ use harnix_engine::{Connection, DaemonLink, Refusal, Taken, WakeGate};
 use harnix_engine_link::link::{EngineControl, EngineIdentity, EngineLink, InstanceCarrier, LinkStatus};
 use harnix_engine_link::ops::{Answer, SessionInfo};
 use harnix_kernel::{Chain, InstanceObserver, Rpc, TurnChains, TurnWatch};
-use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
 
 use crate::link::now_ms;
@@ -67,36 +66,6 @@ pub struct Adopting {
     pub spaces: Vec<String>,
 }
 
-/// The engine's own setting for its command sandbox. Written to its global tier: a project's
-/// settings may not widen the sandbox.
-const DISABLE: (&str, &str) = ("sandbox", "dangerously_disable_sandbox");
-
-/// Turn the engine's own command sandbox off in the settings under `data_root` when its process
-/// is `sandboxed`, and back on when it is not. `Ok(true)` when they changed.
-pub(super) fn command_sandbox(data_root: &Path, sandboxed: bool) -> std::io::Result<bool> {
-    let path = data_root.join("settings.json");
-    let mut settings = crate::inherit::read(&path)?;
-    let (section, key) = DISABLE;
-    let now = settings.get(section).and_then(|s| s.get(key)).and_then(Value::as_bool).unwrap_or(false);
-    if now == sandboxed {
-        return Ok(false);
-    }
-    if !settings.is_object() {
-        settings = json!({});
-    }
-    if !settings.get(section).is_some_and(Value::is_object) {
-        settings[section] = json!({});
-    }
-    let table = settings[section].as_object_mut().expect("an object");
-    if sandboxed {
-        table.insert(key.into(), json!(true));
-    } else {
-        table.remove(key);
-    }
-    crate::inherit::write_private(&path, &settings)?;
-    Ok(true)
-}
-
 /// What the carrier of an adopted engine is told.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EngineNote {
@@ -133,6 +102,16 @@ pub struct Adoption {
     notes_rx: Mutex<Option<mpsc::UnboundedReceiver<EngineNote>>>,
     /// The carrier was told it floods, this run.
     flooded: AtomicBool,
+    /// Where its process's engine is given keys from: of what it inherits, only.
+    keys: Option<InheritedKeys>,
+}
+
+/// The product's key store and `main`'s data root, beside the adopted engine's own: what its keys
+/// are looked up in and held to.
+pub(super) struct InheritedKeys {
+    pub store: Arc<harnix_engine::ProviderKeys>,
+    pub main_root: PathBuf,
+    pub data_root: PathBuf,
 }
 
 impl Adoption {
@@ -141,6 +120,7 @@ impl Adoption {
         spec: &Adopting,
         observer: Arc<dyn InstanceObserver<dyn EngineLink>>,
         turns: Arc<TurnChains>,
+        keys: Option<InheritedKeys>,
     ) -> Arc<Self> {
         let (notes, notes_rx) = mpsc::unbounded_channel();
         Arc::new_cyclic(|me| Self {
@@ -159,7 +139,22 @@ impl Adoption {
             notes,
             notes_rx: Mutex::new(Some(notes_rx)),
             flooded: AtomicBool::new(false),
+            keys,
         })
+    }
+
+    /// The key of `provider` for its process's own engine, which cannot read the product's store:
+    /// only for a provider it took from `main`, and none when nothing is saved for it. Its process
+    /// holds what it is given in memory.
+    pub fn provider_key(&self, provider: &str) -> Result<Option<String>, String> {
+        let Some(keys) = &self.keys else {
+            return Err(format!("`{}` inherits no providers", self.instance));
+        };
+        match harnix_engine::tiers::inherits_provider(&keys.main_root, &keys.data_root, provider) {
+            Ok(true) => keys.store.get(provider),
+            Ok(false) => Err(format!("`{}` did not take a provider `{provider}` from `main`", self.instance)),
+            Err(e) => Err(format!("which providers `{}` inherits: {e}", self.instance)),
+        }
     }
 
     pub fn instance(&self) -> &str {

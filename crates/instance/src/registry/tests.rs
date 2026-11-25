@@ -340,7 +340,7 @@ async fn an_adopted_engine_records_and_replays_as_the_process_does() {
 async fn an_engine_in_the_hosts_sandbox_has_its_own_command_sandbox_off() {
     let disabled = |root: &std::path::Path| {
         let settings: Value = serde_json::from_slice(&std::fs::read(root.join("settings.json")).unwrap()).unwrap();
-        settings["sandbox"]["dangerously_disable_sandbox"].as_bool().unwrap_or(false)
+        settings["sandbox"]["enabled"] == json!(false)
     };
     let dir = tempfile::tempdir().unwrap();
     let (registry, _) = registry(dir.path());
@@ -358,8 +358,8 @@ async fn an_engine_in_the_hosts_sandbox_has_its_own_command_sandbox_off() {
     assert!(disabled(&root), "its engine wraps its commands in a sandbox of its own");
     let system = dir.path().join("system");
     std::fs::create_dir_all(&system).unwrap();
-    std::fs::write(system.join("settings.json"), json!({"providers": {"a": {"api_type": "anthropic"}}}).to_string()).unwrap();
-    assert!(crate::inherit::merge(&system, &root).unwrap());
+    std::fs::write(system.join("settings.json"), json!({"providers": [{"id": "a", "api": "anthropic"}]}).to_string()).unwrap();
+    assert!(harnix_engine::tiers::inherit_providers(&system, &root).unwrap());
     assert!(disabled(&root), "a merge of providers turned its own sandbox back on");
     #[cfg(unix)]
     {
@@ -373,5 +373,5 @@ async fn an_engine_in_the_hosts_sandbox_has_its_own_command_sandbox_off() {
     registry.adopt(adopting(false)).await.unwrap();
     assert!(!disabled(&root), "out of the host's sandbox, its engine has none of its own");
     let written: Value = serde_json::from_slice(&std::fs::read(root.join("settings.json")).unwrap()).unwrap();
-    assert!(written["providers"].get("a").is_some(), "{written}");
+    assert_eq!(written["providers"][0]["id"], json!("a"), "{written}");
 }

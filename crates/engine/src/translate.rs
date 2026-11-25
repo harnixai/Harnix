@@ -13,7 +13,7 @@ use std::sync::Arc;
 use harnix_contract::wire::{ModelChoice, RemovedTurn, RewindParams, RewindResult, RewindScope, RewindTo, RewoundConversation, RewoundFiles};
 use harnix_contract::wire::{HookRow, HookSource, SessionHooks, SessionSkills, ShadowedSkill, SkillDirRow, SkillRow, SkillTier, SkillUserTier};
 use harnix_contract::RpcError;
-use harnix_engine_link::events::{Completion, DaemonEventKind, EngineEvent, FileWrite, Fragment, Joins, Prompt, SessionEventKind, Waiting};
+use harnix_engine_link::events::{Completion, DaemonEventKind, EngineEvent, FileWrite, Fragment, Joins, Prompt, SessionEventKind, TaskEnd, Waiting};
 use harnix_engine_link::ops::{codes, Answer, EngineOps, Entry, HistoryPage, Message, PermissionModeChoice, Said, SessionCreated, SessionInfo, SessionSetup, Subscribed, Tasks, TurnInput};
 use harnix_engine_api::{Delivery, ToolError, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
@@ -55,21 +55,39 @@ pub const SESSION_REWIND: &str = "session.rewind";
 pub const SESSION_CHECKPOINTS: &str = "session.checkpoints";
 pub const CONFIG_GET: &str = "config.get";
 pub const COMMANDS_LIST: &str = "commands.list";
+pub const CONFIG_GET_PROVIDER: &str = "config.getProvider";
 pub const PROJECT_STATUS: &str = "project.status";
 pub const PLUGIN_LIST: &str = "plugin.list";
 
 /// What a daemon must say it has (`daemon.ping`'s `capabilities`) for a link to take it: the
-/// tools and hooks a connection registers, a session's own `attended`, `skill_dirs`, its recorded
-/// calls and search, and the entries a host appends.
+/// tools and hooks a connection registers, a session's own `attended`, `skill_dirs` and settings
+/// (`options.settings`: its effort, permission mode and rules, and the scene layer's prompt, one
+/// block per source), its recorded calls, their search and one sent again, the entries a host
+/// appends, a host tool's own `permit`, a sub-agent's own provider, a sub-agent the host starts
+/// (`session.startAgent`) with a token budget of its own, the task and session a sub-agent's
+/// question names, and the plugins' functions a host calls (`plugin.call`) for up to ten minutes,
+/// with the connection's hooks asked about one made with no session (without that, it waits out
+/// its timeout).
 pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "host_tool_provider",
+    "host_tool_permit",
+    "subagent_provider",
+    "session_settings",
+    "prompt_append_blocks",
     "host_hooks",
     "host_tool_progress",
     "session_attended",
     "session_skill_dirs",
     "session_calls",
     "session_search",
+    "session_rerun",
     "extension_entries",
+    "host_agents",
+    "agent_token_budget",
+    "prompt_task",
+    "plugin_functions",
+    "plugin_call_hooks",
+    "plugin_call_long",
 ];
 
 /// The two notifications an engine sends.
@@ -97,6 +115,9 @@ const TASK_STARTED: &str = "task_started";
 const TASK_FINISHED: &str = "task_finished";
 const TASK_UPDATED: &str = "task_updated";
 const COMPACT: &str = "compact";
+const STEP_START: &str = "step_start";
+const STEP_END: &str = "step_end";
+const PROVIDER_SWITCHED: &str = "provider_switched";
 const TURN_COMPLETE: &str = "turn_complete";
 /// A host rewound the session (daemon protocol §6.3): `seq` is how many messages it has now.
 const REWOUND: &str = "rewound";
@@ -274,7 +295,7 @@ impl EngineOps for AgixOps {
         self.call(SESSION_SET_MODEL, set_model_params(session, choice)).await
     }
 
-    async fn set_prompt(&self, session: &str, append: Option<Option<String>>, override_text: Option<Option<String>>) -> Answer<Value> {
+    async fn set_prompt(&self, session: &str, append: Option<Option<Vec<harnix_engine_link::AppendBlock>>>, override_text: Option<Option<String>>) -> Answer<Value> {
         let mut params = json!({"session_id": session});
         if let Some(append) = append {
             params["append"] = json!(append);
@@ -333,6 +354,10 @@ impl EngineOps for AgixOps {
         let listed = self.call(SESSION_CHECKPOINTS, json!({"session_id": session})).await?;
         let turns = listed.get("turns").and_then(Value::as_array).into_iter().flatten();
         Ok(turns.filter_map(|t| t.get("turn_id").and_then(Value::as_str).map(str::to_string)).collect())
+    }
+
+    async fn models(&self) -> Answer<harnix_contract::wire::EngineProviders> {
+        Ok(model_choices(&self.call(CONFIG_GET_PROVIDER, json!({})).await?))
     }
 
     async fn session_skills(&self, session: &str) -> Answer<SessionSkills> {
@@ -489,7 +514,7 @@ fn hooks_of(tiers: &[(HookSource, Option<Value>)], trust: Option<&str>) -> (Vec<
             continue;
         };
         let withheld = *source == HookSource::Project && project_held;
-        let Some(config) = settings.get("hooks_config").and_then(Value::as_object) else { continue };
+        let Some(config) = settings.get("hooks").and_then(Value::as_object) else { continue };
         for (event, entries) in config {
             if !withheld {
                 winner.insert(event.clone(), *source);
@@ -620,20 +645,30 @@ fn set_up(mut params: Value, setup: &SessionSetup) -> Value {
         if let Some(on) = scene.auto_name {
             options.insert("auto_name".into(), json!(on));
         }
-        if let Some(append) = scene.prompt_append() {
-            options.insert("prompt".into(), json!({"append": append}));
-        }
-        if !scene.tools.is_empty() {
-            let decls: Vec<Value> = scene.tools.iter().map(|t| host_tool_decl(t.spec())).collect();
-            options.insert("host_tools".into(), json!(decls));
-            // Nobody answers a session that is unattended: its own tools are let through without
-            // an ask, which would be refused. A deny rule the caller gave still wins.
-            if !attended {
-                let rules = options.entry("permission_rules").or_insert_with(|| json!([]));
-                if let Some(rules) = rules.as_array_mut() {
-                    rules.extend(scene.tools.iter().map(|t| json!({"source": "session", "behavior": "allow", "tool_name": t.spec().name()})));
-                }
+        let blocks = harnix_engine_link::append_blocks(Some(scene), None);
+        if !blocks.is_empty() {
+            let settings = options.entry("settings").or_insert_with(|| json!({}));
+            if !settings.is_object() {
+                *settings = json!({});
             }
+            settings["prompt"] = json!({"append": blocks});
+        }
+        // Nobody answers a session that is unattended: its own tools run without an ask, each
+        // entry allowing that tool alone (`permit`); a deny or an ask in any settings layer still
+        // wins over it.
+        if !scene.tools.is_empty() {
+            let decls: Vec<Value> = scene
+                .tools
+                .iter()
+                .map(|t| {
+                    let mut decl = host_tool_decl(t.spec());
+                    if !attended {
+                        decl["permit"] = json!("allow");
+                    }
+                    decl
+                })
+                .collect();
+            options.insert("host_tools".into(), json!(decls));
         }
     }
     if !setup.skill_dirs.is_empty() {
@@ -666,6 +701,43 @@ fn permission_mode_choice(answer: &Value, asked: &str) -> Answer<PermissionModeC
     Ok(PermissionModeChoice::new(mode, text("requested").unwrap_or(asked), clamped))
 }
 
+/// `config.getProvider`'s answer, cut to what a client offers to switch a session to: each
+/// provider's models — its strongest tier first, the one a session gets — whether the engine has a
+/// key for it, and the provider the route starts at. No key, no address.
+fn model_choices(answer: &Value) -> harnix_contract::wire::EngineProviders {
+    use harnix_contract::wire::{EngineProviders, ProviderModels};
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
+    let providers = answer["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let id = text(p.get("id"))?;
+            let tiers = p.get("tiers");
+            let default_model = text(tiers.and_then(|t| t.get("strong")));
+            // An entry is a model's id, or an object with its id and what the engine knows of it;
+            // the tiers' models are offered too, the engine accepting any of them.
+            let mut models: Vec<String> = p["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.as_str().or_else(|| e.get("id")?.as_str()).map(str::to_string))
+                .collect();
+            for tier in ["strong", "balanced", "fast"] {
+                if let Some(m) = text(tiers.and_then(|t| t.get(tier))) {
+                    if !models.contains(&m) {
+                        models.push(m);
+                    }
+                }
+            }
+            let credential_present = p.get("credential_present").and_then(Value::as_bool).unwrap_or(false);
+            Some((id, ProviderModels { default_model, models, credential_present }))
+        })
+        .collect();
+    let default_provider = text(answer["order"].as_array().and_then(|o| o.first()));
+    EngineProviders { providers, default_provider }
+}
+
 /// `session.setModel`'s params: the session, and each key the choice says — `null` for effort or
 /// thinking gives the session's own back to the settings'.
 fn set_model_params(session: &str, choice: &ModelChoice) -> Value {
@@ -679,8 +751,8 @@ fn set_model_params(session: &str, choice: &ModelChoice) -> Value {
     if let Some(effort) = &choice.effort {
         params["effort"] = json!(effort);
     }
-    if let Some(thinking) = &choice.thinking_mode {
-        params["thinking_mode"] = json!(thinking);
+    if let Some(thinking) = &choice.thinking {
+        params["thinking"] = json!(thinking);
     }
     params
 }
@@ -786,6 +858,7 @@ fn session_event(mut params: Value) -> Option<EngineEvent> {
                         .and_then(|t| t.pointer("/detail/agent_session_id"))
                         .and_then(Value::as_str)
                         .map(str::to_string),
+                    ended: (kind_name == TASK_FINISHED).then(|| task_end(task.unwrap_or(&Value::Null))),
                 },
                 None => SessionEventKind::Other,
             }
@@ -800,7 +873,33 @@ fn session_event(mut params: Value) -> Option<EngineEvent> {
         // A trim swaps old tool results for a placeholder and keeps every message: the
         // transcript is not shorter for it.
         COMPACT if event.get("trim").and_then(Value::as_bool) == Some(true) => SessionEventKind::Other,
-        COMPACT => SessionEventKind::Compacted,
+        COMPACT => SessionEventKind::Compacted {
+            tokens_before: event.get("tokens_before").and_then(Value::as_u64),
+            tokens_after: event.get("tokens_after").and_then(Value::as_u64),
+        },
+        STEP_START => match event.get("step").and_then(Value::as_u64) {
+            Some(step) => SessionEventKind::StepStarted { step },
+            None => SessionEventKind::Other,
+        },
+        STEP_END => match event.get("step").and_then(Value::as_u64) {
+            Some(step) => {
+                let served = |k: &str| event.get("served").and_then(|s| s.get(k)).and_then(Value::as_str).map(str::to_string);
+                SessionEventKind::StepEnded {
+                    step,
+                    usage: event.get("usage").cloned().unwrap_or(Value::Null),
+                    provider: served("provider"),
+                    model: served("model"),
+                }
+            }
+            None => SessionEventKind::Other,
+        },
+        PROVIDER_SWITCHED => {
+            let named = |k: &str| event.get(k).and_then(Value::as_str).map(str::to_string);
+            SessionEventKind::ProviderSwitched { from: named("from"), to: named("to"), task: named("task") }
+        }
+        // A turn ended in an error: told only to the subscribers that did not start it. Spelled
+        // here, not as a name of its own: `error` is a plain word everywhere else.
+        "error" => SessionEventKind::TurnFailed { kind: field("code") },
         REWOUND => SessionEventKind::Rewound { messages: event.get("seq").and_then(Value::as_u64).unwrap_or(0) },
         TURN_COMPLETE => SessionEventKind::TurnComplete(completion(&event)),
         _ => SessionEventKind::Other,
@@ -898,12 +997,30 @@ fn prompt(value: Value) -> Prompt {
 
 fn completion(event: &Value) -> Completion {
     let present = |k: &str| event.get(k).filter(|v| !v.is_null()).cloned();
+    let count = |k: &str| event.get(k).and_then(Value::as_u64);
     Completion::new(
         event.get("stop_reason").cloned().unwrap_or(Value::Null),
         event.get("usage").cloned().unwrap_or(Value::Null),
     )
+    .with_usage_breakdown(present("usage_breakdown"))
+    .with_counts(count("api_calls"), count("tool_calls"))
+    .with_context_tokens(event.pointer("/context/tokens").and_then(Value::as_u64))
     .with_structured_output(present("structured_output"))
     .with_message(present("message"))
+}
+
+/// How a finished task came out, off its row (`session.tasks`' shape).
+fn task_end(task: &Value) -> TaskEnd {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
+    let ms = |k: &str| task.get(k).and_then(Value::as_u64);
+    let ran = match (ms("started_ms"), ms("ended_ms")) {
+        (Some(start), Some(end)) => Some(end.saturating_sub(start)),
+        _ => None,
+    };
+    TaskEnd::new(text(task.get("kind")).unwrap_or_default(), text(task.get("status")).unwrap_or_default())
+        .usage(task.get("usage").cloned().unwrap_or(Value::Null), ran)
+        .started_by(text(task.pointer("/detail/tool_use_id")))
+        .served(text(task.pointer("/detail/provider")), text(task.pointer("/detail/model")))
 }
 
 /// The text of one transcript message, whether its content is a string or blocks.
@@ -938,6 +1055,9 @@ pub(crate) enum HostFrame {
 pub(crate) struct HostToolCall {
     /// The root session: what the answer names.
     pub session: String,
+    /// The root session's turn the call is part of; `None` while it is idle (a delegate still
+    /// running) or from an engine that does not say.
+    pub turn_id: Option<String>,
     pub call_id: String,
     pub tool_use_id: String,
     pub name: String,
@@ -1029,6 +1149,7 @@ pub(crate) fn host_frame(frame: &Value) -> Option<HostFrame> {
     match event.get("kind").and_then(Value::as_str)? {
         HOST_TOOL_CALL => Some(HostFrame::ToolCall(HostToolCall {
             session,
+            turn_id: text(params, "turn_id"),
             call_id,
             tool_use_id: text(event, "tool_use_id").unwrap_or_default(),
             name: text(event, "name")?,
@@ -1291,8 +1412,8 @@ mod tests {
 
     #[test]
     fn a_model_choice_names_only_what_it_changes() {
-        let choice = ModelChoice { model: Some("m".into()), effort: Some(Some("high".into())), thinking_mode: Some(None), ..Default::default() };
-        assert_eq!(set_model_params("s", &choice), json!({"session_id": "s", "model": "m", "effort": "high", "thinking_mode": null}));
+        let choice = ModelChoice { model: Some("m".into()), effort: Some(Some("high".into())), thinking: Some(None), ..Default::default() };
+        assert_eq!(set_model_params("s", &choice), json!({"session_id": "s", "model": "m", "effort": "high", "thinking": null}));
         let provider = ModelChoice { provider: Some("p".into()), ..Default::default() };
         assert_eq!(set_model_params("s", &provider), json!({"session_id": "s", "provider": "p"}));
     }
@@ -1339,16 +1460,16 @@ mod tests {
         assert_eq!(args, SessionEventKind::Fragment(Fragment::new(Joins::ToolArgs("c".into()), "partial_json", "{")));
         assert_eq!(
             kind_of(json!({"kind": "task_finished", "task": {"task_id": "k"}})),
-            SessionEventKind::Task { task_id: "k".into(), started: false, session: None, live: false }
+            SessionEventKind::Task { task_id: "k".into(), started: false, session: None, live: false, ended: Some(TaskEnd::default()) }
         );
         assert_eq!(
             kind_of(json!({"kind": "task_started", "task": {"task_id": "k", "detail": {"agent_session_id": "sub"}}})),
-            SessionEventKind::Task { task_id: "k".into(), started: true, session: Some("sub".into()), live: false }
+            SessionEventKind::Task { task_id: "k".into(), started: true, session: Some("sub".into()), live: false, ended: None }
         );
         let member = json!({"kind": "task_started", "task": {"task_id": "member-1", "status": "idle"}});
         assert_eq!(
             kind_of(member),
-            SessionEventKind::Task { task_id: "member-1".into(), started: true, session: None, live: false }
+            SessionEventKind::Task { task_id: "member-1".into(), started: true, session: None, live: false, ended: None }
         );
         let running = json!({"kind": "task_started", "task": {"task_id": "k", "status": "running"}});
         assert!(matches!(kind_of(running), SessionEventKind::Task { live: true, .. }));
@@ -1357,8 +1478,55 @@ mod tests {
         assert_eq!(kind_of(updated("idle")), SessionEventKind::TaskChanged { task_id: "k".into(), live: false });
         assert_eq!(kind_of(json!({"kind": "task_updated"})), SessionEventKind::Other);
         assert_eq!(kind_of(json!({"kind": "compact", "strategy": "MicroCompact", "trim": true})), SessionEventKind::Other);
-        assert_eq!(kind_of(json!({"kind": "compact", "strategy": "Summary"})), SessionEventKind::Compacted);
+        assert_eq!(
+            kind_of(json!({"kind": "compact", "strategy": "Summary", "tokens_before": 9000, "tokens_after": 2000})),
+            SessionEventKind::Compacted { tokens_before: Some(9000), tokens_after: Some(2000) }
+        );
         assert_eq!(kind_of(json!({"kind": "assistant_message"})), SessionEventKind::Other);
+    }
+
+    /// What a turn's record is made of, read off the frames that carry it.
+    #[test]
+    fn a_steps_tasks_and_ends_points_are_read_off_their_frames() {
+        assert_eq!(kind_of(json!({"kind": "step_start", "step": 1})), SessionEventKind::StepStarted { step: 1 });
+        let usage = json!({"input_tokens": 10, "output_tokens": 2});
+        assert_eq!(
+            kind_of(json!({"kind": "step_end", "step": 1, "stop_reason": "tool_use", "tool_calls": 1, "usage": usage, "seq": 4,
+                "served": {"provider": "deepseek", "model": "flash"}})),
+            SessionEventKind::StepEnded { step: 1, usage: usage.clone(), provider: Some("deepseek".into()), model: Some("flash".into()) }
+        );
+        assert_eq!(
+            kind_of(json!({"kind": "step_end", "step": 0, "usage": usage})),
+            SessionEventKind::StepEnded { step: 0, usage: usage.clone(), provider: None, model: None }
+        );
+        assert_eq!(
+            kind_of(json!({"kind": "provider_switched", "from": "a", "to": "b", "reason": [], "task": "main"})),
+            SessionEventKind::ProviderSwitched { from: Some("a".into()), to: Some("b".into()), task: Some("main".into()) }
+        );
+        assert_eq!(
+            kind_of(json!({"kind": "error", "code": "rate_limited", "message": "rate_limited: slow down", "retryable": true})),
+            SessionEventKind::TurnFailed { kind: "rate_limited".into() }
+        );
+        let finished = json!({"kind": "task_finished", "task": {"task_id": "k", "kind": "agent", "status": "done",
+            "started_ms": 1000, "ended_ms": 4500, "usage": usage,
+            "detail": {"agent_session_id": "sub", "tool_use_id": "tu1", "provider": "deepseek", "model": "flash", "description": "secret"}}});
+        let SessionEventKind::Task { ended: Some(end), session, .. } = kind_of(finished) else { panic!() };
+        assert_eq!(session.as_deref(), Some("sub"));
+        assert_eq!(
+            end,
+            TaskEnd::new("agent", "done")
+                .usage(usage.clone(), Some(3500))
+                .started_by(Some("tu1".into()))
+                .served(Some("deepseek".into()), Some("flash".into()))
+        );
+        let complete = json!({"kind": "turn_complete", "stop_reason": "end_turn", "api_calls": 2, "tool_calls": 1, "seq": 14,
+            "usage": usage, "usage_breakdown": {"own": usage, "side": {}, "delegates": {}},
+            "context": {"tokens": 120000, "compact_threshold": 150000, "window": 200000}, "persisted": true});
+        let SessionEventKind::TurnComplete(c) = kind_of(complete) else { panic!() };
+        assert_eq!((c.api_calls, c.tool_calls, c.context_tokens), (Some(2), Some(1), Some(120000)));
+        assert_eq!(c.usage_breakdown, Some(json!({"own": usage, "side": {}, "delegates": {}})));
+        let SessionEventKind::TurnComplete(bare) = kind_of(json!({"kind": "turn_complete", "stop_reason": "end_turn"})) else { panic!() };
+        assert_eq!((bare.usage_breakdown, bare.api_calls, bare.context_tokens), (None, None, None));
     }
 
     fn kind_of(event: Value) -> SessionEventKind {
@@ -1468,6 +1636,11 @@ mod tests {
             panic!()
         };
         assert_eq!((call.session.as_str(), call.call_id.as_str(), call.name.as_str()), ("s", "c", "n"));
+        assert_eq!(call.turn_id.as_deref(), Some("t"));
+        // A call made while the root session is idle names no turn.
+        let idle = json!({"jsonrpc": "2.0", "method": SESSION_EVENT, "params": {"session_id": "s", "turn_id": null, "event": {"kind": "host_tool_call", "call_id": "c", "name": "n"}}});
+        let Some(HostFrame::ToolCall(idle)) = host_frame(&idle) else { panic!() };
+        assert_eq!(idle.turn_id, None);
         assert_eq!((call.input.clone(), call.agent_session.as_deref()), (json!({"a": 1}), Some("sub")));
         assert_eq!((call.cwd.as_deref(), call.depth), (Some(std::path::Path::new("/w/.harnix/worktrees/x")), Some(2)));
         assert!(matches!(
@@ -1520,6 +1693,7 @@ mod tests {
             SceneLayer::new("probe", SceneBase::builtin("harnix"))
                 .prompt(PromptText::plain("one"))
                 .prompt(PromptText::cached("two"))
+                .prompts_from("harnix:probe")
                 .tool(tool.clone())
                 .auto_name(false),
         );
@@ -1528,21 +1702,44 @@ mod tests {
         assert_eq!(sent["scene"], "harnix");
         let options = &sent["options"];
         assert_eq!((&options["model"], &options["attended"], &options["auto_name"]), (&json!("m"), &json!(true), &json!(false)));
-        assert_eq!(options["prompt"], json!({"append": "one\n\ntwo"}));
+        assert_eq!(options["settings"]["prompt"], json!({"append": [{"name": "harnix:probe", "text": "one"}, {"name": "harnix:probe.2", "text": "two"}]}));
         assert_eq!(options["host_tools"][0]["name"], "Probe");
-        assert!(options.get("permission_rules").is_none(), "an attended session asks");
+        assert!(options["host_tools"][0].get("permit").is_none(), "an attended one's tool is asked about");
         assert!(options.get("skill_dirs").is_none());
 
         let quiet = layer(SceneLayer::new("quiet", SceneBase::builtin("code")).tool(tool).interactive(false));
-        let rules = json!([{"source": "session", "behavior": "deny", "tool_name": "Probe"}]);
-        let sent = set_up(json!({"options": {"permission_rules": rules}}), &SessionSetup::new().scene(Some(quiet)));
+        // The caller's own session settings are kept beside what the layer adds; an unattended
+        // layer's tools allow themselves, not through the session's settings.
+        let caller = json!({"permissions": {"deny": ["Probe"]}});
+        let sent = set_up(json!({"options": {"settings": caller}}), &SessionSetup::new().scene(Some(quiet)));
         assert_eq!((&sent["scene"], &sent["options"]["attended"]), (&json!("code"), &json!(false)));
-        let rules = sent["options"]["permission_rules"].as_array().unwrap();
-        assert_eq!((rules[0]["behavior"].as_str(), rules[1]["behavior"].as_str()), (Some("deny"), Some("allow")), "the caller's first");
-        assert!(sent["options"].get("prompt").is_none() && sent["options"].get("auto_name").is_none());
+        assert_eq!(sent["options"]["settings"], json!({"permissions": {"deny": ["Probe"]}}));
+        assert_eq!(sent["options"]["host_tools"][0]["permit"], "allow");
+        assert!(sent["options"].get("auto_name").is_none());
 
         let plain = set_up(Value::Null, &SessionSetup::new().skill_dirs(vec![PathBuf::from("/s/a")]));
         assert_eq!(plain, json!({"options": {"attended": true, "skill_dirs": [{"path": "/s/a"}]}}));
+    }
+
+    #[test]
+    fn a_client_is_told_the_models_and_nothing_of_how_they_are_reached() {
+        let answer = json!({
+            "order": ["acme", "bare"],
+            "providers": [
+                {"id": "acme", "api": "openai_chat", "base_url": "https://acme.invalid/v1", "tiers": {"strong": "m-1", "fast": "m-0"}, "models": ["m-2", {"id": "m-3", "max_output": 8192}], "credential_present": true},
+                {"id": "bare", "api": "anthropic", "builtin": true},
+            ],
+        });
+        assert_eq!(
+            serde_json::to_value(model_choices(&answer)).unwrap(),
+            json!({
+                "default_provider": "acme",
+                "providers": {
+                    "acme": {"default_model": "m-1", "models": ["m-2", "m-3", "m-1", "m-0"], "credential_present": true},
+                    "bare": {"default_model": null, "models": [], "credential_present": false},
+                },
+            })
+        );
     }
 
     #[test]
@@ -1592,8 +1789,9 @@ mod tests {
             }
         }
         let ops = AgixOps(Arc::new(Echo));
-        let sent = ops.set_prompt("s", Some(Some("a".into())), None).await.unwrap();
-        assert_eq!(sent, json!({"method": "session.setPrompt", "params": {"session_id": "s", "append": "a"}}));
+        let blocks = harnix_engine_link::append_blocks(None, Some("a"));
+        let sent = ops.set_prompt("s", Some(Some(blocks)), None).await.unwrap();
+        assert_eq!(sent, json!({"method": "session.setPrompt", "params": {"session_id": "s", "append": [{"name": "session", "text": "a"}]}}));
         let sent = ops.set_prompt("s", Some(None), Some(Some("o".into()))).await.unwrap();
         assert_eq!(sent["params"], json!({"session_id": "s", "append": null, "override": "o"}));
     }
@@ -1791,7 +1989,7 @@ mod seen_tests {
             {"name": "clear", "description": "", "kind": "local", "source": "builtin"},
             {"name": "srv:ask", "description": "", "kind": "mcp-prompt", "source": "mcp"},
         ]});
-        let status = json!({"trust": "untrusted", "requires_trust": ["skills/deploy", "hooks_config"]});
+        let status = json!({"trust": "untrusted", "requires_trust": ["skills/deploy", "hooks"]});
         let plugins = json!({"plugins": [
             {"name": "off", "enabled": false, "root": "/off", "skills": ["board"]},
             {"name": "boards", "enabled": true, "root": "/plug/boards", "skills": ["board"]},
@@ -1827,7 +2025,7 @@ mod seen_tests {
     }
 
     fn tier(source: HookSource, hooks: Value) -> (HookSource, Option<Value>) {
-        (source, Some(json!({"hooks_config": hooks})))
+        (source, Some(json!({"hooks": hooks})))
     }
 
     #[test]

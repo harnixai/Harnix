@@ -32,6 +32,8 @@ import {
   overviewOf,
   rowsOf,
   toggleFold,
+  turnOfCall,
+  turnTimeline,
   window as windowOf,
   type Filter,
   type Folding,
@@ -39,6 +41,7 @@ import {
   type Row,
 } from "./model.ts";
 import { Timeline } from "./Timeline.tsx";
+import { TurnChart } from "./TurnChart.tsx";
 
 /** How many turns a long history shows at first, and how many more each "earlier" adds. */
 export const PAGE_TURNS = 50;
@@ -67,6 +70,7 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
   const [selected, setSelected] = useState<number | null>(null);
   // Back from the inspector: it closes, and the call stays marked in the list, where the person was.
   const [inspecting, setInspecting] = useState(false);
+  const [chart, setChart] = useState(false);
   const pick = (index: number) => {
     setSelected(index);
     setInspecting(true);
@@ -149,7 +153,10 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
   if (!calls) return null;
   const opened = selected != null && inspecting ? (all.find((c) => c.index === selected) ?? null) : null;
   const previous = opened ? (all.filter((c) => c.index < opened.index && !c.purpose && c.session_id === opened.session_id).pop() ?? null) : null;
-  const inspector = opened ? <CallDetail observed={observed} session={session} call={opened} ordinal={all.indexOf(opened) + 1} previous={previous} onBack={() => setInspecting(false)} /> : null;
+  const inspector = opened ? <CallDetail observed={observed} session={session} call={opened} ordinal={all.indexOf(opened) + 1} previous={previous} generation={run?.generation} onBack={() => setInspecting(false)} /> : null;
+  // The turn the chart draws: the picked call's, else the last turn that has calls.
+  const chartGroup = chart ? (turnOfCall(groups, selected) ?? [...groups].reverse().find((g) => g.calls.length || g.aux.length || g.agents.length) ?? null) : null;
+  const chartTimeline = chartGroup ? turnTimeline(chartGroup) : null;
   const fold = (level: Level) => setFolding((f) => foldLevel(f, level, !f[level]));
   const jump = (index: number) => {
     pick(index);
@@ -175,6 +182,9 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
                 </button>
               ) : null}
               <span className="sp" />
+              <button type="button" className={`btn sm outline${chart ? " on" : ""}`} data-testid="traj-turn-chart" aria-pressed={chart} title={tr("trajectory.turn.toggleHint")} onClick={() => setChart(!chart)}>
+                {tr("trajectory.turn.toggle")}
+              </button>
               {(["turns", "calls", "agents"] as Level[]).map((level) => (
                 <button
                   type="button"
@@ -205,6 +215,7 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
               </span>
             </div>
             <RunNote run={run} />
+            {chartGroup && chartTimeline ? <TurnChart ordinal={chartGroup.ordinal} timeline={chartTimeline} selected={selected} onPick={jump} /> : null}
             {overview ? <Timeline overview={overview} range={narrowing.range} onRange={(range) => setNarrowing({ ...narrowing, range })} selected={selected} onPick={jump} /> : null}
           </div>
           <div className="traj-body">

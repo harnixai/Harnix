@@ -2,11 +2,11 @@
  * `@harnix/ext-sdk`: a package's page in the shell's isolated frame, talking to the shell.
  *
  * ```js
- * const app = await HarnixExt.connect();          // or: import { connect } from "@harnix/ext-sdk"
- * const notes = await app.call("acme.notes.list");
- * const off = app.subscribe("acme.notes.changed", {}, (value) => draw(value));
- * if (await app.confirm("Delete every note?", { danger: true })) await app.call("acme.notes.clear");
- * app.onEnv((env) => document.documentElement.dataset.theme = env.theme);
+ * const ext = await HarnixExt.connect();          // or: import { connect } from "@harnix/ext-sdk"
+ * const notes = await ext.call("acme.notes.list");
+ * const off = ext.subscribe("acme.notes.changed", {}, (value) => draw(value));
+ * if (await ext.confirm("Delete every note?", { danger: true })) await ext.call("acme.notes.clear");
+ * ext.onEnv((env) => document.documentElement.dataset.theme = env.theme);
  * ```
  *
  * No framework: plain promises and callbacks, so a page in React, in anything else or in nothing
@@ -29,7 +29,7 @@ import {
   inDialog,
   pressChord,
   shellKey,
-  type DetailItem,
+  type SidebarOpenOptions,
   type Environment,
   type ErrorCode,
   type ErrorData,
@@ -124,16 +124,16 @@ function shellPort(timeoutMs: number): Promise<Port> {
 export async function connect(options: ConnectOptions = {}): Promise<HarnixExt> {
   const timeoutMs = options.timeoutMs ?? 10_000;
   const port = options.port ?? (await shellPort(timeoutMs));
-  const app = new HarnixExt(port);
+  const ext = new HarnixExt(port);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const welcome = await Promise.race([
-    app.request("hello", { sdk: SDK_VERSION }),
+    ext.request("hello", { sdk: SDK_VERSION }),
     new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new BridgeError({ code: "timeout", message: "the shell did not answer hello" })), timeoutMs);
     }),
   ]).finally(() => clearTimeout(timer));
-  app.welcome(welcome, options);
-  return app;
+  ext.welcome(welcome, options);
+  return ext;
 }
 
 /* ── the package's side of the bridge ─────────────────────────────── */
@@ -225,9 +225,10 @@ export class HarnixExt {
     switch: (space: string): Promise<void> => this.request("spaces.switch", { space }).then(() => undefined),
   };
 
-  readonly details = {
-    open: (tab?: string): Promise<void> => this.request("details.open", { tab }).then(() => undefined),
-    show: (item: DetailItem): Promise<void> => this.request("details.show", { item }).then(() => undefined),
+  /** The right sidebar: answers the id of the tab it landed on. */
+  readonly sidebar = {
+    openResource: (address: string, options?: SidebarOpenOptions & { kind?: string }): Promise<string> => this.request("sidebar.openResource", { address, options }).then((r) => r.tab),
+    openTab: (kind: string, options?: SidebarOpenOptions): Promise<string> => this.request("sidebar.openTab", { kind, options }).then((r) => r.tab),
   };
 
   readonly secondary = {

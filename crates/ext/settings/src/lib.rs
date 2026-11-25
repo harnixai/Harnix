@@ -13,7 +13,7 @@
 //!   changed since, so a page does not write over what it never saw.
 //!
 //! Providers are the engine's to write too: `engine.config.setProvider` takes the global tier and a
-//! `dry_run`, and puts the key in the `settings.local.json` beside it ([`providers`]).
+//! `dry_run`. Their keys are not: the product keeps them, and the engine asks it ([`providers`]).
 //!
 //! MCP servers are the page's too ([`mcp`]): added, changed, removed, switched off and signed in to,
 //! in the tier chosen.
@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 
 use harnix_ext::{caps, codes, Access, Call, Extension, ExtensionContext, Manifest, Registrar, Rpc, RpcError, MAIN_INSTANCE};
-use harnix_host_api::SettingsTiers;
+use harnix_host_api::{ProviderKeyStore, SettingsTiers};
 use serde_json::{json, Map, Value};
 
 mod fields;
@@ -42,7 +42,7 @@ impl Extension for Settings {
         Manifest::new("settings", env!("CARGO_PKG_VERSION"))
             .title("Settings")
             .disclosure(
-                "读写引擎的设置三层；写 provider 的凭据与端点；替设备加、改、删、停用 MCP 服务器（能起子进程的工具）并登录远端的；\
+                "读写引擎的设置三层；写 provider 的端点，并替设备保存、清除 provider 的密钥（只存在产品的密钥库里，不进引擎设置）；替设备加、改、删、停用 MCP 服务器（能起子进程的工具）并登录远端的；\
                  读会话下一次请求里 MCP 的工具与指令",
             )
             // Reading the settings, reloading them, and — `harnix.instances.inheritProviders` —
@@ -59,12 +59,15 @@ impl Extension for Settings {
             .access(Access::device())
             .describe("every editable field, its effective value, and where each tier stands")
             .raw(|call, params| async move { describe(&call, params).await });
+        // What is written into the engine's settings: where model traffic goes, what may run.
         r.method("set")
             .access(Access::device())
+            .consequential()
             .describe("write one whitelisted field into one tier, through the engine")
             .raw(|call, params| async move { set(&call, params).await });
         r.method("write")
             .access(Access::device())
+            .consequential()
             .describe("write several fields into one tier as one change, through the engine, checked whole and against a revision; `dry_run` only checks")
             .raw(|call, params| async move { write(&call, params).await });
         r.method("listModels")
@@ -73,7 +76,8 @@ impl Extension for Settings {
             .raw(|call, params| async move { list_models(&call, params).await });
         r.method("setProvider")
             .access(Access::device())
-            .describe("add, edit or remove a provider, credentials included, in the global tier")
+            .consequential()
+            .describe("add, edit or remove a provider in the global tier; its api_key, when sent, goes to the product's key store and never to the engine")
             .raw(|call, params| async move { set_provider(&call, params).await });
         mcp::register(r);
     }
@@ -179,8 +183,12 @@ async fn describe(call: &Call, params: Value) -> Rpc<Value> {
         }
     };
 
-    // The providers of this (project, scene): what a model field offers, and a route may name.
-    let providers = providers::redacted(call.call("engine.config.getProvider", locate(scene.as_deref(), project_root.as_deref())).await.unwrap_or(json!({})));
+    // The providers of this (project, scene), as the models section lists them.
+    let keys = call.ext().service::<ProviderKeyStore>().ok();
+    let providers = providers::page_view(
+        call.call("engine.config.getProvider", locate(scene.as_deref(), project_root.as_deref())).await.unwrap_or(json!({})),
+        keys.as_deref(),
+    );
 
     let fields: Vec<Value> = FIELDS
         .iter()
@@ -197,11 +205,7 @@ async fn describe(call: &Call, params: Value) -> Rpc<Value> {
                 })
                 .collect();
             let engine = engine_value(field, effective.as_ref());
-            let mut view = field_view(field, per_tier, engine.as_ref());
-            if let Some(view) = view.as_object_mut() {
-                view.extend(fields::offers(field, &providers));
-            }
-            view
+            field_view(field, per_tier, engine.as_ref())
         })
         .collect();
 
@@ -238,8 +242,8 @@ pub(crate) fn locate(scene: Option<&str>, project_root: Option<&str>) -> Value {
 }
 
 /// A field's value in the engine's effective settings (`None`: they could not be read). The engine
-/// leaves out a list it has no rows of, so an additive field it does not name has none: an
-/// untrusted project's only `allow` rule, withheld, leaves no `permission_rules` at all.
+/// leaves out a list it has no entries of, so an additive field it does not name has none: an
+/// untrusted project's only `allow` rule, withheld, leaves no `permissions.allow` at all.
 fn engine_value(field: &fields::Field, effective: Option<&Value>) -> Option<Value> {
     let settings = effective?;
     match dig(settings, field.key) {
@@ -255,8 +259,8 @@ fn engine_value(field: &fields::Field, effective: Option<&Value>) -> Option<Valu
 /// engine does not use, which is what an untrusted project's looser setting looks like; `invalid`
 /// names the tiers whose value the field does not accept (written by hand), and why.
 ///
-/// An additive field's value is every tier's rows together, so the project tier's is withheld when
-/// a row of it is not among the engine's (an untrusted project's `allow` rules are dropped).
+/// An additive field's value is every tier's entries together, so the project tier's is withheld when
+/// an entry of it is not among the engine's (an untrusted project's `allow` rules are dropped).
 fn field_view(field: &fields::Field, mut per_tier: Map<String, Value>, engine: Option<&Value>) -> Value {
     let invalid: Map<String, Value> = per_tier
         .iter()
@@ -288,11 +292,7 @@ fn field_view(field: &fields::Field, mut per_tier: Map<String, Value>, engine: O
         && project.is_some_and(|value| match (field.additive, value.as_array()) {
             (true, Some(rows)) => {
                 let taken = effective.as_array().map(Vec::as_slice).unwrap_or_default();
-                let same = |a: &Value, b: &Value| match field.ty {
-                    Type::Rules(columns) => fields::same_row(columns, a, b),
-                    _ => a == b,
-                };
-                rows.iter().any(|row| !taken.iter().any(|t| same(row, t)))
+                rows.iter().any(|row| !taken.contains(row))
             }
             _ => *value != effective,
         });
@@ -343,10 +343,6 @@ async fn apply(call: &Call, params: Value, changes: Map<String, Value>, revision
         return Err(RpcError::invalid_params(format!("`{tier}` is not a tier: global, scene or project")));
     }
     check_changes(&tier, &changes)?;
-    if changes.iter().any(|(key, value)| !value.is_null() && fields::find(key).is_some_and(|f| f.ty == Type::Route)) {
-        let providers = call.call("engine.config.getProvider", locate(scene.as_deref(), project_root)).await?;
-        check_routes(&changes, &providers)?;
-    }
     if (tier == "scene" && scene.is_none()) || (tier == "project" && project_root.is_none()) {
         return Err(RpcError::new(codes::INVALID_PARAMS, format!("no `{tier}` tier for this session")));
     }
@@ -472,33 +468,12 @@ fn check_changes(tier: &str, changes: &Map<String, Value>) -> Rpc<()> {
     Err(RpcError::with_data(codes::INVALID_PARAMS, message, json!({"errors": data})))
 }
 
-/// Every route in `changes` names a provider this (project, scene) has: one that does not is
-/// refused, named as `check_changes` names a value, rather than written for the engine to fall
-/// back from.
-fn check_routes(changes: &Map<String, Value>, providers: &Value) -> Rpc<()> {
-    let configured = providers.get("providers").and_then(Value::as_object);
-    let errors: Vec<(String, String)> = changes
-        .iter()
-        .filter(|(key, _)| fields::find(key).is_some_and(|f| f.ty == Type::Route))
-        .filter_map(|(key, value)| {
-            let provider = fields::route_provider(value)?;
-            let known = configured.is_some_and(|p| p.contains_key(provider));
-            (!known).then(|| (key.clone(), format!("`{key}`: `{provider}` is not a configured provider")))
-        })
-        .collect();
-    if errors.is_empty() {
-        return Ok(());
-    }
-    let message = errors.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>().join("; ");
-    let data: Vec<Value> = errors.iter().map(|(key, message)| json!({"key": key, "message": message})).collect();
-    Err(RpcError::with_data(codes::INVALID_PARAMS, message, json!({"errors": data})))
-}
-
-/// Add, edit or remove a provider — credentials included — in the global tier, through the
-/// engine.
+/// Add, edit or remove a provider in the global tier, through the engine; its key goes to the
+/// product's store.
 async fn set_provider(call: &Call, params: Value) -> Rpc<Value> {
     let scene = scene_of(call, &params)?;
-    providers::set_provider(call, scene.as_deref(), &params).await
+    let keys = call.ext().service::<ProviderKeyStore>()?;
+    providers::set_provider(call, &*keys, scene.as_deref(), &params).await
 }
 
 /// The models a provider's endpoint serves (`engine.config.listModels`): the engine asks it with
@@ -539,7 +514,7 @@ mod tests {
 
     #[test]
     fn a_field_is_the_engines_value_and_says_when_the_project_tier_was_not_taken() {
-        let field = fields::find("permission_mode").unwrap();
+        let field = fields::find("permissions.mode").unwrap();
         let tiers = |global: Value, project: Value| {
             let mut m = Map::new();
             m.insert("global".into(), global);
@@ -566,8 +541,8 @@ mod tests {
         let mut changes = Map::new();
         changes.insert("model.max_tokens".into(), json!("many"));
         changes.insert("make.believe".into(), json!(1));
-        changes.insert("memory_enabled".into(), json!(false));
-        changes.insert("permission_mode".into(), Value::Null);
+        changes.insert("memory.enabled".into(), json!(false));
+        changes.insert("permissions.mode".into(), Value::Null);
         let e = check_changes("global", &changes).unwrap_err();
         assert_eq!(e.code, codes::INVALID_PARAMS);
         let errors = e.data.as_ref().unwrap()["errors"].as_array().unwrap().clone();
@@ -599,12 +574,12 @@ mod tests {
         let refused = RpcError::with_data(
             codes::INVALID_PARAMS,
             "1 key rejected",
-            json!({"rejected": [{"key": "permission_mode", "kind": "invalid_value", "reason": "`yolo` is not a mode"}, {"key": "x", "kind": "unknown_key"}]}),
+            json!({"rejected": [{"key": "permissions.mode", "kind": "invalid_value", "reason": "`yolo` is not a mode"}, {"key": "x", "kind": "unknown_key"}]}),
         );
         let e = refused_by_key(refused);
         assert_eq!(e.code, codes::INVALID_PARAMS);
         let data = e.data.unwrap();
-        assert_eq!(data["errors"], json!([{"key": "permission_mode", "message": "`permission_mode`: `yolo` is not a mode"}, {"key": "x", "message": "`x`: unknown_key"}]));
+        assert_eq!(data["errors"], json!([{"key": "permissions.mode", "message": "`permissions.mode`: `yolo` is not a mode"}, {"key": "x", "message": "`x`: unknown_key"}]));
         assert_eq!(data["rejected"].as_array().unwrap().len(), 2);
         // Any other refusal goes on as it came: a locked tier, a project that is not there.
         let locked = refused_by_key(RpcError::new(-32026, "the settings directory /x is locked by another process; nothing was written"));
@@ -625,23 +600,6 @@ mod tests {
     }
 
     #[test]
-    fn a_route_to_a_provider_that_is_not_configured_is_refused_by_name() {
-        let providers = json!({"providers": {"deepseek": {}, "anthropic": {}}});
-        let mut changes = Map::new();
-        changes.insert("task_models.title".into(), json!("deepseek"));
-        changes.insert("task_models.compact".into(), json!({"provider": "anthropic", "model": "m"}));
-        changes.insert("task_models.memory".into(), Value::Null);
-        changes.insert("memory_enabled".into(), json!(true));
-        assert!(check_routes(&changes, &providers).is_ok());
-        changes.insert("task_models.web_search".into(), json!({"provider": "gone"}));
-        let e = check_routes(&changes, &providers).unwrap_err();
-        assert_eq!(e.code, codes::INVALID_PARAMS);
-        assert_eq!(e.data.unwrap()["errors"], json!([{"key": "task_models.web_search", "message": "`task_models.web_search`: `gone` is not a configured provider"}]));
-        // No providers to be read: every route is to one that is not there.
-        assert!(check_routes(&changes, &json!({})).is_err());
-    }
-
-    #[test]
     fn an_engine_call_is_located_only_by_what_there_is() {
         assert_eq!(locate(None, None), json!({}));
         assert_eq!(locate(Some("code"), Some("/p")), json!({"scene": "code", "project_root": "/p"}));
@@ -649,7 +607,7 @@ mod tests {
 
     #[test]
     fn an_advanced_value_is_shown_with_its_source_and_nothing_is_wrong_with_it() {
-        let field = fields::find("hooks_config").unwrap();
+        let field = fields::find("hooks").unwrap();
         let mut tiers = Map::new();
         tiers.insert("global".into(), json!({"PreToolUse": [{"type": "command", "command": "secret-tool"}]}));
         tiers.insert("scene".into(), Value::Null);
@@ -663,16 +621,16 @@ mod tests {
         changes.insert("team".into(), json!({"enabled": true}));
         assert!(check_changes("global", &changes).is_err());
         changes.clear();
-        changes.insert("telemetry_enabled".into(), json!(true));
+        changes.insert("telemetry.enabled".into(), json!(true));
         assert!(check_changes("global", &changes).is_ok());
         assert!(check_changes("project", &changes).is_err(), "a project has no say in telemetry");
     }
 
     #[test]
-    fn an_additive_field_is_every_tier_s_rows_and_withheld_when_a_project_row_is_dropped() {
-        let field = fields::find("permission_rules").unwrap();
-        let deny = json!({"tool": "Bash(rm:*)", "action": "deny"});
-        let allow = json!({"tool": "Bash(ls)", "action": "allow"});
+    fn an_additive_field_is_every_tier_s_rules_and_withheld_when_a_project_rule_is_dropped() {
+        let field = fields::find("permissions.allow").unwrap();
+        let deny = json!("Bash(rm:*)");
+        let allow = json!("Bash(ls)");
         let tiers = |global: Value, project: Value| {
             let mut m = Map::new();
             m.insert("global".into(), global);
@@ -680,28 +638,36 @@ mod tests {
             m.insert("project".into(), project);
             m
         };
-        // Trusted: the engine has both tiers' rows, and nothing is withheld.
+        // Trusted: the engine has both tiers' rules, and nothing is withheld.
         let both = json!([deny.clone(), allow.clone()]);
         let view = field_view(field, tiers(json!([deny.clone()]), json!([allow.clone()])), Some(&both));
         assert_eq!((&view["effective"], &view["source"], &view["withheld"]), (&both, &json!("project"), &json!(false)));
-        assert_eq!(view["tiers"]["global"], json!([deny.clone()]), "a tier's own rows are what it edits");
-        // The engine leaves a rule's `match` out when it is `pattern`: still the same rule.
-        let spelled = json!({"tool": "Bash(ls)", "action": "allow", "match": "pattern"});
-        let view = field_view(field, tiers(json!([deny.clone()]), json!([spelled])), Some(&both));
-        assert_eq!(view["withheld"], json!(false));
+        assert_eq!(view["tiers"]["global"], json!([deny.clone()]), "a tier's own rules are what it edits");
         // Untrusted: the project's allow is not among the engine's.
         let view = field_view(field, tiers(json!([deny.clone()]), json!([allow.clone()])), Some(&json!([deny.clone()])));
         assert_eq!(view["withheld"], json!(true));
-        // Untrusted with no other rows: the engine names no rules at all, which is none of them.
-        let engine = engine_value(field, Some(&json!({"permission_mode": "default"})));
+        // Untrusted with no other rules: the engine names no rules at all, which is none of them.
+        let engine = engine_value(field, Some(&json!({"permissions": {"mode": "default"}})));
         let view = field_view(field, tiers(Value::Null, json!([allow.clone()])), engine.as_ref());
         assert_eq!((&view["effective"], &view["withheld"]), (&json!([]), &json!(true)));
-        assert_eq!(engine_value(fields::find("permission_mode").unwrap(), Some(&json!({}))), None);
-        // The engine could not be asked: the tiers' rows together stand in.
+        assert_eq!(engine_value(fields::find("permissions.mode").unwrap(), Some(&json!({}))), None);
+        // The engine could not be asked: the tiers' rules together stand in.
         let view = field_view(field, tiers(json!([deny.clone()]), json!([allow.clone()])), None);
         assert_eq!((&view["effective"], &view["withheld"]), (&both, &json!(false)));
         let view = field_view(field, tiers(Value::Null, Value::Null), None);
         assert_eq!(view["effective"], Value::Null);
+    }
+
+    #[test]
+    fn a_permission_rule_the_engine_could_not_match_is_refused_by_key() {
+        let mut changes = Map::new();
+        changes.insert("permissions.deny".into(), json!(["Read(~/.ssh/**)", "mcp__x__*"]));
+        changes.insert("permissions.allow".into(), json!(["Bash(git status:*)"]));
+        let e = check_changes("global", &changes).unwrap_err();
+        let errors = e.data.as_ref().unwrap()["errors"].as_array().unwrap().clone();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["key"], json!("permissions.deny"));
+        assert!(e.message.contains("wildcard"), "{}", e.message);
     }
 
     #[test]

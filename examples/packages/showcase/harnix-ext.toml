@@ -1,13 +1,13 @@
 # The showcase application: everything a runtime application can be in this Harnix, one of each.
 # README.md says what each part is and how to build and pack it.
 
-[app]
+[extension]
 id = "example.showcase"
 version = "0.1.0"
-harnix_api = 2
+harnix_api = 3
 title = "Showcase"
 publisher = "example"
-description = "One of everything an application can bring: a backend with methods, topics and a space, tools, an event hook, an agent package, a skill and an interface module"
+description = "One of everything a package can bring: a backend with methods, topics and a space, tools, an event hook, an agent package, a skill and an interface module"
 
 # Nothing is granted that is not written here, and the installer shows each line.
 [capabilities]
@@ -20,7 +20,7 @@ fs = ["${project}"]
 # does not countersign.)
 net = ["api.showcase.test"]
 # What `state` reports as `secret_set`, through `host.secret`: the secret the profile gives it,
-# [apps.secrets."example.showcase"] SHOWCASE_TOKEN = "…" — never this process's environment.
+# [packages.secrets."example.showcase"] SHOWCASE_TOKEN = "…" — never this process's environment.
 env = ["SHOWCASE_TOKEN"]
 # What the backend may do as `ext:example.showcase`: start a session and send it a prompt
 # (`session.start`), watch which sessions are running, and put a card in a session's flow
@@ -29,7 +29,7 @@ calls = ["harnix.session.create", "harnix.session.send", "topic:harnix.sessions.
 
 [[component]]
 name = "tools"
-world = "harnix:ext/backend-ext@1.0.0"
+world = "harnix:ext/backend-ext@3.0.0"
 memory_mb = 32
 # A call longer than this is abandoned, and the backend replaced (`spin` shows it).
 timeout_ms = 5000
@@ -118,8 +118,11 @@ properties = {}
 
 # Its event hook is offered the calls of its own tools: the default, written out. `tools = "all"`
 # would be every tool call of every session, with its input — which the installer would be told.
+# `on` adds the turns of its own spaces' sessions: the hook is told when one settles (the host
+# watches `topic:harnix.sessions.status` in its name, which `calls` lists above).
 [events]
 tools = "own"
+on = ["turn.settled"]
 
 # The backend's methods: example.showcase.<name>. Callable by the page (a device) unless said
 # otherwise; always by the application itself (the `board` tool asks `state`).
@@ -147,7 +150,7 @@ description = "One more on the counter, kept in the backend's memory only"
 [[method]]
 name = "state"
 description = "What the backend holds"
-subject = ["device", "module"]
+subject = ["device", "extension"]
 
 [[method]]
 name = "timer.start"
@@ -201,6 +204,15 @@ properties.title = { type = "string", maxLength = 200 }
 properties.body = { type = "string", maxLength = 2000 }
 
 [[method]]
+name = "agent.describe"
+description = "Call `describe`, a function of its own agent package, with `text`; in `session_id`'s environment when one is given"
+[method.params]
+type = "object"
+required = ["text"]
+properties.text = { type = "string" }
+properties.session_id = { type = "string" }
+
+[[method]]
 name = "complete"
 description = "The candidates of the `/showcase` command and the `@notes` source, for the shell's menus"
 
@@ -208,7 +220,7 @@ description = "The candidates of the `/showcase` command and the `@notes` source
 name = "sessions.group"
 description = "How the showcase's space groups its sessions in the left column: those it put a card in, and the rest"
 
-# What the backend publishes. A client subscribes to app.example.showcase.<name>.
+# What the backend publishes. A client subscribes to package.example.showcase.<name>.
 [[topic]]
 name = "notes"
 description = "The board, after every change"
@@ -232,7 +244,7 @@ id = "example.showcase"
 id = "example.showcase.chats"
 
 # What `host.config()` answers (the `config` tool, the event hook, `init`). A profile can set over
-# it: [apps.config."example.showcase"] greeting = "…"
+# it: [packages.config."example.showcase"] greeting = "…"
 [config]
 greeting = "hello from the showcase"
 # The event hook refuses calls to this tool, whoever makes them.
@@ -245,17 +257,17 @@ watch_sessions = true
 [[ui]]
 point = "home.card"
 module = "showcase.js"
-api_version = 4
+api_version = 5
 
 # The same module draws the showcase's space: its board, over the backend's methods and topics.
 [[ui]]
 point = "space"
 module = "showcase.js"
-api_version = 4
+api_version = 5
 
 # The interface in isolated frames: one page (`ui/frame/index.html`, on @harnix/ext-sdk and
 # @harnix/ext-kit) for every surface, each told by the shell which one it is. Everything it does
-# goes through the shell's bridge: its own app.example.showcase.* methods and topics, and what is
+# goes through the shell's bridge: its own package.example.showcase.* methods and topics, and what is
 # listed here.
 [interface]
 # Besides its own names: the session list (the left column counts the space's sessions), and a

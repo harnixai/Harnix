@@ -57,6 +57,8 @@ pub struct Access {
     refused: Option<&'static str>,
     /// Refused to everyone, the kernel included, whatever is held: the hub's own.
     hub_owned: bool,
+    /// A call it lets through is worth a line in the session's timeline.
+    consequential: bool,
 }
 
 impl Access {
@@ -69,6 +71,7 @@ impl Access {
             scope: RowScope::Open,
             refused: None,
             hub_owned: false,
+            consequential: false,
         }
     }
 
@@ -149,6 +152,19 @@ impl Access {
     pub fn scoped(mut self, scope: RowScope) -> Self {
         self.scope = scope;
         self
+    }
+
+    /// A call it lets through is kept in the session's timeline, not only a refusal: it changes what
+    /// the process is or may reach (a setting, a package, a device, a project's trust), or reads a
+    /// session's inside, which is worth going back for. The row's declarer says so; the audit asks
+    /// nothing else.
+    pub fn consequential(mut self) -> Self {
+        self.consequential = true;
+        self
+    }
+
+    pub fn is_consequential(&self) -> bool {
+        self.consequential
     }
 
     pub fn opens_devices(&self) -> bool {

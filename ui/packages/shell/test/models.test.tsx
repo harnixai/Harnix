@@ -28,7 +28,7 @@ describe("models from hello", () => {
     expect(app.modelReady()).toBe(false);
     expect(app.defaultModel()).toBeNull();
     // The default provider's model.
-    app.set({ hello: hello({ model: "claude-x", providers: { providers: { acme: { default_model: "m-1", models: ["m-2"] } }, default_provider: "acme" } }) });
+    app.set({ hello: hello({ model: "claude-x", has_credentials: true, providers: { providers: { acme: { default_model: "m-1", models: ["m-2"], credential_present: true } }, default_provider: "acme" } }) });
     expect(app.modelReady()).toBe(true);
     expect(app.defaultModel()).toBe("m-1");
   });
@@ -36,7 +36,7 @@ describe("models from hello", () => {
   it("are read again from hello when the settings close", async () => {
     const { app, client } = scriptedApp();
     app.set({ hello: hello({ model: "claude-x", providers: { providers: {}, default_provider: null } }) });
-    client.answer = (method) => (method === "harnix.hello" ? hello({ providers: { providers: { acme: { default_model: "m-1", models: [] } }, default_provider: "acme" } }) : {});
+    client.answer = (method) => (method === "harnix.hello" ? hello({ has_credentials: true, providers: { providers: { acme: { default_model: "m-1", models: [], credential_present: true } }, default_provider: "acme" } }) : {});
     openSettingsFor(app, "models");
     app.closeModal();
     await tick();
@@ -60,16 +60,16 @@ describe("models from hello", () => {
 
 describe("a session's reasoning after a change", () => {
   it("is the session's own when the engine answered a value, and the settings' again on null", () => {
-    const before = { effort: "medium", effort_source: "settings", thinking_mode: "on", thinking_mode_source: "session" };
+    const before = { effort: "medium", effort_source: "settings", thinking: "on", thinking_source: "session" };
     // Effort set for the session; thinking left as it was.
-    expect(reasoningAfter(before, { effort: "max" }, { effort: "max", thinking_mode: "on" })).toEqual({ ...before, effort: "max", effort_source: "session" });
+    expect(reasoningAfter(before, { effort: "max" }, { effort: "max", thinking: "on" })).toEqual({ ...before, effort: "max", effort_source: "session" });
     // Thinking given back: the settings' value was not shown, so it is not guessed.
-    expect(reasoningAfter(before, { thinking_mode: null }, { thinking_mode: null })).toEqual({ ...before, thinking_mode: null, thinking_mode_source: "settings" });
+    expect(reasoningAfter(before, { thinking: null }, { thinking: null })).toEqual({ ...before, thinking: null, thinking_source: "settings" });
     // Effort given back after it was the session's: the settings' value it had shown stays unknown.
     const own = { effort: "max", effort_source: "session" };
     expect(reasoningAfter(own, { effort: null }, {})).toEqual({ effort: null, effort_source: "settings" });
     // A new session's, chosen before it exists: what was picked.
-    expect(reasoningAfter(null, { thinking_mode: "off" }, {})).toEqual({ thinking_mode: "off", thinking_mode_source: "session" });
+    expect(reasoningAfter(null, { thinking: "off" }, {})).toEqual({ thinking: "off", thinking_source: "session" });
   });
 });
 

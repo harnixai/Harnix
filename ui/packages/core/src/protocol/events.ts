@@ -6,11 +6,14 @@
  * 而不是把读不懂的事件画成别的东西。
  */
 
-import type { EngineEvent } from "./engine.ts";
+import type { EngineEvent, Usage, TurnUsageBreakdown } from "./engine.ts";
 import type { Hello } from "./generated/contract.ts";
 
-/** 这一层读得懂的引擎协议版本（`hello.engine_protocol`）。 */
-export const ENGINE_PROTOCOLS: readonly number[] = [4];
+/**
+ * 这一层读得懂的引擎协议版本（`hello.engine_protocol`）。锁定的 Agix 的版本必须在里面：
+ * `tests/crate-metadata.mjs` 对着 `agix/crates/assembly/src/discovery.rs` 查。
+ */
+export const ENGINE_PROTOCOLS: readonly number[] = [5];
 
 /** 不认识的引擎协议：为什么拒绝；认识（或没说）时 null。 */
 export function engineProtocolRefusal(hello: Partial<Pick<Hello, "engine_protocol">> | null | undefined): string | null {
@@ -30,7 +33,7 @@ export type ParsedSessionEvent =
   | { kind: "prompt"; promptId: string }
   | { kind: "prompt_resolved"; promptId: string; resolution: string }
   | { kind: "notification"; message: string; status: string | null }
-  | { kind: "turn_complete"; stopReason: string | null }
+  | { kind: "turn_complete"; stopReason: string | null; usage?: Usage; usageBreakdown?: TurnUsageBreakdown }
   | { kind: "error"; message: string; code: string; retryable: boolean }
   | { kind: "other"; raw: string };
 
@@ -59,8 +62,12 @@ export function parseSessionEvent(raw: EngineEvent | unknown): ParsedSessionEven
       return { kind, promptId: str(e.prompt_id), resolution: str(e.resolution) };
     case "notification":
       return { kind, message: str(e.message), status: typeof e.status === "string" ? e.status : null };
-    case "turn_complete":
-      return { kind, stopReason: typeof e.stop_reason === "string" ? e.stop_reason : null };
+    case "turn_complete": {
+      const done: ParsedSessionEvent = { kind, stopReason: typeof e.stop_reason === "string" ? e.stop_reason : null };
+      if (e.usage && typeof e.usage === "object") done.usage = e.usage as Usage;
+      if (e.usage_breakdown && typeof e.usage_breakdown === "object") done.usageBreakdown = e.usage_breakdown as TurnUsageBreakdown;
+      return done;
+    }
     case "error":
       return { kind, message: str(e.message), code: str(e.code), retryable: e.retryable === true };
     default:

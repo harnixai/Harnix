@@ -7,11 +7,10 @@
  * are its frame's (`settings.tsx`), not registrations.
  */
 
-import type { Block, BlockOf } from "@harnix/core/state";
+import type { BlockOf } from "@harnix/core/state";
 import { Disclosure, STATUS_GLYPH, ToolDetails, t, toolArgs, toolDisplayName, TOOL_NAMES, useToolState, type ActionTarget, type DetailItem, Glyph } from "@harnix/react";
 
 import type { App } from "./app.ts";
-import { Labelled, RequestPanel, RequestRow, type RequestBlock } from "./envelope.tsx";
 import { startInline } from "./inline/index.tsx";
 import { ActionArg, ActionButtons } from "./actions.tsx";
 import { GUIDE_KIND } from "./sidebar/controller.ts";
@@ -22,8 +21,7 @@ import { registerRewind } from "./rewind.tsx";
 const OWNER = "builtin";
 
 /**
- * The shell's own registrations: the "open in details" door on a tool row, the request envelope
- * and its pane, rewinding from a message's menu or a file tool's row, the engine's commands, the right column's guide page, and the settings sections every product has. No space:
+ * The shell's own registrations: the "open in details" door on a tool row, rewinding from a message's menu or a file tool's row, the engine's commands, the right column's guide page, and the settings sections every product has. No space:
  * every space is a UI package's or the application's. Then what extension packages declare
  * inline, drawn by the shell.
  */
@@ -35,32 +33,12 @@ export function registerBuiltins(app: App): void {
   registerRewind(app);
 
   r.register(
-    "flow.block",
-    {
-      id: "builtin.request",
-      match: (block: Block) => block.kind === "custom" && block.type === "request",
-      render: (block: Block) => <RequestRow app={app} block={(block as BlockOf<"custom">).data as RequestBlock} />,
-    },
-    OWNER,
-  );
-
-  r.register(
     "details.panel",
     {
       id: "builtin.tool",
       match: (item: DetailItem) => item.kind === "tool",
       title: (item: DetailItem) => item.name ?? t("details.title"),
       render: (item: DetailItem) => <ToolPanel block={item as unknown as BlockOf<"tool">} />,
-    },
-    OWNER,
-  );
-  r.register(
-    "details.panel",
-    {
-      id: "builtin.request",
-      match: (item: DetailItem) => item.kind === "request",
-      title: () => t("request.title"),
-      render: (item: DetailItem) => <RequestPanel block={item as unknown as RequestBlock} />,
     },
     OWNER,
   );
@@ -161,6 +139,15 @@ function ToolPanel({ block }: { block: BlockOf<"tool"> }) {
         <Labelled label={t("flow.input")}>{typeof block.input === "string" ? block.input : JSON.stringify(block.input, null, 2)}</Labelled>
       ) : null}
       {block.result != null ? <Labelled label={block.error ? t("flow.error") : t("flow.result")}>{block.result}</Labelled> : null}
+    </div>
+  );
+}
+
+function Labelled({ label, children }: { label: string; children: string }) {
+  return (
+    <div className="hx-labelled">
+      <div className="hx-label label">{label}</div>
+      <pre className="hx-pre">{children}</pre>
     </div>
   );
 }

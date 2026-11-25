@@ -1,7 +1,7 @@
 //! `harnix` — the Harnix app: Harnix's own extensions, flows, schedules, and packages in this process.
 //!
 //! An application's own binary is Harnix's extensions with its own added (`templates/app`); an
-//! application that wants flows registers `harnix_ext_flow::Flow` itself, as this one does, and
+//! application that wants flows registers `harnix::first_party::Flow` itself, as this one does, and
 //! one that runs packages adds `harnix::first_party::packages()`.
 //!
 //! The flow module here has no programs, checks or tools of an application — a flow that names
@@ -17,12 +17,15 @@
 //! Schedules (`harnix::first_party::Schedules`) are kept in their extension's data directory and run
 //! while this process does: turns in sessions, new sessions, tasks of a flow in a project.
 //!
+//! The developer tools (`harnix::first_party::devtools()`) are linked, and registered only when the
+//! profile says `[dev] devtools = true`.
+//!
 //! With no profile named, a session starts in the `harnix` scene and `code` is served beside it
 //! ([`default_engine`]), so the new-session dialog offers both. The composer changes a session's
 //! model unless the profile says `[shell] model_switch = false`.
 
 #[cfg(feature = "flow")]
-use harnix_ext_flow::{DirPacks, Flow, MemPacks};
+use harnix::first_party::flow::{DirPacks, Flow, MemPacks};
 
 #[cfg(feature = "flow")]
 /// The flow module as the Harnix app registers it.
@@ -67,13 +70,17 @@ pub fn default_engine() -> harnix::engine::EngineProfile {
 }
 
 fn main() -> anyhow::Result<()> {
-    harnix::App::builder().extensions(extensions()).default_engine(default_engine()).model_switch(true).run()
+    let app = harnix::App::builder().extensions(extensions()).default_engine(default_engine()).model_switch(true);
+    // Registered only under a profile that says `[dev] devtools = true`.
+    #[cfg(feature = "devtools")]
+    let app = app.devtools(harnix::first_party::devtools());
+    app.run()
 }
 
 #[cfg(all(test, feature = "flow"))]
 mod tests {
     use super::*;
-    use harnix_ext_flow::{validate_yaml, Packs};
+    use harnix::first_party::flow::{validate_yaml, Packs};
 
     /// Valid with nothing of an application's: the catalog has only the wrapped scenes.
     #[test]
@@ -90,10 +97,10 @@ mod tests {
         let demo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/demo");
         let catalog = MemPacks::new().main_scene("flow-harnix").command_gates();
         let packs = DirPacks::new([demo.clone()]).with_builtin(catalog);
-        for kind in harnix_ext_flow::PartKind::ALL {
+        for kind in harnix::first_party::flow::PartKind::ALL {
             for name in packs.parts(kind) {
                 let (text, _) = packs.part(kind, &name).unwrap();
-                let problems = harnix_ext_flow::part_problems(kind, &name, &text, &packs as &dyn Packs);
+                let problems = harnix::first_party::flow::part_problems(kind, &name, &text, &packs as &dyn Packs);
                 assert!(problems.is_empty(), "{kind} {name}: {problems:?}");
             }
         }
@@ -115,7 +122,7 @@ mod tests {
         let packs = DirPacks::writable(tmp.join("packs")).with_builtin(MemPacks::examples());
         assert!(packs.writable());
         assert_eq!(packs.flows(), ["example-review"]);
-        assert_eq!(packs.origin("example-review"), harnix_ext_flow::Origin::Builtin);
+        assert_eq!(packs.origin("example-review"), harnix::first_party::flow::Origin::Builtin);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

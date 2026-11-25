@@ -103,7 +103,7 @@ impl EngineOps for GatedOps {
         self.awake().await?;
         self.agix.set_model(session, choice).await
     }
-    async fn set_prompt(&self, session: &str, append: Option<Option<String>>, override_text: Option<Option<String>>) -> Answer<Value> {
+    async fn set_prompt(&self, session: &str, append: Option<Option<Vec<harnix_engine_link::AppendBlock>>>, override_text: Option<Option<String>>) -> Answer<Value> {
         self.awake().await?;
         self.agix.set_prompt(session, append, override_text).await
     }
@@ -146,6 +146,10 @@ impl EngineOps for GatedOps {
     async fn permission_mode(&self, session: &str, from: &SessionInfo) -> Answer<Option<String>> {
         self.awake().await?;
         self.agix.permission_mode(session, from).await
+    }
+    async fn models(&self) -> Answer<harnix_contract::wire::EngineProviders> {
+        self.awake().await?;
+        self.agix.models().await
     }
     async fn session_skills(&self, session: &str) -> Answer<harnix_contract::wire::SessionSkills> {
         self.awake().await?;

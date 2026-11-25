@@ -64,7 +64,7 @@ export function ProjectStep({ host, store }: { host: HostApi; store: AppStore })
 
 /**
  * What a new conversation starts with: the engine's default scene, and the permission mode the
- * engine's settings give it (`permission_mode`; `default` when they cannot be read). Done when it
+ * engine's settings give it (`permissions.mode`; `default` when they cannot be read). Done when it
  * is read and closed ("got it").
  */
 export function SceneStep({ host, store }: { host: HostApi; store: AppStore }) {
@@ -78,7 +78,7 @@ export function SceneStep({ host, store }: { host: HostApi; store: AppStore }) {
     host
       .call<{ fields?: { key: string; effective?: unknown }[] }>("settings.describe", { scene: sceneId, project_root: null })
       .then((doc) => {
-        const value = doc?.fields?.find((f) => f.key === "permission_mode")?.effective;
+        const value = doc?.fields?.find((f) => f.key === "permissions.mode")?.effective;
         if (alive && typeof value === "string" && MODES.includes(value)) setMode(value);
       })
       // No settings to read (the product left them out): the engine's own default stands.

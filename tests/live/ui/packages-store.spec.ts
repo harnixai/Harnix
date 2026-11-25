@@ -36,7 +36,7 @@ test.afterAll(async () => {
 
 async function applications(page: Page): Promise<void> {
   await openSettings(page);
-  await settingsSection(page, "packages").click();
+  await settingsSection(page, "extensions").click();
   await expect(page.getByTestId("settings-page")).toBeVisible();
 }
 

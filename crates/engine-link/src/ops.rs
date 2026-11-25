@@ -11,13 +11,13 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use harnix_contract::wire::{ModelChoice, RewindParams, RewindResult};
+use harnix_contract::wire::{EngineProviders, ModelChoice, RewindParams, RewindResult};
 use harnix_contract::wire::{SessionHooks, SessionSkills};
 use harnix_contract::RpcError;
 use serde_json::{json, Value};
 
 use crate::events::Prompt;
-use crate::scene::ExpandedScene;
+use crate::scene::{AppendBlock, ExpandedScene};
 
 pub type Answer<T> = Result<T, RpcError>;
 
@@ -42,8 +42,9 @@ pub const TITLE_MAX: usize = 200;
 
 /// The session options only the hub fills — from the session's space and its scene layer — and a
 /// caller never gives: the tools and skills a session sees, whether someone answers its
-/// questions and which questions it may put, its naming, and its prompt.
-pub const HUB_OWNED_OPTIONS: [&str; 6] = ["host_tools", "skill_dirs", "attended", "auto_name", "prompt", "prompt_types"];
+/// questions and which questions it may put, its naming, and its prompt (in the session's own
+/// settings). Each is a path in the options, `.` between its keys.
+pub const HUB_OWNED_OPTIONS: [&str; 6] = ["host_tools", "skill_dirs", "attended", "auto_name", "prompt_types", "settings.prompt"];
 
 /// The turn states a session can be in: a turn is running, or the engine holds the session to
 /// rebuild it or to operate on its context.
@@ -95,10 +96,10 @@ pub trait EngineOps: Send + Sync {
     /// own reasoning effort and thinking switch; a key the choice leaves out is left as it is.
     async fn set_model(&self, session: &str, choice: &ModelChoice) -> Answer<Value>;
 
-    /// The session's own system-prompt text: `append` at the end of the prompt, `override` in place
-    /// of all of it. For each, `None` leaves it as it is, `Some(None)` clears it (back to the
-    /// settings'), `Some(Some(text))` sets it.
-    async fn set_prompt(&self, session: &str, append: Option<Option<String>>, override_text: Option<Option<String>>) -> Answer<Value>;
+    /// The session's own system prompt: `append`, the blocks at the end of the prompt, `override`
+    /// in place of all of it. For each, `None` leaves it as it is, `Some(None)` clears it (back to
+    /// the settings'), `Some(Some(_))` sets it.
+    async fn set_prompt(&self, session: &str, append: Option<Option<Vec<AppendBlock>>>, override_text: Option<Option<String>>) -> Answer<Value>;
 
     /// Replace the host skill directories the session lists, as a whole (none: it lists none).
     /// The next turn sees them; a session not in memory has them from when it is resumed.
@@ -120,6 +121,12 @@ pub trait EngineOps: Send + Sync {
 
     /// Any other engine method, under the name the hub's row gives it; the answer as it is.
     async fn passthrough(&self, method: &str, params: Value) -> Answer<Value>;
+
+    /// The models a session can be switched to, by provider, and which provider a session goes to
+    /// when it names none. An engine that cannot say answers so.
+    async fn models(&self) -> Answer<EngineProviders> {
+        Err(RpcError::not_found("this engine does not say which models it runs"))
+    }
 
     /// The skills a session sees, as the engine says them: each with its tier, its directory and
     /// its plugin package, the host directories the session lists, and its project's trust. Which

@@ -20,11 +20,17 @@
 //!     - runs: {}
 //! shared:
 //!   run: [{ends: {}}]         # sessions shared under a key
+//! agents:                     # the sub-agents the host starts for a station's tasks, one per start
+//!   analyze:                  #   (any here makes the host start them: the flow's `agent` stations
+//!     - hands: {output: {risk: low}}   # no longer take turns of the main session)
+//!     - fails: {error: out of luck}
 //! trust: [/path/to/project]   # projects the host says are trusted
 //! ```
 //!
 //! Each event of the run goes to stdout as a line of JSON; `run` ends when the run is over or
-//! waits for a person, and says which. A host that copies the library runs this unchanged, which
+//! waits for a person, and says which. Command gates run here, `sh -c` on this machine
+//! ([`LocalCommands`]), when the catalog (`--catalog`) turns them on. Hooks are not sent: each
+//! delivery goes to stderr as a line of JSON instead ([`PrintHooks`]). A host that copies the library runs this unchanged, which
 //! is the check that the copy loads, validates and runs a pack.
 
 use std::collections::BTreeMap;
@@ -33,7 +39,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use harnix_flow::dryrun::{SandboxConfig, StartIn};
-use harnix_flow::runner::{CatalogPacks, Runner, RunnerConfig, ScriptedHost, Turn};
+use harnix_flow::runner::{
+    redact_url, AgentScript, CatalogPacks, CommandResult, CommandRun, Commands, HookTransport, Runner, RunnerConfig, ScriptedHost, Turn,
+};
 use harnix_flow::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -213,6 +221,8 @@ struct Script {
     stations: BTreeMap<String, Vec<Turn>>,
     #[serde(with = "serde_yaml::with::singleton_map_recursive")]
     shared: BTreeMap<String, Vec<Turn>>,
+    #[serde(with = "serde_yaml::with::singleton_map_recursive")]
+    agents: BTreeMap<String, Vec<AgentScript>>,
     trust: Vec<PathBuf>,
 }
 
@@ -231,20 +241,28 @@ async fn run(args: &[String]) -> i32 {
     for (key, turns) in script.shared {
         host.shared(&key, turns);
     }
+    let host_agents = !script.agents.is_empty();
+    for (station, starts) in script.agents {
+        host.agent(&station, starts);
+    }
     for root in &script.trust {
         host.trust(root, true);
     }
     let temp = tempfile_dir();
     let state = named.get("state").map(PathBuf::from).unwrap_or_else(|| temp.clone());
     std::fs::create_dir_all(&state).expect("the state directory");
+    let catalog = catalog_of(&named);
     let cfg = RunnerConfig {
         profiles: vec![PROFILE.into()],
         submit_profiles: [PROFILE.to_string()].into(),
         main_profile: Some(PROFILE.into()),
         tick_ms: 200,
+        command_gates: catalog.command_gates,
+        commands: Some(Arc::new(LocalCommands)),
+        hook_transport: Some(Arc::new(PrintHooks)),
         ..Default::default()
     };
-    let packs = CatalogPacks::over(&cfg, vec![], packs_at(dir, catalog_of(&named)));
+    let packs = CatalogPacks::over(&cfg, vec![], packs_at(dir, catalog));
     let layout = ProjectLayout::new(".flow", state.join("worktrees"), "flow");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
@@ -253,7 +271,8 @@ async fn run(args: &[String]) -> i32 {
             .with_main_scene(PROFILE)
             .with_guarded(cfg.guarded.clone())
             .with_workspaces(state.join("workspaces"))
-            .with_layout(layout),
+            .with_layout(layout)
+            .with_host_agents(host_agents),
     );
     let rn = Runner::new(engine.clone(), host, cfg);
     let mut events = rn.events();
@@ -327,4 +346,95 @@ fn tempfile_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("flowctl-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     dir
+}
+
+/// Command gates run on this machine, `sh -c` in their directory: the library runs no program, so
+/// a host that runs them itself does this. The command keeps only the basics of this process's
+/// environment besides the run's, runs in a process group of its own and is killed whole when it
+/// runs out of time.
+struct LocalCommands;
+
+/// What a command keeps of this process's environment.
+const BASICS: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM", "SHELL"];
+/// How much of each output stream is read and held at most.
+const READ: usize = 64 * 1024;
+
+#[async_trait::async_trait]
+impl Commands for LocalCommands {
+    async fn run(&self, c: CommandRun) -> CommandResult {
+        use tokio::io::AsyncReadExt;
+        let failed = |e: String| CommandResult { error: Some(e), ..Default::default() };
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c")
+            .arg(&c.command)
+            .current_dir(&c.cwd)
+            .env_clear()
+            .envs(c.env.iter().map(|(k, v)| (k, v)))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        for k in BASICS {
+            if let Some(v) = std::env::var_os(k) {
+                cmd.env(k, v);
+            }
+        }
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => return failed(e.to_string()),
+        };
+        let pid = child.id();
+        let tail = |r: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>| async move {
+            let mut kept: Vec<u8> = vec![];
+            let Some(mut r) = r else { return kept };
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = r.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                kept.extend_from_slice(&buf[..n]);
+                if kept.len() > 2 * READ {
+                    kept.drain(..kept.len() - READ);
+                }
+            }
+            kept
+        };
+        let out = tail(child.stdout.take().map(|o| Box::new(o) as _));
+        let err = tail(child.stderr.take().map(|o| Box::new(o) as _));
+        let waited = tokio::time::timeout(c.timeout, async { tokio::join!(out, err, child.wait()) }).await;
+        let Ok((o, e, status)) = waited else {
+            // The whole group: a test runner's children too.
+            #[cfg(unix)]
+            if let Some(pid) = pid {
+                let _ = std::process::Command::new("kill").arg("-KILL").arg(format!("-{pid}")).status();
+            }
+            let _ = child.kill().await;
+            return CommandResult { timed_out: true, ..Default::default() };
+        };
+        let status = match status {
+            Ok(s) => s,
+            Err(e) => return failed(e.to_string()),
+        };
+        let mut output = String::from_utf8_lossy(&o).into_owned();
+        output.push_str(&String::from_utf8_lossy(&e));
+        CommandResult { exit: status.code(), output, ..Default::default() }
+    }
+}
+
+/// Hooks printed rather than sent: each delivery a line of JSON on stderr, `{hook_delivery: {url,
+/// headers, body}}` (the URL without its query or credentials). The library sends nothing over
+/// the network; a host gives the transport, and this one is for looking.
+struct PrintHooks;
+
+#[async_trait::async_trait]
+impl HookTransport for PrintHooks {
+    /// Status `0`: printed, not sent.
+    async fn post(&self, url: &str, headers: &[(String, String)], body: Vec<u8>) -> std::result::Result<u16, String> {
+        let body: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+        let headers: BTreeMap<&str, &str> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        eprintln!("{}", json!({"hook_delivery": {"url": redact_url(url), "headers": headers, "body": body}}));
+        Ok(0)
+    }
 }

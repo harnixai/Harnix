@@ -7,7 +7,8 @@
 
 import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CONFLICT, INVALID_PARAMS, type Schedule } from "@harnix/core";
+import { CONFLICT, INVALID_PARAMS } from "@harnix/core";
+import type { Schedule } from "../src/generated/schedule";
 import { Registry, setLocale } from "@harnix/react";
 
 import type { EditorContext } from "../src/draft";

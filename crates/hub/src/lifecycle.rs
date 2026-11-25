@@ -15,9 +15,9 @@
 
 use std::sync::Arc;
 
-use harnix_contract::wire::{self, SessionResync};
+use harnix_contract::wire::{self, SessionResync, TaskRecord};
 use harnix_contract::{Frame, RpcError};
-use harnix_engine_link::events::{DaemonEventKind, EngineEvent, SessionEventKind};
+use harnix_engine_link::events::{DaemonEventKind, EngineEvent, SessionEventKind, TaskEnd};
 use harnix_engine_link::EventReceiver;
 use serde_json::{json, Value};
 
@@ -70,11 +70,15 @@ impl Hub {
                 | SessionEventKind::GoalChanged { .. }
                 | SessionEventKind::PermissionModeChanged { .. }
         );
+        let mut finished = None;
         let task = match &kind {
-            SessionEventKind::Task { task_id, started, session, live } => {
+            SessionEventKind::Task { task_id, started, session, live, ended } => {
                 // A sub-agent's session is the engine's making: it is its parent's space's.
                 if let (true, Some(child)) = (*started, session) {
                     self.child_session(&key, child);
+                }
+                if let Some(end) = ended {
+                    finished = Some(task_record(&key, task_id, session.clone(), end));
                 }
                 Some((task_id.clone(), *live))
             }
@@ -102,6 +106,10 @@ impl Hub {
                 let key = key.clone();
                 tokio::spawn(async move { hub.redraw_rewound(&key, Some(messages)).await });
             }
+        }
+        if let Some(mut record) = finished {
+            record.space = self.space_of(&key);
+            self.record(wire::SessionRecord::Task(record));
         }
         if let Some((task_id, live_now)) = task {
             {
@@ -198,6 +206,8 @@ impl Hub {
             state.compacted = false;
             // What it says, calls and writes is its own, not the turn's before it.
             state.answer = Default::default();
+            // On behalf of nobody here: the engine started it.
+            state.tally = crate::tally::Tally::new(None);
             state.replay.clear();
         }
         self.refresh("harnix.sessions.status", json!({}));
@@ -336,11 +346,14 @@ impl Hub {
             state.history_total_before_turn = total;
             state.compactions_before_turn = info.compactions();
             state.live_tasks = live_tasks;
+            // A turn that ran on while the hub was out of step was not heard whole.
+            state.tally.partial = true;
             let mut settle = None;
             if running {
                 if state.running_turn != current {
                     state.running_turn = current;
                     state.external = true;
+                    state.tally = crate::tally::Tally::new(None);
                 }
             } else if held {
                 // Neither running nor free: a turn of the hub's is not over for that.
@@ -412,6 +425,21 @@ impl Hub {
         }
         self.refresh("harnix.instances.sessions", json!({"instance": instance}));
     }
+}
+
+/// A finished task's record, but for its space, which is the registry's to say.
+fn task_record(key: &SessionKey, task_id: &str, session: Option<String>, end: &TaskEnd) -> TaskRecord {
+    let mut record = TaskRecord::new(key.0.as_str(), key.1.as_str(), task_id);
+    record.kind = end.kind.clone();
+    record.status = end.status.clone();
+    record.agent_session = session;
+    record.tool_use_id = end.tool_use_id.clone();
+    record.provider = end.provider.clone();
+    record.model = end.model.clone();
+    record.usage = end.usage.clone();
+    record.ms = end.ms;
+    record.ended_ms = crate::now_ms();
+    record
 }
 
 /// A turn of an extension's engine starting or ending, as the hub tells every client of it: only

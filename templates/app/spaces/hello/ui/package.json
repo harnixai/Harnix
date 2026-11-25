@@ -1,0 +1,24 @@
+{
+  "name": "@myapp/hello-ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The hello space's interface: its register() is compiled into the shell by scripts/build.sh.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@harnix/react": "link:../../../harnix/ui/packages/react"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "react": "19.3.1",
+    "typescript": "5.9.3"
+  }
+}

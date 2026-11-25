@@ -15,7 +15,7 @@ pub(crate) const METHODS: &[(&str, &str)] = &[
     ("list", "every installed package, what its carrier says of it, and every extension registered while the process runs"),
     ("enable", "switch a package on and start it"),
     ("disable", "stop a package and switch it off"),
-    ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one"),
+    ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one; under dev `replace` puts it over the installed one of its id"),
     ("uninstall", "stop a package, take back what it put in place, delete its directory"),
     ("catalog", "what the store offers this Harnix, and what of it is installed"),
     ("install", "install from the store: disclosed first, installed on consent to that digest"),
@@ -43,20 +43,39 @@ pub(crate) async fn answer(name: &'static str, call: Call, params: Value) -> Rpc
     answer
 }
 
-/// `packages.installFile {path}`.
+/// `packages.installFile {path, replace?}`.
 async fn install_file(state: &State, params: Value) -> Rpc<Value> {
     let path = params
         .get("path")
         .and_then(Value::as_str)
         .map(PathBuf::from)
         .ok_or_else(|| RpcError::invalid_params("missing path"))?;
+    let replace = params.get("replace").and_then(Value::as_bool) == Some(true);
+    if replace && !state.dev {
+        return Err(RpcError::refused(
+            "`replace` puts a package over the installed one of its id, and needs \
+             `[ext.packages] dev = true`: that is for developing a package; a release moves with \
+             `packages.update`",
+        ));
+    }
     let _serial = state.serial.lock().await;
-    let disclosed = state.admission.disclose(&path, None, &state.carrier.fingerprint())?;
+    let fingerprint = state.carrier.fingerprint();
+    let disclosed = state.admission.disclose(&path, None, &fingerprint)?;
     if !disclosed.trust.signed() && !state.dev {
         return Err(RpcError::refused(
             "the package is unsigned, and installing an unsigned package from a file needs \
              `[ext.packages] dev = true`: that is for developing a package, not for installing one",
         ));
+    }
+    if replace {
+        if let Ok(record) = read_one(&state.dir, &disclosed.id) {
+            // The update's way: the data and the record's consent stay, the version is swapped.
+            let package_dir = state.package_dir(&record.id);
+            let disclosed = state
+                .admission
+                .disclose(&path, Some((record.version.as_str(), package_dir.as_path())), &fingerprint)?;
+            return starting::update(state, &record, &path, &disclosed, true).await;
+        }
     }
     refuse_installed(&state.dir, &disclosed.id)?;
     starting::install(state, &path, &disclosed, "file").await
@@ -66,7 +85,7 @@ async fn install_file(state: &State, params: Value) -> Rpc<Value> {
 async fn catalog(state: &State) -> Rpc<Value> {
     let (installed, _) = records::read_all(&state.dir);
     let versions: BTreeMap<String, String> = installed.iter().map(|r| (r.id.clone(), r.version.clone())).collect();
-    let catalog = harnix_package::acquire::catalog(
+    let catalog = harnix_pkg::acquire::catalog(
         state.store.as_deref(),
         &state.admission.keys,
         &state.carrier.fingerprint(),
@@ -76,11 +95,11 @@ async fn catalog(state: &State) -> Rpc<Value> {
     // What the store says of a version installed here stays with its record: the list shows it
     // without asking the store.
     let _serial = state.serial.lock().await;
-    for app in catalog["packages"].as_array().into_iter().flatten() {
-        let (Some(id), Some(version)) = (app["id"].as_str(), app["installed"].as_str()) else {
+    for package in catalog["packages"].as_array().into_iter().flatten() {
+        let (Some(id), Some(version)) = (package["id"].as_str(), package["installed"].as_str()) else {
             continue;
         };
-        let revoked = app["installed_revoked"].as_str().map(str::to_string);
+        let revoked = package["installed_revoked"].as_str().map(str::to_string);
         match read_one(&state.dir, id) {
             Ok(mut record) if record.version == version && record.revoked != revoked => {
                 if let Some(why) = &revoked {
@@ -122,7 +141,7 @@ async fn from_store(state: &State, params: Value, updating: bool) -> Rpc<Value> 
     let staging = state.dir.join(STAGING).join(uuid::Uuid::new_v4().simple().to_string());
     let fingerprint = state.carrier.fingerprint();
     let outcome = async {
-        let package = harnix_package::acquire::fetch(
+        let package = harnix_pkg::acquire::fetch(
             state.store.as_deref(),
             &state.admission.keys,
             &id,
@@ -131,10 +150,10 @@ async fn from_store(state: &State, params: Value, updating: bool) -> Rpc<Value> 
             &staging,
         )
         .await?;
-        let app_dir = state.package_dir(&id);
+        let package_dir = state.package_dir(&id);
         let disclosed = state.admission.disclose(
             &package,
-            installed.as_ref().map(|r| (r.version.as_str(), app_dir.as_path())),
+            installed.as_ref().map(|r| (r.version.as_str(), package_dir.as_path())),
             &fingerprint,
         )?;
         if disclosed.id != id {
@@ -171,7 +190,7 @@ async fn from_store(state: &State, params: Value, updating: bool) -> Rpc<Value> 
         }
         match &installed {
             None => starting::install(state, &package, &disclosed, "store").await,
-            Some(record) => starting::update(state, record, &package, &disclosed).await,
+            Some(record) => starting::update(state, record, &package, &disclosed, false).await,
         }
     }
     .await;
@@ -256,8 +275,8 @@ async fn uninstall(state: &State, params: Value) -> Rpc<Value> {
     let ext = harnix_ext::ExtId::package(&id).map_err(|e| RpcError::invalid_params(e.to_string()))?;
     state.carrier.stop(&ext, StopReason::Uninstalled).await;
     let removed = state.carrier.unplace(&state.cx, &starting::recorded(state, &record)?).await?;
-    let app_dir = state.package_dir(&id);
-    std::fs::remove_dir_all(&app_dir).map_err(|e| internal(format!("{}: {e}", app_dir.display())))?;
+    let package_dir = state.package_dir(&id);
+    std::fs::remove_dir_all(&package_dir).map_err(|e| internal(format!("{}: {e}", package_dir.display())))?;
     lock(&state.failed).remove(&id);
     tracing::info!(package = %id, "package uninstalled");
     Ok(json!({"id": id, "uninstalled": true, "removed": removed}))

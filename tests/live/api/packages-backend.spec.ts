@@ -239,7 +239,7 @@ test.describe("an application with a backend", () => {
     const began = Date.now();
     const e = await api.refused(M("spin"));
     expect(e?.code).toBe(DEADLINE_EXCEEDED);
-    expect(e?.data).toMatchObject({ app: SHOWCASE_ID, failure: "timed_out" });
+    expect(e?.data).toMatchObject({ package: SHOWCASE_ID, failure: "timed_out" });
     expect(Date.now() - began).toBeGreaterThanOrEqual(4_500);
     const health = (await runtime(api)).health;
     expect(health).toMatchObject({ state: "running", recycles: 1, timeouts: 1 });

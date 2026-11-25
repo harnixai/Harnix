@@ -42,7 +42,7 @@ jobs:
           df -h .
 
       # `wasm32-wasip2`: the packages' components, the scaffold `harnix-pack new` makes, and the
-      # `harnix-wasm` fixtures are built for it.
+      # `harnix-pkg-vm` fixtures are built for it.
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

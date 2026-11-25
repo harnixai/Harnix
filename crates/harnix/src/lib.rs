@@ -48,7 +48,7 @@
 pub use harnix_ext::engine;
 
 /// The extension interface: [`ext::Extension`], its registrar and descriptor, its context.
-/// Stable from 0.4.4 on: it only grows.
+/// Stable between two of its versions (`ext::EXT_API_VERSION`): it only grows.
 pub use harnix_ext as ext;
 
 /// Harnix's own extensions, each granted what Harnix grants it: the source is Harnix's own grant
@@ -60,6 +60,7 @@ pub mod first_party {
 
     pub use harnix_ext_devices::Devices;
     pub use harnix_ext_harnix_app::HarnixApp;
+    pub use harnix_ext_metrics::Metrics;
     pub use harnix_ext_observability::Observability;
     pub use harnix_ext_plugins::Plugins;
     pub use harnix_ext_settings::Settings;
@@ -67,16 +68,26 @@ pub mod first_party {
     #[cfg(feature = "flow")]
     pub use harnix_ext_flow::Flow;
 
+    /// The flow extension's whole surface (its builder, pack stores, validators, wire types), for
+    /// an application that configures [`Flow`] without naming the extension's crate.
+    #[cfg(feature = "flow")]
+    pub use harnix_ext_flow as flow;
+
     #[cfg(feature = "schedule")]
     pub use harnix_ext_schedule::Schedules;
+
+    #[cfg(feature = "devtools")]
+    pub use harnix_ext_devtools::Devtools;
 
     #[cfg(any(feature = "wasm", feature = "proc"))]
     pub use harnix_ext_packages::Packages;
 
     /// What the `packages` component is granted: registering packages as extensions, installing
-    /// their agent packages.
+    /// their agent packages, calling the functions of those (`host.call-function`), and the hub's
+    /// records of turns, for how each turn of a package's own space ended (its `turn.settled`).
     #[cfg(any(feature = "wasm", feature = "proc"))]
-    pub const PACKAGES_GRANTS: [harnix_ext::Capability; 2] = [caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS];
+    pub const PACKAGES_GRANTS: [harnix_ext::Capability; 4] =
+        [caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS, caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE];
 
     /// The `packages` component, on the carriers this build links: in this process (`wasm`, mode
     /// 2), in processes of their own (`proc`, mode 3), or both, the profile choosing.
@@ -84,9 +95,9 @@ pub mod first_party {
     pub fn packages() -> Packages {
         let packages = Packages::new();
         #[cfg(feature = "wasm")]
-        let packages = packages.carrier(harnix_carrier_wasm::carrier());
+        let packages = packages.carrier(harnix_carrier_inproc::carrier());
         #[cfg(feature = "proc")]
-        let packages = packages.carrier(harnix_carrier_proc::carrier(harnix_proc::this_build()));
+        let packages = packages.carrier(harnix_carrier_proc::carrier(harnix_pkg_proc::this_build()));
         packages
     }
 
@@ -96,9 +107,10 @@ pub mod first_party {
         standard().with(packages, PACKAGES_GRANTS)
     }
 
-    /// What the flow extension is granted: naming the sessions it opens, a main session's tasks.
+    /// What the flow extension is granted: naming the sessions it opens, a main session's tasks,
+    /// calling its own Agix plugin's function (a command gate's command, run by the engine).
     #[cfg(feature = "flow")]
-    pub const FLOW_GRANTS: [harnix_ext::Capability; 2] = [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT];
+    pub const FLOW_GRANTS: [harnix_ext::Capability; 3] = [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS];
 
     /// [`standard`], and `flow` as the product configured it.
     #[cfg(feature = "flow")]
@@ -110,6 +122,18 @@ pub mod first_party {
     /// deleting one (`docs/harnix-app.md` §9).
     #[cfg(feature = "schedule")]
     pub const SCHEDULE_GRANTS: [harnix_ext::Capability; 2] = harnix_ext_schedule::GRANTS;
+
+    /// What the devtools extension is granted: a session's tasks read, the plugins' functions
+    /// called, the hub's records of turns fed, a recorded call sent again.
+    #[cfg(feature = "devtools")]
+    pub const DEVTOOLS_GRANTS: [harnix_ext::Capability; 4] = harnix_ext_devtools::GRANTS;
+
+    /// The developer tools, for [`AppBuilder::devtools`](crate::AppBuilder::devtools): registered
+    /// only when the profile says `[dev] devtools = true`, and not otherwise there at all.
+    #[cfg(feature = "devtools")]
+    pub fn devtools() -> ExtensionSet {
+        ExtensionSet::new().with(Devtools::new(), DEVTOOLS_GRANTS)
+    }
 
     /// Every first-party extension, in the order they register: the flow extension is the
     /// product's to configure and add ([`standard_with_flow`]).
@@ -123,6 +147,8 @@ pub mod first_party {
             .with(Settings, [caps::ENGINE_CONFIG_READ, caps::ENGINE_CONFIG_WRITE, caps::ENGINE_MCP, caps::ENGINE_INSPECT])
             .with(Plugins::default(), [caps::ENGINE_PLUGINS])
             .with(Devices, [caps::DEVICES_MANAGE])
+            // The usage ledger: fed every turn's and task's record, kept on this machine.
+            .with(Metrics::new(), [caps::SESSIONS_OBSERVE])
     }
 }
 
@@ -151,7 +177,7 @@ impl App {
     pub fn builder() -> AppBuilder {
         let builder = harnix_assembly::App::builder();
         #[cfg(feature = "proc")]
-        let builder = builder.child_entry("ext-proc", harnix_proc::entry);
+        let builder = builder.child_entry("ext-proc", harnix_pkg_proc::entry);
         builder
     }
 }

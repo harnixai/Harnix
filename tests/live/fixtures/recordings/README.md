@@ -41,8 +41,8 @@ something.
 | `flow-propose` | One turn of four calls: `TodoWrite` (which `harnix-testapp` guards as a write, so the flow refuses it), `flow_propose {kind: rework, to: propose}`, `flow_submit {done: true}`, a line of text. Made from `calls-a-native-tool` by hand |
 | `flow-shared` | Two turns in one session (`per_run`): each calls `flow_submit` with its own `step` and says a line; nothing between them — the memory extraction after a turn is an auxiliary call, matched by its purpose, and a recording without one makes the engine skip it. Made the same way |
 | `flow-main` | The run's main session of `demo-main` (`api/flow-main.spec.ts`): two turns, each `TodoWrite` (the write the station being worked on allows or not) and then `flow_submit` — `{text: "a draft"}`, then `{edited: true}`. Made from `flow-shared` by hand |
-| `flow-agent` | The main session of `demo-agent`: an `Agent` call with the task's tag as its description and no type, then `flow_submit {files: [README.md]}`. Made the same way |
-| `flow-asked` | The `edit` station of `demo-asked`: `TodoWrite` (which the station's policy asks a person about), then `flow_submit {edited: true}`. Made the same way |
+| `flow-agent` | The sub-agent of `demo-agent`'s station, which the host starts under the run's main session (`session.startAgent`); the main session itself calls no model. One call to `StructuredOutput` with `{files: [README.md]}`, then a line of text. Made from `flow-local` by hand: the tool input and the text differ |
+| `flow-asked` | The `edit` station of `demo-asked`: `TodoWrite` (which the station's policy asks a person about), then `flow_submit {edited: true}`. Made from `flow-shared` by hand |
 | `flow-write` | The `write` station of `demo-task` (`api/flow-task.spec.ts`): `Write {file_path: notes.txt}` — a relative path, so it lands in the task's project or worktree — then `flow_submit {written: true}`, then a line of text. Made from `flow-propose` by hand |
 | `flow-outside` | The `outside` station of `demo-outside` and `demo-outside-strict`: `Write` on `/tmp/harnix-flow-outside-probe.txt` — outside the project: refused under `auto`, held under `strict` — then `flow_submit {tried: true}`, then a line of text. Made the same way |
 | `flow-reserved` | The `reserved` station of `demo-reserved`: `Write {file_path: .harnix/notes.md}` — relative, into the project's data directory, outside the engine's `state/scratchpad`, `state/memory` that a task may write — refused under `auto` even under an `allow` over the whole workspace, then `flow_submit {tried: true}`, then a line of text. Made from `flow-outside` by hand |
@@ -62,6 +62,7 @@ something.
 | `app-board` | The showcase's `board {}`: its tool that asks the backend for its state with `host.call` (`tests/live/api/packages-backend.spec.ts`), then a line of text. Recorded |
 | `app-backend-session` | One call, text only: "The showcase's backend started this conversation." — the session the showcase's backend creates and prompts (`session.start`). Made from `app-echo`'s first request by a script |
 | `app-spawn-echo` | A spawned daemon's session calls `ext__example_showcase__echo {text: showcase-over-mcp}` — the showcase's tool, registered on the daemon's socket by this process — then a line of text. Made the same way |
+| `app-runext` | The model calls `RunExt {command: "showcase-steps step 1"}` — the showcase's plugin command, read-only, run without an ask (`tests/live/api/packages-agent-part.spec.ts`) — then a line of text. Made from `app-echo` by hand: only the tool, its input and the text differ |
 | `thinks-first` | "fixture ready" after a line of thinking that names it: the thinking row. The `says-ready` of before it was recorded again (Agix 0.1.0, the `code` scene), kept as it was because the provider of the recorded ones streams no thinking text. Hand-made in that sense: its requests are another scene's |
 | `says-markdown` | A reply in markdown: a `sh` code block, a table and a link — what the conversation draws of a reply. Recorded |
 | `asks-a-question` | The `code` scene's `AskUserQuestion` (header Color, options `r` red and `b` blue), answered `b`; then the model says "blue": the question card, and the answer told to every watcher (`ask_answered`). Recorded, its answer given by `api/recorded.ts` |
@@ -77,6 +78,8 @@ something.
   recording; a real recording would hold that round.
 - `streams-output`: the Monitor's lines go back to the model as turns of their own, as many as the
   timing makes, so no two recordings are alike; the hand-made one keeps the one call the suites expect.
+- `app-runext`: nothing stops recording it; it waits for a run of `record-fixture.mjs` on the binary
+  that hosts applications, the showcase installed, as `app-echo` was made.
 - `calls-a-native-tool`, the `flow-*` ones, `app-spawn-echo`, `app-backend-session`: the session is not
   one `record-fixture.mjs` makes — it lives on a template instance or a spawned daemon, or a flow's
   station or the showcase's backend creates and prompts it — and the flows' calls (`flow_submit` with

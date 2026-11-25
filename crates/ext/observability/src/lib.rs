@@ -88,8 +88,9 @@ impl Extension for Observability {
     }
 
     fn register(&self, r: &mut Registrar<'_, ()>) {
-        // A person's rows about one session: for the sessions of the space the call claims.
-        let session = || Access::device().scoped(RowScope::Session);
+        // A person's rows about one session: for the sessions of the space the call claims. Every
+        // read of a session's inside is kept in its timeline: it is worth going back for.
+        let session = || Access::device().scoped(RowScope::Session).consequential();
         r.method("trace")
             .access(session())
             .describe("every model call of a session's current run, oldest first, with the tool calls each asked for")
@@ -116,11 +117,11 @@ impl Extension for Observability {
                 answer(reader.turns(&session).await)
             });
         r.method("usage")
-            .access(Access::device())
+            .access(Access::device().consequential())
             .describe("what each Agent of each session has used this run (the latest, not a total); a sleeping instance is not woken, and what it read before is marked stale")
             .raw(|call, params| async move { usage(&call, &params).await });
         r.method("usage.daily")
-            .access(Access::device())
+            .access(Access::device().consequential())
             .describe("what the tree of Agents under each session used this run, per day and model, over the last `days` days (30; at most 366) at `tz_offset_min` east of UTC; wakes nothing, as usage")
             .raw(|call, params| async move { usage_daily(&call, &params).await });
         r.method("calls")
@@ -157,13 +158,13 @@ impl Extension for Observability {
                 .raw(move |call, params| async move { change(&call, &params, method, keys).await });
         }
         r.method("process")
-            .access(Access::device())
+            .access(Access::device().consequential())
             .describe("this process's versions, uptime, memory, threads and who is connected")
             .raw(|call: Call, _| async move { Ok(call.ext().process()?.to_json()) });
         r.topic("process").computed(Some(PROCESS_EVERY), Process);
         r.method("extensions.log")
-            .access(Access::device())
-            .describe("each extension's log, the newest lines: by extension, least level and after a line")
+            .access(Access::device().consequential())
+            .describe("each extension's log, the newest lines: by extension, session, turn, least level and after a line")
             .raw(|call: Call, params| async move { call.call("harnix.extensions.log", log_params(&params)).await });
         // Its UI package defines the usage summary's sections, for others to add theirs.
         for point in catalog::points_of("observability") {
@@ -177,7 +178,7 @@ impl Extension for Observability {
 /// to look into the process, and a device reads it here, through that grant.
 fn log_params(params: &Value) -> Value {
     let mut out = json!({});
-    for key in ["extension", "level", "after", "limit"] {
+    for key in ["extension", "session_id", "turn_id", "level", "after", "limit"] {
         if let Some(value) = params.get(key) {
             out[key] = value.clone();
         }
@@ -335,7 +336,9 @@ fn change_params(target: &Value, params: &Value, keys: &[&str]) -> Rpc<Value> {
 /// next call will carry, per block, its token counts estimated — with `measured`: what the provider
 /// counted for the last call that was made (`engine.session.get`'s `context`, read before the
 /// context), absent before the first one. The interface sizes the bar by the measured figure and only divides it by the
-/// estimates, so an estimate never passes for a count.
+/// estimates, so an estimate never passes for a count. `engine_session` carries what the same
+/// `engine.session.get` says of the session beside the context ([`engine_session`]). Each block
+/// the hub sent after the prompt says who gave it ([`name_host_blocks`]).
 async fn inspect_context(call: &Call, params: &Value) -> Rpc<Value> {
     let target = session_target(params)?;
     // Asked as the caller before anything else: the engine's `inspectContext` knows nothing of
@@ -349,7 +352,54 @@ async fn inspect_context(call: &Call, params: &Value) -> Rpc<Value> {
     if let (Some(measured), Some(obj)) = (measured, context.as_object_mut()) {
         obj.insert("measured".into(), measured);
     }
+    if let (Some(session), Some(obj)) = (engine_session(&info), context.as_object_mut()) {
+        obj.insert("engine_session".into(), session);
+    }
+    name_host_blocks(&mut context);
     Ok(context)
+}
+
+/// The blocks the hub sent after the prompt, in place: the engine says each came from the host
+/// (`{"host": "<name>"}`), the hub named each by who gave it, and that is the origin a reader is
+/// told — `{"harnix": "<ext>"}` for an extension's layer, `"session"` for the caller's own text,
+/// the name itself for anyone else. The engine counted each block's tokens itself.
+fn name_host_blocks(context: &mut Value) {
+    let Some(blocks) = context.get_mut("system").and_then(Value::as_array_mut) else { return };
+    for block in blocks {
+        let Some(name) = block.get("origin").and_then(|o| o.get("host")).and_then(Value::as_str) else { continue };
+        let origin = origin_of(block_source(name));
+        block["origin"] = origin;
+    }
+}
+
+/// The source a block was sent by: its name, the `.<n>` the hub gave a second block of one
+/// source taken off (no extension id has a segment starting with a digit).
+fn block_source(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((source, n)) if !source.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => source,
+        _ => name,
+    }
+}
+
+/// The origin a source names.
+fn origin_of(source: &str) -> Value {
+    match source.strip_prefix("harnix:") {
+        Some(ext) => json!({"harnix": ext}),
+        None => json!(source),
+    }
+}
+
+/// What `engine.session.get` says of the session that the context's reader wants beside it, each
+/// as the engine gave it: `scripts` (what its scripts did), `health` (its plugins' checks) and
+/// `usage` (what it has spent since it was created, its sub-agents' calls in, across restarts).
+/// A key the engine left out is left out — no scripts is not scripts that never ran — and with
+/// none of the three there is no `engine_session` at all.
+fn engine_session(info: &Value) -> Option<Value> {
+    let kept: serde_json::Map<String, Value> = ["scripts", "health", "usage"]
+        .into_iter()
+        .filter_map(|key| info.get(key).filter(|v| v.is_object()).map(|v| (key.to_string(), v.clone())))
+        .collect();
+    (!kept.is_empty()).then_some(Value::Object(kept))
 }
 
 /// The reader and the session of `{instance?, session_id, space?}`, once the engine has answered
@@ -446,9 +496,59 @@ mod tests {
     /// A read of the extension log passes on its filter and nothing else.
     #[test]
     fn a_log_read_passes_on_only_its_filter() {
-        let params = json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10, "space": "acme", "session_id": "S"});
-        assert_eq!(log_params(&params), json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10}));
+        let params = json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10, "space": "acme", "session_id": "S", "turn_id": "T"});
+        let passed = json!({"extension": "flow", "level": "warn", "after": 3, "limit": 10, "session_id": "S", "turn_id": "T"});
+        assert_eq!(log_params(&params), passed);
         assert_eq!(log_params(&json!({})), json!({}));
+    }
+
+    /// The engine's `scripts`, `health` and `usage` pass through as it gave them; a key it left out
+    /// stays out, and with none there is nothing to carry.
+    #[test]
+    fn the_sessions_scripts_health_and_usage_pass_through() {
+        let usage = json!({"input_tokens": 10, "output_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 5});
+        let scripts = json!({"calls": 2, "applied": 1, "no_change": 0, "failed": 1, "refused": 0, "dropped": 0, "recent": []});
+        let health = json!({"status": "ok", "checks": [{"name": "db", "status": "ok", "summary": "up"}]});
+        let info = json!({"session_id": "S", "context": {"tokens": 3}, "usage": usage, "scripts": scripts, "health": health});
+        assert_eq!(engine_session(&info), Some(json!({"usage": usage, "scripts": scripts, "health": health})));
+        assert_eq!(engine_session(&json!({"session_id": "S", "usage": usage})), Some(json!({"usage": usage})));
+        assert_eq!(engine_session(&json!({"session_id": "S", "context": {"tokens": 3}})), None);
+        assert_eq!(engine_session(&json!({"scripts": null})), None, "null is not a value");
+    }
+
+    /// The blocks the hub sent say who gave them, the engine's own counts kept; the engine's
+    /// other blocks stay as they were.
+    #[test]
+    fn the_hubs_blocks_say_who_gave_them() {
+        let block = |name: &str, origin: Value, tokens: u64| json!({"name": name, "role": "system", "origin": origin, "tokens": tokens, "text": "t"});
+        let mut context = json!({"system": [
+            block("scene.main", json!("scene"), 100),
+            block("config.prompt_append", json!("config"), 9),
+            block("host.harnix:flow", json!({"host": "harnix:flow"}), 3),
+            block("host.harnix:flow.2", json!({"host": "harnix:flow.2"}), 4),
+            block("host.harnix:example.showcase", json!({"host": "harnix:example.showcase"}), 5),
+            block("host.session", json!({"host": "session"}), 6),
+            block("host.scene", json!({"host": "scene"}), 7),
+            block("plugin.x", json!({"plugin": "x"}), 8),
+        ], "total_tokens": 142});
+        name_host_blocks(&mut context);
+        let origins: Vec<(&Value, u64)> = context["system"].as_array().unwrap().iter().map(|b| (&b["origin"], b["tokens"].as_u64().unwrap())).collect();
+        assert_eq!(
+            origins,
+            [
+                (&json!("scene"), 100),
+                (&json!("config"), 9),
+                (&json!({"harnix": "flow"}), 3),
+                (&json!({"harnix": "flow"}), 4),
+                (&json!({"harnix": "example.showcase"}), 5),
+                (&json!("session"), 6),
+                (&json!("scene"), 7),
+                (&json!({"plugin": "x"}), 8),
+            ]
+        );
+        assert_eq!(context["system"][3]["name"], "host.harnix:flow.2", "the engine's name is kept");
+        assert_eq!(context["total_tokens"], 142);
+        assert_eq!((block_source("session.10"), block_source("a.b"), block_source(".2"), block_source("x.")), ("session", "a.b", ".2", "x."));
     }
 
     /// The window starts at midnight where the caller is, `days - 1` days before today there.

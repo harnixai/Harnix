@@ -101,6 +101,15 @@ describe("the projects space's points", () => {
     expect(r.refusals()).toEqual([]);
   });
 
+  it("takes an installed package's surface on the home page's blocks and nowhere else", () => {
+    const r = new Registry();
+    r.activate(extension, () => register(r, fakeHost()));
+    expect(r.definitions().filter((d) => d.accepts).map((d) => [d.name, d.accepts])).toEqual([[HOME_PANELS, { surface: true }]]);
+    // The item kinds' shape is code (rows, subscribe, open): a declaration there is refused.
+    expect(r.register(PROJECT_ITEMS, { id: "acme.notes.x" }, "acme.notes", { declared: "surface" })).toBe(false);
+    expect(r.register(HOME_PANELS, { id: "acme.notes.x", title: () => "x", render: () => null }, "acme.notes", { declared: "surface" })).toBe(true);
+  });
+
   it("orders items and conversations together by activity, newest first, what says no time last", () => {
     const sessions = SESSIONS.map((s) => ({ ...s, archived: false })) as never;
     const kind = taskKind();

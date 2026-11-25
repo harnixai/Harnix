@@ -1,18 +1,34 @@
 /**
- * @harnix/plugins — the settings section for Agix plugins (the `plugins` extension's interface):
- * what is installed, each one switched on or off or removed, what it contributes to the interface,
- * and a .zip installed from this machine.
+ * @harnix/plugins — Agix plugins' part of the settings' Extensions section (the `plugins`
+ * extension's interface): a group listing what is installed, each one switched on or off or removed,
+ * and what it contributes to the interface; and the installer that takes a .zip from this machine.
+ * The section itself is the settings package's; this package fills its two points and imports
+ * nothing of it.
  */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorText } from "@harnix/core";
 import { SettingsRow, SettingsSection, SettingsValue, t, useSettingsReload, useT, type HostApi, type Registry } from "@harnix/react";
 
 /** The backend extension this is the interface of. */
 export const extension = "plugins";
 
+/** The points the settings package defines for its Extensions section, by name. */
+const GROUP = "settings.extensions.group";
+const INSTALLER = "settings.extensions.installer";
+
 export function register(r: Registry, host: HostApi): void {
-  r.register("settings.section", { id: "plugins", label: () => t("settings.nav.plugins"), render: () => <Plugins host={host} /> }, extension);
+  r.register(GROUP, { id: "plugins", order: 30, render: () => <Plugins host={host} /> }, extension);
+  r.register(
+    INSTALLER,
+    {
+      id: "plugins",
+      accepts: [".zip"],
+      hint: () => t("settings.pluginInstallHint"),
+      render: (file: File) => <Installer host={host} file={file} />,
+    },
+    extension,
+  );
 }
 
 interface PluginList {
@@ -39,7 +55,6 @@ function Plugins({ host }: { host: HostApi }) {
         const plugins = data.plugins ?? [];
         return (
           <>
-            <Installer host={host} />
             {!plugins.length ? <div className="hint">{t("settings.pluginsNone")}</div> : null}
             {plugins.map((plugin) => {
               const contributes = (data.contributes ?? []).find((c) => c.plugin === plugin.name);
@@ -88,11 +103,31 @@ function Plugins({ host }: { host: HostApi }) {
 }
 
 /* Agix fetches packages itself and has no upload channel; this sends the .zip up the bulk channel
- * and asks the engine to install it from where it landed. The file is not opened on this side. */
-function Installer({ host }: { host: HostApi }) {
+ * and asks the engine to install it from where it landed. The file is not opened on this side.
+ * The engine owns the disclosure, so it comes after the install, with the plugin switched off. */
+interface InstallStatus {
+  text: string;
+  disclosure?: string;
+  /** Set when the package is installed but switched off: the name to enable it by. */
+  disabled?: string;
+}
+
+function Installer({ host, file }: { host: HostApi; file: File }) {
   const t = useT();
-  const pick = useRef<HTMLInputElement>(null);
-  const [status, setStatus] = useState<{ text: string; disclosure?: string } | null>(null);
+  const reload = useSettingsReload();
+  const [status, setStatus] = useState<InstallStatus | null>(null);
+  const started = useRef(false);
+  const act = (method: string, params: unknown) =>
+    host
+      .call(method, params)
+      .then(reload)
+      .catch((e: unknown) => host.shell.notice(errorText(e), "error"));
+  // Once per picked file: the section mounts a fresh installer for each pick.
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void install(file);
+  }, []);
   const install = async (file: File) => {
     setStatus({ text: t("settings.pluginUploading", { name: file.name }) });
     try {
@@ -100,38 +135,38 @@ function Installer({ host }: { host: HostApi }) {
       const response = await fetch(grant.url, { method: "POST", body: file });
       if (!response.ok) throw new Error(await response.text());
       setStatus({ text: t("settings.pluginInstalling") });
-      const result = await host.call<{ message?: string; disclosure?: unknown }>("plugins.install", { path: grant.path, name: file.name });
+      const result = await host.call<{ message?: string; enabled?: boolean; disclosure?: unknown }>("plugins.install", { path: grant.path, name: file.name });
+      // The engine installs a package switched off; the person reads the disclosure first and enables it.
+      const named = result.disclosure && typeof result.disclosure === "object" ? (result.disclosure as { plugin?: unknown }).plugin : undefined;
+      const disabled = result.enabled === false && typeof named === "string" ? named : undefined;
       setStatus({
-        text: result.message || t("settings.pluginInstalled"),
+        text: result.enabled === false ? t("settings.pluginInstalledDisabled") : result.message || t("settings.pluginInstalled"),
         disclosure:
           result.disclosure == null ? undefined : typeof result.disclosure === "string" ? result.disclosure : JSON.stringify(result.disclosure, null, 2),
+        disabled,
       });
+      reload();
     } catch (e) {
       setStatus({ text: errorText(e) });
     }
   };
+  if (!status) return null;
   return (
-    <div>
-      <input
-        ref={pick}
-        type="file"
-        accept=".zip"
-        hidden
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) void install(file);
-        }}
-      />
-      <button type="button" className="btn sm outline" onClick={() => pick.current?.click()}>
-        {t("settings.pluginInstall")}
-      </button>
-      <div className="hint">{t("settings.pluginInstallHint")}</div>
-      {status ? (
-        <div className="hint">
-          {status.text}
-          {status.disclosure ? <pre>{status.disclosure}</pre> : null}
-        </div>
+    <div className="hint" data-testid="plugin-install-status">
+      {status.text}
+      {status.disclosure ? <pre>{status.disclosure}</pre> : null}
+      {status.disabled ? (
+        <button
+          type="button"
+          className="btn sm outline"
+          data-testid="plugin-enable-installed"
+          onClick={() => {
+            const name = status.disabled as string;
+            void act("plugins.enable", { name }).then(() => setStatus({ text: t("settings.pluginEnabled", { name }) }));
+          }}
+        >
+          {t("settings.pluginEnable")}
+        </button>
       ) : null}
     </div>
   );

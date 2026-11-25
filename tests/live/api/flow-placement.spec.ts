@@ -36,7 +36,7 @@ test.beforeAll(async () => {
     seed: (scratch) => {
       const root = join(scratch, "home", ".harnix", "instances", "bypass-box");
       mkdirSync(root, { recursive: true });
-      writeFileSync(join(root, "settings.json"), JSON.stringify({ permission_mode: "bypassPermissions" }));
+      writeFileSync(join(root, "settings.json"), JSON.stringify({ permissions: { mode: "bypassPermissions" } }));
     },
   });
 });

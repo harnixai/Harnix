@@ -8,7 +8,7 @@
 > 定时（§9），首页上别的包的区块（§10），流程 space（§11），设置里的诊断（§12）。用词照 [术语](glossary.md)；扩展接口见 [Harnix 扩展](harnix-ext.md)。
 >
 > 本文照代码写：后端在 `crates/ext/harnix-app/src/`（`lib.rs`、`workspaces.rs`、`files.rs`、`project.rs`、`export.rs`、`store.rs`），界面在
-> `ui/packages/harnix-app/src/`（`index.tsx`、`home.tsx`、`sessions.tsx`、`projects.tsx`、`items.ts`、`overview.tsx`、`inbox.tsx`、`sidebar.tsx`、`dialogs.tsx`、`store.ts`），一轮的改动由中枢记（`crates/hub/src/changes.rs`），外壳的菜单、层与新对话页在
+> `ui/packages/harnix-app/src/`（`index.tsx`、`home.tsx`、`sessions.tsx`、`projects.tsx`、`items.ts`、`overview.tsx`、`inbox.tsx`、`sidebar.tsx`、`dialogs.tsx`、`store.ts`），一轮的改动由中枢记（`crates/hub/src/record/changes.rs`），外壳的菜单、层与新对话页在
 > `ui/packages/shell/src/`（`Menu.tsx`、`Shell.tsx`、`dialogs.tsx`、`settings.tsx`；层与菜单的底子在 `ui/packages/react/src/layers.ts`），profile 在
 > `crates/assembly/src/profile.rs`，定时（§9）在 `crates/ext/schedule/src/`，观测在 `crates/ext/observability/` 与 `ui/packages/observability/`，
 > 流程的界面在 `ui/packages/flow/`。对不上时以代码为准。
@@ -61,6 +61,13 @@ Harnix 自己发布的二进制 `harnix`（`crates/cli`）链进全部第一方�
 **中区的视图**：会话打开时中区顶上是「对话 | 轨迹」的切换（贡献点 `conversation.view`，[Harnix 扩展](harnix-ext.md) §22.10）。对话是缺省；
 轨迹是 `@harnix/observability` 注册的，把这个会话记录下来的每一次模型调用按轮列成一张表，带时间概览与检查器。每个会话各记自己的选择，刷新后还在；
 产品没链 `observability` 就没有切换。
+开发工具在（profile 写了 `[dev] devtools = true`）时，检查器的标题行多一个「改了重发」：把这次调用带到开发工具的「重跑调用」，
+换掉或去掉系统块、删掉消息后重发给真实的 provider，看新旧回答的差异（[应用开发](app-development.md)）；不写录像、不改会话。
+
+轨迹工具栏上的「这一轮」打开一块时间线面板，画当前打开（没有就是最近一次点过）那一轮的所有调用：横轴是调用在这一轮里的序号，纵轴是输入 token
+（本次输入、缓存写、缓存读叠在一起），按谁发的着色——本会话自己的循环、子 Agent（`parent_session_id` 有值）、轮外的旁路调用（`purpose` 有值：压缩、记忆、起名）。
+柱子上方是事件点：压缩（`purpose` 为 `compact`）、provider 切换（本会话相邻两次调用的 provider 不同）、缓存断点（相邻两次本会话的循环调用，
+系统块的指纹从某一块起不同，且后一次写了缓存；行里只有指纹，所以以此代替检查器里按全文比的 `cacheBreak`）。点一根柱子在检查器里打开那次调用。
 
 **会话头**一行：状态点（等你、正在跑一轮、空闲、打不开）、会话名与它的菜单、space、场景、上下文环（和输入框旁边的是同一个，读会话自己的 `context`）、
 这一轮的用量。
@@ -126,7 +133,7 @@ Harnix 自己发布的二进制 `harnix`（`crates/cli`）链进全部第一方�
 一个项目自己的设置（`<项目>/.harnix/` 下的设置、agent 类型、hook 脚本，项目里的 skill）是仓库内容。引擎缺省**不信任**项目：
 没受信的项目只能收紧设置，它自己的 hook、MCP 服务器、比下面几层更宽的权限与沙箱、自己的 provider 与模型端点、遥测去向、
 更宽的插件、替换同名类型的 agent、带命令的 skill 都被扣下，不生效。信任是**项目根**的属性，引擎记在全局层的
-`settings.local.json`（`project_trust.trusted`）里，和场景无关。
+`app.trusted_projects` 里，和场景无关。
 
 - **项目菜单「信任这个项目…」**：先重读这个项目的状态，在对话框里按类列出信任之后会开始生效的东西（每类后面是它点名的
   MCP 服务器、agent 类型、规则……），确认了才写。已受信的项目菜单里是「不再信任这个项目」，不用确认：它只删指向这个目录的那一条；
@@ -155,9 +162,9 @@ Harnix 自己发布的二进制 `harnix`（`crates/cli`）链进全部第一方�
   "trust_source": "default",                // default | user | host（从这里信任的）| null
   "matched": null,                          // 信任它的那条 project_trust.trusted
   "default": "untrusted",
-  "requires_trust": ["hooks_config", "mcp_servers.github"],   // 引擎说要信任才生效的键，信不信都列
-  "items": [ { "key": "hooks_config", "category": "hooks", "name": null },
-             { "key": "mcp_servers.github", "category": "mcp", "name": "github" } ],
+  "requires_trust": ["hooks", "mcp.servers.github"],   // 引擎说要信任才生效的键，信不信都列
+  "items": [ { "key": "hooks", "category": "hooks", "name": null },
+             { "key": "mcp.servers.github", "category": "mcp", "name": "github" } ],
   "categories": ["hooks", "mcp"],           // items 里有的类，按下面的顺序
   "withheld": [ … ] }                       // 现在被扣下的：untrusted 时就是 items，否则为空
 ```
@@ -314,12 +321,13 @@ r.register("harnix-app.project.items", {
   `[shell] model_switch`，profile 不写时是产品自己的缺省（`AppBuilder::model_switch`，[Harnix 扩展](harnix-ext.md) §17.1）：`harnix` 二进制缺省开着，
   写 `model_switch = false` 关掉；库的缺省是关，应用不说就把换模型留给设置页。
   同一个菜单下面是这个会话的推理强度（`low` … `max`）与思考开关（`auto` / `off` / `on`），「随设置」是没有会话自己的值；
-  新会话的输入框里选的，建会话时经 `options.effort`、`options.thinking_mode` 给。
+  新会话的输入框里选的，建会话时经会话自己的设置层 `options.settings.model.effort`、`options.settings.model.thinking` 给。
+  改推理强度或思考开关要引擎重建会话：这一轮还在跑、或有后台任务时引擎拒绝（`SESSION_BUSY`），页面说明原因，等它停下再改。
 - **权限模式**：输入框里模型前面的权限按钮显示会话此刻所在的模式（询问、自动接受编辑、规划：只读、不询问、完全放行），菜单里换一个
   经 `harnix.session.setPermissionMode` **立即生效**，正在跑的一轮后面的工具调用也照新模式判，只对前台 space 的会话。设置不允许那么宽时
   引擎把它夹到设置允许的最宽处：页面说一句「设置只允许这个会话到……」，按钮与菜单也标出来，直到模式再变。显示的模式跟着引擎的变化走，
   模型自己进出 plan（`EnterPlanMode` / `ExitPlanMode`）、别的页面换的都一样。新会话的输入框里也有它，「随设置」是不另给，选了的建会话时经
-  `options.permission_mode` 给。
+  `options.settings.permissions.mode` 给。
 
 ### 4.1 首次运行
 
@@ -327,9 +335,9 @@ r.register("harnix-app.project.items", {
 
 | 卡（`home.card` 的 id） | 谁的 | 什么时候算做完 | 没做完时 |
 |---|---|---|---|
-| 模型（`settings.setup.model`，`order` 10） | `@harnix/settings` | `harnix.hello` 说有模型可用：配了 provider，或引擎启动时带着 `ANTHROPIC_*` 的密钥（同输入框上的「配置模型」提示；读不到 provider 时算有）。卡画出来时读一次，此后每关一次对话框（设置页就是在对话框里配的）再读 | 说还没有模型，「打开模型设置」到设置 · 模型与凭据 |
+| 模型（`settings.setup.model`，`order` 10） | `@harnix/settings` | `harnix.hello` 说有模型可用：引擎路由里的第一个 provider（`model.order` 的第一个；没配 provider 时是引擎自带的 `anthropic`）拿得到密钥（同输入框上的「配置模型」提示）。卡画出来时读一次，此后每关一次对话框（设置页就是在对话框里配的）再读 | 说还没有模型，「打开模型设置」到设置 · 模型与凭据 |
 | 项目（`harnix-app.setup.project`，20） | `@harnix/harnix-app` | `harnix-app.workspaces.list` 里有项目 | 说会话可以跑在一个项目（目录）里，「新建或选择项目…」打开添加项目的对话框（§3）；做完了是「打开项目」：到项目 space 并展开它 |
-| 场景与权限（`harnix-app.setup.scene`，30） | `@harnix/harnix-app` | 没有可读的完成状态：读过、点「知道了」或关掉就算 | 各一行：新会话缺省的场景（`hello.engine.scene` 和它的说明），缺省的权限模式（引擎设置的 `permission_mode`，经 `settings.describe` 按缺省场景读，读不到是 `default`）和它意味着什么。`code` 在、又不是缺省场景时，加一行推荐它，「用 code 新建会话…」打开停在 `code` 上的新会话对话框；「选场景与权限新建…」打开新会话对话框；「更改缺省…」到设置的权限一节 |
+| 场景与权限（`harnix-app.setup.scene`，30） | `@harnix/harnix-app` | 没有可读的完成状态：读过、点「知道了」或关掉就算 | 各一行：新会话缺省的场景（`hello.engine.scene` 和它的说明），缺省的权限模式（引擎设置的 `permissions.mode`，经 `settings.describe` 按缺省场景读，读不到是 `default`）和它意味着什么。`code` 在、又不是缺省场景时，加一行推荐它，「用 code 新建会话…」打开停在 `code` 上的新会话对话框；「选场景与权限新建…」打开新会话对话框；「更改缺省…」到设置的权限一节 |
 
 - **做完的一步**：这一页看着它从没做完变成做完的，画成做完（一个勾，模型那步写出新会话用的模型）；页面起来时就已经做完的，不画。
 - **关掉**：每张卡右上角的「不再显示」。关掉的记在这个浏览器的 `localStorage`（`harnix.setup.dismissed`，卡的 id 的数组），以后不再画。
@@ -375,7 +383,7 @@ r.register("harnix-app.project.items", {
 | 限流、服务过载、连不上或超时 | `rate_limited`、`overloaded`、`model_unavailable` | 对话里的一行 | 等一会儿再发（服务给了等多久就说几秒）；限流时服务自己的说明（哪个额度、几点恢复）摘要跟在后面（`serviceSaid`：压成一行，至多 160 字）；连不上时检查网络与代理 |
 | 对话超出上下文 | `context_too_long` | 对话里的一行 | 压缩对话或新开会话 |
 | 引擎的连接中途断了、实例不可达 | `engine_down`、`instance_unavailable` | 对话里的一行；发送被拒时在通知里 | 稍等再发；一直不恢复看 设置 · 诊断 |
-| 扩展包的后端陷阱或没有启动 | 扩展不可用（`extension_unavailable`） | 设置 · 扩展包 里该包的状态行（带原因）；工具的失败在工具行；界面面板在它自己的失败页 | 看原因与扩展日志，修好后停用再启用；面板上有「重新加载」「再试一次」 |
+| 扩展包的后端陷阱或没有启动 | 扩展不可用（`extension_unavailable`） | 设置 · 扩展 里「扩展包」组中该包的状态行（带原因）；工具的失败在工具行；界面面板在它自己的失败页 | 看原因与扩展日志，修好后停用再启用；面板上有「重新加载」「再试一次」 |
 | 流程的站的门禁没过 | 站的状态「未满足」 | 流程的站面板的「尚未满足」，每项的原因逐条列出 | 退回重做，或由人写明理由放行；命令门禁的完整输出在运行目录的 `gate-*.log` |
 
 对话里认得的失败带一个入口时，入口走宿主的 `settings.open("models")`；没有宿主的对话（`@harnix/react` 单独用）只说话、不画入口。
@@ -535,7 +543,7 @@ transcript 里没有 diff。所以**一轮结束时，中枢把这一轮写过�
 
 | 方法 | 参数 | 答 |
 |---|---|---|
-| `observability.context` | `{instance?, session_id, space?}` | 引擎的 `inspectContext`：下一次调用要带的系统块（来源、正文、估算的 token）、工具表、消息，压缩阈值；另带 `measured`，上一次调用 provider 实测的数 |
+| `observability.context` | `{instance?, session_id, space?}` | 引擎的 `inspectContext`：下一次调用要带的系统块（来源、正文、估算的 token）、工具表、消息，压缩阈值；另带 `measured`，上一次调用 provider 实测的数；`engine_session`：同一次 `engine.session.get` 里的 `scripts`、`health`、`usage`，引擎没给的键不带，三个都没有就没有这个键 |
 | `observability.tasks.output` | `{instance?, session_id, space?, task_id, tail_bytes?, from_byte?}` | 引擎的 `taskOutput`：一个后台任务的输出，整份、末尾或从某个字节起；`{output, from_byte, next_byte, dropped, final}` |
 | `observability.tasks.stop` | `{instance?, session_id, space?, task_id}` | 引擎的 `stopTask`：Shell 命令连同它的进程组结束，子 Agent 在下一个检查点停下；`{stopped}`，没有这个任务或它已经结束是 `false` |
 
@@ -545,11 +553,23 @@ transcript 里没有 diff。所以**一轮结束时，中枢把这一轮写过�
 | 部分 | 从哪来 |
 |---|---|
 | 系统、工具、消息的比例，实测（上一次调用）与估算（下一次），压缩阈值；每个系统块的来源与正文，工具表（`@harnix/react` 的 `ContextReport`） | `observability.context` |
+| 脚本：调用、采纳、无改动、失败、拒绝各几次，最近没生效（失败、拒绝）的那几次的点、脚本与原因；只有绑了脚本的会话才有 | `observability.context` 的 `engine_session.scripts` |
+| 插件健康：插件注册的检查各自的状态与摘要，标题是最差的一项；只有插件注册了检查的会话才有 | `engine_session.health` |
+| 会话累计用量：四项与合计，从会话创建起，跨重启，含子 Agent 与旁路调用；会话在内存里时才有 | `engine_session.usage` |
 | 生效的技能与钩子；技能标来源层，引擎用户层的分开标「全局」「场景」（`user_tier`），悬停是说明和读它的目录 | `harnix.session.skills`、`harnix.session.hooks` |
 | 每个 MCP 服务器的工具与指令 | `settings.mcp.context` |
 | 被项目信任扣下的项，带「信任这个项目」（§3.1） | `harnix-app.sessions.projectStatus` |
 
 这个会话一轮结束后、项目的信任变了（主题 `harnix-app.trust`）时，各部分重读。
+
+**追加段按来源分块。** 中枢把追加在提示词后的内容一个来源一块发给引擎（建会话的 `options.settings.prompt.append` 与 `session.setPrompt` 的
+`append` 都是 `[{name, text}]`）：会话所在场景层的各块（基层在前；扩展的块由宿主记成 `harnix:<扩展 id>`，没人说来源的叫 `scene`），
+最后是调用方自己的文本（`harnix.session.setPrompt` 的 `append`，叫 `session`）。块名就是来源，引擎不收的字符换成 `_`，同名的第二块起加 `.2`、`.3`……；
+空白的块不发。引擎把每块列成 `host.<名>`、来源 `{"host": "<名>"}`，token 各自估。`observability.context` 把这些块的来源改写成
+`{"harnix": "<扩展 id>"}` 或 `"session"`（去掉序号；别的照名字），块名与 token 照引擎的。managed 层或设置文件追加的仍是引擎自己的块
+（`config.prompt_append` 或 `config.<名>`），不改。轨迹里同一块的 `source` 是 `host.<名>`。
+
+**用量**页签另显示最近一轮的三份拆分：这一轮自己的调用、旁路调用、子 Agent，取自页签开着时收到的 `turn_complete` 帧的 `usage_breakdown`（老引擎没有这个键就不显示）。
 
 **输出**（`sidebar.tab`，`kind: "output"`，`multiple` 且 `keepMounted`，地址 `harnix-resource://output/<实例>/<会话>/<任务>`）：一个后台 Shell 或监视器一个页签，
 从对话里 `Bash`、`Monitor` 工具行的「查看输出」打开（`session.action` 的 `observability.output`，`at: ["tool"]`）。只读：先读末尾（`observability.tasks.output`），
@@ -601,6 +621,11 @@ product_id = "harnix"     # 程序自己的目录 ~/.<product_id>，也是项目
 Harnix app 的项目在项目根 `projects_dir`（`--data-dir`，缺省 `$HARNIX_DATA_DIR`，再缺省 `~/Documents`）里，工作区登记、归档、偏好在 `~/.<product_id>/ext/harnix-app/data/state.json`，会话标题在引擎里，
 对话在 `main` 的引擎目录（`~/.<product_id>/engine/`）里。
 
+模型 provider 的密钥不在任何设置文件里：设置页「模型与凭据」把它存进产品的密钥库，引擎给一个 provider 建客户端时，它的
+`api_key_env` 指的环境变量里没有，就向密钥库要。密钥库在 macOS 上是登录钥匙串（服务名「`<产品名> model providers`」，账户是
+provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）；状态目录被 `HARNIX_STATE_DIR` 挪走时（测试、第二份副本）
+一律用那份文件，不读写这个人自己的钥匙串。页面只知道存没存（`key_saved`）与引擎有没有拿到（`credential_present`），从不读回密钥。
+
 ### 7.3 `harnix.hello` 里的 `shell`
 
 外壳不读 profile，读握手之后 `harnix.hello` 的 `shell`：`brand {name, icon, product_id, project_dir}`、`runtime_modules`、`new_session`、
@@ -630,13 +655,22 @@ Harnix app 的项目在项目根 `projects_dir`（`--data-dir`，缺省 `$HARNIX
 **设置文件**：「引擎」「隐私」「高级」节列出各层 `settings.json` 的路径并带「复制路径」。没有新增在系统里定位文件的特权接口，
 由人用自己的编辑器或文件管理器打开。
 
-**隐私**：遥测是引擎对自己做了什么的记录，每个会话一个 JSONL，有项目的会话写在项目的 `.harnix/state/telemetry/` 下（随 `state/` 不进仓库），没有项目的写在引擎数据目录的 `telemetry/` 下，不含提示词、消息文本和工具的输入输出
-（`agix/docs/telemetry.md`）。字段 `telemetry_enabled` 与 `telemetry_url`（OTLP 端点，只有带导出支持的引擎才用）只写全局层，项目没有发言权。
+**隐私**：遥测是引擎对自己做了什么的记录，每个会话一个 JSONL，有项目的会话写在项目的 `.agix/state/telemetry/` 下（随 `state/` 不进仓库），没有项目的写在引擎数据目录的 `state/telemetry/` 下，不含提示词、消息文本和工具的输入输出
+（`agix/docs/telemetry.md`）。字段 `telemetry.enabled` 与 `telemetry.otlp_endpoint`（OTLP 端点，只有带 `otel` feature 编译的应用才用，`harnix.hello` 的 `engine.features` 列出它；没有时设置页把该字段画成禁用并写明原因）只写全局层，项目没有发言权。
+Harnix 不读这些文件；它自己的指标账本是另一件事（下）。
+
+**用量记账**（第一方扩展 `metrics`，`standard()` 里有，授予 `sessions.observe`；界面是 `@harnix/observability` 的「用量记账」一节，产品有这个扩展才有）：
+中枢每一轮收尾、每件任务完成时记一条无内容的记录，`metrics` 拆成 `turn` / `step` / `tool` / `task` 行，追加到它自己数据目录下按 UTC 日一个的文件
+（`<状态目录>/ext/metrics/data/YYYY-MM-DD.jsonl`，在实例的状态目录下，**不进项目**）。行里只有名字、次数、token、耗时、模型与 provider、场景、
+发起方、项目路径（本机的路径，不出本机），没有提示词、消息文本和工具的输入输出。**缺省开**，留 90 天（`[ext.metrics] enabled`、`retention_days`；
+启动时与跨天时删掉更早的文件）。这一节能关掉它（关了不再记新的，已记的留到过期）、改保留天数（`metrics.configure`，人的选择写在同一目录的
+`settings.json`，压过 profile；恢复缺省就交还 profile），看从哪天开始记、存了多少、在哪，「清除记账」删掉全部（`metrics.clear`，先确认）。
+删会话、删运行不删用量记账，只有清除才删。
 引擎自己的缺省是开；**Harnix 的缺省是关**：实例建起来（非 attach 的承载方式，主实例 `main` 也在内）时，`harnix-instance` 在该实例全局层的 `settings.json`
-里缺 `telemetry_enabled` 就写 `false`（`crates/instance/src/defaults.rs`），已有值（开或关）不动，其余内容不动。
+里缺 `telemetry.enabled` 就写 `false`（`harnix_engine::tiers`），已有值（开或关）不动，其余内容不动。
 人在设置页里「清除」这一项后，下次启动会再写一次 `false`。
 
-**高级**：压缩（`compaction`）、执行参数（`execution`）、hooks（`hooks_config`）、团队（`team`）、检查点（`checkpoints`）的当前值，
+**高级**：压缩（`compaction`）、轮次（`turn`）、子 Agent（`agents`）、hooks（`hooks`）、团队（`team`）、检查点（`checkpoints`）的当前值，
 按引擎实际使用的值显示，并说哪一层写了它；没有任何一层写的，说是引擎缺省。这些字段声明为 `json` 类型、没有可写的层，
 `settings.write` 在任何层都拒绝；要改就改文件。hooks 只显示每个事件有几条，不显示每条跑什么（hook 里可能带凭据）。
 Agent 循环内部的参数不做表单。
@@ -659,6 +693,23 @@ Agent 循环内部的参数不做表单。
 每一层都经引擎写（`engine.mcp.addServer / updateServer / removeServer / setEnabled {tier}`），扩展自己不写文件：引擎在那一层目录的锁下写，值进那一层的
 `settings.local.json`（0600，不提交），其余进 `settings.json`，写完只对这一个服务器对账。项目层的服务器在项目没受信时引擎拒绝，什么都不写（先在项目菜单里信任它）。
 状态是引擎对这一对 (项目, 场景) 说的（`engine.mcp.status {project_root, scene}`）；这一对还没有会话连过时，引擎不为列表启动它们，状态是「第一个会话时连接」。
+
+### 7.6 设置页：扩展
+
+一个人只看到一份「扩展」清单，分三组：**内置**（编进产品的原生扩展，`harnix.hello` 的 `extensions` 里 `trust` 为 `origin` 的，只读，没有操作）、
+**扩展包**（`@harnix/packages`：已安装的与商店的，启停、更新、卸载、清数据；装的时候先披露、同意后才装）、**Agix 插件**（`@harnix/plugins`：
+装好的启停、卸载与它们给界面带来的东西；引擎负责披露，所以先装、装完处于停用，读过披露再启用）。两个后端仍是两个，各自的安装流程与披露顺序不变，只是界面合成一节。
+
+这一节是 `@harnix/settings` 的（节 id `extensions`），它定义两个点，别的包往里放，三个包互不引用对方的内部：
+
+| 点 | 形状 | 谁填 |
+|---|---|---|
+| `settings.extensions.group` | `id`、`order?`、`render()` | 一组：`packages`（order 20）、`plugins`（order 30）；内置组由这一节自己画，排在最前 |
+| `settings.extensions.installer` | `id`、`accepts`（带点的小写后缀）、`hint?()`、`render(file)` | 一种安装：`plugins` 收 `.zip` |
+
+节顶上一个「安装…」按钮：人选一个文件，按后缀交给 `accepts` 里有它的那个安装流程，`render(file)` 的组件接着跑它自己的上传、披露与同意；
+没有流程认这个后缀就在通知里说收哪些。构建里没带某个包，它的组或安装就不出现。目前 `.hxext` 没有安装流程挂上来：
+`packages.installFile` 要的是宿主上的路径，扩展包后端还没有上传通道，所以扩展包仍从商店装。
 
 ## 8. 它是怎么用框架做的
 
@@ -782,7 +833,7 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 | 30 | 最近会话 | `harnix-app.sessions` | 会话 space 最近活动的 8 个（归档的不列），在跑的带点，有项目的写项目名；点了到所属 space 打开（`host.session.open(…, {switchSpace: true})`）；「全部会话」到会话 space |
 | 40 | 最近任务 | `flow.tasks`（`@harnix/flow`） | 全部项目的任务（试运行不算）：运行中、等待、已结束各几个；最近活动的 8 个，同项目概况的任务行（§3.2），后面写项目名；点了照 §3.2 打开 |
 | 50 | 定时 | `schedule.all`（`@harnix/schedule`），`wide` | 这个进程里全部的定时（§10.2） |
-| 60 | 用量 | `observability.summary`（`@harnix/observability`），`wide` | 最近 30 天的用量汇总（§10.3） |
+| 60 | 用量 | `observability.summary`（`@harnix/observability`），`wide` | 最近 30 天的用量汇总：有用量记账时是实际用了多少，否则是录像里的（§10.3） |
 
 产品没链某个扩展，它那一块就不在；没有 `harnix-app` 就没有首页，别的包往这个点里注册时给的 `orElse` 什么都不做。
 
@@ -824,31 +875,51 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 
 ### 10.3 用量
 
-`@harnix/observability` 的 `observability.summary`（组件 `UsageSummaryTab`）：**最近 30 天里每个会话用了多少**，从录像里读。
+`@harnix/observability` 的 `observability.summary`（组件 `UsageSummaryTab`）：**最近 30 天用了多少**。数从哪里来，看产品有没有用量记账（§7.4）：
+`harnix.hello` 的扩展列表里有启用的 `metrics` 就读记账，否则读录像；记账答不上来（方法被拒、出错）也退回录像。
 
-**读谁**：每台实例（主题 `harnix.instances`）列出的主 Agent（`harnix.instances.sessions {instance}`）里，`last_active` 落在这 30 天里的
+**读记账时**（`metrics.usage`、`metrics.tools`）：抬头写「实际用了多少（记账开始以后，某日起）」——是这 30 天里**实际**用掉的，但只从记账开始那天算起。
+`metrics.usage {days: 30, tz_offset_min, by: [维度]}` 按天、项目、模型、provider、场景各问一次，`metrics.tools {days: 30, tz_offset_min}` 问一次。
+
+- **口径**：每一轮结束时记一次，它的 `usage` 是引擎对这一轮的全部（自己的调用、旁路调用、它起的子 Agent，后台的算到这一轮结束为止）；
+  某一轮的工具调用起的任务已在这一轮里，不再算；不属于哪一轮的任务（宿主自己起的子 Agent，如流程的子 Agent 站）单算一份。
+  一轮算在它**结束**的那天，日界按这台设备的时区。链路断过的一轮（`partial`）合计照常算，明细可能不全。
+- **合计**之下一行是 `usage_breakdown` 的拆分：轮次自己的调用、旁路调用、它们的子 Agent、不属于哪一轮的子 Agent、引擎没拆分的。
+  记账漏了记录（读得太慢，中枢那边丢了）时写明漏了几条、合计少了它们；记账关着时写明不再记新的。
+- **按模型、按 provider**：一轮的每一步（主循环的一次调用）记着谁答的；一轮超出各步的那部分（旁路、子 Agent）归在「（未写明）」，所以各行加起来仍等于合计。
+- 表：按项目、按模型、按 provider、按场景、按天（列同下），以及「慢工具」：按 p95 从慢到快的至多 10 个工具，列是次数、失败率（悬停是失败次数）、p50、p95。
+
+**读录像时**：每台实例（主题 `harnix.instances`）列出的主 Agent（`harnix.instances.sessions {instance}`）里，`last_active` 落在这 30 天里的
 （没写 `last_active` 的也问）。按实例、一次至多 200 个调 `observability.usage.daily {instance, session_ids, days: 30, tz_offset_min}`，
 `tz_offset_min` 是这台设备此刻在 UTC 以东多少分钟：一次调用算在它发出的那天，日界按这台设备的时区。每个会话的数含它下面的子 Agent，
-一个会话只属于它所在的项目（会话行的 `project_root`）。画出来时读一次，「重新读」再读；不跟着轮次自己刷新。
+一个会话只属于它所在的项目（会话行的 `project_root`）。读不到的实例（连不上、重启中）在合计下面点名，其余照常；休眠的模式 3 进程不为这个叫醒，
+给的是之前读过的数，页面说有几个会话是这样。录像只覆盖会话最近一次运行（daemon 重启后录像重写），更早的运行用掉的不在里面，所以这不是
+「这 30 天一共用了多少」，而是「这些会话现在的录像里、落在这 30 天的那部分」。读者另记每个会话按天按模型的合计（每个时区偏移各一份，
+至多 1024 份，只在内存里）：链路没见到这个会话再有动静，就不再读它的录像。
+
+两种来源画法相同：画出来时读一次，「重新读」再读；不跟着轮次自己刷新。
 
 | 部分 | 是什么 |
 |---|---|
-| 合计 | 会话（有调用落在这些天里的）、调用（轮次的调用，`+N` 是轮次之外的：压缩、记忆、标题）、token 合计、输入、输出、缓存读、缓存写、模型用时 |
+| 合计 | 会话、调用（录像时 `+N` 是轮次之外的：压缩、记忆、标题）、token 合计、输入、输出、缓存读、缓存写、模型用时 |
 | 每天的 token | 30 根竖条，一天一根，高度按最多的那天折算，没调用的那天只留底线；悬停是那天的 token 与调用数 |
-| 按项目、按模型、按天 | 三张表，列是名字、会话、调用、输入、输出、缓存读、缓存写、合计、模型用时；点表头按那一列排，再点反过来（数字列先从大到小）。没有项目的会话归在「（无项目）」，录像没写模型的归在「（未写明）」；按天只列有调用的那几天 |
+| 按项目、按模型、按天 | 三张表，列是名字、会话、调用、输入、输出、缓存读、缓存写、合计、模型用时；点表头按那一列排，再点反过来（数字列先从大到小）。没有项目的会话归在「（无项目）」，没写模型的归在「（未写明）」；按天只列有调用的那几天 |
+| 按 provider、按场景、慢工具 | 只在读记账时有（上） |
 | 别的包加的区块 | 贡献点 `observability.usage.section`（见下），按 `order` |
-
-读不到的实例（连不上、重启中）在合计下面点名，其余照常；休眠的模式 3 进程不为这个叫醒，给的是之前读过的数，页面说有几个会话是这样。
-
-**数的口径**：录像只覆盖会话最近一次运行（daemon 重启后录像重写），更早的运行用掉的不在里面，所以这不是「这 30 天一共用了多少」，而是「这些会话现在的录像里、
-落在这 30 天的那部分」。读者另记每个会话按天按模型的合计（每个时区偏移各一份，至多 1024 份，只在内存里）：链路没见到这个会话
-再有动静，就不再读它的录像。
 
 **区块**：`@harnix/observability` 定义贡献点 `observability.usage.section`（呈现，`{id, title(), order?, render(context)}`，
 `context` 是 `{since, days}`：`since` 是第一天零点的毫秒数），别的包往里加自己那一份，汇总不认识它们。`@harnix/flow` 加「按流程」：
-`flow.list {limit: 2000}` 读最新的运行，`created_at` 不早于 `since` 的、不是试运行的，按流程加起来——运行数（没全结束时括号里是结束了的）、
-轮数、四项 token 与合计（运行记录里各站的轮次报上来的，含重试）、运行时长（结束了的运行从开始到结束，含等人的时间）。这一份来自流程自己的
-运行记录，和上面的录像是两本账：流程的会话也在上面的表里。
+`flow.list {limit: 2000}` 读最新的运行，不是试运行的按流程加起来——运行数（没全结束时括号里是结束了的）、
+轮数、四项 token 与合计、运行时长（结束了的运行从开始到结束，含等人的时间）。token 从哪里来，和上面的汇总一样看有没有用量记账：
+
+- **有记账**（`harnix.hello` 的扩展列表里有启用的 `metrics`）：说明写「实际用了多少（记账开始以后）」。运行列表里每条带着它记录里的会话
+  （`RunSummary.sessions`：主会话、每个工作项的会话、宿主起的子 Agent 各自的会话），取不早于 `since` 才结束的运行（新的在前）的会话，
+  调**一次** `metrics.usage {days, tz_offset_min, by: ["session"], filter: {session_ids}}`（至多 5000 个会话，超出就只算新的那些运行并写明），
+  按会话加回各自的运行与流程：宿主起的子 Agent 记在它起在其下的主会话名下，一个会话只算一次（算给最新的那次运行）。
+  这些天里开始的、或这些天里用过的运行都算一次运行；轮数是记账的轮数。
+- **没有记账**，或记账答不上来：运行记录里的数——`created_at` 不早于 `since` 的运行，各站的轮次报上来的 token，含重试。
+
+两种都和上面的汇总是同一段时间；流程的会话也在上面的表里。
 
 ## 11. 流程 space
 
@@ -882,17 +953,36 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 选中站的 `StationPanel`（确认、放行、退回、强制通过……按站给）、`RunStations`（每站的状态、耗时、token、输出一行、门禁结果）、
 `OutputDirLine`（输出目录：复制路径、打开文件页签）、`RunSessionsList`（子 Agent 与后台任务）。流程 space 的二级栏是 `RunDetail`，从这里取件。
 
+**子 Agent 站**：`kind: agent` 的工作项由 `flow` 扩展自己起子 Agent（`engine.session.startAgent`，父会话是运行的主会话，
+`tag` 为 `flow:<运行>/<站>/<任务>@<认领>`，`notify_parent: false`），不占主会话的一轮：同一站的几个工作项并排跑，一个运行同时至多 4 个，
+引擎那边满了（`TASK_LIMIT`）就稍后再起。子 Agent 用 `StructuredOutput` 照站的契约交付，没有 `flow_submit`；交的不对、或者什么都没交就结束了，同一次认领下再起一个子 Agent，告诉它上次怎么了（至多补正几次，之后这个任务失败）；它的权限询问在主会话上问
+（问句带 `task_id` 与 `agent_session_id`，认不出是哪个任务的留给人答），流程照这个任务的权限答；它调的 `flow_state`、`flow_propose` 算这个任务的。它自己的用量记到这个站上，
+主会话各轮的用量里没有它。进程重启后按 `tag` 在 `engine.session.tasks` 里找回它；找不到就在同一次认领下重起一次。
+
+**token 预算**：流程与站的 `token_budget` 由内核按记下的用量软执行（指南「token 预算」一行）。`flow` 扩展另把站的预算交给引擎：
+任务自己的会话开时带 `options.settings.session.token_budget`（这一站的预算，每次尝试一样）；引擎截住的一轮（`stop_reason: "budget_exceeded"`）
+算作不可重试的失败，这次尝试立刻结束，它花的照记。子 Agent 站的预算也交给引擎（`session.startAgent` 的 `token_budget`，是任务还剩多少）：引擎截住的子 Agent 以 `failed`、`error` 以 `budget_exceeded` 开头结束，任务失败、不再重试；内核照旧按记下的用量管。运行因预算暂停时，`run.paused` 事件带
+`{reason: "budget", used, budget}`，暂停人是 `flow:budget`，记录里的 `budget_paused_at` 是那一刻；恢复后不再因预算暂停。主会话不设引擎的预算：
+它用完了主会话就再也开不了一轮，人恢复运行也接不下去。
+
+**删除已结束的运行**：`flow.run.delete {run}`（设备可调，试运行不收）连同它下面的子运行一起删，先子后父；其中有还在跑的就拒绝，消息写明是哪个、在什么阶段。
+删的是记录与历史、它的会话（主会话、任务会话、按键共用的，`harnix.session.delete`；子 Agent 的侧链会话随主会话一起删）、过程目录、没有项目的运行自己的目录、worktree 与分支；
+worktree 有没提交的改动、分支上有没合进项目 `HEAD` 的提交就留下，输出目录（交付物）从来不删。答 `{runs: [{run, deleted, removed, kept, failed}]}`，
+每项 `{what, path?, branch?, why?}`；`failed` 里有东西的运行保持「删除中」（`flow.list` 不列，`{deleting: true}` 只列它们），再删一次接着做。
+`flow.list {ended_before}` 列结束早于某个时刻（毫秒）的运行。界面上还没有删除的入口。
+
 ## 12. 诊断（在设置里）
 
 设置 → 诊断是外壳核心的一节（`ui/packages/shell/src/settings.tsx` 的 `Diagnostics`），排在各扩展的节之后、「关于」之前：
 
 - **引擎**：`engine.daemon.status` 的版本、运行时长、会话数，以及启用的场景。
-- **运行期界面模块**：贡献点 API 版本、`[ext.plugins] ui_modules`、页面的 import map 与 CSP，以及各 Agix 插件的 `[[ui]]` 条目（`plugins.list`）。
+- **运行期界面模块**：贡献点 API 版本、`[ext.plugins] ui_modules`、页面的 import map 与 CSP，以及各 Agix 插件的 `[[x-harnix-ui]]` 条目（`plugins.list`）。
 - **扩展**：每个扩展（hello 与 `harnix.ui` 说的）是否启用、载体、信任、版本；在本页上有界面面板的，下面跟着**本页上的面板**
   （在用的个数 · 崩过的次数，每个面的点、id、状态：加载中 / 运行中 / 出错 / 已搁置 / 已停止）与**最近被拒的界面请求**
   （iframe 经桥要、被拒的名字与理由，留最近 20 条）。只是这一页的，刷新就清零；一个面 5 分钟内失败 3 次就被置于一旁。
 - **界面部件**：注册表拒掉的贡献与理由，含注册进了没人定义的点、最后被丢掉的那些。
 - **自检**：`engine.daemon.doctor`。
+- **诊断包**：「生成诊断包」按钮，下载一个 JSON（§12.3）。
 - 然后是别的包放进这一节的区块（见下），各在自己的标题下。
 
 `harnix.extensions`（每个扩展：id、信任、载体、版本、启用、授予、行数、停用理由）、`harnix.diagnostics`（扩展、授予、路由表、主题、路由、迁移）与
@@ -908,10 +998,13 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 
 `host.settings.open("packages.runtime")` 打开设置并停在诊断上。
 
+要看一个会话的原始帧、Agix 插件的函数、中枢的轮次记录，或者把录下的一次调用改了重发，用开发工具的 space（`devtools`）：它只在开发用的 profile 写了 `[dev] devtools = true` 时有，
+见 [应用开发](app-development.md)。
+
 ### 12.1 扩展包运行状况
 
 产品链了 `packages`（管扩展包的宿主组件）才有。数据只有一个：主题 `packages.list`（值同方法 `packages.list`；载体报告状态变了才推，另有至多 10 秒一次的兜底，见 [扩展包](harnix-ext-package.md)）。
-**这一块只看，不操作**：启停、同意、数据、卸载、更新在设置 → 扩展包。
+**这一块只看，不操作**：启停、同意、数据、卸载、更新在设置 → 扩展（「扩展包」组）。
 
 表上方：模式 3 的扩展进程不在沙箱里时，一条红字写明原因——`[ext.packages] sandbox = "off"`（只给开发用），或者这个平台套不上沙箱（扩展进程因此不拉起）。
 
@@ -957,3 +1050,23 @@ kv 加 `/data`）；模式 3 另有扩展进程 stderr 的最后几行（至多 
 
 每行：时间、级别（错误、警告着色）、扩展 id、来源（调用中 / 扩展包 / stderr / 宿主，悬停是 tracing 的 target）、消息（之后跟着事件的其余字段 `name=value`）。
 页面至多留 1000 行。
+
+### 12.3 诊断包：`harnix.diagnostics.bundle`
+
+报问题要附的东西一次收齐：设备的内核方法（审计里记为有后果的调用），参数 `{lines?, audit?, attached?}`（前两个各缺省 200，至多 1000）。骨架不点名引擎与扩展的方法，所以引擎与扩展的部分由调用方带来：
+设置 → 诊断的「生成诊断包」先调 `engine.daemon.doctor` 与 `packages.list`（调不到的写成 `{"unavailable": …}`），放进 `attached` 再调它，把结果存成
+`diagnostics-<时间>.json`。内容：
+
+| 键 | 是什么 |
+|---|---|
+| `versions` | `--version` 的全部：应用、Harnix、Agix（含引擎自报的能力与模块）、扩展 API、贡献点 API、协议 |
+| `diagnostics` | `harnix.diagnostics` 的整份（扩展、路由表、传输） |
+| `extension_log` | 最近 `lines` 行扩展日志，每行带 `call_id`、`session_id`、`turn_id`、`tool_use_id`（§12.2） |
+| `audit` | 最近 `audit` 条路由决定，新的在前 |
+| `profile` | 解析后的 profile：`[engine]`、`[[instances]]`、`[transport]`、`[brand]`、`[shell]`、`[ui]`、`[extensions]`、`[ext.<id>]` |
+| `attached` | 调用方带来的部分，原样收下再一起脱敏；设置页带 `doctor`（`engine.daemon.doctor`）与 `packages`（`packages.list`，含 `runtime`：载体、沙箱、`dev`；没链 `packages` 扩展就是 `{"unavailable": …}`） |
+
+整份在返回前统一脱敏，任何深度都一样：键名带 `token`、`secret`、`password`、`credential`、`authorization`、`api_key`、`cookie`、`_key` 的字符串值只留引用
+（`$NAME`、`env:NAME`、`file:`、`keychain:`、`vault:` 开头的原样保留），其余换成 `<redacted>`；键名以 `_env`、`_ref`、`_var`、`_file` 结尾的本来就是引用，不动。
+本机路径（`/…`、`~/…`、`C:\…`，至少两级）整串换成 `path:<64 位哈希>`，一段文字里的路径逐个换；同一路径在整份里哈希相同，所以仍能看出「是同一个」，但还原不了
+（项目根 `project_root` 属于本机路径，同此）。日志消息里夹着的密钥没有键名可认，不在此列：消息本来就不该写密钥。

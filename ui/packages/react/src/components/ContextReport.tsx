@@ -13,6 +13,10 @@ export interface ContextReportData {
   model?: string;
   provider?: string;
   max_tokens?: number;
+  /**
+   * The engine's blocks, each with its own estimate. Those the hub added after the prompt say who
+   * gave them (`{harnix: "<extension>"}`, `"session"`).
+   */
   system?: { name: string; origin: unknown; tokens: number; text: string }[];
   tools?: { name: string; source?: string; tokens?: number }[];
   messages?: { count: number; tokens: number };

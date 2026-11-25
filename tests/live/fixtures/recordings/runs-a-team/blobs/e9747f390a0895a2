@@ -1,1 +1,0 @@
-{"role":"assistant","content":[{"type":"tool_use","id":"call_00_ET_rnYRAJ8zDW0kM5n9HXPs7976","name":"TeamCreate","input":{"agents":[{"label":"alpha","prompt":"Say exactly: alpha here"}],"name":"ui-team"}}]}

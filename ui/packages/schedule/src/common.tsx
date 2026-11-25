@@ -3,7 +3,7 @@
  * way to what a receipt points to — a session, opened where it is listed, or a task's main session.
  */
 
-import type { Receipt, Schedule, Target } from "@harnix/core";
+import type { Receipt, Schedule, Target } from "./generated/schedule";
 import { t, type HostApi, type Registry } from "@harnix/react";
 
 /** An error's JSON-RPC code, when it has one. */

@@ -13,9 +13,61 @@
 **每个应用都是 Rust 写的。** 模式 1 是一个纯 Rust 应用；模式 2 在它上面再让扩展包跑在产品进程里（**缺省**）；
 模式 3 让每个扩展包各跑在一个操作系统沙箱里的进程中，给安全要求高的场景（**选用，不是缺省**）。
 
-Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 space、项目 space）、设置、Agix 插件、观测、设备、流程、定时，都是用框架的公开扩展接口写的原生扩展；
+Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 space、项目 space）、设置、Agix 插件、观测、设备、用量记账、流程、定时、开发工具，都是用框架的公开扩展接口写的原生扩展；
 管扩展包的 `packages` 也是。Harnix 自己发布的二进制 `harnix` 是全部第一方扩展加 `packages` 与两个载体，profile 不写载体时跑的是模式 2——
 它本身就是一个模式 2 的应用。
+
+### 三个部分 × 三种模式
+
+一个扩展是一个身份（授予、审计），带至多三个部分，任意组合：**A Agent 部分**（一个 Agix 插件，原生扩展另有 Rust 一层）、**B 后端部分**（业务逻辑、数据、与 Harnix 和 Agix 的互通）、
+**C 前端部分**（工作台的贡献点）。三种模式只改变 B 在哪跑，以及在模式 3 里包自己的 Agix 在哪跑；A 与 C 的写法在三种模式里一样。
+方向只有一个：Harnix 调 Agix，Agix 插件从不调 Harnix（没有宿主 JS 库、没有回调）。部分的定义见 [术语](glossary.md)，各部分的写法见 [原生扩展](harnix-ext.md)（A §6、B §5、C §8）与 [扩展包](harnix-ext-package.md)（B §4、A §5、C §6）。
+
+| 部分 | 模式 1：纯 Rust | 模式 2：同进程（缺省） | 模式 3：每个扩展一个进程 |
+|---|---|---|---|
+| **A Agent** | 原生扩展的 Rust 一层：`SceneLayer`、`Tool`/`ToolProvider`、`ToolHook`、`PromptGate`（要读宿主状态时用），在产品的引擎里；`EngineContribution::agent_package` 带一个 Agix 插件（宿主自带插件），也在产品的引擎里 | 同模式 1；扩展包的 `agent/` 装进 `install_into` 列出的产品实例，与产品的其它会话共用那个实例的 Agix，现在作用于该实例的每个会话（按 space 收窄等 harnixai/Agix#100） | 原生扩展同模式 1；扩展包的 `agent/` 装进**它自己进程里的 Agix**，只看得到自己 space 的会话；产品的 Rust 一层（`PromptGate`、工具钩子、场景层）不进它的引擎 |
+| **B 后端** | 原生 `Extension` + `Registrar`，在产品进程里；没有扩展包，没有载体 | 同模式 1，再加 WASM 组件（WIT `harnix:ext@3.1.0`）：载体 `harnix-carrier-inproc`，每个包一台虚拟机，在产品进程里 | 同模式 1，再加同一个 WASM 组件：载体 `harnix-carrier-proc`（产品侧）+ `harnix-pkg-proc`（扩展进程的入口），在沙箱里的 `ext-proc`；产品只路由 |
+| **C 前端** | 编进外壳的 UI 包 | 同模式 1，再加扩展包的 iframe 面与声明式行内点；受信发布者另可带进页面的 ES 模块 | 同模式 2，前端完全一样；它的会话内容外壳按不受信内容画 |
+| 谁能写 | 产品方 | 同模式 1，加扩展包作者（第三方也可以） | 同模式 2，同一个包 |
+
+B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 经 `call-function` 调自己 A 部分的 `[[function]]`，经 `[events]` 听自己 space 的轮次。
+
+### 加一样东西：用哪个接口
+
+一行一件事，按部分分列；原生扩展的写法在三种模式里一样，扩展包只在模式 2、3 里有，Agix 插件（单独装的，或作为一个扩展的 A 部分）三种模式里都能用。
+「原生」一列的 `r` 是 `register` 里的 `Registrar`，`cx` 是 `start` 拿到的 `ExtensionContext`；「✗」是这一种写不了，要找原生扩展。
+「在哪讲」里 ext 是 [原生扩展](harnix-ext.md)，包是 [扩展包](harnix-ext-package.md)，harnix-app 是 [Harnix app](harnix-app.md)。
+
+| 要加的 | 部分 | 原生扩展 | 扩展包（模式 2 / 3） | Agix 插件 | 在哪讲 |
+|---|---|---|---|---|---|
+| 模型能调的工具 | A / B | `Tool`、`ToolProvider`：`r.engine().provider(..)`；每台进程内实例都要：`r.engine_everywhere()` | `[[tool]]` + 组件的 `tools`（有状态、要 `net`、`secret` 的放这里） | `[[mcp]]`（外部进程）；`[[command]]` 经 `RunExt` | ext §6.1、§6.4；包 §3.3 |
+| 改模型看到的提示词、场景 | A | `SceneLayer`：`r.engine().scene(..)`（块的来源由宿主记成 `harnix:<id>`） | `agent/` 里的 Agix 插件 | `[scene]`、`[[script]]` 的 `prompt.block` | ext §6.1、§6.3 |
+| skill、agent 类型 | A | 随二进制带一个 Agix 插件：`r.engine().agent_package(AgentPackage::new(..))`（只到 `main`；space 自己的实例在 `InstanceTemplate::contribute` 里给）；例：`examples/hello-app/agent/`（起步模板在 `templates/app`） | `agent/` 的 `skills/`（按 space 给）、`[[agent]]` | `skills/`、`[[agent]]` | ext §6.3；包 §5 |
+| 拦人说的话 | A | `PromptGate`：`r.engine().prompt_gate(..)` | ✗ | ✗（设置层的 `UserPromptSubmit` hook 是引擎的） | ext §6.1 |
+| 工具调用前拦、加话 | A / B | `ToolHook`（`ToolProvider::hooks()`），要读宿主状态时用 | `[events]` 的 `tool.before` | `[[script]]` 的 `tool.around`、`tool.result` | ext §6.5 |
+| 人或模型用的 `/命令` | A | 同 Agix 插件（经 `agent_package`）；例：hello-app 的 `greet`（`examples/hello-app/agent/`） | 同 Agix 插件（`agent/`） | `[[command]]`（工具 `RunExt`，输入框的 `/名字`） | ext §6.3、§6.4 |
+| 宿主按名字调的一段 Agent 侧逻辑 | A，B 调它 | 写进带的插件；调：`engine.plugin.call`（能力 `engine.functions`） | 写进 `agent/`；后端调：`call-function`（只能调自己 A 部分的） | `[[function]]`（不进模型的工具表；Agix 插件调不到 Harnix） | ext §6.3；包 §4 |
+| 方法、主题 | B | `r.method(..)`、`r.topic(..)` | `[[method]]`、`[[topic]]` + `backend-ext` 组件 | ✗ | ext §5.3；包 §3.4 |
+| 自己的会话、驱动一轮 | B | `cx.sessions()`：`create`、`send`、`tap`；`SessionSpec` | 后端 `host.call("harnix.session.create" / "harnix.session.send", ..)`（只在自己的 space，要列进 `calls`） | ✗ | ext §7、§17.6 |
+| 听轮次、记用量 | B | `cx.sessions().tap(..)`（一个会话）；`cx.turns()`（每个会话的记录，`sessions.observe`） | `[events] on = ["turn.started", "turn.settled"]`（自己 space 的） | ✗ | ext §17.5；包 §15 |
+| 在一个会话下起子 Agent | B | `engine.session.startAgent`（`engine.control`） | ✗ | ✗ | ext §21.2 |
+| space | B + C | `r.space(SpaceDecl)` + UI 包注册点 `space` | `[[space]]` + 面 `space`、`space.sidebar` | ✗（不能新增 space） | ext §8.2；包 §3.4、§6.2 |
+| 一个 space 的独立实例 | B | `r.template(InstanceTemplate)`，`SpaceDecl::instance("template:..")` | ✗（模式 3 的包有它自己的引擎） | ✗ | ext §6.2 |
+| 右栏页签、详情页 | C | 点 `sidebar.tab`、`details.panel` | 面 `sidebar.tab`、`space.tab`、`details.panel` | 界面模块（`[[x-harnix-ui]]`），不能往别的 space 加页签 | ext §22.3、§22.7；包 §6.2 |
+| 设置里的一节 | C | 点 `settings.section` | 面 `settings.section` | 界面模块 | ext §22.3；包 §6.2 |
+| 首页的区块、空对话下的卡 | C | 点 `harnix-app.home.panels`（Harnix app 定义）、`home.card` | 面 `harnix-app.home.panels`、`home.card` | 界面模块 | harnix-app §10；包 §6.2 |
+| 对话里的卡片（扩展条目）、批准卡 | B + C | `cx.sessions().append_entry(..)` + 点 `flow.block`；批准走 `Access::device()` 的方法 | `[[inline.flow_block]]`（按钮调自己的方法） | ✗ | ext §7.2、§10.1；包 §6.5 |
+| 工具行的样子 | C | 点 `tool.row` | `[[inline.tool_row]]` | 界面模块 | ext §22.3；包 §6.5 |
+| 会话动作、快捷键、中区视图、跟着会话的代码 | C | 点 `session.action`、`shortcut`、`conversation.view`、`conversation.follower` | `[[inline.session_action]]`、`[[inline.shortcut]]`；面 `conversation.view` | 界面模块（`conversation.follower` 也收） | ext §22.3、§22.8、§22.10 |
+| 进页面的界面模块 | C | 编进外壳的 UI 包 | `[[ui]]`（只 `trusted` 发布者） | `[[x-harnix-ui]]` | ext §22.6；包 §6.6 |
+| 自己的能力 | B | `Manifest::defines(CapabilitySpec)` | ✗ | ✗ | ext §5.2、§17.4 |
+| 自己的贡献点 | C | 后端 `r.ui().point(..)` + UI 包 `definePoint` | ✗ | ✗ | ext §22.3 |
+| HTTP 路由、入站 webhook | B | `r.route(..)`、`r.static_dir(..)` | 只有 `ui/` 的静态文件 | ✗ | ext §5.3 |
+| 定时 | B | 调 `schedule.*`（要被授予 `schedule.manage`） | ✗ | ✗（模型用引擎的 `CronCreate`） | harnix-app §9 |
+| 流程包 | B | `Flow::builder().packs(..)`；项目自带 `<项目>/.harnix/flows/` | ✗ | `[x-harnix-flows] dir = ".."` | ext §23 |
+| 流程的程序、只读工具、检查、钩子的出网 | B | `FlowBuilder::programs`、`tools`、`gates`、`hook_transport` | ✗ | ✗ | ext §23；`crates/flow/docs/guide.zh-CN.md` |
+
+拿不准时：要读宿主状态的 Agent 侧逻辑只能在原生的 Rust 一层；要隔离、要第三方能写的，是扩展包；只改 Agent 行为、不要后端的，一个 Agix 插件就够了。
 
 ## 1. 三种模式
 
@@ -36,12 +88,16 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
 
 ## 2. 模式 2 与模式 3
 
+三个部分在各模式里的样子见 §0 的「三个部分 × 三种模式」。
+
 - **基本二选一，但不写死在代码里。** 两个载体可以同时链进来（`harnix` 二进制就是），`packages` 按 `[ext.packages] carrier` 的名字取载体（两个都链又没写，取 `wasm`）；
   骨架与宿主组件的代码里没有按 feature 的分支。这一版里一个产品的全部扩展包都跟产品选的那一个载体走；按扩展包选载体的位置已经留在安装记录里。
   「扩展包的 Agent 在哪」（§10）是载体的属性，作者不该依赖它。
 - **扩展包对载体中立。** 同一个 `.hxext` 在各个产品、两种载体下都能装。商店只有一种包，作者只写一遍。
 - **缺省是模式 2。** Harnix 自己的二进制是它，推荐给要装扩展包的产品方的也是它；模式 3 是一个产品为了安全有意选的，不是升级路线。
   `templates/app` 起步时不开载体，是模式 1，要装扩展包时再开 feature。
+  新建应用用 `node scripts/new-app.mjs <name> <dir>`（`--link-harnix` 把 `harnix/` 链到当前检出、`--offline-lock` 以 Harnix 的 `Cargo.lock` 起步：`tests/app-template.mjs` 就是这样建的）：它复制模板、改名、写 `[brand]`、生成依赖块，有 `harnix/` 时再跑 `check-pins`，没有就打印加子模块的命令（[原生扩展指南](harnix-ext.md) §4）。
+  模板的 workspace 把 Harnix 的 crate 收作成员（它们要按应用的依赖表解析），但 `default-members = ["app"]`：在应用里直接 `cargo build` / `cargo test` 只动应用自己，不会把 Harnix 的全部 crate 一起编、一起测。
 
 ## 3. 资源使用
 
@@ -107,7 +163,7 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
   - 引擎贡献：给 `main` 实例与每台进程内实例的场景层、原生工具、`ToolProvider`、工具钩子、`PromptGate`；
   - 实例模板：给一个 space 一台独立的实例；
   - 自己定义的能力与贡献点；
-  - 第一方扩展：`harnix::first_party::standard()` 整套，或挑几个；可选的两个另加：流程（`standard_with_flow(..)`，feature `flow`：流程、项目里的任务、项目自带的流程，[原生扩展](harnix-ext.md) §23）、
+  - 第一方扩展：`harnix::first_party::standard()` 整套（含用量记账 `metrics`），或挑几个；开发工具另经 `.devtools(harnix::first_party::devtools())`（下面）；可选的两个另加：流程（`standard_with_flow(..)`，feature `flow`：流程、项目里的任务、项目自带的流程，[原生扩展](harnix-ext.md) §23）、
     定时（`.with(Schedules::new(), SCHEDULE_GRANTS)`，feature `schedule`：到点往会话发一轮、新建会话、起一个任务，[Harnix app](harnix-app.md) §9）；
   - 前端的 UI 包、品牌与 profile。
 - **品牌用自己的名字，连项目里的目录和引擎的自称一起。** profile 写了 `[brand] product_id` 的应用，状态在 `~/.<product_id>/`，
@@ -120,15 +176,43 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
   第一方扩展也一样，没有「内建」这种特权。
 - 要装扩展包时开 feature `wasm`（模式 2）或 `proc`（模式 3），链上 `packages` 并授予它 `extensions.manage`（`harnix::first_party::standard_with(packages())` 连同它的授予）；profile 的 `[ext.packages]` 照 [扩展包](harnix-ext-package.md) 配。
 - 产品可以给自己的商店换公钥与地址（`[ext.packages] store`、受信发布者），也可以不开商店，只用 `installFile` 装本地文件（签了名的照样验签，未签名的只在开发模式）。
+- **看 profile 解析成了什么：`<app> dev profile [--profile p]`。** 离线，不起进程、不碰状态目录：读 profile 文件、叠上命令行的旗标
+  （`--port`、`--scene`、`--model`、`--launch-link`、`--ui-dir` 写在 `dev` 前面，和起服务时一样），按节打印：`from`（`file` 文件写了这一节、
+  `product default` 没点名 profile 时产品给的 `[engine]`、`default` 什么都没写）、`flags`（盖在这一节上的旗标）、`value`（解析后的值）。
+  键名像密钥的字符串值（`key`、`token`、`secret`、`password`）打印成 `<redacted>`，`*_env`、`*_file` 这类只说密钥在哪的照常打印。
+  引擎设置（settings 各层）的「为什么」不在这里，在设置页的 `config.explain`。
+- **开发工具：开发用的 profile 写 `[dev] devtools = true`。** 产品把 `devtools` 扩展链进来（feature `devtools`，
+  `App::builder()….devtools(harnix::first_party::devtools())`，`harnix` 自己就这样），它只在 profile 写了这一行时才登记：
+  不写（发布用的 profile 都不写）就完全没有它，没有方法、没有 space、路由表里没有它的行，界面包 `@harnix/devtools` 也就不激活。
+  `dev profile` 打印 `[dev]` 这一节。它授予 `engine.inspect`、`engine.functions`、`sessions.observe`、`recordings.rerun`，space `devtools` 跨 space
+  （`cross_space`），在左栏底部，左栏下面是四个面与所有 space 的会话：
+  - **原始帧**：选中会话的帧，和中枢发给客户端的一模一样（`devtools.frames`：第一次读时开一个 tap，留最近 2000 帧，带游标 `after`
+    接着读，按 `turn_id` 筛；同时至多看 8 个会话，`devtools.unwatch` 放开）；
+  - **Agix 插件**：引擎里插件的 `[[function]]`（`devtools.functions`），用写下的输入调一次（`devtools.call`，以扩展的名义经
+    `engine.plugin.call`，记进时间线；不带会话也不给目录时在扩展自己的数据目录里跑；不另加权限规则），旁边是引擎对选中会话的说法
+    （`devtools.session`：脚本、插件健康、已花费，以及它的任务）；
+  - **重跑调用**：选中会话录下的一次调用（经 observability 读：`observability.trace` 列出，`observability.trace.call` 取全文），
+    换掉或去掉系统块、删掉消息，可以另选 provider 与模型，再发给真实的 provider（`devtools.rerun {instance?, session_id, index,
+    generation?, edits?, provider?, model?}`，以扩展的名义经引擎的 `engine.session.rerunCall`，要 `recordings.rerun`，记进时间线），
+    新回答与录下的并排看：文字、工具调用（逐个位置）、结束原因、用量。不写录像、不改会话、不计入会话的花费，但要花 provider 的钱；
+    录像重写过（`generation` 对不上）就被拒，重新读一遍再发。轨迹检查器里的「改了重发」把那次调用直接带到这里；
+    回放照旧是整个进程的决定，这条路不放开它；
+  - **轮次记录**：每一轮结束、每件任务完成时中枢做的记录（`devtools.turns`，留最近 500 条，带游标；主题 `devtools.turns` 每来一条推最新的 50 条）。
+
+  都只在内存里，进程停了就没了。帧里有会话说了什么，重跑把整段系统提示词发出去，所以它只给开发的人用，不进发布的 profile；
+  `recordings.rerun` 也只有它有。
 
 ## 8. 扩展包：两种载体共用的写法
 
 在 [扩展包](harnix-ext-package.md)：包与清单的每一节（含 `[[tool]]`）、WIT 与宿主函数、Agent 部分、界面（面、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`、行内点）、
 信任等级、签名、商店与同意、`harnix-pack` 工具、测试，以及它们的接口清单。两种载体下这些完全一样；作者能观察到的不同只在 §10。
+开发循环是 `harnix-pack dev <包目录> --url <地址>`：改了就编、打包，以 `packages.installFile {replace: true}` 换到在跑的、开着 `[ext.packages] dev = true` 的 Harnix 上（[扩展包](harnix-ext-package.md) §0、§10）。
 
 ## 9. 两种载体的运行时
 
 ### 9.1 模式 2：同进程
+
+这一节是 §0 表里 B 与 A 两行的细节。
 
 - **虚拟机**：每个扩展包一台 WASM 虚拟机，只在主进程里，共用一个引擎。
 - **扩展包的 Agent**：Agix 插件装进 `install_into` 列出的产品实例。子 Agent 与产品的其它会话共用那个实例的 Agix，只靠上下文隔离；
@@ -145,6 +229,8 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
 
 ### 9.2 模式 3：结构
 
+这一节是 §0 表里 B 与 A 两行的细节：B 在 `ext-proc`，包的 A 在它自己的 Agix 里。
+
 ```
 前端（外壳 + 扩展包的 iframe） ──Harnix 协议──▶ 产品进程（路由、中枢、准入、监护、同意）
                                                   │  每个扩展包一对继承的 socketpair：
@@ -152,7 +238,7 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
                                                   ▼
                                    <产品> ext-proc（每个扩展包一个，在沙箱里）
                                    ├─ 宿主核心（与模式 2 同一份）
-                                   ├─ harnix-wasm（同一份）
+                                   ├─ harnix-pkg-vm（同一份）
                                    └─ 它自己的 Agix：装它的 Agix 插件和工具；产品收养成实例 proc.<id>
 ```
 
@@ -241,32 +327,32 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
 
 | 层 | crate | 管什么 | 模式 1 | 模式 2 | 模式 3 |
 |---|---|---|---|---|---|
-| 骨架 | `harnix-contract`、`harnix-kernel`、`harnix-authz`、`harnix-router`、`harnix-transport`、`harnix-hub`、`harnix-instance`、`harnix-engine-api`、`harnix-engine-link`、`harnix-engine`、`harnix-supervise`、`harnix-assembly` | 协议、内部接口、准入、路由表、传输、中枢、实例登记表、引擎词汇（扩展的一半 S1、骨架的一半 S3）、Agix 接缝、子进程看护、装配与扩展宿主 | ✔ | ✔ | ✔（产品侧） |
+| 骨架 | `harnix-contract`、`harnix-kernel`、`harnix-authz`、`harnix-router`、`harnix-transport`、`harnix-hub`、`harnix-instance`、`harnix-engine-api`、`harnix-engine-link`、`harnix-engine`、`harnix-supervise`、`harnix-host`、`harnix-assembly` | 协议、内部接口、准入、路由表、传输、中枢、实例登记表、引擎词汇（扩展的一半 S1、骨架的一半 S3）、Agix 接缝、子进程看护、扩展宿主、装配 | ✔ | ✔ | ✔（产品侧） |
 | 扩展接口 | `harnix-ext`；门面 `harnix` | 扩展接口（S1）；`harnix::ext`、`harnix::engine`、`App`、`first_party`、`carriers` | ✔ | ✔ | ✔ |
-| 第一方扩展 | `harnix-ext-{harnix-app,settings,plugins,observability,devices,flow,schedule}` | 各一个原生扩展，只依赖 `harnix-ext`（`settings` 过渡期另依赖 `harnix-host-api`，见 harnix-ext.md §17.8；`flow` 另依赖流程库） | ✔ | ✔ | ✔ |
+| 第一方扩展 | `harnix-ext-{harnix-app,settings,plugins,observability,devices,metrics,flow,schedule,devtools}` | 各一个原生扩展，只依赖 `harnix-ext`（`settings` 过渡期另依赖 `harnix-host-api`，见 harnix-ext.md §17.8；`flow` 另依赖流程库） | ✔ | ✔ | ✔ |
 | 流程库 | `harnix-flow` | 流程的定义、运行记录、内核、派工器、存储与流程包；会话只经 trait `SessionHost`。不依赖任何 Harnix crate，也不依赖 Agix，整个目录可以拷走（`crates/flow/tests/deps.rs`、`scripts/check-flow-copy.sh` 守着） | ✔ | ✔ | ✔ |
 | 宿主组件接口 | `harnix-host-api` | 运行期登记、拉起扩展进程、收养（S3，凭 `extensions.manage`） | | ✔ | ✔ |
 | 扩展包的管理 | `harnix-ext-packages` | 安装记录与同意、商店、升级与回滚、按名字选载体、把包登记成扩展 | | ✔ | ✔ |
-| 载体 | `harnix-carrier-wasm` · `harnix-carrier-proc` | 模式 2 的载体 · 模式 3 载体的产品侧（拉起、复核、扩展线的产品一端、`proc.<id>` 的收养） | | ✔ · | · ✔ |
+| 载体 | `harnix-carrier-inproc` · `harnix-carrier-proc` | 模式 2 的载体 · 模式 3 载体的产品侧（拉起、复核、扩展线的产品一端、`proc.<id>` 的收养） | | ✔ · | · ✔ |
 | 载体共用 | `harnix-carrier-shared` | 两个载体共用的部分：运行中包的名册、界面条目、包的工具在会话里的样子、`/ext/<id>/` 的 `ui` 路由 | | ✔ | ✔ |
-| 分发与信任 | `harnix-package` | 清单 `harnix-ext.toml`、包 `.hxext`、签名、商店与下载、披露、出口策略；打包工具 `harnix-pack` | | ✔ | ✔ |
-| 端口与线 | `harnix-wasm-port` | 宿主核心要外面做的（`Kernel`：产品的；`Agent`：引擎的）与外面要它做的（`Control`），每个调用带 `CallMeta`；feature `socket` 是流上的扩展线 | | ✔ | ✔ |
-| 宿主核心 | `harnix-wasm-host` | 生命周期、注册表、健康、分派、进度、休眠 | | ✔ | ✔（扩展进程侧） |
-| 虚拟机 | `harnix-wasm` | wasmtime 的引擎、Store、健康、记账、休眠；feature `compile` 带 Cranelift | | ✔ | ✔（扩展进程侧） |
-| 扩展进程的入口 | `harnix-proc`（库） | `ext-proc` 子命令跑的那一份：宿主核心 + 虚拟机 + 线的客户端 + 它自己的 Agix；沙箱由产品在 exec 时套好 | | | ✔ |
+| 分发与信任 | `harnix-pkg` | 清单 `harnix-ext.toml`、包 `.hxext`、签名、商店与下载、披露、出口策略；打包工具 `harnix-pack` | | ✔ | ✔ |
+| 端口与线 | `harnix-pkg-port` | 宿主核心要外面做的（`Kernel`：产品的；`Agent`：引擎的）与外面要它做的（`Control`），每个调用带 `CallMeta`；feature `socket` 是流上的扩展线 | | ✔ | ✔ |
+| 宿主核心 | `harnix-pkg-host` | 生命周期、注册表、健康、分派、进度、休眠 | | ✔ | ✔（扩展进程侧） |
+| 虚拟机 | `harnix-pkg-vm` | wasmtime 的引擎、Store、健康、记账、休眠；feature `compile` 带 Cranelift | | ✔ | ✔（扩展进程侧） |
+| 扩展进程的入口 | `harnix-pkg-proc`（库） | `ext-proc` 子命令跑的那一份：宿主核心 + 虚拟机 + 线的客户端 + 它自己的 Agix；沙箱由产品在 exec 时套好 | | | ✔ |
 | 前端 | 外壳核心、第一方 UI 包、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`、行内点 | | ✔ | ✔ | ✔（完全一样） |
 
-feature 的链：库 `harnix` 的缺省不带载体，应用自己选；`harnix-cli` 缺省开 `wasm`、`proc`、`flow`、`schedule`（两个载体都链，不写 `carrier` 取 `wasm`）。`flow` 链进 `harnix-ext-flow` 与它的库 `harnix-flow`，`schedule` 链进 `harnix-ext-schedule`。`wasm` 链进 `harnix-ext-packages` 与 `harnix-carrier-wasm`；
-`proc` 链进 `harnix-ext-packages`、`harnix-carrier-proc` 与 `harnix-proc`，并登记子命令 `ext-proc`。两个都不开的构建里这些 crate 一个都不链，二进制里没有 wasmtime。
+feature 的链：库 `harnix` 的缺省不带载体，应用自己选；`harnix-cli` 缺省开 `wasm`、`proc`、`flow`、`schedule`、`devtools`（两个载体都链，不写 `carrier` 取 `wasm`）。`flow` 链进 `harnix-ext-flow` 与它的库 `harnix-flow`，`schedule` 链进 `harnix-ext-schedule`，`devtools` 链进 `harnix-ext-devtools`（只在 `[dev] devtools = true` 时登记）；`otel` 给引擎带上 OTLP 导出，谁都不缺省开。`wasm` 链进 `harnix-ext-packages` 与 `harnix-carrier-inproc`；
+`proc` 链进 `harnix-ext-packages`、`harnix-carrier-proc` 与 `harnix-pkg-proc`，并登记子命令 `ext-proc`。两个都不开的构建里这些 crate 一个都不链，二进制里没有 wasmtime。
 
-- **编译器**：产品构建不带 Cranelift。`harnix-package` 的 `compile` 拉上 `harnix-wasm/compile`，只给打包工具 `harnix-pack` 和测试用。
+- **编译器**：产品构建不带 Cranelift。`harnix-pkg` 的 `compile` 拉上 `harnix-pkg-vm/compile`，只给打包工具 `harnix-pack` 和测试用。
 - **HTTP 出口**：扩展包的 HTTP 请求在产品侧按 `net` 判，由产品发出；模式 3 经扩展线（`proc.fetch`）交给产品。
 
 这些边界由 `crates/harnix/tests/layering.rs` 守着：
 
-- 分发与信任、端口、宿主核心这三层，不依赖骨架的内部（kernel、router、hub、instance、authz、transport、assembly）、扩展接口、HTTP 框架、wasmtime 和 Agix 的任何 crate；
-  `harnix-package` 对 `harnix-wasm` 的依赖必须是可选的，`harnix-wasm-port` 的外部依赖不超出 async-trait、serde、serde_json（tokio 只在 `socket` 下）。
-- 只有 `harnix-wasm` 链 wasmtime；它自己不依赖任何 Harnix crate，也不依赖 Agix。`harnix-wasm` 只被宿主核心、扩展进程的入口与 `harnix-package`（可选）依赖；
+- 分发与信任、端口、宿主核心这三层，不依赖骨架的内部（kernel、router、hub、instance、authz、transport、host、assembly）、扩展接口、HTTP 框架、wasmtime 和 Agix 的任何 crate；
+  `harnix-pkg` 对 `harnix-pkg-vm` 的依赖必须是可选的，`harnix-pkg-port` 的外部依赖不超出 async-trait、serde、serde_json（tokio 只在 `socket` 下）。
+- 只有 `harnix-pkg-vm` 链 wasmtime；它自己不依赖任何 Harnix crate，也不依赖 Agix。`harnix-pkg-vm` 只被宿主核心、扩展进程的入口与 `harnix-pkg`（可选）依赖；
   宿主核心只被模式 2 的载体与扩展进程的入口依赖。
 - `harnix-ext-packages` 不依赖任何载体与虚拟机；模式 3 载体的产品侧不链虚拟机与宿主核心，也不链扩展进程的入口；扩展进程的入口不链骨架的内部与扩展接口。
 - `harnix-carrier-shared` 只被两个载体依赖，自己不依赖任一载体、扩展进程的入口、虚拟机、宿主核心与 `harnix-engine`；两个载体彼此不依赖。

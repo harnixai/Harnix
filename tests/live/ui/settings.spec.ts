@@ -38,7 +38,9 @@ const providers = (page: Page) =>
   page.evaluate(async () => {
     const { app } = (window as any).harnix;
     const described = await app.call("settings.describe", {});
-    return described.providers ?? {};
+    // As the page reads them: the rows, and the routing order, whose first is the default.
+    const rows = described.providers ?? {};
+    return { ...rows, default_provider: rows.order?.[0] ?? null };
   });
 
 /** A field as `settings.describe` says it, read the way the page reads it. */
@@ -58,21 +60,21 @@ const writeElsewhere = (page: Page, changes: Record<string, unknown>) =>
 test("an engine setting is written from its form into the tier chosen, then cleared", TAGS, async ({ page }) => {
   await open(page, backend.url);
   await section(page, "engine");
-  const memory = page.getByTestId("settings-memory_enabled");
+  const memory = page.getByTestId("settings-memory.enabled");
   await expect(memory).toBeVisible();
   const was = await memory.isChecked();
   await memory.click();
-  await expect.poll(async () => (await field(page, "memory_enabled")).tiers.global).toBe(!was);
+  await expect.poll(async () => (await field(page, "memory.enabled")).tiers.global).toBe(!was);
   // Set in this tier now: the row says so, and can give it back.
-  await expect(page.locator('[data-setting="memory_enabled"]')).toContainText(/Set in this tier|在这一层设置了/);
-  await page.getByTestId("settings-memory_enabled-clear").click();
-  await expect.poll(async () => (await field(page, "memory_enabled")).tiers.global).toBeNull();
+  await expect(page.locator('[data-setting="memory.enabled"]')).toContainText(/Set in this tier|在这一层设置了/);
+  await page.getByTestId("settings-memory.enabled-clear").click();
+  await expect.poll(async () => (await field(page, "memory.enabled")).tiers.global).toBeNull();
 });
 
 test("full access is confirmed before it is written", TAGS, async ({ page }) => {
   await open(page, backend.url);
   await section(page, "permissions");
-  const mode = page.getByTestId("settings-permission_mode");
+  const mode = page.getByTestId("settings-permissions.mode");
   await mode.selectOption("bypassPermissions");
   const risk = page.getByTestId("settings-risk");
   await expect(risk).toBeVisible();
@@ -81,98 +83,90 @@ test("full access is confirmed before it is written", TAGS, async ({ page }) => 
   // Called off: nothing is written.
   await risk.getByTestId("settings-risk-cancel").click();
   await expect(risk).toHaveCount(0);
-  expect((await field(page, "permission_mode")).tiers.global).toBeNull();
+  expect((await field(page, "permissions.mode")).tiers.global).toBeNull();
   // Confirmed, once the risk is acknowledged.
   await mode.selectOption("bypassPermissions");
   await expect(page.getByTestId("settings-risk-confirm")).toBeDisabled();
   await page.getByTestId("settings-risk-ack").check();
   await page.getByTestId("settings-risk-confirm").click();
-  await expect.poll(async () => (await field(page, "permission_mode")).tiers.global).toBe("bypassPermissions");
-  await page.getByTestId("settings-permission_mode-clear").click();
-  await expect.poll(async () => (await field(page, "permission_mode")).tiers.global).toBeNull();
+  await expect.poll(async () => (await field(page, "permissions.mode")).tiers.global).toBe("bypassPermissions");
+  await page.getByTestId("settings-permissions.mode-clear").click();
+  await expect.poll(async () => (await field(page, "permissions.mode")).tiers.global).toBeNull();
 });
 
 test("a change made over settings changed elsewhere is kept, reviewed and then written", TAGS, async ({ page }) => {
   await open(page, backend.url);
   await section(page, "permissions");
-  const widen = page.getByTestId("settings-allow_client_permission_override");
+  const widen = page.getByTestId("settings-permissions.client_may_loosen");
   await expect(widen).toBeVisible();
   const was = await widen.isChecked();
   // The page read the settings; then they change behind it.
-  await writeElsewhere(page, { permission_mode: "plan" });
+  await writeElsewhere(page, { "permissions.mode": "plan" });
   try {
     await widen.click();
     await expect(page.getByTestId("settings-conflict")).toBeVisible();
-    expect((await field(page, "allow_client_permission_override")).tiers.global, "written over settings it did not read").toBeNull();
+    expect((await field(page, "permissions.client_may_loosen")).tiers.global, "written over settings it did not read").toBeNull();
     await page.getByTestId("settings-conflict-keep").click();
     await expect(page.getByTestId("settings-review")).toBeVisible();
     // Mine over theirs: the kept change is shown as a draft, and the one made elsewhere is there.
-    await expect(page.locator('[data-setting="allow_client_permission_override"]').first()).toHaveAttribute("data-state", "draft");
-    await expect(page.getByTestId("settings-permission_mode")).toHaveValue("plan");
+    await expect(page.locator('[data-setting="permissions.client_may_loosen"]').first()).toHaveAttribute("data-state", "draft");
+    await expect(page.getByTestId("settings-permissions.mode")).toHaveValue("plan");
     await page.getByTestId("settings-review-save").click();
-    await expect.poll(async () => (await field(page, "allow_client_permission_override")).tiers.global).toBe(!was);
-    expect((await field(page, "permission_mode")).tiers.global).toBe("plan");
+    await expect.poll(async () => (await field(page, "permissions.client_may_loosen")).tiers.global).toBe(!was);
+    expect((await field(page, "permissions.mode")).tiers.global).toBe("plan");
   } finally {
-    await writeElsewhere(page, { allow_client_permission_override: null, permission_mode: null });
+    await writeElsewhere(page, { "permissions.client_may_loosen": null, "permissions.mode": null });
   }
 });
 
-test("a permission rule is added from its editor as a tool and a pattern, and one the engine cannot match is refused", TAGS, async ({ page }) => {
+test("a permission rule is added to its list as a line, and one the engine cannot match is refused", TAGS, async ({ page }) => {
   await open(page, backend.url);
   await section(page, "permissions");
-  const editor = page.getByTestId("settings-permission_rules");
-  await expect(editor).toBeVisible();
-  await expect(editor).toContainText(/Effect|效果/);
+  const deny = page.getByTestId("settings-permissions.deny");
+  await expect(deny).toBeVisible();
   try {
-    await editor.getByTestId("settings-rule-add").click();
-    const row = editor.locator("tbody tr").last();
-    await row.getByTestId("settings-rule-tool").fill("Bash");
-    await row.getByTestId("settings-rule-content").fill("git push:*");
-    await row.locator("select").first().selectOption("deny");
-    await editor.getByTestId("settings-rules-apply").click();
-    // The engine's shape: the pattern inside the tool's parentheses.
-    await expect.poll(async () => (await field(page, "permission_rules")).tiers.global).toEqual([{ tool: "Bash(git push:*)", action: "deny" }]);
-    // Written is not yet shown: the page reads the settings again and draws the editor anew from
-    // them, dropping what was typed into the one before. Its save goes once it holds what was saved.
-    await expect(editor.getByTestId("settings-rules-apply")).toHaveCount(0);
+    // One rule a line, as the engine writes it: the pattern inside the tool's parentheses.
+    await deny.fill("Bash(git push:*)");
+    await deny.blur();
+    await expect.poll(async () => (await field(page, "permissions.deny")).tiers.global).toEqual(["Bash(git push:*)"]);
 
-    // A wildcard in a tool's name matches nothing in the engine: said at the row, not written.
-    const again = page.getByTestId("settings-permission_rules");
-    await again.getByTestId("settings-rule-tool").first().fill("mcp__github__*");
-    await again.getByTestId("settings-rules-apply").click();
-    await expect(page.locator('[data-setting="permission_rules"]').getByTestId("setting-problem")).toContainText(/wildcard|通配符/);
-    expect((await field(page, "permission_rules")).tiers.global).toEqual([{ tool: "Bash(git push:*)", action: "deny" }]);
+    // A wildcard in a tool's name matches nothing in the engine: said at the line, not written.
+    const again = page.getByTestId("settings-permissions.deny");
+    await again.fill("Bash(git push:*)\nmcp__github__*");
+    await again.blur();
+    await expect(page.locator('[data-setting="permissions.deny"]').getByTestId("setting-problem")).toContainText(/wildcard|通配符/);
+    expect((await field(page, "permissions.deny")).tiers.global).toEqual(["Bash(git push:*)"]);
   } finally {
-    await writeElsewhere(page, { permission_rules: null });
+    await writeElsewhere(page, { "permissions.deny": null });
   }
 });
 
 test("the sandbox's and the network's fields are drawn from their declarations and written", TAGS, async ({ page }) => {
   await open(page, backend.url);
   await section(page, "sandbox");
-  const mode = page.getByTestId("settings-sandbox.network_mode");
+  const mode = page.getByTestId("settings-sandbox.network.mode");
   await expect(mode).toBeVisible();
   // Options by their names, not the engine's words.
   await expect(mode.locator("option", { hasText: /No network|禁止联网/ })).toHaveCount(1);
-  await expect(page.getByTestId("settings-sandbox.read_directories")).toBeVisible();
-  await expect(page.getByTestId("settings-sandbox.require_enforcement")).toBeVisible();
+  await expect(page.getByTestId("settings-files.read_dirs")).toBeVisible();
+  await expect(page.getByTestId("settings-sandbox.require")).toBeVisible();
 
   // Settings is still open (a dialog over the page): the next section from its own list.
   await settingsSection(page, "network").click();
-  await expect(page.getByTestId("settings-network.use_system_proxy")).toBeVisible();
-  const domains = page.getByTestId("settings-sandbox.allowed_domains");
+  await expect(page.getByTestId("settings-app.system_proxy")).toBeVisible();
+  const domains = page.getByTestId("settings-web.allowed_domains");
   try {
     await domains.fill("example.com\nexample.org");
     await domains.blur();
-    await expect.poll(async () => (await field(page, "sandbox.allowed_domains")).tiers.global).toEqual(["example.com", "example.org"]);
+    await expect.poll(async () => (await field(page, "web.allowed_domains")).tiers.global).toEqual(["example.com", "example.org"]);
   } finally {
-    await writeElsewhere(page, { "sandbox.allowed_domains": null });
+    await writeElsewhere(page, { "web.allowed_domains": null });
   }
   // The web's routes are with the other routes: not drawn here, the section sends a reader there.
-  await expect(page.getByTestId("settings-task_models.web_search")).toHaveCount(0);
+  await expect(page.getByTestId("settings-model.tasks.web_search")).toHaveCount(0);
   await page.getByTestId("settings-web-routes").click();
-  await expect(page.getByTestId("settings-task_models.web_search")).toBeVisible();
-  await expect(page.getByTestId("settings-task_models.web_fetch")).toBeVisible();
+  await expect(page.getByTestId("settings-model.tasks.web_search")).toBeVisible();
+  await expect(page.getByTestId("settings-model.tasks.web_fetch")).toBeVisible();
 });
 
 test("a provider is added, edited, made the default and deleted from Settings · Models", TAGS, async ({ page }) => {
@@ -187,29 +181,29 @@ test("a provider is added, edited, made the default and deleted from Settings ·
   await form.getByTestId("provider-type-anthropic").click();
   await form.getByTestId("provider-base_url").fill("http://127.0.0.1:9/");
   await form.getByTestId("provider-api_key").fill("sk-live-test-first");
-  await form.getByTestId("provider-default_model").fill("model-one");
+  await form.getByTestId("provider-strong").fill("model-one");
   await form.getByTestId("provider-save").click();
   const first = list.locator('[data-provider="first"]');
   await expect(first).toBeVisible();
   await expect(first).toContainText("model-one");
   await expect(page.getByTestId("settings-page")).not.toContainText("sk-live-test-first");
-  expect((await providers(page)).providers.first.default_model).toBe("model-one");
+  expect(((await providers(page)).providers as any[]).find((p) => p.id === "first").tiers.strong).toBe("model-one");
 
   // Edit it: the key is kept when the field is left empty.
   await first.getByTestId("provider-edit").click();
-  await page.getByTestId("provider-form").getByTestId("provider-default_model").fill("model-two");
+  await page.getByTestId("provider-form").getByTestId("provider-strong").fill("model-two");
   await page.getByTestId("provider-form").getByTestId("provider-save").click();
   await expect(first).toContainText("model-two");
-  const edited = (await providers(page)).providers.first;
-  expect(edited.default_model).toBe("model-two");
-  expect(edited.api_key, "the key survived an edit that left it empty").toBeTruthy();
+  const edited = ((await providers(page)).providers as any[]).find((p) => p.id === "first");
+  expect(edited.tiers.strong).toBe("model-two");
+  expect(edited.key_saved, "the key survived an edit that left it empty").toBe(true);
 
   // A second one, then make it the default.
   await list.getByTestId("provider-add").click();
   await page.getByTestId("provider-form").getByTestId("provider-provider_id").fill("second");
   // With a key: the engine tries a provider before it is written, and one with no key does not route.
   await page.getByTestId("provider-form").getByTestId("provider-api_key").fill("sk-live-test-second");
-  await page.getByTestId("provider-form").getByTestId("provider-default_model").fill("model-three");
+  await page.getByTestId("provider-form").getByTestId("provider-strong").fill("model-three");
   await page.getByTestId("provider-form").getByTestId("provider-save").click();
   const second = list.locator('[data-provider="second"]');
   await expect(second).toBeVisible();
@@ -223,7 +217,7 @@ test("a provider is added, edited, made the default and deleted from Settings ·
   await expect(first).toBeVisible();
   await first.getByTestId("provider-delete").click();
   await expect(first).toHaveCount(0);
-  expect(Object.keys((await providers(page)).providers)).toEqual(["second"]);
+  expect(((await providers(page)).providers as any[]).map((p) => p.id)).toEqual(["second"]);
 });
 
 /** The MCP servers as `settings.mcp.list` says them, read the way the page reads them. */
@@ -343,9 +337,9 @@ test("the language chosen is the engine's too, and given back with the choice of
   await open(page, backend.url);
   await section(page, "general");
   await page.getByTestId("settings-language").selectOption("zh-CN");
-  await expect.poll(async () => (await field(page, "language")).tiers.global).toBe("zh-CN");
+  await expect.poll(async () => (await field(page, "prompt.language")).tiers.global).toBe("zh-CN");
   await page.getByTestId("settings-language").selectOption("auto");
-  await expect.poll(async () => (await field(page, "language")).tiers.global).toBeNull();
+  await expect.poll(async () => (await field(page, "prompt.language")).tiers.global).toBeNull();
 });
 
 // privacy & advanced
@@ -353,12 +347,12 @@ test("telemetry is explained and off, and its switch writes the global tier", TA
   await open(page, backend.url);
   await section(page, "privacy");
   await expect(page.getByTestId("privacy-explain")).toBeVisible();
-  const flag = page.getByTestId("settings-telemetry_enabled");
+  const flag = page.getByTestId("settings-telemetry.enabled");
   await expect(flag).not.toBeChecked();
   await flag.click();
-  await expect.poll(async () => (await field(page, "telemetry_enabled")).tiers.global).toBe(true);
+  await expect.poll(async () => (await field(page, "telemetry.enabled")).tiers.global).toBe(true);
   await flag.click();
-  await expect.poll(async () => (await field(page, "telemetry_enabled")).tiers.global).toBe(false);
+  await expect.poll(async () => (await field(page, "telemetry.enabled")).tiers.global).toBe(false);
 });
 
 test("the advanced section shows what the engine runs with, its source and the file to edit, and nothing to change", TAGS, async ({ page }) => {
@@ -366,7 +360,7 @@ test("the advanced section shows what the engine runs with, its source and the f
   await section(page, "advanced");
   const shown = page.getByTestId("advanced");
   await expect(shown).toBeVisible();
-  for (const key of ["compaction", "execution", "hooks_config", "team", "checkpoints"]) {
+  for (const key of ["compaction", "turn", "agents", "hooks", "team", "checkpoints"]) {
     await expect(page.getByTestId(`settings-${key}`)).toBeVisible();
   }
   await expect(shown.locator("input, select")).toHaveCount(0);

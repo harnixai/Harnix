@@ -67,6 +67,8 @@ pub(crate) struct Shared {
     /// The project each authoring conversation works in, when it has one: `(instance,
     /// session_id)` → project root. Bounded by [`FOCUS_KEPT`].
     conversation_projects: Mutex<HashMap<(String, String), String>>,
+    /// The plugins whose packs are mounted, and when they were last listed.
+    pub(super) plugin_seen: tokio::sync::Mutex<super::plugin_packs::Seen>,
 }
 
 /// How many conversations' focus is remembered.
@@ -92,6 +94,7 @@ impl Shared {
             making_session: tokio::sync::Mutex::new(()),
             projects: Arc::default(),
             conversation_projects: Mutex::new(HashMap::new()),
+            plugin_seen: Default::default(),
         }
     }
 

@@ -81,9 +81,9 @@ impl Router {
     /// ([`RouteTable::install_package`]). Put on the record who did: one `declare` entry
     /// per name, or one `refuse` entry naming the first name that did not take. What it may reach
     /// as itself is its consent, in the grants.
-    pub fn install_package(&self, by: &Subject, app: &str, rows: Vec<Row>) -> Result<(), TableError> {
+    pub fn install_package(&self, by: &Subject, package: &str, rows: Vec<Row>) -> Result<(), TableError> {
         let names: Vec<String> = rows.iter().map(|r| r.name().to_string()).collect();
-        let result = self.table_mut().install_package(app, rows);
+        let result = self.table_mut().install_package(package, rows);
         match &result {
             Ok(()) => {
                 for name in &names {
@@ -233,7 +233,7 @@ impl Dispatch for Router {
             .and_then(Value::as_str)
             .map(str::to_string);
         if method == REACHABLE {
-            self.audit.record_call(&cx, method, Decision::Allow, None, session);
+            self.audit.record_call(&cx, method, Decision::Allow, None, session, false);
             let table = self.table();
             let topics: Vec<&str> = table.reachable_topics(&cx.subject, &*self.grants);
             return Ok(json!({
@@ -243,7 +243,7 @@ impl Dispatch for Router {
             }));
         }
         // One read: the decision and what answers it come from the same row.
-        let (decision, handler, subscribing, missing) = {
+        let (decision, handler, subscribing, missing, consequential) = {
             let table = self.table();
             let subscribing = names::DECIDED_BY_TOPIC.contains(&method);
             let mut decision = self.decide_frame(&table, &cx, method, &params);
@@ -263,9 +263,10 @@ impl Dispatch for Router {
                     .cloned(),
                 _ => None,
             };
-            (decision, row.and_then(|row| row.handler().cloned()), subscribing, missing)
+            let consequential = row.is_some_and(|row| row.access().is_consequential());
+            (decision, row.and_then(|row| row.handler().cloned()), subscribing, missing, consequential)
         };
-        self.audit.record_call(&cx, method, decision, refusal(decision), session);
+        self.audit.record_call(&cx, method, decision, refusal(decision), session, consequential);
         match decision {
             // The handler is a clone out of the table: withdrawing the row while this runs does
             // not cut it short.

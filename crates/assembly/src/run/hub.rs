@@ -14,7 +14,7 @@ use serde_json::json;
 use super::instances::Instances;
 use crate::cli::Cli;
 use crate::gate::Behind;
-use crate::host::Record;
+use harnix_host::Record;
 use crate::kernel_rows::{Hello, UiModules, UiTopic, UI};
 use crate::paths::Roots;
 use crate::process::Process;
@@ -74,6 +74,7 @@ pub(super) async fn assemble(
         instances: registry.clone(),
         spaces,
         turns,
+        engine_rows: harnix_engine::PASSTHROUGH,
     });
     // Before any instance is added: the hub is handed every link the registry builds.
     registry.observe(hub.clone());
@@ -81,14 +82,17 @@ pub(super) async fn assemble(
     let _ = behind.instances.set(registry.clone());
     hub.serve_topic(INSTANCES_TOPIC, Vec::new(), InstanceRegistry::topic(&behind.instances)).await;
     let brand_icon = brand_icon(profile, cli.profile.as_deref());
-    let ui = Arc::new(UiModules::new(behind.diagnostics.clone()));
+    let ui = Arc::new(UiModules::new({
+        let diagnostics = behind.diagnostics.clone();
+        Arc::new(move || diagnostics.get().map(|d| d.ui_entries()).unwrap_or_default())
+    }));
     ui.notify(hub.clone());
     hub.serve_topic(UI, Vec::new(), Arc::new(UiTopic(ui.clone()))).await;
     let _ = behind.hello.set(Arc::new(Hello {
         hub: hub.clone(),
         instances: registry.clone(),
         limits,
-        prompt_timeout_secs: profile.instances.engine.permission_prompt_timeout_secs,
+        prompt_timeout_secs: profile.instances.engine.prompt_timeout_secs(),
         shell: shell(profile, roots, brand_icon.is_some()),
         ui: ui.clone(),
     }));
@@ -210,6 +214,7 @@ mod tests {
             engine: "/e".into(),
             projects: "/p".into(),
             state: "/s".into(),
+            keychain: false,
         };
         let profile = Profile::default();
         assert_eq!(shell(&profile, &roots, false).brand.icon, None);

@@ -17,10 +17,12 @@
 //!   the `process` carrier — the sandbox its processes start in (`sandbox`: `{"mode": "on",
 //!   "mechanism"}`, `{"mode": "off"}`, or `{"mode": "unavailable", "why"}`, when none starts),
 //!   which each package's entry repeats as `sandbox: "<mode>"`.
-//! - `packages.installFile {path}` — install a local `.hxext`. A signed one (by the store, or by a
+//! - `packages.installFile {path, replace?}` — install a local `.hxext`. A signed one (by the store, or by a
 //!   publisher the profile trusts) is verified and installed; an unsigned one only with
 //!   `[ext.packages] dev = true`, the developer's door and nobody else's. All or nothing: a step
-//!   that fails undoes the ones before it.
+//!   that fails undoes the ones before it. `replace: true` (only under `dev`) puts the file over
+//!   the installed package of its id, the same version included: the update's way, so its data
+//!   and the consent in its record stay; without `dev` it is refused.
 //! - `packages.catalog` — what the store (`[ext.packages] store`) offers this Harnix, and what of it
 //!   is installed here: an installed version the store has withdrawn (revoked, or older than its
 //!   `min_version`) is flagged there, and its record keeps the flag (`revoked`) for the list.
@@ -59,9 +61,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use harnix_ext::{caps, Access, Extension, ExtensionContext, Manifest, PackageCarrier, Registrar};
+use harnix_ext::{caps, Access, Extension, ExtensionContext, FeedItem, Manifest, PackageCarrier, Registrar, SessionRecord, TurnFeed};
 use harnix_host_api::{Carrier, CarrierRegistrar, CarrierSettings, ChildSandbox, HostApi, HostServices, StopReason};
-use harnix_package::acquire::Admission;
+use harnix_pkg::acquire::Admission;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -207,6 +209,8 @@ pub(crate) struct State {
     /// says of one its carrier never ran (its files did not check out, or were not there).
     failed: Mutex<BTreeMap<String, String>>,
     watcher: Mutex<Option<tokio::task::AbortHandle>>,
+    /// What tells the carrier each turn of a package's space that settled.
+    relay: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl State {
@@ -233,12 +237,21 @@ impl Extension for Packages {
                  登记成扩展；把包的 agent 包装进实例、技能写进 <状态目录>/ext/<包 id>/skills/",
             )
             .requires([caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS])
+            // A package calling a function of its own agent package: refused, saying so, when
+            // the product did not grant it. How each turn of a package's own space ended, for its
+            // `turn.settled`: without it a turn is told settled with no outcome.
+            .optional([caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE])
     }
 
     fn register(&self, r: &mut Registrar<'_, Config>) {
         let person = || Access::device();
+        // Switching a package on or off changes what this process serves; installing, updating
+        // or removing one changes what code it runs; deleting what one keeps cannot be undone.
+        const CONSEQUENTIAL: &[&str] = &["enable", "disable", "install", "installFile", "update", "uninstall", "clearData"];
         for (name, describe) in methods::METHODS {
-            r.method(name).access(person()).describe(describe).raw(move |call, params| methods::answer(name, call, params));
+            let method = r.method(name).access(person());
+            let method = if CONSEQUENTIAL.contains(name) { method.consequential() } else { method };
+            method.describe(describe).raw(move |call, params| methods::answer(name, call, params));
         }
         r.topic(LIST_TOPIC).access(person());
         r.topic(PROGRESS_TOPIC).access(person());
@@ -255,7 +268,7 @@ impl Extension for Packages {
     async fn start(&self, cx: ExtensionContext) -> anyhow::Result<()> {
         let config: Config = cx.config()?;
         let carrier = self.chosen(&config).map_err(anyhow::Error::msg)?;
-        let keys = harnix_package::acquire::keys(self.store_keys.as_deref(), &config.trusted_publishers)
+        let keys = harnix_pkg::acquire::keys(self.store_keys.as_deref(), &config.trusted_publishers)
             .map_err(|e| anyhow::anyhow!("[ext.packages] {e}"))?;
         let host = cx.service::<HostServices>().map_err(|e| anyhow::anyhow!("{}", e.message))?;
         // `ext/packages/data` is this extension's own; the packages' are its siblings'.
@@ -282,6 +295,7 @@ impl Extension for Packages {
             pushed: Mutex::new(Value::Null),
             failed: Mutex::default(),
             watcher: Mutex::new(None),
+            relay: Mutex::new(None),
         });
         cx.provide_arc(state.clone());
         let _ = self.state.set(state.clone());
@@ -307,12 +321,16 @@ impl Extension for Packages {
         }
         let task = tokio::spawn(snapshot::watch(state.clone()));
         *lock(&state.watcher) = Some(task.abort_handle());
+        match cx.turns() {
+            Ok(feed) => *lock(&state.relay) = Some(tokio::spawn(relay(feed, state.carrier.clone())).abort_handle()),
+            Err(_) => tracing::debug!("not granted sessions.observe: a package's turn.settled carries no outcome"),
+        }
         Ok(())
     }
 
     async fn stop(&self) {
         let Some(state) = self.state.get() else { return };
-        if let Some(task) = lock(&state.watcher).take() {
+        for task in [lock(&state.watcher).take(), lock(&state.relay).take()].into_iter().flatten() {
             task.abort();
         }
         // All at once: each one's process may take its graces to go, and the process's shutdown
@@ -326,6 +344,25 @@ impl Extension for Packages {
             }
         }
         while stopping.join_next().await.is_some() {}
+    }
+}
+
+/// Each turn that settles in a package's own space — a package's space is its id — told to the
+/// carrier, which tells the package's host if it runs: the outcome of its `turn.settled`.
+async fn relay(mut feed: TurnFeed, carrier: Arc<dyn Carrier>) {
+    while let Some(item) = feed.recv().await {
+        let record = match item {
+            FeedItem::Record(record) => record,
+            FeedItem::Dropped(n) => {
+                tracing::warn!(dropped = n, "fell behind the hub's turn records: those turns settle with no outcome");
+                continue;
+            }
+            _ => continue,
+        };
+        let SessionRecord::Turn(turn) = &*record else { continue };
+        if let Ok(id) = harnix_ext::ExtId::package(&turn.space) {
+            carrier.turn_settled(&id, turn);
+        }
     }
 }
 
@@ -408,7 +445,7 @@ mod tests {
     fn it_asks_for_what_registering_and_placing_packages_take() {
         let manifest = Packages::new().manifest();
         assert_eq!(manifest.required(), [caps::EXTENSIONS_MANAGE, caps::ENGINE_PLUGINS]);
-        assert!(manifest.optionals().is_empty());
+        assert_eq!(manifest.optionals(), [caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE]);
     }
 
     #[test]

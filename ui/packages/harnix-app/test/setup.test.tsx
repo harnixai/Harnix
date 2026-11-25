@@ -46,7 +46,7 @@ function fakeHost(workspaces: { id: string; path: string; title?: string }[]) {
       if (method === "harnix-app.workspaces.list") return { workspaces: host.workspaces, prefs: {}, sessions: {} };
       if (method === "harnix-app.recentProjects") return {};
       if (method === "harnix-app.listDirectory") return { path: "/work", breadcrumbs: [], entries: [] };
-      if (method === "settings.describe") return { fields: [{ key: "permission_mode", effective: "acceptEdits" }] };
+      if (method === "settings.describe") return { fields: [{ key: "permissions.mode", effective: "acceptEdits" }] };
       return {};
     },
     subscribe: () => () => undefined,

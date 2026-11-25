@@ -17,6 +17,8 @@ use harnix_engine_link::events::{DaemonEventKind, EngineEvent, SessionEventKind}
 use harnix_engine_link::link::{EngineControl, EngineIdentity, EngineLink, EventReceiver, InstanceCarrier, LinkStatus};
 use harnix_engine_link::ops::{Answer, EngineOps, Entry, HistoryPage, Said, SessionCreated, SessionInfo, SessionSetup, Subscribed, Tasks, TurnInput};
 use harnix_hub::{Hub, HubCell, HubConfig, HubRow, Spaces};
+
+mod engine_table;
 use harnix_kernel::{CallContext, Handler, InstanceBook, InstanceObserver, Listed, Rpc};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
@@ -126,7 +128,7 @@ impl EngineOps for FakeLink {
     async fn set_model(&self, _: &str, _: &harnix_contract::wire::ModelChoice) -> Answer<Value> {
         Ok(json!({}))
     }
-    async fn set_prompt(&self, _: &str, _: Option<Option<String>>, _: Option<Option<String>>) -> Answer<Value> {
+    async fn set_prompt(&self, _: &str, _: Option<Option<Vec<harnix_engine_link::AppendBlock>>>, _: Option<Option<String>>) -> Answer<Value> {
         Ok(json!({}))
     }
     async fn set_skill_dirs(&self, _: &str, _: &[std::path::PathBuf]) -> Answer<Value> {
@@ -219,10 +221,10 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let declared = vec![SpaceDecl::new("a").default_space(), SpaceDecl::new("b"), SpaceDecl::new("system").cross_space()];
         let spaces = Spaces::load(dir.path().join("spaces.json"), declared, Default::default()).unwrap();
-        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default() });
+        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default(), engine_rows: engine_table::TABLE });
         let cell = HubCell::default();
         let (mut rows, mut access) = (HashMap::new(), HashMap::new());
-        for row in Hub::rows(&cell) {
+        for row in Hub::rows(&cell, engine_table::TABLE) {
             if let HubRow::Method { name, handler: Some(h), access: a, .. } = row {
                 rows.insert(name, h);
                 access.insert(name, a);

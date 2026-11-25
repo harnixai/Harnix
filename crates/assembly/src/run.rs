@@ -34,8 +34,8 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 use tracing_subscriber::Layer as _;
 
-use crate::cli::{self, Cli, Command, UiCommand};
-use crate::host::{lifecycle, Entry, ExtensionStatus, Record};
+use crate::cli::{self, Cli, Command, DevCommand, UiCommand};
+use harnix_host::{lifecycle, Entry, ExtensionStatus, Record};
 use crate::paths::{RootArgs, Roots};
 use crate::profile::Profile;
 use crate::state_lock::StateLock;
@@ -52,6 +52,7 @@ pub(crate) fn register_only(
         engine: state.join("engine"),
         projects: state.join("projects"),
         state: state.join("state"),
+        keychain: false,
     };
     std::fs::create_dir_all(&roots.state)?;
     let registered = register::register(entries, profile, &roots)?;
@@ -72,8 +73,14 @@ pub(crate) struct Started {
 
 /// Steps 2 to 5: register, migrate, the instances, the hub and admission, start.
 pub(crate) async fn start_process(app: AppBuilder, cli: &Cli, basis: &Basis) -> anyhow::Result<Started> {
-    let AppBuilder { name, version, entries, credentials, .. } = app;
+    let AppBuilder { name, version, mut entries, dev_entries, credentials, .. } = app;
     let profile = &basis.profile;
+    if profile.dev.devtools {
+        if dev_entries.is_empty() {
+            tracing::warn!("the profile says [dev] devtools = true, and this build links no developer tools");
+        }
+        entries.extend(dev_entries);
+    }
 
     // ── 2. Register ─────────────────────────────────────────────────────
     let register::Registered { mut records, mut table, behind, held, grants, dynamic, package_sections } =
@@ -118,7 +125,8 @@ pub(crate) async fn start_process(app: AppBuilder, cli: &Cli, basis: &Basis) -> 
             dynamic,
             runtime_modules: profile.ui.runtime_modules,
             package_sections,
-            unsandboxed: crate::host::spawn::unsandboxed(&records),
+            unsandboxed: harnix_host::spawn::unsandboxed(&records),
+            profile: crate::kernel_rows::profile_value(profile),
         },
         admission::Identity { name: &name, version: &version },
     );
@@ -139,7 +147,7 @@ pub(crate) async fn run(app: AppBuilder) -> anyhow::Result<()> {
         .try_init();
 
     let cli = cli::parse(&app.name, &app.version, app.args.clone());
-    if let Some(done) = subcommand(&cli).await {
+    if let Some(done) = subcommand(&cli, app.default_engine.as_ref(), app.model_switch).await {
         return done;
     }
 
@@ -251,14 +259,17 @@ async fn shut_down(
     }
 }
 
-/// What a subcommand does instead of serving: `ui export`, and `daemon` (a spawned instance's
+/// What a subcommand does instead of serving: `ui export`, `dev profile`, and `daemon` (a spawned instance's
 /// process). `None` is no subcommand.
-async fn subcommand(cli: &Cli) -> Option<anyhow::Result<()>> {
+async fn subcommand(cli: &Cli, default_engine: Option<&EngineProfile>, model_switch: bool) -> Option<anyhow::Result<()>> {
     match &cli.command {
         Some(Command::Ui(UiCommand::Export { dir })) => Some(
             harnix_transport::StaticFace::export(dir)
                 .map(|count| println!("\n  {count} files → {}\n", dir.display()))
                 .map_err(Into::into),
+        ),
+        Some(Command::Dev(DevCommand::Profile { profile })) => Some(
+            cli::dev_profile(cli, profile.as_deref(), default_engine, model_switch).map(|shown| println!("{shown}")),
         ),
         Some(Command::Daemon(daemon)) => Some(match daemon.args() {
             Ok(args) => harnix_instance::serve_daemon(args).await,

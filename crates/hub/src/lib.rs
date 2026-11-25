@@ -35,15 +35,13 @@
 //! speaks to `dyn FrameSink`, which is "a downstream that can take frames",
 //! and that is all it ever learns about the other side.
 
-mod changes;
 mod clients;
 mod effective;
 mod engine_rows;
-mod feedback;
 mod lifecycle;
 mod links;
-mod outline;
 mod prompt;
+mod record;
 mod replay;
 mod rewind;
 mod rows;
@@ -51,18 +49,19 @@ mod scenes;
 mod session;
 mod skills;
 mod spaces;
+mod tally;
 mod topics;
 mod turns;
 mod views;
 
 pub use clients::ClientId;
-pub use engine_rows::{ENGINE_REFUSALS, HUB_OWNED};
-pub use outline::{preview, PROMPT_CHARS, REPLY_CHARS};
+pub use record::outline::{preview, PROMPT_CHARS, REPLY_CHARS};
 pub use links::{EXTENSION_BUFFER_FRAMES, FRAMES_BURST, FRAMES_PER_SECOND, FRAME_MAX_BYTES};
 pub use rows::{HubCell, HubRow, HUB_TOPICS};
 pub use replay::{MAX_BYTES as REPLAY_MAX_BYTES, MAX_FRAMES as REPLAY_MAX_FRAMES};
 pub use spaces::{AuditHook, Spaces};
 pub use topics::TOPIC_ENDED;
+pub use harnix_contract::wire::RECORDS_CAPACITY;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicU64;
@@ -71,6 +70,7 @@ use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock, Weak};
 use harnix_contract::sync::{lock, read, write};
 use harnix_contract::{codes, FrameSink, RpcError, Subject};
 use harnix_engine_link::ops::Entry;
+use harnix_engine_link::{After, PassthroughRow};
 use harnix_kernel::instances::{holding, holds, Holding, Side};
 use harnix_kernel::{InstanceBook, Listed, TopicSource, TurnChains};
 use serde_json::{json, Value};
@@ -166,8 +166,8 @@ pub struct Hub {
     /// confirmed.
     answerers: StdMutex<VecDeque<((String, String), String)>>,
     /// The outlines of the sessions most recently asked about, to read each on from
-    /// (`outline.rs`).
-    outlines: StdMutex<VecDeque<(SessionKey, outline::Folded)>>,
+    /// (`record/outline.rs`).
+    outlines: StdMutex<VecDeque<(SessionKey, record::outline::Folded)>>,
     /// What each connected client said about itself (device, topology, user agent, since): who
     /// is connected, for the process's own view. A tap or another in-process client has none and
     /// is not listed.
@@ -184,6 +184,11 @@ pub struct Hub {
     /// One context request at a time for each session (`engine_rows.rs`): held while one is with
     /// the engine, and dropped from here once nobody holds or waits for it.
     context_requests: StdMutex<HashMap<SessionKey, Arc<Mutex<()>>>>,
+    /// The engine's methods that pass through, as the hub was handed them.
+    engine_rows: &'static [PassthroughRow],
+    /// Each turn's record as it settles and each task's as it finishes, to whoever observes them
+    /// ([`Hub::records`]).
+    records: tokio::sync::broadcast::Sender<Arc<harnix_contract::wire::SessionRecord>>,
 }
 
 pub struct HubConfig {
@@ -194,12 +199,17 @@ pub struct HubConfig {
     /// Where the hub writes each running turn's chain; the instance layer hands the same one to
     /// every engine it builds in this process.
     pub turns: Arc<TurnChains>,
+    /// The engine's methods that pass through the hub, as its crate declares them: the same table
+    /// the hub's rows are built from (`Hub::rows`).
+    pub engine_rows: &'static [PassthroughRow],
 }
 
 impl Hub {
     /// The hub, asking `config.instances` about instances. Whoever made both has the registry
     /// observe the hub before it adds any instance.
     pub fn new(config: HubConfig) -> Arc<Self> {
+        let mut spaces = config.spaces;
+        spaces.read_engine_rows(config.engine_rows);
         let hub = Arc::new_cyclic(|this: &Weak<Hub>| {
             let mut inner = Inner::default();
             let mut sources: HashMap<String, Arc<dyn TopicSource>> = HashMap::new();
@@ -225,15 +235,29 @@ impl Hub {
                 answerers: StdMutex::new(VecDeque::new()),
                 outlines: StdMutex::new(VecDeque::new()),
                 described: StdMutex::new(BTreeMap::new()),
-                spaces: StdMutex::new(config.spaces),
+                spaces: StdMutex::new(spaces),
+                engine_rows: config.engine_rows,
                 skills: StdRwLock::new(BTreeMap::new()),
                 audit: StdRwLock::new(None),
                 turns: config.turns.clone(),
                 prompting: Mutex::new(()),
                 context_requests: StdMutex::new(HashMap::new()),
+                records: tokio::sync::broadcast::channel(RECORDS_CAPACITY).0,
             }
         });
         hub
+    }
+
+    /// Every record from now on: each turn's as it settles (before its `harnix.turn_settled` frame
+    /// is sent) and each task's as it finishes. A receiver that falls [`RECORDS_CAPACITY`] behind
+    /// loses the oldest, and is told how many.
+    pub fn records(&self) -> tokio::sync::broadcast::Receiver<Arc<harnix_contract::wire::SessionRecord>> {
+        self.records.subscribe()
+    }
+
+    /// A record, to whoever observes them; nobody may.
+    pub(crate) fn record(&self, record: harnix_contract::wire::SessionRecord) {
+        let _ = self.records.send(Arc::new(record));
     }
 
     /// The hub, as an `Arc`, from a callback handed `&self`. Always there: whoever calls it
@@ -340,10 +364,15 @@ impl Hub {
     pub async fn passthrough(&self, instance: &str, method: &str, params: Value) -> Result<Value, RpcError> {
         let linked = self.engine(instance)?;
         let answer = linked.ops().passthrough(method, params).await?;
-        Ok(match method {
-            engine_rows::SCENE_LIST => scenes::listed(&linked.link.scene_layers(), answer),
+        Ok(match harnix_engine_link::find(self.engine_rows, method).map(|row| row.after) {
+            Some(After::SceneList) => scenes::listed(&linked.link.scene_layers(), answer),
             _ => answer,
         })
+    }
+
+    /// The models a session on `instance` can be switched to, as its engine says them.
+    pub async fn models(&self, instance: &str) -> Result<harnix_contract::wire::EngineProviders, RpcError> {
+        self.engine(instance)?.ops().models().await
     }
 
     /// File an entry under `ns` and `event` in the log of `session` on `instance`, through its
@@ -518,6 +547,13 @@ impl harnix_kernel::ClientRegistry for Hub {
     }
 }
 
+/// What an extension observing sessions is fed: whether it may is its context's to check.
+impl harnix_kernel::seat::SessionRecords for Hub {
+    fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Arc<harnix_contract::wire::SessionRecord>> {
+        self.records()
+    }
+}
+
 /// The engine has no notion of instances or spaces; the names are Harnix's.
 pub(crate) fn without_instance(mut params: Value) -> Value {
     if let Some(obj) = params.as_object_mut() {
@@ -534,7 +570,12 @@ pub(crate) fn refuse_hub_owned_options(params: &Value) -> Result<(), RpcError> {
     let Some(options) = params.get("options").and_then(Value::as_object) else {
         return Ok(());
     };
-    match harnix_engine_link::HUB_OWNED_OPTIONS.iter().find(|key| options.contains_key(**key)) {
+    let given = |path: &str| {
+        let mut keys = path.split('.');
+        let first = keys.next().and_then(|k| options.get(k));
+        keys.fold(first, |at, k| at.and_then(|v| v.get(k))).is_some()
+    };
+    match harnix_engine_link::HUB_OWNED_OPTIONS.iter().find(|path| given(path)) {
         Some(key) => Err(RpcError::refused(format!(
             "session option `{key}` is the hub's to set, from the space and the preset: a caller does not give it"
         ))),
@@ -646,11 +687,18 @@ mod options_tests {
     #[test]
     fn options_the_hub_owns_are_refused_by_name_and_the_rest_pass() {
         for key in harnix_engine_link::HUB_OWNED_OPTIONS {
-            let refused = refuse_hub_owned_options(&json!({"options": {"model": "m", key: true}})).unwrap_err();
+            let mut options = json!({"model": "m"});
+            let mut at = &mut options;
+            let keys: Vec<&str> = key.split('.').collect();
+            for (i, k) in keys.iter().enumerate() {
+                at[*k] = if i + 1 == keys.len() { json!(true) } else { json!({}) };
+                at = &mut at[*k];
+            }
+            let refused = refuse_hub_owned_options(&json!({"options": options})).unwrap_err();
             assert_eq!(refused.code, codes::REFUSED);
             assert!(refused.message.contains(key), "{}", refused.message);
         }
-        let allowed = json!({"options": {"model": "m", "permission_mode": "default", "recorder": {"name": "r"}}});
+        let allowed = json!({"options": {"model": "m", "settings": {"permissions": {"mode": "default"}}, "recorder": {"name": "r"}}});
         assert!(refuse_hub_owned_options(&allowed).is_ok());
         assert!(refuse_hub_owned_options(&json!({})).is_ok());
     }

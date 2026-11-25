@@ -20,7 +20,7 @@ use super::host::{
     SystemClock, Tools,
 };
 use super::run::{
-    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, ForcedRec, History, ParentRef, RunQuery, RunRecord,
+    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, Correlation, DeleteRec, ForcedRec, History, ParentRef, RunQuery, RunRecord,
     RunStatus, RunSummary, RunView, StationStatus, TaskStatus, Trigger, Workspace, WorktreeOutcome,
     WorktreeRec,
 };
@@ -143,6 +143,8 @@ pub struct Engine {
     pub(crate) submit_scenes: std::collections::BTreeSet<String>,
     /// The scene a run's main session is opened on when its flow's `main` names none.
     pub(crate) main_scene: Option<String>,
+    /// The host starts a sub-agent task's sub-agent itself (`SessionHost::start_agent`).
+    pub(crate) host_agents: bool,
     /// Where runs' workspaces are (`${workspace}` is `<root>/<run>`); none: `${workspace}` is null.
     pub(crate) workspaces: Option<std::path::PathBuf>,
     /// Where the host keeps what the library writes for a project; none: no worktrees, no
@@ -208,6 +210,7 @@ impl Engine {
             guarded: vec![],
             submit_scenes: Default::default(),
             main_scene: None,
+            host_agents: false,
             workspaces: None,
             layout: None,
         }
@@ -267,6 +270,22 @@ impl Engine {
     {
         self.submit_scenes = scenes.into_iter().map(Into::into).collect();
         self
+    }
+
+    /// Whether the host starts a `kind: agent` task's sub-agent itself, under the run's main
+    /// session (`SessionHost::start_agent`, which the runner then needs the host to offer). On, a
+    /// sub-agent task's work item has no session key, hands in by structured output with the
+    /// station's contract as the output schema, and its protocol layer is the sub-agent's own;
+    /// off (the default), the main Agent is told to hand it to a sub-agent of its own and hand
+    /// the result in with `flow_submit`, in a turn of the main session.
+    pub fn with_host_agents(mut self, on: bool) -> Self {
+        self.host_agents = on;
+        self
+    }
+
+    /// Whether the host starts sub-agents ([`Engine::with_host_agents`]).
+    pub fn host_agents(&self) -> bool {
+        self.host_agents
     }
 
     /// The scene a run's main session is opened on when its flow's `main` names none.
@@ -619,6 +638,108 @@ impl Engine {
         })
     }
 
+    /// The run and every run under it, children before their parents — those being deleted too.
+    async fn with_descendants(&self, run: &str) -> Result<Vec<String>> {
+        let mut order = vec![];
+        let mut seen = std::collections::BTreeSet::new();
+        self.descend(run, &mut seen, &mut order).await?;
+        Ok(order)
+    }
+
+    fn descend<'a>(
+        &'a self,
+        run: &'a str,
+        seen: &'a mut std::collections::BTreeSet<String>,
+        order: &'a mut Vec<String>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if !seen.insert(run.to_string()) {
+                return Ok(());
+            }
+            for child in self.children(run).await? {
+                self.descend(&child, seen, order).await?;
+            }
+            order.push(run.to_string());
+            Ok(())
+        })
+    }
+
+    /// The runs whose parent is `run`, being deleted or not, oldest first.
+    async fn children(&self, run: &str) -> Result<Vec<String>> {
+        let mut out = vec![];
+        for deleting in [false, true] {
+            let q = RunQuery { parent: Some(run.to_string()), deleting, ..Default::default() };
+            out.extend(self.store.list(&q).await?);
+        }
+        out.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+        Ok(out.into_iter().map(|s| s.id).collect())
+    }
+
+    /// Mark a run that is over, and every run under it, as being deleted — in one commit, before
+    /// the host takes away what they left; [`Engine::forget`] takes each record once that is done.
+    /// Refused when the run or any run under it is still going (the message names it and its
+    /// phase). A marked run is refused by every other operation and left out of a list unless it
+    /// asks for them; marking one again answers the same runs, for a deletion that did not finish
+    /// to go on. `value`: `{run, runs}`, children before their parents.
+    pub async fn mark_deleted(&self, run: &str, by: Actor) -> Result<Outcome> {
+        let order = self.with_descendants(run).await?;
+        transact!(self, by.clone(), |t| {
+            t.deleting = true;
+            for id in &order {
+                t.load(id).await?;
+            }
+            for id in &order {
+                let rec = t.get(id);
+                if rec.is_active() {
+                    let phase = rec.phase();
+                    let reason = phase.reason.as_deref().map(|r| format!(", {r}")).unwrap_or_default();
+                    let whose = if id == run { String::new() } else { format!(" (under run {run})") };
+                    return invalid(format!(
+                        "run {id}{whose} is active (phase: {}{reason}): a run is deleted once it is over",
+                        phase.state
+                    ));
+                }
+            }
+            for id in &order {
+                self.authorize(&Op::DeleteRun, &by, Some(t.get(id)))?;
+            }
+            let at = t.fx.now;
+            for id in &order {
+                let mut m = t.m(id);
+                if m.rec.deleting.is_none() {
+                    m.rec.deleting = Some(DeleteRec { by: by.clone(), at });
+                    let detail = if id == run { Value::Null } else { json!({"with": run}) };
+                    m.log("delete", None, None, detail);
+                }
+            }
+            Ok(json!({"run": run, "runs": order}))
+        })
+    }
+
+    /// Take away the record and history of a run being deleted ([`Engine::mark_deleted`]), once
+    /// what it left is gone: through [`RunStore::delete`]. Its child runs go first: one still
+    /// there is refused. Event `run.deleted`. `value`: `{run}`.
+    pub async fn forget(&self, run: &str) -> Result<Outcome> {
+        let rec = self.record(run).await?;
+        if rec.deleting.is_none() {
+            return invalid(format!("run {run} is not being deleted"));
+        }
+        let left = self.children(run).await?;
+        if !left.is_empty() {
+            return invalid(format!("run {run} still has child runs: {}", left.join(", ")));
+        }
+        self.store.delete(run, rec.rev).await?;
+        let event = super::host::Event {
+            kind: "run.deleted".into(),
+            run: run.to_string(),
+            at: self.clock.now_ms(),
+            station: None,
+            task: None,
+            data: Value::Null,
+        };
+        Ok(Outcome { value: json!({"run": run}), events: vec![event], ..Default::default() })
+    }
+
     /// Pause a run (xops-03 §3): what is in hand runs to its end and is recorded, and its
     /// station is judged as ever; nothing new is entered or dispatched until [`Engine::resume`].
     pub async fn pause(&self, run: &str, by: Actor) -> Result<Outcome> {
@@ -678,27 +799,71 @@ impl Engine {
     /// Count a turn's tokens (xops-03 §4): on the task it worked on, or — no task — on the
     /// run's other turns. No history: it is bookkeeping, not a step of the run. A task of
     /// another round or gone counts as the run's.
+    ///
+    /// The budgets are held here, softly (counted as [`super::run::Usage::budgeted`]): a task in
+    /// hand whose tokens reach its station's `token_budget` fails, with no attempt after it; a run
+    /// whose tokens reach its flow's is paused — once: resumed, it is not paused for it again.
     pub async fn account(
         &self,
         run: &str,
         task: Option<(&str, &str)>,
         usage: super::run::Usage,
     ) -> Result<Outcome> {
+        self.account_from(run, task, usage, &Correlation::default()).await
+    }
+
+    /// [`Engine::account`], for what `from` spent: what it leaves in the history says so.
+    pub async fn account_from(
+        &self,
+        run: &str,
+        task: Option<(&str, &str)>,
+        usage: super::run::Usage,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, Actor::flow("dispatch"), |t| {
+            t.keyed(run, task, from);
             t.load(run).await?;
             let mut m = t.m(run);
+            let mut over = None;
             let counted = match task {
-                Some((sid, tid)) => match m.task_mut(sid, tid) {
-                    Some(tr) => {
-                        tr.usage.add(&usage);
-                        true
+                Some((sid, tid)) => {
+                    let budget = m.rec.def.stations.iter().find(|s| s.id == sid).and_then(|s| s.token_budget);
+                    match m.task_mut(sid, tid) {
+                        Some(tr) => {
+                            tr.usage.add(&usage);
+                            let used = tr.usage.budgeted();
+                            if let Some(b) = budget.filter(|b| used >= *b && tr.in_flight()) {
+                                over = Some((sid, tid, used, b));
+                            }
+                            true
+                        }
+                        None => false,
                     }
-                    None => false,
-                },
+                }
                 None => false,
             };
             if !counted {
                 m.rec.usage_other.add(&usage);
+            }
+            if let Some((sid, tid, used, b)) = over {
+                let why = format!("its token budget of {b} is used up ({used} spent)");
+                m.task_failed_for_good(sid, tid, why);
+            }
+            if let Some(b) = m.rec.def.token_budget {
+                let used = m.rec.usage().budgeted();
+                if used >= b && m.rec.budget_paused_at.is_none() && m.rec.is_active() && !m.rec.is_paused() {
+                    let at = m.fx.now;
+                    // The budget pauses it, not whoever's tokens were counted: the history says so as the record does.
+                    let by = Actor::flow("budget");
+                    m.rec.paused = Some(super::run::PauseRec { by: by.clone(), at });
+                    m.rec.budget_paused_at = Some(at);
+                    let data = json!({"reason": "budget", "used": used, "budget": b});
+                    m.emit("run.paused", None, None, data.clone());
+                    m.log_by(by, "pause", None, None, data);
+                }
+            }
+            if over.is_some() {
+                t.settle().await?;
             }
             Ok(json!({"run": run}))
         })
@@ -1007,7 +1172,23 @@ impl Engine {
         output: Value,
         by: Actor,
     ) -> Result<Outcome> {
+        self.submit_from(run, station, task, token, output, by, &Correlation::default()).await
+    }
+
+    /// [`Engine::submit`], handed in from `from`: the history says so.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn submit_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        output: Value,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
+            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);
@@ -1053,7 +1234,56 @@ impl Engine {
         error: &str,
         by: Actor,
     ) -> Result<Outcome> {
+        self.fail_from(run, station, task, token, error, by, &Correlation::default()).await
+    }
+
+    /// [`Engine::fail`], for an attempt `from` failed: the history says so.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn fail_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        error: &str,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
+        self.fail_attempt(run, station, task, token, error, by, from, true).await
+    }
+
+    /// [`Engine::fail_from`] with no attempt after this one, whatever the station's retries say:
+    /// for an attempt that ran into what no other gets past — its session stopped at its token
+    /// budget, which an engine may do before the tokens counted reach it (Agix sends no call it
+    /// cannot pay for).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn fail_for_good_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        error: &str,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
+        self.fail_attempt(run, station, task, token, error, by, from, false).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn fail_attempt(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        error: &str,
+        by: Actor,
+        from: &Correlation,
+        may_retry: bool,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
+            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);
@@ -1070,7 +1300,11 @@ impl Engine {
                 &by,
                 Some(rec),
             )?;
-            t.m(run).task_failed(station, task, error.to_string());
+            if may_retry {
+                t.m(run).task_failed(station, task, error.to_string());
+            } else {
+                t.m(run).task_failed_for_good(station, task, error.to_string());
+            }
             t.settle().await?;
             Ok(json!({"run": run}))
         })
@@ -1091,7 +1325,27 @@ impl Engine {
         opened_with: &Value,
         by: Actor,
     ) -> Result<Outcome> {
+        self.attach_session_from(run, station, task, token, session, session_key, opened_with, by, &Correlation::default())
+            .await
+    }
+
+    /// [`Engine::attach_session`], for a session `from` names (the sub-agent the host started for
+    /// the task): the history says so.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn attach_session_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        session: &str,
+        session_key: Option<&str>,
+        opened_with: &Value,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
+            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);

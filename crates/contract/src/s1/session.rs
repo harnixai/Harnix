@@ -15,6 +15,28 @@ impl SessionRef {
     }
 }
 
+/// One turn of a session: the instance, the session and the turn's id there — the id the host
+/// gave the turn when it started it, which the engine's recordings and telemetry name it by too.
+/// What a call made on behalf of the turn carries, to say which turn it was for. An identity key.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+pub struct TurnRef {
+    pub instance: String,
+    pub session_id: String,
+    pub turn_id: String,
+}
+
+impl TurnRef {
+    pub fn new(instance: impl Into<String>, session_id: impl Into<String>, turn_id: impl Into<String>) -> Self {
+        Self { instance: instance.into(), session_id: session_id.into(), turn_id: turn_id.into() }
+    }
+
+    /// The session the turn is of.
+    pub fn session(&self) -> SessionRef {
+        SessionRef::new(self.instance.as_str(), self.session_id.as_str())
+    }
+}
+
 /// One link of a call chain: the extension that made a call, and that call's id. A tool call made
 /// on behalf of a session carries the chain that led to the session's turn.
 #[non_exhaustive]

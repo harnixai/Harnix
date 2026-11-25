@@ -306,7 +306,7 @@ test.describe("packages in processes of their own, in their sandbox", () => {
       `cat "${record}" > hook-record.txt 2>&1; echo "exit $?" >> hook-record.txt`,
       "echo done > hook-done.txt",
     ].join("; ");
-    writeFileSync(settingsFile, JSON.stringify({ ...settings, hooks_config: { SessionStart: [{ type: "command", command }] } }));
+    writeFileSync(settingsFile, JSON.stringify({ ...settings, hooks: { SessionStart: [{ type: "command", command }] } }));
     // Read when its engine starts: its process started again.
     await api.call("packages.disable", { id: SHOWCASE_ID });
     await api.call("packages.enable", { id: SHOWCASE_ID });

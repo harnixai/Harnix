@@ -14,6 +14,8 @@ use harnix_engine_link::ops::{
     Answer, EngineOps, Entry, HistoryPage, Message, Said, SessionCreated, SessionInfo, SessionSetup, Subscribed, Tasks, TurnInput,
 };
 use harnix_hub::{Hub, HubCell, HubConfig, HubRow, Spaces};
+
+mod engine_table;
 use harnix_kernel::{CallContext, Handler, InstanceBook, InstanceObserver, InstanceTrust, Listed, Rpc};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
@@ -136,7 +138,7 @@ impl EngineOps for FakeLink {
     async fn set_model(&self, _: &str, _: &harnix_contract::wire::ModelChoice) -> Answer<Value> {
         Ok(json!({}))
     }
-    async fn set_prompt(&self, _: &str, _: Option<Option<String>>, _: Option<Option<String>>) -> Answer<Value> {
+    async fn set_prompt(&self, _: &str, _: Option<Option<Vec<harnix_engine_link::AppendBlock>>>, _: Option<Option<String>>) -> Answer<Value> {
         Ok(json!({}))
     }
     async fn set_skill_dirs(&self, _: &str, _: &[std::path::PathBuf]) -> Answer<Value> {
@@ -177,11 +179,11 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let declared = vec![SpaceDecl::new("acme"), SpaceDecl::new("other")];
         let spaces = Spaces::load(dir.path().join("spaces.json"), declared, Default::default()).unwrap();
-        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default() });
+        let hub = Hub::new(HubConfig { instances: Arc::new(Book), spaces, turns: Default::default(), engine_rows: engine_table::TABLE });
         let cell = HubCell::default();
         let mut rows = HashMap::new();
         let mut access = HashMap::new();
-        for row in Hub::rows(&cell) {
+        for row in Hub::rows(&cell, engine_table::TABLE) {
             if let HubRow::Method { name, access: a, handler: Some(h), .. } = row {
                 rows.insert(name, h);
                 access.insert(name, a);

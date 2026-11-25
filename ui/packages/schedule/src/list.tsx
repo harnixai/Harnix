@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useState } from "react";
-import type { History, ModelJob, Receipt, Schedule } from "@harnix/core";
+import type { History, ModelJob, Receipt, Schedule } from "./generated/schedule";
 import { Glyph, t, useT, type HostApi, type Registry } from "@harnix/react";
 
 import { errorText, openReceipt, openSessionAt, reasonText, sessionName, targetText } from "./common";

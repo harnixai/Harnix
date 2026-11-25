@@ -1,6 +1,6 @@
 /**
  * Interface modules that come with what is installed (concept §5.8, contribution API 3): an engine
- * package's `[[ui]]` modules, which the `plugins` extension serves at `/ext/plugins/ui/<package>/
+ * package's `[[x-harnix-ui]]` modules, which the `plugins` extension serves at `/ext/plugins/ui/<package>/
  * <file>`, and an extension package's at `/ext/<id>/ui/<file>`. `harnix.ui` lists them, and
  * this follows it: a module that appears is imported and registers; one whose package goes takes
  * everything it registered with it, as one batch.
@@ -31,11 +31,14 @@ interface Contribution {
   api_version?: number | null;
 }
 
-/** What a package module's `register` is handed instead of the registry itself. */
-function signed(registry: Registry, owner: string): Registry {
+/**
+ * What a package module's `register` is handed instead of the registry itself: everything signed
+ * with the package's name, and no `definePoint` — a package fills the points others define, it
+ * does not define any (the server refuses it too, and the page agrees).
+ */
+export function signed(registry: Registry, owner: string): Registry {
   const facade = {
     register: (point: string, contribution: unknown, _owner?: string, options?: RegisterOptions) => registry.register(point, contribution, owner, options),
-    definePoint: (name: string, spec: { kind: "register" | "render" | "fold" }) => registry.definePoint(name, spec, owner),
     list: registry.list.bind(registry),
     tokens: (tokens: Record<string, string>) => registry.tokens(tokens, owner),
     strings: (locale: Locale, dictionary: Record<string, string>) => registry.strings(locale, dictionary, owner),

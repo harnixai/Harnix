@@ -80,7 +80,7 @@ impl Hub {
         let removed: Vec<String> =
             done.conversation.iter().flat_map(|c| c.removed_turns.iter().map(|t| t.turn_id.clone())).collect();
         if !removed.is_empty() {
-            let entry = Entry::new(crate::changes::NS, crate::changes::REWIND, crate::changes::voided(&done.rewind_id, &removed));
+            let entry = Entry::new(crate::record::changes::NS, crate::record::changes::REWIND, crate::record::changes::voided(&done.rewind_id, &removed));
             let filed = match self.engine(&key.0) {
                 Ok(linked) => linked.ops().append_entry(&key.1, entry).await.map(|_| ()),
                 Err(e) => Err(e),

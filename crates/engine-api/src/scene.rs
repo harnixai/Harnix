@@ -98,6 +98,15 @@ impl SceneLayer {
         self
     }
 
+    /// The same layer, every prompt block it adds said to come from `source`
+    /// ([`PromptText::with_source`]).
+    pub fn prompts_from(mut self, source: &str) -> Self {
+        for prompt in &mut self.prompts {
+            prompt.source = Some(source.to_string());
+        }
+        self
+    }
+
     /// The id this layer declares, `{base}` unreplaced.
     pub fn id(&self) -> &str {
         &self.id
@@ -217,23 +226,33 @@ pub enum Interaction {
     Unattended,
 }
 
-/// A block a layer adds to the system prompt.
+/// A block a layer adds to the system prompt, and who it comes from.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptText {
     text: String,
     cached: bool,
+    source: Option<String>,
 }
 
 impl PromptText {
     /// A block the same on every call. From 0.4.4 the mark does nothing: a session's added text
     /// carries no cache mark of its own.
     pub fn cached(text: impl Into<String>) -> Self {
-        Self { text: text.into(), cached: true }
+        Self { text: text.into(), cached: true, source: None }
     }
 
     pub fn plain(text: impl Into<String>) -> Self {
-        Self { text: text.into(), cached: false }
+        Self { text: text.into(), cached: false, source: None }
+    }
+
+    /// The same block, said to come from `source`: the name the engine is sent it by, so its
+    /// context names it (`host.<source>`). The host writes `harnix:<extension id>` on every block of an extension's
+    /// layers, over whatever the extension wrote; a layer given to the engine link straight keeps
+    /// the source it was given.
+    pub fn with_source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -242,5 +261,10 @@ impl PromptText {
 
     pub fn is_cached(&self) -> bool {
         self.cached
+    }
+
+    /// Who the block comes from; `None` when nobody said.
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref()
     }
 }

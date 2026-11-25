@@ -23,6 +23,12 @@ inputs?: { [key in string]: InputDef },
  */
 rework_limit?: number | null, 
 /**
+ * The tokens a run may spend (input, cache written and output; cache read is not counted),
+ * every task's and the main session's other turns together. A soft limit: once reached the
+ * run is paused, once; resumed, it goes on. At most [`MAX_TOKEN_BUDGET`].
+ */
+token_budget?: number | null, 
+/**
  * The run's main session — the flow's main Agent (xops-03 §1): where it goes and which
  * model it talks to. Absent: the module's main scene in the module's space.
  */
@@ -127,6 +133,13 @@ skill?: string | null,
  */
 retry?: Retry | null, 
 /**
+ * The tokens each work item of the station may spend, all its attempts together (counted as
+ * the flow's `token_budget` is). A soft limit: the task that reaches it while in hand fails,
+ * with no attempt after; a session of its own is opened with it as its engine's limit too.
+ * Only for session and sub-agent work. At most [`MAX_TOKEN_BUDGET`].
+ */
+token_budget?: number | null, 
+/**
  * JSON Schema every task's output must satisfy.
  */
 output?: Record<string, unknown>, 
@@ -206,6 +219,12 @@ agent_type?: string | null,
  * The model the sub-agent talks to (the `Agent` tool's `model`).
  */
 model?: string | null, 
+/**
+ * The provider it is served by first; the main session's own when absent. Started by the
+ * host, any provider the engine defines for the main session's project and scene;
+ * through the `Agent` tool, one of the main session's `model.order`.
+ */
+provider?: string | null, 
 /**
  * One line for people about what the sub-agent does.
  */
@@ -334,7 +353,7 @@ command?: string | null,
  */
 cwd?: string | null, 
 /**
- * `command`: how long it may run (default 600, at most 3600).
+ * `command`: how long it may run (default 600, at most 600: the longest a call to Harnix's engine takes).
  */
 timeout_seconds?: number | null, };
 
@@ -460,6 +479,11 @@ asking?: AskRec | null, };
  * A pause: who asked and when (xops-03 §3).
  */
 export type PauseRec = { by: Actor, at: number, };
+
+/**
+ * Who asked for a run to be deleted, and when.
+ */
+export type DeleteRec = { by: Actor, at: number, };
 
 export type CheckStatus = "pass" | "fail" | "wait";
 
@@ -655,7 +679,17 @@ shown_in?: string | null,
  * Its worktree of the project, for a run that works in one (`workspace: worktree`): made at
  * start, and what became of it once the run was over. A child run holds its parent's.
  */
-worktree?: WorktreeRec | null, };
+worktree?: WorktreeRec | null, 
+/**
+ * Set once someone asked for the run to be deleted (`Engine::mark_deleted`): what it left is
+ * being taken away, and nothing else is done with it; the record goes last.
+ */
+deleting?: DeleteRec | null, 
+/**
+ * When the run was paused for reaching its flow's `token_budget`: it is paused for that
+ * once, and goes on when resumed.
+ */
+budget_paused_at?: number | null, };
 
 /**
  * What a run is doing now, for people (xops-03 §3): `running` (work in hand), `waiting` (on a
@@ -676,7 +710,21 @@ export type History = { run: string,
 /**
  * 1, 2, … within the run.
  */
-seq: number, at: number, by: Actor, op: string, station?: string | null, task?: string | null, detail?: unknown, };
+seq: number, at: number, by: Actor, op: string, station?: string | null, task?: string | null, detail?: unknown, 
+/**
+ * The turn it came from, of the session serving the task (the run's main session for a task
+ * worked there), when the host said: with that session's id, the key a ledger of turns is
+ * read by.
+ */
+turn?: string | null, 
+/**
+ * The host's task of the sub-agent it started for the entry's task (`SessionHost::start_agent`).
+ */
+agent_task?: string | null, 
+/**
+ * That sub-agent's own session.
+ */
+agent_session?: string | null, };
 
 /**
  * A run for a list.
@@ -709,7 +757,18 @@ shown_in?: string | null,
 /**
  * Its worktree, branch and what became of them (`RunRecord::worktree`).
  */
-worktree?: WorktreeRec | null, };
+worktree?: WorktreeRec | null, 
+/**
+ * Being deleted (`RunRecord::deleting`): what it left is being taken away. A list leaves it
+ * out unless asked ([`RunQuery::deleting`]).
+ */
+deleting?: boolean, 
+/**
+ * The sessions its record names, sorted: those its session keys are bound to (its main
+ * session among them) and each task's (a sub-agent the host started is its task's). What a
+ * ledger of turns and tasks is read by for the run.
+ */
+sessions?: Array<string>, };
 
 /**
  * Which runs to list. Every field set must match.
@@ -719,6 +778,16 @@ export type RunQuery = { flow?: string, status?: RunStatus, subject?: string, pa
  * Runs of this project (`project_root`, as the run was given it; a trailing `/` aside).
  */
 project?: string, 
+/**
+ * Runs that ended before this instant (epoch ms): finished or cancelled earlier. A run that
+ * has not ended does not match.
+ */
+ended_before?: number, 
+/**
+ * Runs being deleted, instead of the others: a list leaves them out unless this says so —
+ * for a host taking up a deletion that did not finish.
+ */
+deleting?: boolean, 
 /**
  * The newest `limit` runs.
  */

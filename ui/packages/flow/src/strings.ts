@@ -486,6 +486,9 @@ const en: Record<string, string> = {
   "flowui.usage.none": "No runs started in these days.",
   "flowui.usage.note": "From the run records: the tokens each station's turns reported, over every attempt; run time is from start to finish of the finished runs, waiting on people included.",
   "flowui.usage.cut": "Only the newest {count} runs are counted.",
+  "flowui.usage.runsTipLedger": "Runs started in these days or that used anything in them (finished ones in brackets, when not all are)",
+  "flowui.usage.noteLedger": "What was actually used (since recording began): from the usage ledger, every turn and task of the runs' sessions in these days, the main session's and the sub-agents' included, each session counted once; run time is from start to finish of the finished runs, waiting on people included.",
+  "flowui.usage.sessionsCut": "The runs have more sessions than one read of the ledger takes: only the newest runs' are counted.",
 };
 
 const zhCN: Record<string, string> = {
@@ -960,6 +963,9 @@ const zhCN: Record<string, string> = {
   "flowui.usage.none": "这些天里没有开始过运行。",
   "flowui.usage.note": "来自运行记录：每站的轮次报上来的 token，含每次重试；运行时长是结束了的运行从开始到结束，含等人的时间。",
   "flowui.usage.cut": "只算了最新的 {count} 次运行。",
+  "flowui.usage.runsTipLedger": "这些天里开始的、或在这些天里用过的运行（没有全部结束时，括号里是结束了的）",
+  "flowui.usage.noteLedger": "实际用了多少（记账开始以后）：来自用量记账，这些天里运行的会话的每一轮、每件任务，含主会话与子 Agent，每个会话只算一次；运行时长是结束了的运行从开始到结束，含等人的时间。",
+  "flowui.usage.sessionsCut": "运行的会话比记账一次能读的多：只算了最新那些运行的。",
 };
 
 export const STRINGS = { en, "zh-CN": zhCN } as const;

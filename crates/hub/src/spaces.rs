@@ -42,6 +42,8 @@ use harnix_kernel::{CallContext, Listed};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use harnix_engine_link::PassthroughRow;
+
 use crate::{Hub, SessionKey, MAIN};
 
 /// Told about every act across spaces by a call claiming a `cross_space` space: who, which
@@ -90,8 +92,9 @@ enum Reach {
 }
 
 /// What a method does to a session, for a call reaching it through an exposure. A method not
-/// named is the owner's: a new one is held back until it is placed here.
-fn reach_of(method: &str) -> Reach {
+/// named is the owner's: a new one is held back until it is placed here. The engine's methods that
+/// only look at a session are the table's (`PassthroughRow::reads_session`).
+fn reach_of(engine_rows: &[PassthroughRow], method: &str) -> Reach {
     match method {
         "harnix.session.attach"
         | "harnix.session.detach"
@@ -99,11 +102,7 @@ fn reach_of(method: &str) -> Reach {
         | "harnix.session.outline"
         | "harnix.session.skills"
         | "harnix.session.hooks"
-        | "harnix.topics.subscribe"
-        | "engine.session.get"
-        | "engine.session.history"
-        | "engine.session.entries"
-        | "engine.session.resume" => Reach::View,
+        | "harnix.topics.subscribe" => Reach::View,
         "harnix.session.send"
         | "harnix.session.respond"
         | "harnix.session.queue.remove"
@@ -112,6 +111,7 @@ fn reach_of(method: &str) -> Reach {
         | "harnix.session.rewind"
         | "harnix.session.feedback"
         | "harnix.session.entries.append" => Reach::Interact,
+        _ if engine_rows.iter().any(|row| row.reads_session && row.name == method) => Reach::View,
         _ => Reach::Own,
     }
 }
@@ -130,6 +130,8 @@ pub struct Spaces {
     homes: BTreeMap<String, String>,
     path: PathBuf,
     ledger: Ledger,
+    /// The engine's methods that pass through the hub: which of them only look at a session.
+    engine_rows: &'static [PassthroughRow],
 }
 
 fn slot(key: &SessionKey) -> String {
@@ -137,6 +139,12 @@ fn slot(key: &SessionKey) -> String {
 }
 
 impl Spaces {
+    /// Hand over the engine's table, for what a method does to a session. The hub does it for the
+    /// spaces it is given; a ledger read without one places no engine method.
+    pub(crate) fn read_engine_rows(&mut self, engine_rows: &'static [PassthroughRow]) {
+        self.engine_rows = engine_rows;
+    }
+
     pub fn load(path: PathBuf, decls: Vec<SpaceDecl>, withheld: BTreeSet<String>) -> anyhow::Result<Self> {
         let ledger = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?,
@@ -162,6 +170,7 @@ impl Spaces {
             homes: BTreeMap::new(),
             path,
             ledger,
+            engine_rows: &[],
         })
     }
 
@@ -403,7 +412,7 @@ impl Spaces {
         self.save();
     }
 
-    /// What the hub adds to a session's description: the scene layer it was created in, and its
+    /// What the hub adds to a session's description: the scene layer it was created in and its
     /// caller's own prompt text.
     pub(crate) fn decorate(&self, key: &SessionKey, row: &mut Value) {
         let Some(obj) = row.as_object_mut() else { return };
@@ -607,7 +616,7 @@ impl Hub {
         // Exposed to the claimed space: as far as its owner let it be, by what the method does.
         // Not audited as a reach across spaces: the owner opened this way in.
         let data = json!({"space": bound, "instance": key.0, "session_id": key.1});
-        match (exposure, reach_of(method)) {
+        match (exposure, reach_of(self.engine_rows, method)) {
             (Some(_), Reach::View) | (Some(true), Reach::Interact) => Ok(()),
             (Some(false), Reach::Interact) => Err(RpcError::with_data(
                 codes::SPACE_MISMATCH,
@@ -1071,6 +1080,9 @@ mod tests {
         let mut row = json!({"session_id": "a", "scene": "harnix"});
         again.decorate(&a, &mut row);
         assert_eq!(row, json!({"session_id": "a", "scene": "harnix", "scene_layer": "flow-author", "prompt_append": "mine"}));
+        let mut row = json!({"session_id": "z"});
+        again.decorate(&key("main", "z"), &mut row);
+        assert_eq!(row, json!({"session_id": "z"}), "nothing of the hub's");
         s.copy_session(&a, &b);
         assert_eq!((s.layer_of(&b), s.prompt_of(&b)), (Some("flow-author"), Some("mine")));
         s.set_prompt(&b, None);
@@ -1122,13 +1134,20 @@ mod tests {
     /// owner's; a method not placed is the owner's.
     #[test]
     fn a_method_reaches_an_exposed_session_as_far_as_it_is_placed() {
-        for m in ["harnix.session.attach", "engine.session.history", "harnix.session.outline", "harnix.topics.subscribe", "engine.session.resume"] {
+        use harnix_contract::s1::RowScope;
+        use harnix_engine_link::RowAccess;
+        let table = [
+            PassthroughRow::new("engine.looks", RowAccess::Device(RowScope::Session)).reads_session(),
+            PassthroughRow::new("engine.changes", RowAccess::Device(RowScope::Session)),
+        ];
+        let reach_of = |m| reach_of(&table, m);
+        for m in ["harnix.session.attach", "engine.looks", "harnix.session.outline", "harnix.topics.subscribe"] {
             assert_eq!(reach_of(m), Reach::View, "{m}");
         }
         for m in ["harnix.session.send", "harnix.session.respond", "harnix.session.queue.edit", "harnix.session.rewind", "harnix.session.feedback", "harnix.session.interrupt"] {
             assert_eq!(reach_of(m), Reach::Interact, "{m}");
         }
-        for m in ["harnix.session.close", "harnix.session.delete", "harnix.session.fork", "harnix.session.rename", "harnix.session.setModel", "harnix.session.setPrompt", "some.new.method"] {
+        for m in ["harnix.session.close", "harnix.session.delete", "harnix.session.fork", "harnix.session.rename", "harnix.session.setModel", "harnix.session.setPrompt", "some.new.method", "engine.changes"] {
             assert_eq!(reach_of(m), Reach::Own, "{m}");
         }
         // A row listed under another space says where it is from, by what the row itself carries.

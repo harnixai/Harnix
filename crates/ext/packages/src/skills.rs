@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use harnix_host_api::SkillSource;
-use harnix_package::acquire::internal;
-use harnix_package::package;
+use harnix_pkg::acquire::internal;
+use harnix_pkg::package;
 
 use crate::records::InstallRecord;
 use crate::State;
@@ -31,13 +31,13 @@ fn remove(path: &Path) -> Rpc<()> {
     }
 }
 
-/// The package's skills, from the version unpacked at `root`, put at `<app_dir>/skills`. Written
+/// The package's skills, from the version unpacked at `root`, put at `<package_dir>/skills`. Written
 /// beside it first and moved in entry by entry: a skill directory the engine watches stays the
 /// same directory (the watch follows it, on Linux by its inode, so a directory renamed over it
 /// would go unwatched).
-pub(crate) fn sync(app_dir: &Path, root: &Path) -> Rpc<()> {
-    let target = app_dir.join(SKILLS);
-    let (new, old) = (app_dir.join(NEW), app_dir.join(OLD));
+pub(crate) fn sync(package_dir: &Path, root: &Path) -> Rpc<()> {
+    let target = package_dir.join(SKILLS);
+    let (new, old) = (package_dir.join(NEW), package_dir.join(OLD));
     // What an interrupted run left.
     remove(&new)?;
     remove(&old)?;
@@ -75,8 +75,8 @@ pub(crate) fn sync(app_dir: &Path, root: &Path) -> Rpc<()> {
 }
 
 /// Whether the package has skills here.
-pub(crate) fn has(app_dir: &Path) -> bool {
-    app_dir.join(SKILLS).is_dir()
+pub(crate) fn has(package_dir: &Path) -> bool {
+    package_dir.join(SKILLS).is_dir()
 }
 
 /// The skills of the packages that are switched on, and the spaces each declared, as the hub is
@@ -88,23 +88,23 @@ pub(crate) fn publish(state: &State) {
 }
 
 fn source(state: &State, record: &InstallRecord) -> Option<SkillSource> {
-    let app_dir = state.package_dir(&record.id);
-    if !has(&app_dir) {
+    let package_dir = state.package_dir(&record.id);
+    if !has(&package_dir) {
         return None;
     }
-    let manifest = harnix_package::acquire::manifest_in(&app_dir.join(&record.version)).ok()?;
+    let manifest = harnix_pkg::acquire::manifest_in(&package_dir.join(&record.version)).ok()?;
     let spaces = manifest.spaces.iter().map(|s| s.id.clone()).collect();
-    Some(SkillSource::new(record.id.clone(), app_dir.join(SKILLS), spaces))
+    Some(SkillSource::new(record.id.clone(), package_dir.join(SKILLS), spaces))
 }
 
 /// At start: a package whose skills are not at their place (one installed before they were, or
 /// whose last write was cut short) has them written from its files.
 pub(crate) fn settle(state: &State, record: &InstallRecord) {
-    let app_dir = state.package_dir(&record.id);
-    let root = app_dir.join(&record.version);
+    let package_dir = state.package_dir(&record.id);
+    let root = package_dir.join(&record.version);
     let wanted = package::inspect_dir(&root).map(|i| !i.skills.is_empty()).unwrap_or(false);
-    if wanted != has(&app_dir) || app_dir.join("skills.new").exists() || app_dir.join("skills.old").exists() {
-        if let Err(e) = sync(&app_dir, &root) {
+    if wanted != has(&package_dir) || package_dir.join("skills.new").exists() || package_dir.join("skills.old").exists() {
+        if let Err(e) = sync(&package_dir, &root) {
             tracing::warn!(package = %record.id, error = %e.message, "the package's skills were not written");
         }
     }
@@ -121,11 +121,11 @@ mod tests {
         tempfile::tempdir_in(base).unwrap()
     }
 
-    fn package(root: &Path, skills: &[(&str, &str)]) {
+    fn put_package(root: &Path, skills: &[(&str, &str)]) {
         std::fs::create_dir_all(root).unwrap();
         std::fs::write(
             root.join("harnix-ext.toml"),
-            "[app]\nid = \"acme.notes\"\nversion = \"1.0.0\"\nharnix_api = 2\ntitle = \"Notes\"\npublisher = \"acme\"\n",
+            "[extension]\nid = \"acme.notes\"\nversion = \"1.0.0\"\nharnix_api = 3\ntitle = \"Notes\"\npublisher = \"acme\"\n",
         )
         .unwrap();
         std::fs::create_dir_all(root.join("agent")).unwrap();
@@ -151,47 +151,47 @@ mod tests {
     #[test]
     fn the_first_write_puts_the_skills_in_place() {
         let tmp = scratch();
-        let (app, root) = (tmp.path().join("app"), tmp.path().join("app/1.0.0"));
-        package(&root, &[("tour", "one"), ("guide", "two")]);
-        sync(&app, &root).unwrap();
-        assert_eq!(read(&app, "tour"), "one");
-        assert!(app.join(SKILLS).join("guide/files/note.txt").is_file());
-        assert!(!app.join(NEW).exists() && !app.join(OLD).exists());
+        let (package, root) = (tmp.path().join("package"), tmp.path().join("package/1.0.0"));
+        put_package(&root, &[("tour", "one"), ("guide", "two")]);
+        sync(&package, &root).unwrap();
+        assert_eq!(read(&package, "tour"), "one");
+        assert!(package.join(SKILLS).join("guide/files/note.txt").is_file());
+        assert!(!package.join(NEW).exists() && !package.join(OLD).exists());
     }
 
     #[test]
     fn an_upgrade_replaces_what_is_in_the_directory_and_not_the_directory() {
         let tmp = scratch();
-        let (app, root) = (tmp.path().join("app"), tmp.path().join("app/1.0.0"));
-        package(&root, &[("tour", "one"), ("gone", "bye")]);
-        sync(&app, &root).unwrap();
+        let (package, root) = (tmp.path().join("package"), tmp.path().join("package/1.0.0"));
+        put_package(&root, &[("tour", "one"), ("gone", "bye")]);
+        sync(&package, &root).unwrap();
         #[cfg(unix)]
-        let before = inode(&app.join(SKILLS));
-        let next = tmp.path().join("app/1.1.0");
-        package(&next, &[("tour", "newer"), ("added", "new")]);
-        sync(&app, &next).unwrap();
-        assert_eq!(read(&app, "tour"), "newer");
-        assert!(app.join(SKILLS).join("added").is_dir() && !app.join(SKILLS).join("gone").exists());
+        let before = inode(&package.join(SKILLS));
+        let next = tmp.path().join("package/1.1.0");
+        put_package(&next, &[("tour", "newer"), ("added", "new")]);
+        sync(&package, &next).unwrap();
+        assert_eq!(read(&package, "tour"), "newer");
+        assert!(package.join(SKILLS).join("added").is_dir() && !package.join(SKILLS).join("gone").exists());
         #[cfg(unix)]
-        assert_eq!(inode(&app.join(SKILLS)), before);
+        assert_eq!(inode(&package.join(SKILLS)), before);
     }
 
     #[test]
     fn a_package_without_skills_has_none_and_what_was_cut_short_is_cleared() {
         let tmp = scratch();
-        let (app, root) = (tmp.path().join("app"), tmp.path().join("app/1.0.0"));
-        package(&root, &[("tour", "one")]);
-        sync(&app, &root).unwrap();
-        std::fs::create_dir_all(app.join(NEW).join("half")).unwrap();
-        std::fs::create_dir_all(app.join(OLD).join("half")).unwrap();
-        let bare = tmp.path().join("app/2.0.0");
-        package(&bare, &[]);
-        sync(&app, &bare).unwrap();
-        assert!(!has(&app) && !app.join(NEW).exists() && !app.join(OLD).exists());
+        let (package, root) = (tmp.path().join("package"), tmp.path().join("package/1.0.0"));
+        put_package(&root, &[("tour", "one")]);
+        sync(&package, &root).unwrap();
+        std::fs::create_dir_all(package.join(NEW).join("half")).unwrap();
+        std::fs::create_dir_all(package.join(OLD).join("half")).unwrap();
+        let bare = tmp.path().join("package/2.0.0");
+        put_package(&bare, &[]);
+        sync(&package, &bare).unwrap();
+        assert!(!has(&package) && !package.join(NEW).exists() && !package.join(OLD).exists());
         // And again from the first, with the leftovers of a run that was cut short in the way.
-        std::fs::create_dir_all(app.join(NEW).join("half")).unwrap();
-        sync(&app, &root).unwrap();
-        assert_eq!(read(&app, "tour"), "one");
-        assert!(!app.join(NEW).exists());
+        std::fs::create_dir_all(package.join(NEW).join("half")).unwrap();
+        sync(&package, &root).unwrap();
+        assert_eq!(read(&package, "tour"), "one");
+        assert!(!package.join(NEW).exists());
     }
 }

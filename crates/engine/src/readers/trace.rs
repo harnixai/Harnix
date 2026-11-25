@@ -270,7 +270,7 @@ impl ProtocolReader {
             messages,
             request.model,
             request.max_tokens,
-            request.thinking_mode,
+            request.thinking,
             request.effort,
             request.provider,
             request.purpose,

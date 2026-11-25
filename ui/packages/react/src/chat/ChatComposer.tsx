@@ -127,13 +127,13 @@ export interface ModelOption {
 /** 改推理强度或思考开关：给了的键才改，`null` = 回到设置的值。 */
 export interface ReasoningChange {
   effort?: string | null;
-  thinking_mode?: string | null;
+  thinking?: string | null;
 }
 
-/** 权限菜单可选的模式（引擎的 `permission_mode`，次序同设置页）；程序专用的 `bubble` 不在里面。 */
+/** 权限菜单可选的模式（引擎的 `permissions.mode`，次序同设置页）；程序专用的 `bubble` 不在里面。 */
 export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"] as const;
 
-/** 推理强度与思考开关可选的值（引擎的 `model.effort`、`model.thinking_mode`）。 */
+/** 推理强度与思考开关可选的值（引擎的 `model.effort`、`model.thinking`）。 */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const THINKING_MODES = ["auto", "off", "on"] as const;
 
@@ -961,9 +961,9 @@ function ReasoningRows({ strings, reasoning, disabled, choose }: { strings: Harn
   const own = (source: string | undefined, value: string | null) => (source === "session" ? value : null);
   const effort = own(reasoning?.effort_source, reasoning?.effort ?? null);
   const settingsEffort = reasoning?.effort_source === "session" ? undefined : (reasoning?.effort ?? null);
-  const thinking = own(reasoning?.thinking_mode_source, thinkingWord(reasoning?.thinking_mode));
-  const settingsThinking = reasoning?.thinking_mode_source === "session" ? undefined : thinkingWord(reasoning?.thinking_mode);
-  const row = (key: "effort" | "thinking_mode", label: string, options: readonly string[], current: string | null, settings: string | null | undefined, word: (v: string) => string) => (
+  const thinking = own(reasoning?.thinking_source, thinkingWord(reasoning?.thinking));
+  const settingsThinking = reasoning?.thinking_source === "session" ? undefined : thinkingWord(reasoning?.thinking);
+  const row = (key: "effort" | "thinking", label: string, options: readonly string[], current: string | null, settings: string | null | undefined, word: (v: string) => string) => (
     <div className="hx-pop-seg" role="group" aria-label={label} data-testid={`conv-${key}`} data-current={current ?? ""}>
       <span className="hx-pop-seg-l">{label}</span>
       <span className="hx-pop-seg-o">
@@ -981,7 +981,7 @@ function ReasoningRows({ strings, reasoning, disabled, choose }: { strings: Harn
   return (
     <>
       {row("effort", strings.effort, EFFORTS, effort, settingsEffort, strings.effortLevel)}
-      {row("thinking_mode", strings.thinkingMode, THINKING_MODES, thinking, settingsThinking, strings.thinkingLevel)}
+      {row("thinking", strings.thinkingMode, THINKING_MODES, thinking, settingsThinking, strings.thinkingLevel)}
     </>
   );
 }

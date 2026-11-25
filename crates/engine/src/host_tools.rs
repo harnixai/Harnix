@@ -37,6 +37,7 @@ pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, tool: Arc<dyn
     let session = call.agent_session.as_deref().unwrap_or(&call.session);
     let cx = ToolCx::new(session, &call.tool_use_id)
         .with_instance(host.instance())
+        .with_root(&call.session)
         .with_chain(chain)
         .with_project(project)
         // An engine that does not say how deep knows only whether a delegate made the call.
@@ -45,6 +46,10 @@ pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, tool: Arc<dyn
         .with_progress(progress(wire.clone(), &call.session, &call.call_id));
     let cx = match call.cwd {
         Some(cwd) => cx.with_cwd(cwd),
+        None => cx,
+    };
+    let cx = match &call.turn_id {
+        Some(turn) => cx.with_turn(turn),
         None => cx,
     };
     let out = if cancel.is_cancelled() {

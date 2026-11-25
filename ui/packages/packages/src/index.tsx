@@ -1,6 +1,7 @@
 /**
- * @harnix/packages — the `packages` extension's interface: the settings section where extension
- * packages are installed, updated, consented to, switched, uninstalled and cleared; and how each one
+ * @harnix/packages — the `packages` extension's interface: the group of the settings' Extensions
+ * section where extension packages are installed from the store, updated, consented to, switched,
+ * uninstalled and cleared (the section is the settings package's: this fills its point); and how each one
  * runs (`PackagesTab`: its state, calls, a process's last lines of stderr), a block of the settings'
  * diagnostics (`settings.section` `within: "diagnostics"`).
  */
@@ -20,6 +21,6 @@ export const extension = "packages";
 export const RUNTIME = "packages.runtime";
 
 export function register(r: Registry, host: HostApi): void {
-  r.register("settings.section", { id: "packages", label: () => t("settings.nav.packages"), render: () => <PackagesSettings host={host} /> }, extension);
+  r.register("settings.extensions.group", { id: "packages", order: 20, render: () => <PackagesSettings host={host} /> }, extension);
   r.register("settings.section", { id: RUNTIME, within: "diagnostics", label: () => t("packages.runtime"), render: () => <PackagesTab host={host} /> }, extension);
 }

@@ -65,12 +65,12 @@ export interface SessionInfo extends EngineSession, Pick<HubSessionRow, "scene_l
   reasoning?: SessionReasoning;
 }
 
-/** 引擎答会话时带的 `reasoning`：`effort` 为 `null` 是不发、交给端点；`thinking_mode` 是 `auto` / `off` / `on` 或 `{on_budget}`。 */
+/** 引擎答会话时带的 `reasoning`：`effort` 为 `null` 是不发、交给端点；`thinking` 是 `auto` / `off` / `on` 或 `{on_budget}`。 */
 export interface SessionReasoning {
   effort?: string | null;
   effort_source?: "session" | "settings" | string;
-  thinking_mode?: unknown;
-  thinking_mode_source?: "session" | "settings" | string;
+  thinking?: unknown;
+  thinking_source?: "session" | "settings" | string;
 }
 
 /**
@@ -89,6 +89,16 @@ export interface Usage {
   output_tokens?: number;
   cache_read_input_tokens?: number;
   cache_creation_input_tokens?: number;
+}
+
+/**
+ * 一轮用量的三份拆分（`turn_complete.usage_breakdown`），各是四项用量：`own` 是这一轮主循环自己的调用，
+ * `side` 是它在旁边发的（压缩、记忆、`WebSearch` / `WebFetch` 的抽取），`delegates` 是这一轮起的子 Agent 与团队成员的。
+ */
+export interface TurnUsageBreakdown {
+  own?: Usage;
+  side?: Usage;
+  delegates?: Usage;
 }
 
 /** 一个会话的目标（`engine.session.goal`；`harnix.instances.sessions` 行里的 `goal`）：引擎为它不断开新轮的一个目的。 */
@@ -282,6 +292,10 @@ export interface PromptEvent {
   url_host?: string | null;
   /** `message` 被截断了（超过 4 KiB）。 */
   limited?: boolean;
+  /** `false`：引擎不给「总是允许」（ask 规则问的、插件命令的子调用），答了也只放行这一次。缺省按给。 */
+  permit_always?: boolean;
+  /** 这次提问是插件命令（RunExt）里的子调用问的：`via` 是 `RunExt:<命令名>`。 */
+  origin?: { via?: string; tool_use_id?: string; command?: string } | null;
 }
 /**
  * 本轮结束，transcript 已落盘。被 hook 拦下、被中断、被截停的轮同样以它结束；没调模型的轮（hook 拦下、本地命令）
@@ -296,6 +310,8 @@ export interface TurnCompleteEvent {
   seq?: number;
   /** 本轮所有调用的合计。 */
   usage?: Usage;
+  /** `usage` 的三份拆分，三份相加等于 `usage`（引擎的 ping 能力位 `usage_breakdown`；老引擎没有这个键）。 */
+  usage_breakdown?: TurnUsageBreakdown;
   /** 本轮最后一次调用的用量。 */
   last_call_usage?: Usage;
   context?: ContextUsage;

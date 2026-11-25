@@ -94,7 +94,7 @@ impl Tool for FlowTool {
         let me = cx.session();
         let instance = if me.instance.is_empty() { self.sh.cfg.instance.as_str() } else { me.instance.as_str() };
         let session = format!("{instance}/{}", me.session_id);
-        let reply = rn.tools().call(&session, &self.name, input).await;
+        let reply = rn.tools().call_in(&session, cx.turn_id(), &self.name, input).await;
         Ok(if reply.is_error { ToolOutput::error(reply.text) } else { ToolOutput::text(reply.text) })
     }
 }

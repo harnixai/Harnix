@@ -1,0 +1,38 @@
+[package]
+name = "harnix-pkg-proc"
+version      = "0.4.7-2026111901"
+edition      = "2021"
+rust-version = "1.88"
+license      = "Apache-2.0"
+publish      = false
+description  = "An extension process: the product re-executed as `ext-proc`, its host and VM behind the extension wire"
+
+# A library, not a program: the product links it and re-executes itself as `<product> ext-proc`,
+# so the extension process is the same build as the product that started it. It runs the host
+# (`harnix-pkg-host`) and reaches the product only over the extension wire (`harnix-pkg-port`'s
+# `socket`); of the product's skeleton it names nothing (`crates/harnix/tests/layering.rs`).
+[dependencies]
+harnix-engine    = { workspace = true }
+harnix-engine-api = { workspace = true }
+harnix-engine-link = { workspace = true }
+harnix-pkg   = { workspace = true }
+harnix-pkg-host = { workspace = true }
+harnix-pkg-port = { workspace = true, features = ["socket"] }
+anyhow      = { workspace = true }
+base64      = { workspace = true }
+async-trait = { workspace = true }
+libc        = { workspace = true }
+serde_json  = { workspace = true }
+tokio       = { workspace = true }
+tracing     = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[features]
+# `ext-proc --probe <targets>`: what the sandbox lets the process reach, for tests
+# (`tests/sandbox.rs`). Never in a product's build.
+probe = []
+
+[dev-dependencies]
+harnix-supervise = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }

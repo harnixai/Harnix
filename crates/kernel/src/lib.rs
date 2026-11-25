@@ -34,7 +34,7 @@ mod turns;
 pub use grants::{holds, GrantBook, GrantTable};
 /// How far a row is open, in the extension interface's own words.
 pub use harnix_contract::s1::{Access, RowScope};
-pub use call::{CallContext, CallId, Chain, ChainLink, Deadline, Dispatch, Handler, Rpc};
+pub use call::{current_turn, in_turn, CallContext, CallId, Chain, ChainLink, Deadline, Dispatch, Handler, Rpc, TurnRef};
 pub use clients::{ClientId, ClientRegistry};
 pub use instances::{InstanceBook, InstanceObserver, InstanceTrust, Listed};
 pub use owner::{KernelPart, Owner};

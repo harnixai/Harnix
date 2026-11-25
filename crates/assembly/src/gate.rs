@@ -12,7 +12,7 @@ use harnix_hub::HubCell;
 use harnix_router::Router;
 use serde_json::{json, Value};
 
-use crate::host::ExtensionStatus;
+use harnix_host::ExtensionStatus;
 
 /// What the kernel's rows are answered by, filled in as each is built: the rows go in the table
 /// at registration, with every other name, before the hub or the diagnostics exist.
@@ -22,7 +22,7 @@ pub(crate) struct Behind {
     pub instances: harnix_instance::RegistryCell,
     pub hello: Arc<OnceLock<Arc<crate::kernel_rows::Hello>>>,
     pub process: Arc<OnceLock<Arc<crate::process::Process>>>,
-    pub uploads: Arc<OnceLock<Arc<crate::host::seat::HostUploads>>>,
+    pub uploads: Arc<OnceLock<Arc<harnix_host::seat::HostUploads>>>,
     pub diagnostics: Arc<OnceLock<Arc<Diagnostics>>>,
 }
 
@@ -33,10 +33,12 @@ pub(crate) struct Diagnostics {
     pub instances: harnix_instance::RegistryCell,
     pub extensions: RwLock<Vec<ExtensionStatus>>,
     /// The extensions registered while the process runs.
-    pub dynamic: OnceLock<Arc<crate::package_table::PackageTable>>,
+    pub dynamic: OnceLock<Arc<harnix_host::package_table::PackageTable>>,
     /// The router whose table `table` lists; set once it exists, and weak because the router
     /// holds the rows that hold this.
     pub router: OnceLock<Weak<Router>>,
+    /// The resolved profile, redacted (`harnix.diagnostics.bundle`); set at admission.
+    pub profile: OnceLock<Value>,
 }
 
 impl Diagnostics {
@@ -46,7 +48,7 @@ impl Diagnostics {
 
     /// The versions, with the engine's own account of itself in `agix` once the main instance has
     /// answered its handshake: its capabilities and modules besides the compiled-in pair.
-    fn versions(&self) -> Value {
+    pub(crate) fn versions(&self) -> Value {
         let mut versions = self.versions.clone();
         let identity = self.instances.get().and_then(|r| r.identity(harnix_contract::MAIN_INSTANCE));
         if let (Some(identity), Some(agix)) = (identity, versions.get_mut("agix")) {

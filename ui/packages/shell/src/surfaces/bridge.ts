@@ -1,5 +1,5 @@
 /**
- * The shell's end of one frame's bridge (`harnix-ui-bridge@2`, `@harnix/ext-sdk/protocol`).
+ * The shell's end of one frame's bridge (`harnix-ui-bridge@3`, `@harnix/ext-sdk/protocol`).
  *
  * The frame is handed a `MessageChannel` port once, when its page first loads, and that port is
  * the only thing the shell listens to for it: no window message is ever read. A second load is
@@ -13,7 +13,7 @@
  *
  * Everything the frame asks is done by the shell, and only what its package's manifest lets
  * it ask for: methods and topics of its own (`<id>.*`) and in its `[interface] calls`, sessions
- * of its own space, items of its own kinds, its own modals and settings sections. Every call and
+ * of its own space, its own modals, settings sections and sidebar tabs. Every call and
  * every subscription goes out carrying the package's id (`"$ext"`): the server takes what the
  * page may do, what the interface lists and the row's scope, and narrows it to the package's
  * own spaces and their sessions. Here only what the page draws is narrowed — a call names one of
@@ -32,7 +32,7 @@ import {
   pressChord,
   shellKey,
   type Connect,
-  type DetailItem,
+  type SidebarOpenOptions,
   type Environment,
   type ErrorCode,
   type FrameRequests,
@@ -45,6 +45,7 @@ import {
 
 import type { App } from "../app.ts";
 import { openSettings } from "../settings.tsx";
+import { openResource, openTab } from "../sidebar/controller.ts";
 import { topicsOf } from "../topics.ts";
 import { ask } from "./confirm.tsx";
 import { onShellEnvironment, shellEnvironment } from "./env.ts";
@@ -58,6 +59,26 @@ export const PING_MS = 1_000;
 export const MISSES = 5;
 
 const MAX_TEXT = 10_000;
+
+/** The kinds of the package's own `sidebar.tab` surfaces. */
+function ownTabKinds(iface: PackageInterface): string[] {
+  return iface.surfaces.filter((s) => s.point === "sidebar.tab").map((s) => `${iface.id}.${s.id}`);
+}
+
+/** What a frame may pass `openResource` / `openTab` besides the address or kind: JSON params, and whether to reveal. */
+function sidebarOptions(raw: unknown): SidebarOpenOptions & { kind?: string } {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Invalid("`options` is an object");
+  const o = raw as Record<string, unknown>;
+  const out: SidebarOpenOptions & { kind?: string } = {};
+  if (o.params !== undefined) {
+    if (!o.params || typeof o.params !== "object" || Array.isArray(o.params)) throw new Invalid("`options.params` is an object");
+    out.params = JSON.parse(JSON.stringify(o.params)) as Record<string, unknown>;
+  }
+  if (o.revealIfOpened !== undefined) out.revealIfOpened = o.revealIfOpened !== false;
+  if (typeof o.kind === "string") out.kind = o.kind;
+  return out;
+}
 
 /** What the shell does for a frame that is not the bridge's own business: the frame's view. */
 export interface FrameHost {
@@ -337,23 +358,25 @@ export class FrameBridge {
         await app.switchSpace(space);
         return null;
       }
-      case "details.open": {
-        const space = this.ownFront("details.open");
-        app.toggleDetails(true);
-        if (typeof p.tab === "string") {
-          const contribution = app.registry.at("space").find((c) => c.id === space);
-          const tabs = tabsOf(contribution);
-          if (tabs.some((x) => x.id === p.tab)) app.selectTab(p.tab, true);
-        }
-        return null;
+      case "sidebar.openResource": {
+        const address = text("address", 2_000);
+        const options = sidebarOptions(p.options);
+        const own = ownTabKinds(iface);
+        // Which type draws it is the shell's: the one that claims the address, or one of the package's own.
+        if (options.kind !== undefined && !own.includes(options.kind)) this.refuse("sidebar.openResource", t("surface.why.notTab", { kind: options.kind }));
+        return { tab: openResource(app, address, options) };
       }
-      case "details.show": {
-        const item = p.item as DetailItem | undefined;
-        const kinds = iface.surfaces.filter((s) => s.point === "details.panel").flatMap((s) => s.kinds);
-        if (!item || typeof item.kind !== "string") throw new Invalid("`item` is an object with a `kind`");
-        if (!kinds.includes(item.kind)) this.refuse("details.show", t("surface.why.notKind", { kind: item.kind }));
-        app.showDetail(JSON.parse(JSON.stringify(item)) as DetailItem);
-        return null;
+      case "sidebar.openTab": {
+        const kind = text("kind", 200);
+        const options = sidebarOptions(p.options);
+        if (ownTabKinds(iface).includes(kind)) return { tab: openTab(app, kind, options) };
+        // One of the package's own space's tabs: the right column opens on it.
+        const space = this.ownFront("sidebar.openTab");
+        const contribution = app.registry.at("space").find((c) => c.id === space);
+        if (!tabsOf(contribution).some((x) => x.id === kind)) this.refuse("sidebar.openTab", t("surface.why.notTab", { kind }));
+        app.toggleDetails(true);
+        app.selectTab(kind, true);
+        return { tab: kind };
       }
       case "secondary.open":
         this.ownFront("secondary.open");

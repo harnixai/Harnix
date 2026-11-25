@@ -1,5 +1,5 @@
 //! What an extension package's id is: the one rule the install records and the packages
-//! (`harnix-package`) both hold an id to, kept here because both depend on this crate
+//! (`harnix-pkg`) both hold an id to, kept here because both depend on this crate
 //! and on nothing else in common.
 
 /// Whether `id` can be a package's id: dot-separated segments of lowercase letters, digits

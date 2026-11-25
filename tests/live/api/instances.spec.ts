@@ -66,7 +66,7 @@ test("telemetry starts off in every instance Harnix owns, main among them", TAGS
   await until(api, "ci", "ready");
   const all = await instances(api);
   for (const id of ["main", "side", "ci", "fleet-side"]) {
-    expect(globalTier(all[id].data_root).telemetry_enabled, `${id}'s global tier`).toBe(false);
+    expect((globalTier(all[id].data_root).telemetry as { enabled?: boolean } | undefined)?.enabled, `${id}'s global tier`).toBe(false);
   }
 });
 
@@ -116,7 +116,7 @@ test("the interface builds only from a template opened to it", TAGS, async () =>
   const built = await api.call("harnix.instances.create", { template: "worker", name: "w1", params: { team: "a" } });
   expect(built).toMatchObject({ id: "w1", owner: "space:sessions", template: "worker", carrier: "spawn" });
   expect(built.data_root).toMatch(/workers\/a\/w1$/);
-  expect(globalTier(built.data_root).telemetry_enabled, "Harnix's default, in a template's instance").toBe(false);
+  expect((globalTier(built.data_root).telemetry as { enabled?: boolean } | undefined)?.enabled, "Harnix's default, in a template's instance").toBe(false);
   await api.call("harnix.instances.create", { template: "worker", name: "w2", params: { team: "b" } });
   error = await api.refused("harnix.instances.create", { template: "worker", name: "w3", params: { team: "c" } });
   expect(error?.code, "the template allows two").toBe(REFUSED);

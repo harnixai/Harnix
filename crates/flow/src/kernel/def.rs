@@ -20,6 +20,8 @@ use super::parts::Permission;
 pub const DEFAULT_REWORK_LIMIT: u32 = 10;
 /// The most `rework_limit` may be.
 pub const MAX_REWORK_LIMIT: u32 = 20;
+/// The most a `token_budget` (a flow's, a station's) may be.
+pub const MAX_TOKEN_BUDGET: u64 = 1_000_000_000;
 
 /// A flow: a directed acyclic graph of stations.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -43,6 +45,12 @@ pub struct FlowDef {
     /// How many rounds one station may run (first entry included). Default 10, at most 20.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rework_limit: Option<u32>,
+    /// The tokens a run may spend (input, cache written and output; cache read is not counted),
+    /// every task's and the main session's other turns together. A soft limit: once reached the
+    /// run is paused, once; resumed, it goes on. At most [`MAX_TOKEN_BUDGET`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1_000_000_000))]
+    pub token_budget: Option<u64>,
     /// The run's main session — the flow's main Agent (xops-03 §1): where it goes and which
     /// model it talks to. Absent: the module's main scene in the module's space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -237,6 +245,13 @@ pub struct Station {
     /// With `executor`: how many times a failed task is dispatched again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<Retry>,
+    /// The tokens each work item of the station may spend, all its attempts together (counted as
+    /// the flow's `token_budget` is). A soft limit: the task that reaches it while in hand fails,
+    /// with no attempt after; a session of its own is opened with it as its engine's limit too.
+    /// Only for session and sub-agent work. At most [`MAX_TOKEN_BUDGET`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1_000_000_000))]
+    pub token_budget: Option<u64>,
     /// JSON Schema every task's output must satisfy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
@@ -323,8 +338,11 @@ pub enum Executor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
     },
-    /// A sub-agent of the run's main session (xops-03 §2): the main Agent hands the task to an
-    /// Agix sub-agent (its `Agent` tool) and hands the result in with `flow_submit`.
+    /// A sub-agent of the run's main session (xops-03 §2). With a host that starts sub-agents
+    /// (`Engine::with_host_agents`) the runner starts it under the main session and it hands in
+    /// by structured output, the station's contract held by the engine; otherwise the main Agent
+    /// hands the task to an Agix sub-agent (its `Agent` tool) and hands the result in with
+    /// `flow_submit`.
     Agent {
         /// A type in Agix's agent catalog (its model, tools, skills); the default agent when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,6 +350,11 @@ pub enum Executor {
         /// The model the sub-agent talks to (the `Agent` tool's `model`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// The provider it is served by first; the main session's own when absent. Started by the
+        /// host, any provider the engine defines for the main session's project and scene;
+        /// through the `Agent` tool, one of the main session's `model.order`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
         /// One line for people about what the sub-agent does.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         description: String,
@@ -372,13 +395,21 @@ impl Executor {
         )
     }
 
-    /// A turn of the run's main session: a session task bound to `main`, or a sub-agent task.
+    /// A task of the run's main session: a session task bound to `main`, or a sub-agent task
+    /// (whose sub-agent the main session is the parent of, whoever starts it).
     pub fn in_main(&self) -> bool {
         match self {
             Self::Session { .. } => self.binding().is_some_and(|b| b.is_main()),
             Self::Agent { .. } => true,
             _ => false,
         }
+    }
+
+    /// A task carried out in a turn of the main session itself: a session task bound to `main`.
+    /// A sub-agent task is one too only when the main Agent hands it to a sub-agent (the host
+    /// starts none): the protocol layer tells that apart by how the task hands in.
+    pub fn turn_of_main(&self) -> bool {
+        matches!(self, Self::Session { .. }) && self.in_main()
     }
 
     /// A session task's binding as it applies: the one written, else `main` without a scene

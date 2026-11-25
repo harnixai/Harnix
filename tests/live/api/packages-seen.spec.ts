@@ -116,7 +116,7 @@ test.describe("what a session sees, and each extension's log", () => {
     writeFileSync(
       join(settings, "settings.json"),
       JSON.stringify({
-        hooks_config: {
+        hooks: {
           PreToolUse: [{ type: "command", command: `echo ${SECRET}`, if: "Bash(git push:*)", on_error: "block" }],
           SessionEnd: [{ type: "http", url: `https://user:${SECRET}@hooks.example.com/x`, headers: { authorization: `Bearer ${SECRET}` } }],
         },

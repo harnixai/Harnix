@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use harnix_carrier_shared::sync::{lock, read, write};
 use harnix_carrier_shared::{Loaded, Roster};
 use harnix_host_api::Waker;
-use harnix_wasm_port::Control;
+use harnix_pkg_port::Control;
 
 /// What is running, shared with the tool provider and the routes.
 #[derive(Default)]

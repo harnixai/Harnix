@@ -1,1 +1,0 @@
-{"role":"assistant","content":[{"type":"thinking","text":"The user wants me to call the board tool and then reply with exactly that sentence.","signature":"b431ffd6-51db-48f0-afa0-7500a232c38d"},{"type":"tool_use","id":"call_00_rhrKFWUszu6dvuhc2RLX8298","name":"ext__example_showcase__board","input":{}}]}

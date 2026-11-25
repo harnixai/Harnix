@@ -10,8 +10,8 @@
  *   ext: "acme.notes",
  *   methods: { "acme.notes.list": () => ({ notes: [] }) },
  * });
- * const app = await connect({ port: host.port });
- * expect(await app.call("acme.notes.list")).toEqual({ notes: [] });
+ * const ext = await connect({ port: host.port });
+ * expect(await ext.call("acme.notes.list")).toEqual({ notes: [] });
  * host.publish("acme.notes.changed", { notes: [{ text: "hi" }] });   // to its subscribers
  * host.setEnv({ theme: "dark" });                                        // as the shell pushes it
  * expect(host.requests.map((r) => r.method)).toContain("call");
@@ -156,11 +156,12 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
           }
         }
         // What the shell does without saying anything back: a notification, a badge, a switch.
-        if (["notify", "badge", "copy", "spaces.switch", "details.open", "details.show", "secondary.open", "secondary.close", "settings.open", "composer.insert", "session.open"].includes(method)) {
+        if (["notify", "badge", "copy", "spaces.switch", "secondary.open", "secondary.close", "settings.open", "composer.insert", "session.open"].includes(method)) {
           return { result: null };
         }
         if (method === "confirm" || method === "openLink") return { result: false };
         if (method === "openModal") return { result: null };
+        if (method === "sidebar.openResource" || method === "sidebar.openTab") return { result: { tab: "tab-1" } };
         return { error: { code: "unknown", message: `no request \`${method}\`` } };
       }
     }

@@ -7,8 +7,9 @@
  * answers the main session's question each time from the station being worked on.
  *
  * `demo-agent`: a sub-agent station; the main session is on `flow-harnix` in a directory of the
- * run's, and replays `flow-agent` (an `Agent` call named by the task's tag and no type, then
- * `flow_submit`). Nothing is written into that directory for the sub-agent.
+ * run's, and the host starts the task's sub-agent under it (`engine.session.startAgent`), no type
+ * named. The main session calls no model; the sub-agent replays `flow-agent` (`StructuredOutput
+ * {files: [README.md]}`, then a line of text). Nothing is written into that directory for it.
  *
  * Also: pause and resume, each station's time and tokens, a run's sessions, a flow's own
  * conversation and the general one, the guide.
@@ -123,11 +124,12 @@ test("a run has its main session from the start; paused, it lets the work in han
   await until(run, (v) => v.record.status === "finished", "finished");
 });
 
-test("a sub-agent station: the main Agent hands the task to a sub-agent of the main session", TAGS, async () => {
+test("a sub-agent station: the host starts the task's sub-agent under the main session, no turn of it", TAGS, async () => {
   const run = await start("demo-agent");
-  expect(run).toBe("demo-agent-1"); // the recording names the task's tag
+  expect(run).toBe("demo-agent-1"); // the tag names it
   const v = await until(run, (v) => station(v, "check")?.status === "passed", "the sub-agent's result is handed in");
-  expect(station(v, "check").tasks[0].output).toEqual({ files: ["README.md"] });
+  const task = station(v, "check").tasks[0];
+  expect(task.output).toEqual({ files: ["README.md"] });
   const session = main(v)!;
   const info = await api.call("engine.session.get", ref(session));
   expect(info.scene_layer).toBe("flow-harnix");
@@ -135,21 +137,62 @@ test("a sub-agent station: the main Agent hands the task to a sub-agent of the m
   // into the run's directory (which may be a person's project).
   expect(info.project_root).toEqual(expect.any(String));
   expect(existsSync(join(info.project_root, ".harnix", "agents"))).toBe(false);
+
+  // The task's session is the sub-agent's own, not the main session's; the main session was never
+  // told the task as a message (its history has no turn for it).
+  expect(task.session).toEqual(expect.any(String));
+  expect(task.session).not.toBe(session);
   const { messages } = await api.call("engine.session.history", ref(session));
-  expect(JSON.stringify(messages)).toContain("flow:demo-agent-1/check/check");
+  const asked = messages.filter((m: any) => m.role === "user" && JSON.stringify(m).includes("Your flow task"));
+  expect(asked, JSON.stringify(asked).slice(0, 400)).toEqual([]);
+
+  // The main session's task frames: one agent task, tagged `flow:<run>/<station>/<task>@<token>` —
+  // while the engine still has the main session in memory; once it lets it go it lists none
+  // (`engine.session.tasks`'s `active`), and the run's own record below is what says it.
   const sessions = await api.call("flow.sessions", { run });
   expect(sessions.main).toEqual(ref(session));
-  // The sub-agent was built and ran (the call's result is not an engine error), named by its tag.
-  const call = results(messages).find((b: any) => String(b.tool_use_id).startsWith("call_Agent"));
-  expect(call, JSON.stringify(results(messages)).slice(0, 600)).toBeTruthy();
-  expect(JSON.stringify(call)).not.toContain("already registered");
-  expect(call.is_error, JSON.stringify(call)).toBeFalsy();
-  // The run lists it, tied to the flow task by its tag, with its own session to open.
-  const agent = (await api.call("flow.sessions", { run })).agents[0];
+  expect(typeof sessions.tasks_active).toBe("boolean");
+  if (sessions.tasks_active) {
+    const frame = sessions.tasks.find((t: any) => t.kind === "agent");
+    expect(frame, JSON.stringify(sessions.tasks)).toBeTruthy();
+    expect(frame.detail.tag).toMatch(/^flow:demo-agent-1\/check\/check@\S+$/);
+    expect(frame.flow).toBeUndefined(); // the legacy description-based tie is not what finds it now
+  }
+  // The run lists it, tied to the flow task, with its own session (a side chain of the main one).
+  const agent = sessions.agents[0];
   expect(agent, JSON.stringify(sessions)).toBeTruthy();
   expect(agent.agent_session_id).toEqual(expect.any(String));
+  expect(`${agent.instance}/${agent.agent_session_id}`).toBe(task.session);
   expect(agent.flow).toEqual({ station: "check", task: "check" });
-  expect(agent.description).toBe("flow:demo-agent-1/check/check");
+  expect(agent.description).toBe("lists the files");
+  expect(agent.status).toBe("done");
+  expect(sessions.sidechains.map((c: any) => c.session_id ?? c.id)).toContain(agent.agent_session_id);
+
+  // What the sub-agent spent is on the station's task, once; the run's usage holds it.
+  const counted = await until(run, (v) => !!station(v, "check").tasks[0].usage, "the sub-agent's usage is counted");
+  expect(station(counted, "check").tasks[0].usage.input_tokens).toBeGreaterThan(0);
+  const summary = (await api.call("flow.list", { flow: "demo-agent" })).find((s: any) => s.id === run);
+  expect(summary.usage.input_tokens).toBeGreaterThanOrEqual(station(counted, "check").tasks[0].usage.input_tokens);
+});
+
+// NEEDS A RECORDING: the main session of a flow that calls `flow_propose`. `harnix-testapp` has no
+// such flow yet (`demo-main-propose`: one main-session station, guard strict) nor its recording
+// `flow-main-propose` (one turn: `flow_propose {kind: rework, to: <station>, reason}`, then
+// `flow_submit`); made from `flow-main` by hand (docs/testing.md, "手做一份录像"), named in
+// `main_recording` of crates/testapp/src/flow_demo.rs. The case is written for them.
+test.fixme("a proposal of the main session is written into it as a card, and flow.proposal reads it", TAGS, async () => {
+  const run = await start("demo-main-propose");
+  const v = await until(run, (v) => !!main(v) && station(v, "draft")?.tasks?.[0]?.status === "submitted", "the turn handed in");
+  const session = ref(main(v)!);
+  const { entries } = await api.call("engine.session.entries", session);
+  const proposal = entries.find((e: any) => e.ns === "flow" && e.event === "proposal");
+  expect(proposal, JSON.stringify(entries).slice(0, 600)).toBeTruthy();
+  // The card is in the main session, naming the run and the station that proposed.
+  expect(proposal.payload).toMatchObject({ run, station: "draft", kind: "rework", session });
+  const at = { ...session, entry: proposal.id };
+  expect((await api.call("flow.proposal", at)).handled).toBeNull();
+  await api.call("flow.rework", { run, to: proposal.payload.to, reason: proposal.payload.reason, proposal: at });
+  expect((await api.call("flow.proposal", at)).handled).toMatchObject({ action: "rework" });
 });
 
 test("each flow has a conversation of its own, the general one is apart; the guide is there in two languages", TAGS, async () => {

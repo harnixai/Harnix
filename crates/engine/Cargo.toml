@@ -20,6 +20,12 @@ tracing     = { workspace = true }
 serde       = { workspace = true }
 serde_json  = { workspace = true }
 futures     = { workspace = true }
+libc        = { workspace = true }
+
+[features]
+# OTLP export of the engine's telemetry (`telemetry.otlp_endpoint`): a large dependency tree, so an
+# application asks for it. Telemetry itself stays off unless a setting turns it on.
+otel = ["agix/otel"]
 
 [dev-dependencies]
 tempfile    = { workspace = true }

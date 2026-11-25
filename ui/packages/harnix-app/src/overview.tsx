@@ -234,12 +234,17 @@ interface DescribedField {
 
 const TIERS = ["global", "scene", "project"] as const;
 
-/** Rules each tier writes, as "全局 2 · 当前项目 1"; nothing when none does. */
-export function rulesByTier(field: DescribedField | undefined): string {
-  if (!field?.tiers) return "";
+/** The permission rules are four lists (allow, allow exactly, ask, deny). */
+const RULE_KEYS = ["permissions.allow", "permissions.allow_exact", "permissions.ask", "permissions.deny"];
+
+/** Rules each tier writes across the lists, as "全局 2 · 当前项目 1"; nothing when none does. */
+export function rulesByTier(fields: (DescribedField | undefined)[]): string {
   return TIERS.flatMap((tier) => {
-    const rows = field.tiers?.[tier];
-    return Array.isArray(rows) && rows.length ? [`${tierName(tier)} ${rows.length}`] : [];
+    const n = fields.reduce((sum, f) => {
+      const rows = f?.tiers?.[tier];
+      return sum + (Array.isArray(rows) ? rows.length : 0);
+    }, 0);
+    return n ? [`${tierName(tier)} ${n}`] : [];
   }).join(" · ");
 }
 
@@ -296,8 +301,8 @@ function SettingsBlock({ host, store, context }: { host: HostApi; store: AppStor
     };
   }, [host, latest?.instance, latest?.session_id]);
   const field = (key: string) => (Array.isArray(fields) ? fields.find((f) => f.key === key) : undefined);
-  const mode = field("permission_mode");
-  const rules = field("permission_rules");
+  const mode = field("permissions.mode");
+  const rules = RULE_KEYS.map(field);
   const servers = mcp && mcp !== "failed" ? mcp.servers.filter((x) => x.enabled && !x.overridden_by) : [];
   const line = (id: string, label: string, value: ReactNode, section: string | null, extra?: ReactNode) => (
     <div className="hx-overview-setting" data-testid="overview-setting" data-setting={id}>
@@ -319,15 +324,15 @@ function SettingsBlock({ host, store, context }: { host: HostApi; store: AppStor
       {fields === null ? <div className="empty">{tt("common.loading")}</div> : null}
       {mode
         ? line(
-            "permission_mode",
+            "permissions.mode",
             tt("overview.settings.mode"),
-            `${tt(`settings.option.permission_mode.${String(mode.effective ?? "default")}`)}${mode.source ? ` · ${tierName(mode.source)}` : ""}`,
+            `${tt(`settings.option.permissions.mode.${String(mode.effective ?? "default")}`)}${mode.source ? ` · ${tierName(mode.source)}` : ""}`,
             "permissions",
             mode.withheld ? withheld : null,
           )
         : null}
       {fields !== null && fields !== "failed"
-        ? line("permission_rules", tt("overview.settings.rules"), rulesByTier(rules) || tt("overview.settings.noRules"), "permissions", rules?.withheld ? withheld : null)
+        ? line("permissions.rules", tt("overview.settings.rules"), rulesByTier(rules) || tt("overview.settings.noRules"), "permissions", rules.some((f) => f?.withheld) ? withheld : null)
         : null}
       {mcp !== null && mcp !== "failed"
         ? line(

@@ -13,9 +13,9 @@ use serde_json::json;
 use crate::audit_log;
 use crate::pairing::DeviceBook;
 use crate::gate::{Behind, Diagnostics};
-use crate::host::dynamic::{DynamicHost, DynamicParts};
-use crate::host::seat::{
-    HostServicesRegistry, HostUploads, HubTopics, InstanceViews, ProcessView, Seats, Secrets, UiEntries,
+use harnix_host::dynamic::{DynamicHost, DynamicParts};
+use harnix_host::seat::{
+    HostServicesRegistry, HostUploads, HubTopics, InstanceViews, Seats, Secrets, UiEntries,
 };
 use crate::kernel_rows::UiModules;
 
@@ -61,6 +61,8 @@ pub(super) struct Parts {
     pub package_sections: std::collections::BTreeMap<String, serde_json::Value>,
     /// The components whose section turns their processes' sandbox off.
     pub unsandboxed: std::collections::BTreeSet<String>,
+    /// The resolved profile, redacted, for `harnix.diagnostics.bundle`.
+    pub profile: serde_json::Value,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -88,6 +90,7 @@ pub(super) fn admit(
         extensions: RwLock::new(Vec::new()),
         dynamic: OnceLock::new(),
         router: OnceLock::new(),
+        profile: OnceLock::from(parts.profile.clone()),
     });
     let router = Arc::new(Router::new(table, grants.clone(), audit));
     let _ = diagnostics.router.set(Arc::downgrade(&router));
@@ -105,12 +108,13 @@ pub(super) fn admit(
         clients: hub.clone(),
         topics: Arc::new(HubTopics(hub.clone())),
         instances: Arc::new(InstanceViews::new(instances.clone())),
-        process: Arc::new(ProcessView(behind.process.clone())),
+        process: Arc::new(crate::process::ProcessView(behind.process.clone())),
         bulk: uploads.clone(),
         ui: Arc::new(UiEntries(parts.ui.clone())),
         devices: parts.devices,
         credentials: Arc::new(Secrets(parts.credentials)),
         services: services.clone(),
+        records: hub.clone(),
         listen: listening,
         projects_dir: parts.projects_root.clone(),
         product: parts.product.clone(),
@@ -118,9 +122,9 @@ pub(super) fn admit(
     if parts.dynamic {
         // Every linked extension's id was registered in the table, enabled or not: one registered
         // while the process runs never takes one, or nests under one.
-        let packages = Arc::new(crate::package_table::PackageTable::new(
+        let packages = Arc::new(harnix_host::package_table::PackageTable::new(
             router.clone(),
-            Arc::new(crate::package_table::HubSurfaces(hub.clone())),
+            Arc::new(harnix_host::package_table::HubSurfaces(hub.clone())),
             grants,
         ));
         let host = DynamicHost::new(

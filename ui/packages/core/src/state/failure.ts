@@ -7,6 +7,9 @@
 import { errorText } from "../client/index.ts";
 import { DEADLINE_EXCEEDED, EXTENSION_UNAVAILABLE, INSTANCE_UNAVAILABLE } from "../protocol/index.ts";
 
+/** The engine's `SESSION_BUSY` code, passed through as it is. */
+const SESSION_BUSY = -32015;
+
 export type FailureClass =
   | "no_model"
   | "auth"
@@ -15,6 +18,9 @@ export type FailureClass =
   | "rate_limited"
   | "overloaded"
   | "model_unavailable"
+  | "providers_unavailable"
+  | "session_busy_turn"
+  | "session_busy_background"
   | "context_too_long"
   | "egress_denied"
   | "engine_down"
@@ -31,17 +37,20 @@ export interface FailureFacts {
   code?: number;
   /** 引擎的 `data.kind` */
   kind?: string;
+  /** 引擎的 `data.reason`（`SESSION_BUSY` 带它：`turn_running`、`background_tasks`） */
+  reason?: string;
   retryAfterMs?: number;
 }
 
 /** 一个 reject 出来的错误，取出归类要看的几样；不是对象的只有原话。 */
 export function failureFacts(e: unknown): FailureFacts {
   const record = e && typeof e === "object" ? (e as { code?: unknown; message?: unknown; data?: unknown }) : {};
-  const data = record.data && typeof record.data === "object" ? (record.data as { kind?: unknown; retry_after_ms?: unknown }) : {};
+  const data = record.data && typeof record.data === "object" ? (record.data as { kind?: unknown; reason?: unknown; retry_after_ms?: unknown }) : {};
   return {
     raw: errorText(e),
     code: typeof record.code === "number" ? record.code : undefined,
     kind: typeof data.kind === "string" ? data.kind : undefined,
+    reason: typeof data.reason === "string" ? data.reason : undefined,
     retryAfterMs: typeof data.retry_after_ms === "number" ? data.retry_after_ms : undefined,
   };
 }
@@ -55,6 +64,8 @@ const KINDS: Record<string, FailureClass> = {
   rate_limited: "rate_limited",
   overloaded: "overloaded",
   model_unavailable: "model_unavailable",
+  // Every provider in the route failed (quota, key, network); retryable, the message lists each reason.
+  providers_unavailable: "providers_unavailable",
   context_too_long: "context_too_long",
   egress_denied: "egress_denied",
   engine_stopped: "engine_down",
@@ -71,6 +82,9 @@ export function failureClass(f: FailureFacts): FailureClass | undefined {
   if (NO_MODEL.test(f.raw)) return "no_model";
   if (BILLING.test(f.raw)) return "billing";
   if (f.kind && KINDS[f.kind]) return KINDS[f.kind];
+  // The engine's `SESSION_BUSY`: changing the model, effort or thinking rebuilds the session, which a running turn or a background task blocks.
+  if (f.code === SESSION_BUSY && f.reason === "turn_running") return "session_busy_turn";
+  if (f.code === SESSION_BUSY && f.reason === "background_tasks") return "session_busy_background";
   if (f.code === INSTANCE_UNAVAILABLE) return "instance_unavailable";
   if (f.code === EXTENSION_UNAVAILABLE) return "extension_unavailable";
   if (f.code === DEADLINE_EXCEEDED) return "deadline";

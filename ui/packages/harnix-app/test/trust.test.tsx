@@ -30,10 +30,10 @@ const ALPHA = {
   trust: "untrusted",
   trust_source: "default",
   matched: null,
-  requires_trust: ["hooks_config", "mcp_servers.github"],
-  items: [item("hooks_config", "hooks", null), item("mcp_servers.github", "mcp", "github")],
+  requires_trust: ["hooks", "mcp.servers.github"],
+  items: [item("hooks", "hooks", null), item("mcp.servers.github", "mcp", "github")],
   categories: ["hooks", "mcp"],
-  withheld: [item("hooks_config", "hooks", null), item("mcp_servers.github", "mcp", "github")],
+  withheld: [item("hooks", "hooks", null), item("mcp.servers.github", "mcp", "github")],
 };
 const BETA = { project_root: "/work/beta", trust: "trusted", trust_source: "host", matched: "/work/beta", requires_trust: [], items: [], categories: [], withheld: [] };
 
@@ -122,7 +122,7 @@ describe("a project's trust", () => {
     const dialog = render(<HostProvider host={host}>{host.opened[0]!((r) => (closed = r))}</HostProvider>);
     const kinds = [...dialog.getByTestId("trust-categories").querySelectorAll("li")].map((li) => [li.dataset.category, li.querySelector(".sub")!.textContent]);
     expect(kinds).toEqual([
-      ["hooks", "hooks_config"],
+      ["hooks", "hooks"],
       ["mcp", "github"],
     ]);
     expect(host.calls.some(([m]) => m === "harnix-app.projects.trust")).toBe(false);

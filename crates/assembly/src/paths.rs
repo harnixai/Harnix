@@ -41,6 +41,21 @@ pub struct Roots {
     pub projects: PathBuf,
     /// Harnix's own state.
     pub state: PathBuf,
+    /// The model providers' keys go in the login keychain: on macOS, with the state where it
+    /// belongs. A state that was moved (`HARNIX_STATE_DIR`: a test's, a second copy's) keeps them
+    /// in a file in it, so it never reads or writes the person's own.
+    pub keychain: bool,
+}
+
+impl Roots {
+    /// Where the model providers' keys are kept, for the product named `product`.
+    pub fn keys(&self, product: &str) -> harnix_engine::KeyPlace {
+        if self.keychain {
+            harnix_engine::KeyPlace::default_for(&self.state, product)
+        } else {
+            harnix_engine::KeyPlace::File(self.state.join("provider-keys.json"))
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -75,15 +90,16 @@ impl Roots {
             .unwrap_or_else(|| home.join("Documents"));
 
         let product = args.product_id.as_deref().unwrap_or("harnix");
-        let state = env("HARNIX_STATE_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(format!(".{product}")));
+        let moved = env("HARNIX_STATE_DIR").map(PathBuf::from);
+        let keychain = moved.is_none() && cfg!(target_os = "macos");
+        let state = moved.unwrap_or_else(|| home.join(format!(".{product}")));
         let engine = args.engine_dir.clone().unwrap_or_else(|| state.join("engine"));
 
         Self {
             engine,
             projects,
             state,
+            keychain,
         }
     }
 }

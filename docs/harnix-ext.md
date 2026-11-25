@@ -10,8 +10,21 @@
 > 分两部分。**第一部分（§1–§14）是指南**：怎么做、为什么。**第二部分（§16 起）是接口清单**：每个类型、方法、
 > profile 键、命令行开关、目录、线上方法与主题、贡献点的形状，以及迁移时要知道的缺口。指南讲到接口就链到第二部分，不重复。
 >
-> 示例就是真实的签名：`crates/testapp`、`examples/hello-app` 是能编译、有测试的完整例子，`templates/app`、
+> 示例就是真实的签名：`crates/testapp`、`examples/hello-app` 是能编译、有测试的完整例子（hello-app 的 greeter 是三个部分都有的范例：B `app/`、A `agent/`、C `ui/`），`templates/app`、
 > `templates/desktop` 是起步用的模板。用词照 [术语](glossary.md)。为什么是这个形状见 [概念与架构](concept_and_architecture.md)。
+
+### 一个扩展的三个部分
+
+一个扩展是**一个身份**（授予、审计记在它名下），带至多**三个部分**，任意组合。第一部分的章节按部分排：
+
+| 部分 | 是什么 | 本文 | 扩展包里对应 | 接口清单 |
+|---|---|---|---|---|
+| **B 后端部分** | 业务逻辑、数据、与 Harnix 和 Agix 的互通：`Extension` + `Registrar`（原生）或 WASM 组件 | §5（会话 §7 是它的主要对象） | [扩展包](harnix-ext-package.md) §4 | §17、§18、§21 |
+| **A Agent 部分** | 一个 Agix 插件：提示词与场景、skill、agent 类型、脚本与钩子、`[[command]]`、`[[function]]`、`[[mcp]]`、`x-harnix-*`；原生扩展另有 Rust 一层 | §6（选型表 §6.4、钩子次序 §6.5） | 同上 §5 | §17.3 |
+| **C 前端部分** | 工作台的贡献点：编进外壳的 UI 包（原生）、进页面的模块、iframe 面与行内点（扩展包） | §8 | 同上 §6 | §22 |
+
+载体（原生、WASM 同进程、WASM 进程）只在 B 里有；三种模式只改变 B 在哪跑（[应用开发](app-development.md) §0 的「三个部分 × 三种模式」）。
+方向只有一个：Harnix 调 Agix。**Agix 插件从不调 Harnix**：没有宿主 JS 库，没有回调；A 要读宿主状态，就写原生的 Rust 一层；要宿主的数据进 A，由 B 经 `engine.*` 把它交过去。
 
 ---
 
@@ -94,8 +107,10 @@ Harnix 自己发布的二进制缺省就带模式 2；你的产品用 `harnix::f
 │   └── <x>/
 │       ├── backend/        Rust crate，实现 harnix::ext::Extension（可选）
 │       ├── agent/          原生工具与场景，可以并进 backend（可选）
-│       └── ui/             pnpm 包：React 组件 + register()（可选）
+│       └── ui/             pnpm 包：React 组件 + register()（可选；模板带 spaces/hello/ui）
 ├── pnpm-workspace.yaml     packages: spaces/*/ui（不收 harnix/ui/packages/*，见下）
+├── pnpm-lock.yaml          应用自己的锁
+├── .gitignore
 ├── profiles/<app>.toml
 └── scripts/build.sh        pnpm build → cargo build
 ```
@@ -143,18 +158,23 @@ Cargo 这边要知道三件事：
 
 ## 4. 起步：从模板建一个应用
 
-1. 复制 `harnix/templates/app` 到新仓库；`git submodule add` 加上 `harnix/`，再
-   `git submodule update --init --recursive`。
-2. 跑 `node harnix/scripts/sync-app-deps.mjs .`，再跑 `node harnix/scripts/check-pins.mjs .`。
+1. 在 Harnix 的检出里跑 `node scripts/new-app.mjs <name> <dir>`：复制 `templates/app`、把 `myapp` 改成 <name>、写好 profile 的 `[brand]`、生成依赖块，并打印接下来要敲的命令；
+   然后在 <dir> 里 `git init`、`git submodule add` 加上 `harnix/`、`git submodule update --init --recursive`。
+   （手工的做法：复制 `harnix/templates/app`、自己改名。）
+2. 加上 `harnix/` 之后跑 `node harnix/scripts/check-pins.mjs .`；换了 Harnix 的版本就再跑一次 `node harnix/scripts/sync-app-deps.mjs .`。
 3. `scripts/build.sh`，然后 `./target/release/<app> --profile profiles/<app>.toml`。
 4. 打开启动链接，看到的是你在 `main.rs` 里列进去的第一方扩展的界面：模板列的是 `harnix::first_party::standard()`——
    Harnix app 的首页、会话、项目三个 space（[Harnix app](harnix-app.md)），头像即设置。
    底部的流程 space 只在你列了 `flow` 扩展时出现（§23）。
-5. 在 `spaces/` 下加第一个 space，在 `app/src/main.rs` 里 `.extension(...)` 加上它；它的界面入口
-   `spaces/<x>/ui/src/index.tsx` 由模板的 `scripts/build.sh` 自动接进构建（§8.2）。
+5. 模板带着一个 space：`spaces/hello/ui`（界面入口 `src/index.tsx`），以及应用自己的 pnpm 工作区
+   （`pnpm-workspace.yaml`、`pnpm-lock.yaml`）与 `.gitignore`。改它的名字，或在 `spaces/` 下再加一个，在
+   `app/src/main.rs` 里 `.extension(...)` 加上后端；界面入口 `spaces/<x>/ui/src/index.tsx` 由模板的 `scripts/build.sh` 自动接进构建（§8.2）。
 6. 在 profile 里写上 `[brand]`；不要某个第一方扩展就不列它，或者 `[extensions] off = ["observability"]`。
 
-## 5. 后端：写一个扩展
+## 5. 后端部分（B）：写一个扩展
+
+> B 是扩展的业务逻辑与数据，以及它与 Harnix、Agix 的互通。它给 Agent 的是工具与事件钩子（§6.1、§6.5），**不碰提示词**——提示词是 A 的（§6）。
+> 载体只在这里：原生（本章）、WASM（[扩展包](harnix-ext-package.md) §4）。
 
 ### 5.1 最小的扩展
 
@@ -303,9 +323,20 @@ Harnix 只管什么时候迁、失败了怎么办，不管用什么迁。数据�
   `state/<product_id>/` 是引擎留给产品的，Harnix 这一版不用。沙箱里的命令在这里只写得了引擎的 `state/scratchpad/`、`state/memory/`，
   扩展的子目录由扩展自己（宿主进程）写。引擎的 worktree 不在这里，在仓库根的 `.wkts/`。
 
-## 6. Agent 侧
+## 6. Agent 部分（A）
 
-### 6.1 给 `main` 加原生工具和场景
+A 是扩展交给 Agent 的东西：改提示词、加 skill 与 agent 类型、给模型与人用的命令、挂在工具调用与提示组装上的钩子。分两层：
+
+| 层 | 是什么 | 在哪写 | 能读宿主状态吗 |
+|---|---|---|---|
+| **Rust 一层** | Harnix 形状的「Agix Rust 插件」：`SceneLayer`、`Tool`/`ToolProvider`/`ToolHook`、`PromptGate`；在本进程执行 | 只有原生扩展，§6.1 | 能 |
+| **包一层** | 一个 Agix 插件包：QuickJS 脚本与钩子、skill、agent 类型、`[[command]]`、`[[function]]`、`[[mcp]]`、宿主的 `x-harnix-*` 段 | 原生扩展用 `EngineContribution::agent_package` 带一个，作为宿主自带插件；`.hxext` 的 `agent/`；单独装的 Agix 插件就是只有 A 部分的扩展。§6.3 | 不能 |
+
+- **方向只有 Harnix → Agix。** Agix 插件里的脚本、命令、函数调不到 Harnix：没有宿主 JS 库，没有回调。A 要读宿主状态（会话、设置、扩展自己的数据）只能用 Rust 一层；B 要驱动 A，用 `engine.plugin.call` 调它的 `[[function]]`（§6.3）。
+- **范围。** 一个 A 部分现在作用于它所在实例的每个会话；收窄到扩展自己的 space 要等 harnixai/Agix#100。skill 已经按 space 给（[扩展包](harnix-ext-package.md) §5）。
+- 选哪种机制见 §6.4，工具调用上几个钩子的先后见 §6.5。§6.2（实例）说的是给 space 一台实例，A 的两层都装在实例里。
+
+### 6.1 Rust 一层：给 `main` 加原生工具和场景
 
 扩展的 `register` 里 `r.engine()` 拿到一个 `EngineContribution`，里面放要给 `main` 实例的东西。类型都是 Harnix 自己的词，从 `harnix::engine` 取，
 **没有 Agix 的类型**，不用另加依赖：
@@ -315,7 +346,7 @@ Harnix 只管什么时候迁、失败了怎么办，不管用什么迁。数据�
 | 原生工具 | `harnix::engine::Tool`（`spec()`、`permission()`、`call(ToolCx, Value)`）、`ToolSpec`、`ToolOutput`、`ToolError`、`Permission` |
 | 给实例的每个会话提供工具 | `harnix::engine::ToolProvider`（`tools()`、可选 `hooks()`、可选 `changes()`，都不带参数：工具集是实例级的，不按会话定） |
 | 一次工具调用之前的拦截 | `harnix::engine::ToolHook`：`HookDecision::{Proceed, Block, AddContext}`；`ToolCallFacts` 带 `name()`、`input()`、`session_id()`、`depth()`、`cwd()` |
-| 场景 | `harnix::engine::SceneLayer`（建在 `SceneBase::builtin("harnix")` 之类的底上：`.prompt(..)`、`.tool(..)`、`.interactive(..)`、`.requires_project(..)`、`.auto_name(..)`） |
+| 场景 | `harnix::engine::SceneLayer`（建在 `SceneBase::builtin("harnix")` 之类的底上：`.prompt(..)`、`.tool(..)`、`.interactive(..)`、`.requires_project(..)`、`.auto_name(..)`、`.prompts_from(source)`）；`PromptText::plain(..)`/`cached(..)`、`.with_source(..)`/`.source()` |
 | 拦截人的消息 | `harnix::engine::PromptGate`：`PromptDecision::{Proceed, Block}` |
 
 完整的例子是 `crates/testapp`。
@@ -343,8 +374,14 @@ fn register(&self, r: &mut Registrar<'_, ()>) {
   它的会话本来就开在那个运行的 worktree 里（在项目之外，流程扩展的数据目录下 `worktrees/<运行>`），`project()` 就是那个 worktree，扩展包的工具照 `project()` 读写也落在 worktree 里。`depth()` 与钩子的同义。
   `HookDecision::AddContext` 的文字在这次调用放行之后、模型的下一步之前，作为 system-reminder 交给模型。
 - **宿主工具的权限**由链路按 `Tool::permission` 代答：`Allow` 与 `Deny` 直接生效，`Ask` 时把工具自己的问句（`Permission::Ask(text)`）附在转给界面的询问上，界面显示它。
-- **场景层由中枢在建会话时展开**：会话建在层的基场景上，再按层补上 `prompt.append`、这个会话自己的宿主工具、`attended`、`auto_name` 与 `permission_rules`。
+- **场景层由中枢在建会话时展开**：会话建在层的基场景上，再按层补上 `options.settings.prompt.append`、这个会话自己的宿主工具、`attended` 与 `auto_name`。
+  无人值守的层（`interactive(false)`）的工具没人可问：会话的宿主工具条目带 `permit: "allow"`，只放行这一个工具、只在这个会话里，
+  任何一层的 deny 与 ask 规则照样压过它（会话自己给的 allow 会被引擎扣下，所以不走设置）。
   `requires_project` 由中枢检查（没有项目的会话建不了）；`PromptText::cached` 保留但不起作用。
+- **提示块带来源**：`PromptText::with_source(..)` 给一块记上来源，`SceneLayer::prompts_from(..)` 给一层的每一块记上同一个。宿主把扩展的层的每一块记成
+  `harnix:<扩展 id>`，压过扩展自己写的——谁给的由宿主说；直接交给 engine link 的层保留自己给的来源。中枢把每一块单独发给引擎，块名就是来源
+  （同名的第二块起加 `.2`、`.3`……，没有来源的叫 `scene`），层的块从最底层起，最后是调用方自己的文本（`session`）；引擎各块各自计 token，
+  在上下文里列成 `host.<来源>`（上下文页签怎么标来源见 [Harnix app](harnix-app.md) §6.1）。
   不同场景层里**同名的工具必须是同一个对象**（同一个 `Arc`）：宿主工具按连接登记，一个名字只有一个执行者；要在几层里共用，只造一份。
 - **会话的提示词**经 `harnix.session.setPrompt` 改（权限同 `setModel`）；`engine.session.setPrompt` 归中枢独占，因为中枢要让场景层的文字在前。
 - **中枢拒收调用方给的 `host_tools`、`skill_dirs`、`attended`、`auto_name`、`prompt`、`prompt_types`**：这些由中枢按场景层与会话所在的 space 自己填，会话 `options` 里写了就报错；认不出的字段同样报错。
@@ -444,14 +481,64 @@ attach 的 daemon 握手时比对协议版本，不一致就 `down`，原因里�
 全部 `engine.*` 直通）只对它的 space、跨 space 的调用与内核开放，其余答 `SPACE_MISMATCH`，在唤醒之前判。不归任何 space 的实例
 （`main`、profile 的实例、扩展经 `instances().create` 建的）照旧谁都能点名。原生扩展用归 space 的实例，要经 `cx.sessions().in_space(space)` 声称那个 space（§7.1）。
 
-### 6.3 Agix 插件（运行期包）
+### 6.3 包一层：Agix 插件（运行期包）
 
-Agent 侧的第三方扩展可以是一个 Agix 插件，装到实例里（QuickJS 脚本、skill、agent 类型），能力与披露都在引擎那边；管理它的是第一方扩展 `plugins`。
-Harnix 只读包里的 `[[ui]]` 段：贡献点 API 2 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和
-`@harnix/react`（§22.6，范例 `tests/fixtures/packages/demo-rows-v2/`）。Agix 插件**不能**新增 space，也不能往别的
-space 加页签；`[ext.plugins] ui_modules = false` 一条都不加载。
+Agent 部分的第三方扩展可以是一个 Agix 插件，装到实例里，能力与披露都在引擎那边；管理它的是第一方扩展 `plugins`。一个插件可以带：
+
+| 内容 | 写在 `plugin.toml` 的 | 谁用 |
+|---|---|---|
+| 提示词、场景 | `[scene]`、`prompt.block` 等脚本点 | 模型 |
+| skill、agent 类型 | `skills/`、`[[agent]]` | 模型 |
+| 脚本与钩子 | `[[script]]`：`tool.around`、`prompt.block`、`tool.result`…… | 引擎在每次调用与每轮上调 |
+| 命令 | `[[command]]`（工具 `RunExt`，输入框里的 `/名字`） | 模型或人 |
+| 宿主可调的函数 | `[[function]]` | 宿主按名字调（`engine.plugin.call`，能力 `engine.functions`；扩展包用 `call-function`），不进模型的工具表 |
+| MCP 服务器 | `[[mcp]]` | 模型 |
+| 宿主的段 | `x-harnix-*`：`[[x-harnix-ui]]`（界面模块）、`[x-harnix-flows]`（流程包，§23） | Harnix 读，引擎不关心 |
+
+写法与限额以 Agix 的 `plugin_packages.md`、`runext.md` 为准，这里不重复。
+
+- **进实例的两条路。** 用户经 `plugins.*` 装（来源是引擎的）；原生扩展随二进制带一个：
+  `r.engine().agent_package(AgentPackage::new("名字").file("plugin.toml", ..).file(..))`。宿主把文件写到实例数据根下的 `host-plugins/<名>/`，引擎起来时当宿主的插件装上
+  （`EmbedConfig.plugins`；spawn 的 daemon 经 `--plugin`），列出时 `source: "host"`，不能经协议卸、停；改它要等实例下次启动。
+  `r.engine().agent_package(..)` 只到 `main` 实例；space 自己的实例（`InstanceTemplate`）要在模板里给：
+  `InstanceTemplate::contribute(|e| { e.agent_package(..); })`。范例 `examples/hello-app/agent/`（`greet` 命令与 `phrase` 函数，随 greeter 的模板进它 space 的实例）。
+- **已知缺口。** 输入框的 `/` 菜单在 space 自己的实例上不列插件的命令；整行打全（`/greet zh Ada`）照样会跑。
+- **Agix 插件不调 Harnix。** 要用宿主的数据，由 B 经 `engine.plugin.call` 调它的函数（带或不带会话；算宿主的批准：会话要问的视同允许，deny 与 plan 照拦）。
+- **范围。** 作用于该实例的每个会话；收窄到扩展自己的 space 等 harnixai/Agix#100。
+- **界面模块。** Harnix 只读包里的 `[[x-harnix-ui]]` 段：贡献点 API 5 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和
+  `@harnix/react`（§22.6，范例 `tests/fixtures/packages/demo-rows-v2/`）。Agix 插件**不能**新增 space，也不能往别的
+  space 加页签；`[ext.plugins] ui_modules = false` 一条都不加载。
 
 要的是后端逻辑、自己的方法与 space、隔离的界面，那是扩展包，见 [扩展包](harnix-ext-package.md)。
+
+### 6.4 选型表：Agent 侧该用哪种机制
+
+| 要做的事 | 用 | 说明 |
+|---|---|---|
+| 改模型看到的提示词 | `[scene]` / `prompt.block`（包一层）；原生：`SceneLayer`（Rust 一层） | 提示词只在 A；B（WASM 工具、事件）不碰它 |
+| 有结构的进度，由人或模型来推进 | `[[command]]` + `RunExt` | 命令里管编号、状态、推进，模型只照它说的做 |
+| 宿主按名字调一段逻辑 | `[[function]]`：宿主 `engine.plugin.call`（能力 `engine.functions`）；扩展包的后端 `call-function` | 不进模型的工具表；模型也要用的另写 `[[command]]` |
+| 有状态、要 `net` 或 `secret` 的工具 | WASM `[[tool]]`（B，[扩展包](harnix-ext-package.md) §3.3） | QuickJS 没有 I/O，也够不到包的虚拟机 |
+| 外部系统、别的语言、要常驻进程 | `[[mcp]]` | 披露与能力在引擎那边 |
+| 单槽的策略（一个 `PromptGate`、一份场景层），且要读宿主状态 | 原生扩展的 Rust 一层（`SceneLayer`、`PromptGate`、`ToolHook`） | 只有原生；扩展包没有 |
+| 守卫、改写工具结果、限时 | `[[script]]` 的 `tool.around`、`tool.result` | 要拦在工具之前且读宿主状态，用 `ToolHook` |
+
+### 6.5 钩子次序：一次工具调用上，谁先看到
+
+同一次工具调用上有几处能拦或加话。先后（子 Agent 的调用、skill 里的 `` !`cmd` `` 也走同一条）：
+
+| 次序 | 钩子 | 在哪 | 能做什么 | 依据 |
+|---|---|---|---|---|
+| 1 | 设置层的 `hooks`（`PreToolUse`；command / prompt / http / agent） | 引擎，Agix 的设置 | 拦、加话、改写入参 | `agix/docs/hooks.md`「宿主连接的 hook」：设置里的 hook 先跑，宿主看到的是它改写之后的入参 |
+| 2 | 原生 `ToolHook` 与 WASM 的 `events`（`tool.before`） | 宿主，经 `daemon.setHooks` 登记的一条宿主 hook | 放行、拦、加话；不改入参、不替人批准 | `crates/engine/src/host_hooks.rs`：按提供者的次序逐个问，第一个拦的定，加的话合在一起 |
+| 3 | 输入校验、权限检查 | 引擎 | 询问、放行、拒绝 | `PreToolUse` 在权限检查之前，所以 `bypassPermissions` 下也拦得住 |
+| 4 | Agix `[[script]]` 的 `tool.around`（QuickJS 在外，Rust 插件的中间件在内） | 引擎 | 拒绝、替它作答、限时 | `agix/docs/extension_points.md`「叠加顺序」 |
+| 5 | 工具本身，之后 `PostToolUse` | | | `agix/docs/ARCHITECTURE.md`：`PreToolUse` → 输入校验 → 权限 → 中间件 → 工具 |
+
+- 第 2 行里，WASM 的 `events` 是载体的一个 `ToolProvider` 的钩子，原生 `ToolHook` 是各扩展提供者的钩子，两者在同一个槽里。**它们之间的先后由提供者的装配顺序定；`packages` 在装配里的位置不由库代码定，这里不给固定先后**，要依赖先后就别让两者管同一件事。
+- 一个钩子失败：原生的 panic 与 WASM 的失败都当放行（`on_error: allow`）。
+- 第 4 行的 `tool.around` 在权限之后：被权限或第 1、2 行拦下的调用到不了它。
+- 宿主函数调用（`PluginCall`）也走这条管线，`tool.around` 看到 `via: "host"`；`PromptGate` 在另一条路上（人的话进一轮之前，§6.1）。
 
 ## 7. 会话
 
@@ -552,7 +639,9 @@ harnix.session.feedback {instance?, session_id, space?, turn_id, call_id?, ratin
 标准装配里谁都没有这项能力。要收集反馈（汇总、送到自己的服务）的应用，自己写一个扩展、在装配里授予它 `feedback.read`，并在它的披露里说清楚送到哪里；
 送不送、送什么由应用定。主题只是通知，漏了的以会话日志为准（`engine.session.entries {namespaces: ["harnix.feedback"]}`）。
 
-## 8. 前端
+## 8. 前端部分（C）
+
+> C 是扩展在工作台里的样子，落在[贡献点](contribution_points.md)上：原生扩展写编进外壳的 UI 包（本章）；扩展包写 iframe 面、声明式行内点，受信发布者另可带进页面的模块（[扩展包](harnix-ext-package.md) §6）。接口见 §22。
 
 ### 8.1 包
 
@@ -577,7 +666,7 @@ harnix.session.feedback {instance?, session_id, space?, turn_id, call_id?, ratin
 | 右栏 | `details.tabs`：数组，或随选中项变的函数 | 只有详情页 |
 
 不随 space 变的只有外壳的固定部分：顶部的标识、新建对话、搜索，底部的头像（设置入口，外圈表示连接）。
-Harnix 自带的 space——会话、项目、系统（后端有流程扩展时流程在它里面）——都是用例，你的产品用
+Harnix 自带的 space——首页、会话、项目（链了流程扩展时还有流程 space）——都是用例，你的产品用
 列哪些扩展决定留哪些；Harnix 本身做薄，产品面都是你的 space。
 
 ```tsx
@@ -620,7 +709,7 @@ r.space(SpaceDecl::new("watchlist").instance("template:helm.research").scene("re
 
 构建：模板的 `scripts/build.sh` 把 `spaces/*/ui/src/index.tsx` 自动接进去；手工怎么构建、去重了哪些包见 §22.5。
 
-`space` 只是十二个内核贡献点之一：往工具行、对话流、右栏详情、右栏页签、左栏分组、命令菜单、设置、会话动作、快捷键、中区的视图里加东西的是另外十一个，
+`space` 只是十三个内核贡献点之一：往工具行、对话流、右栏详情、右栏页签、左栏分组、命令菜单、设置、会话动作、快捷键、中区的视图、跟着打开的会话跑的代码里加东西的是另外十二个，
 你的扩展还能自己定义点（`<你的 id>.<名>`）。每个点的形状见 §22.3 与 [贡献点](contribution_points.md)。
 
 ### 8.3 `useHost()`
@@ -696,7 +785,7 @@ r.strings('zh-CN', { 'hello-app.greeter': '问候' }, 'hello-app');
 ### 10.1 批准卡：这个动作必须由人点头
 
 引擎的权限管「这个工具能不能跑」；「这个业务动作要不要人确认」归你。用公开契约就能做，
-`examples/hello-app` 的 greeter 是一份能跑的范例（没有改 Harnix 的任何 crate）：
+`examples/hello-app` 的 greeter 是一份能跑的范例（没有改 Harnix 的任何 crate；也是三个部分的范例：B 在 `app/`，A 在 `agent/`——命令 `greet`、函数 `phrase`（由 `greeter.phrase` 调），C 在 `ui/`）：
 
 1. **请求**：你的代码要做那件事时，建一张票（id、会话、标题、状态、截止时间），存在你的扩展里。
    范例里是 `greeter.request_approval`。
@@ -744,7 +833,7 @@ Harnix 不提供 MCP 服务端和角色令牌。
 - **一个钉**：`harnix/` 钉一个 Harnix 的标签（`Harnix-v<x.y.z>-<日期><序号>`），它带的东西随它一起钉死，所以引擎的版本从来不是
   你要选的。`check-pins` 查这个钉是真的（各脚本查什么见 §25）。
 - **升级 Harnix**：bump `harnix/` 子仓 → `git submodule update --init --recursive` → `sync-app-deps` →
-  `check-pins`、`check-lock` → 跑测试。从 0.4.4 起扩展接口与线上协议只做加法，升 z 不该打破你。
+  `check-pins`、`check-lock` → 跑测试。扩展接口与线上协议在两次升号之间只做加法（§16），升 z 不该打破你；升了号的版本，迁移说明写着要改什么。
 - **从 0.4.2 及更早迁过来**：见 Harnix 仓库本地的 `docs/migrations/0.4.3.md`（升到 0.4.4 的是 `0.4.4.md`，维护者给）和 §14。
 - **公共改动**：直接在你的 `harnix/` 子仓里开分支 → 回推 Harnix → 合并、打标签 → 你 bump 子仓。
   不许有长期补丁：子仓指针只能指向上游存在的提交。
@@ -786,7 +875,7 @@ test('关注组列表 @feature:watchlist @layer:api', async ({ api }) => {
 | 「只许设备」 | 只对后端成立 | 挡不住受信发布者的进页面模块，见 §10.1 |
 | 原生扩展是出身即信任 | — | 你的扩展能做的事就是这个进程能做的事；第三方代码不要做成原生扩展，做成扩展包（[扩展包](harnix-ext-package.md)），它在 WASM 沙箱里、按同意的能力行事 |
 | 观测（`observability`） | 不链它或 `[extensions] off` 时方法一起撤 | 它读录像与会话的上下文，能看到完整的系统提示词；只对设备声称的 space 的会话 |
-| `cross_space()` | **不是**，只防 bug | 第一方里没有 space 声明它；你自己的调试面要跨 space，权力在授予它的 `engine.inspect`、`engine.control` |
+| `cross_space()` | **不是**，只防 bug | 第一方里只有开发用的 `devtools` 声明它；你自己的调试面要跨 space，权力在授予它的 `engine.inspect`、`engine.control` |
 | 密钥 | — | 只在 profile 里写引用，值走 `Credentials`（§17.5） |
 
 ## 14. 迁移现有代码
@@ -839,14 +928,14 @@ test('关注组列表 @feature:watchlist @layer:api', async ({ api }) => {
 | 名字 | 现在 | 在哪 | 什么时候升 |
 |---|---|---|---|
 | Harnix 版本 | `0.4.7-2026111901` | 各 crate 的 `Cargo.toml`；`harnix::HARNIX_VERSION` | 每次发布（`scripts/set-version.sh` 连这一格一起改，`tests/crate-metadata.mjs` 查它和 crate 一致） |
-| 扩展 API | `1` | `harnix::ext::EXT_API_VERSION` | 写进文档、`--version` 打印的数，不做编译期检查：兼容靠 crate 的版本，从 0.4.4 起扩展接口只做加法（公开的结构与枚举都是 `non_exhaustive` 或只有私有字段，一个 feature 只加函数与模块）；破坏性的变化升它，也升 crate 的大版本。`harnix::ext::http::axum` 与 `harnix::axum`（feature `axum`）、`harnix::testing`（feature `testing`）不在承诺内 |
-| 贡献点 API | `4` | `harnix::CONTRIB_API_VERSION`；`harnix.hello` 里也有 | 贡献点的契约变了。2：运行期包的界面模块是预编译的 ES 模块，从页面的 import map 拿 React；**React 的大版本是它的一部分**。3：宿主 API `HostApi`/`useHost()`、第九个内核点 `session.action`、扩展自己定义的点（`definePoint`）、`space` 分组、按 `hello.extensions` 激活。4：第十个内核点 `sidebar.tab`（右栏的页签类型）、宿主 API `host.sidebar`（导航控制器）、页签域 `useTabInfo()`；第十一个内核点 `shortcut`（有快捷键的命令，§22.8）；仍是 4、同一版里加的：第十二个内核点 `conversation.view`（中区里对话之外的视图，§22.10）、宿主 API `host.conversation`、`session.open(ref, { view })`；只做加法，照 3 写的模块照常 |
+| 扩展 API | `2` | `harnix::ext::EXT_API_VERSION` | 写进文档、`--version` 打印的数，不做编译期检查：兼容靠 crate 的版本，两次升号之间扩展接口只做加法（公开的结构与枚举都是 `non_exhaustive` 或只有私有字段，一个 feature 只加函数与模块）；破坏性的变化升它，也升 crate 的大版本。2：跟着 Agix 0.4 改的——`SessionSpec::permission_rules` 换成 `ask(..)`/`deny(..)`，`EngineProfile` 的 `max_tokens`、`session_cap`、`session_idle_timeout_secs`、`permission_prompt_timeout_secs` 改成 `Option`（不给就照引擎的设置），`CallDetailInput`/`Envelope` 的 `thinking_mode` 改叫 `thinking`，`first_party::PACKAGES_GRANTS` 多两项；同一版里加的：`TurnRef` 与 `CallMeta::turn()`、`ToolCx::turn_id()/turn()/root_session_id()`、`ExtensionContext::turns()` 与能力 `sessions.observe`、`SessionSpec::token_budget`、`PromptText::with_source`/`SceneLayer::prompts_from`、`EngineContribution::agent_package`、`MethodBuilder::consequential`。`harnix::ext::http::axum` 与 `harnix::axum`（feature `axum`）、`harnix::testing`（feature `testing`）不在承诺内 |
+| 贡献点 API | `5` | `harnix::CONTRIB_API_VERSION`；`harnix.hello` 里也有 | 贡献点的契约变了。2：运行期包的界面模块是预编译的 ES 模块，从页面的 import map 拿 React；**React 的大版本是它的一部分**。3：宿主 API `HostApi`/`useHost()`、第九个内核点 `session.action`、扩展自己定义的点（`definePoint`）、`space` 分组、按 `hello.extensions` 激活。4：第十个内核点 `sidebar.tab`（右栏的页签类型）、宿主 API `host.sidebar`（导航控制器）、页签域 `useTabInfo()`；第十一个内核点 `shortcut`（有快捷键的命令，§22.8）；仍是 4、同一版里加的：第十二个内核点 `conversation.view`（中区里对话之外的视图，§22.10）、宿主 API `host.conversation`、`session.open(ref, { view })`；5：第十三个内核点 `conversation.follower`（跟着打开的会话跑的代码，§22.3）；只做加法，照 3 写的模块照常 |
 | 协议 | `5` | `harnix_contract::PROTOCOL_VERSION` | 握手比对，不一致拒绝（`HANDSHAKE_REFUSED`）。5：名字规整（内核 `harnix.<区域>.<动词>`、引擎直通 `engine.*`、扩展在自己的 id 下），默认实例叫 `main`，新增错误码 `CANCELLED`、`DEADLINE_EXCEEDED`、`EXTENSION_UNAVAILABLE`。`harnix.event` 帧里的事件负载与 `engine.*` 的答是 Agix 的形状，不在加法承诺里，由 `hello.engine_protocol` 标明 |
-| 扩展包接口 | `2` | `harnix-ext.toml` 的 `[app] harnix_api`；`harnix_package::HARNIX_API` | 扩展包的契约（WIT world 与清单）有破坏性变化。见 [扩展包](harnix-ext-package.md) |
-| 扩展线 | `1` | `harnix_wasm_port::EXT_WIRE_VERSION` | 产品与它自己的扩展进程之间那条线（`harnix-ext-wire`）的帧或方法改了形状。两端是同一次构建，扩展进程的 `proc.hello` 报的数不等就被拒绝；应用不直接用它 |
-| 流程库 API | `1` | `harnix_flow::FLOW_API_VERSION` | 流程库 `harnix-flow`（§23）的 Rust 接口有破坏性变化：宿主实现的 trait、它们交出的类型、根上的名字、存储与流程包的构造（`crates/flow/tests/surface.rs` 守着）。只做加法时不升；定义与运行记录的格式另有自己的号（`DEFINITION_FORMAT`、`RUN_FORMAT`）。每一版的变化写在[嵌入指南](../crates/flow/docs/embed.zh-CN.md)的版本一节。不在 `--version` 里 |
+| 扩展包接口 | `3` | `harnix-ext.toml` 的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 扩展包的契约（WIT world 与清单）有破坏性变化。3：清单的 `[app]` 节改叫 `[extension]`，方法的 `subject` 值 `module` 改叫 `extension`，WIT 包的大版本等于 `harnix_api`（`harnix:ext@3.0.0`）。见 [扩展包](harnix-ext-package.md) |
+| 扩展线 | `1` | `harnix_pkg_port::EXT_WIRE_VERSION` | 产品与它自己的扩展进程之间那条线（`harnix-ext-wire`）的帧或方法改了形状；加一个方法或通知（如 `host.call-function`、`Control::turn_outcome`）不算。两端是同一次构建，扩展进程的 `proc.hello` 报的数不等就被拒绝；应用不直接用它 |
+| 流程库 API | `2` | `harnix_flow::FLOW_API_VERSION` | 流程库 `harnix-flow`（§23）的 Rust 接口有破坏性变化：宿主实现的 trait、它们交出的类型、根上的名字、存储与流程包的构造（`crates/flow/tests/surface.rs` 守着）。只做加法时不升；定义与运行记录的格式另有自己的号（`DEFINITION_FORMAT`、`RUN_FORMAT`）。每一版的变化写在[嵌入指南](../crates/flow/docs/embed.zh-CN.md)的版本一节。不在 `--version` 里 |
 
-`<app> --version` 打印上面全部，加上引擎的版本。从 0.4.4 起线上协议与扩展接口只做加法；契约里露出的 Agix 类型除外。
+`<app> --version` 打印上面全部，加上引擎的版本。线上协议与扩展接口在两次升号之间只做加法；契约里露出的 Agix 类型除外。
 这张表的七个数由 `tests/crate-metadata.mjs` 对着代码里的常量查。
 
 稳定的层次：S1（扩展接口：`harnix-ext`、`harnix-engine-api`、`harnix_contract::s1`，三者的**全部**公开项）与 S2（线上协议、扩展线、扩展包清单与 WIT、桥）
@@ -863,7 +952,7 @@ S1 与 S3 的界线是依赖图：`harnix-ext`、`harnix` 门面、`harnix-host-
 ```text
 harnix::{App, AppBuilder, ExtensionSlot, ExtensionStatus, HARNIX_VERSION, SHUTDOWN_GRACE,
          caps, codes, Capability, CapabilitySpec, ExtId, RpcError, Subject, MAIN_INSTANCE,
-         Access, Attachment, Call, Created, CredentialRef, Credentials, Entry, EnvCredentials,
+         Access, Attachment, Call, Created, CredentialRef, Credentials, Entry, EnvCredentials, Exposure,
          Extension, ExtensionContext, ExtensionSet, Manifest, MigrateContext, MigrationReport,
          OnBusy, Registrar, RowScope, Secret, SendOptions, SessionRef, SessionSpec, SpaceDecl, Tap, TapEvent,
          CONTRIB_API_VERSION, EXT_API_VERSION, SETTLED_HELD, TAP_CAPACITY,
@@ -879,8 +968,9 @@ harnix::{App, AppBuilder, ExtensionSlot, ExtensionStatus, HARNIX_VERSION, SHUTDO
 | 方法 | 说明 |
 |---|---|
 | `.name(name, version)` | 应用名与版本：`--version`、`--help` 用它。界面上的产品名、图标、产品 id 由 profile 的 `[brand]` 给 |
-| `.extensions(set)` | 加一组扩展（`ExtensionSet`），各带自己的授予。`harnix::first_party::standard()`：`harnix-app`、`observability`、`settings`、`plugins`、`devices`，各自带 Harnix 给它们的授予；`standard_with(packages)`、`standard_with_flow(flow)` 再加 `packages`、`flow`；定时 `Schedules` 照样另加（`.with(Schedules::new(), SCHEDULE_GRANTS)`，feature `schedule`） |
+| `.extensions(set)` | 加一组扩展（`ExtensionSet`），各带自己的授予。`harnix::first_party::standard()`：`harnix-app`、`observability`、`settings`、`plugins`、`devices`、`metrics`（用量账本，授予 `sessions.observe`，[Harnix app](harnix-app.md) §11），各自带 Harnix 给它们的授予；`standard_with(packages)`、`standard_with_flow(flow)` 再加 `packages`、`flow`；定时 `Schedules` 照样另加（`.with(Schedules::new(), SCHEDULE_GRANTS)`，feature `schedule`） |
 | `.extension(e)` | 加一个扩展，返回 `ExtensionSlot`：`.grant([caps::…])` 或 `.ungranted()`。**顺序就是注册、`migrate`、`start` 的顺序**，也是引擎贡献的组合顺序 |
+| `.devtools(set)` | 开发工具：链进构建，但只在 profile 写了 `[dev] devtools = true` 时登记（排在所有扩展之后）；不写就完全没有它们——没有方法、没有 space、路由表里没有行。`harnix::first_party::devtools()` 是 Harnix 的（feature `devtools`，[应用开发](app-development.md)） |
 | `.credentials(source)` | 换掉 `Credentials` 的实现（默认 `EnvCredentials`：`helm/quote-api` → `$HARNIX_CREDENTIAL_HELM_QUOTE_API`） |
 | `.profile_from_args()` / `.args(iter)` | 命令行从哪来；测试里用 `.args` |
 | `.child_entry(name, entry)` | 登记一个子命令入口（`harnix::App::builder()` 在 feature `proc` 时已登记 `ext-proc`，产品不用写） |
@@ -888,8 +978,8 @@ harnix::{App, AppBuilder, ExtensionSlot, ExtensionStatus, HARNIX_VERSION, SHUTDO
 | `.model_switch(bool)` | profile 不写 `[shell] model_switch` 时用的值：产品自己的缺省，给不给 `--profile` 都一样；profile 写了就照 profile（`false` 关掉）。不调是 `false`：输入框不能换模型，换模型留给设置页。`harnix` 二进制调 `.model_switch(true)` |
 | `.run()` | 跑起来，`anyhow::Result<()>` |
 
-`harnix::first_party` 里还有每个第一方扩展的类型（`HarnixApp`、`Settings`、`Plugins`、`Observability`、`Devices`，以及按 feature 的 `Flow`、`Packages`、`Schedules`）
-与它们的授予常量（`PACKAGES_GRANTS`、`FLOW_GRANTS`、`SCHEDULE_GRANTS`）：产品要自己挑几个、或调整配置时，各用它的类型。
+`harnix::first_party` 里还有每个第一方扩展的类型（`HarnixApp`、`Settings`、`Plugins`、`Observability`、`Devices`、`Metrics`，以及按 feature 的 `Flow`（连同整个 `flow` 模块）、`Packages`、`Schedules`、`Devtools`）
+与它们的授予常量（`PACKAGES_GRANTS`：`extensions.manage`、`engine.plugins`、`engine.functions`、`sessions.observe`；`FLOW_GRANTS`：`engine.control`、`engine.inspect`、`engine.functions`；`SCHEDULE_GRANTS`；`DEVTOOLS_GRANTS`：`engine.inspect`、`engine.functions`、`sessions.observe`）：产品要自己挑几个、或调整配置时，各用它的类型。
 
 ### 17.2 `trait Extension`
 
@@ -934,11 +1024,11 @@ pub trait Extension: Send + Sync + 'static {
 | `SpaceDecl` | `SpaceDecl::new(id)`、`.instance("main" \| "<实例 id>" \| "template:<模板>")`、`.scene(scene)`、`.cross_space()`（声称它的设备调用可以观看、操作任何 space 的会话：防误的标志，只限原生，诊断与披露列出）、`.default_space()`（不声称 space 的设备调用按它检查；一个进程至多一个，`[extensions] default_space` 能盖过）、`.no_sessions()`（这个 space 不收会话：`harnix.session.create`、`.import`、`.move` 落进它答 `SPACE_MISMATCH`，声称它的读照常答、列出来是空的；`harnix.spaces.list` 的行带 `no_sessions`；Harnix app 的首页 `home` 这样声明）。原生扩展可以声明任何没被占的 id；不声明：`main` 实例、实例的默认场景。只有界面没有后端的 space 不用声明 |
 | 路由 | `harnix::ext::http`：`Request`、`Response`、`RouteHandler`（稳定，只依赖 `http` 1.x）；`harnix::ext::http::axum::router(axum::Router)`（feature `axum`，绑 axum 0.8，**不在稳定承诺内**） |
 | `UiDecl`（`r.ui()`） | `.bundle(id)`（编进外壳的 UI 包认的扩展 id，缺省自己的 id）、`.surface(..)`、`.inline()`、`.module(..)`、`.point(PointDecl)`：扩展定义的贡献点，进生成的贡献点目录。后三项里的 `surface`、`inline` 是给扩展包的；原生扩展的界面是编进外壳的 UI 包，后端只声明哪个包是它的 |
-| `InstanceTemplate` | `InstanceTemplate::in_process(id, EngineProfile)` / `::spawn(id, EngineProfile)` / `::attach(id, AttachTo)`，再 `.data_root(pattern)`、`.param(name)`、`.ui()`、`.max(n)`、`.inherit_providers()`、`.reap_on_stop()`、`.contribute(\|e\| …)`。全名 `<扩展 id>.<模板 id>`。实例的 id 就是建它时给的 `name`，全进程唯一；名字和参数只能是字母、数字、`-`、`_`、`.`，不能以 `.` 开头。`data_root` 默认 `{name}`，可用 `{name}` 和声明过的参数，在 `~/.<product_id>/instances/` 下；建过的实例记在 `kernel/instances.json`。`.ui()`：界面能按它建（只填 `param` 放开的参数）。`.max(n)`：至多 n 台。`.inherit_providers()`：这个模板的实例也看得到 `main` 的 provider（设置页配的）——建实例时、以及每次 `settings.setProvider` 之后，Harnix 把它们（连同引擎放在 `main` 全局层 `settings.local.json` 里的密钥）并进实例数据根的 `settings.json`（0600）再让它 `engine.config.reload`；Harnix 写过哪些 id 记在 `.inherited-providers.json`，只动这些，实例自己配的同名 provider 不覆盖。`.reap_on_stop()`（缺省关）：停下或重启时收掉会话留下的进程。引擎跑的每条命令各自成一个会话（`setsid`），连同它放到后台的进程，所以收它们的是引擎自己：两种载体都在实例的全局设置层打开引擎的 `sandbox.reap_process_groups`，引擎正常停下时停掉它命令的进程组（进程内实例只有这一层）；spawn 的模板再给 daemon 带 `--reap`，引擎把这些进程组记在数据根的 `daemon/groups/harnix.json`，daemon 被 `kill -9` 或崩溃后再起来时，新引擎先停掉上一次留下的，再建会话。spawn 的 daemon 本身也自成一个会话：它退出、被杀、崩溃或看护重启时，Harnix 把还留在 daemon 会话里的进程（命令之外的那些）TERM、等 1.5 s、KILL。daemon 在自己的会话里收不到终端的 Ctrl-C，退出照旧跟着 stdin 关闭走；命令里再 `setsid` 出去、离开了记下的进程组的进程收不到；实例视图带 `reap: true`。`.contribute(\|e\| …)`：两种载体都有的原生贡献。进程内模板把它并在载体自己的贡献之后；spawn 模板的贡献留在产品进程里：它的工具、钩子与门经通往 daemon 的链路提供、在这里作答，场景层的会话建在 daemon 的基础场景上并带上该层追加的东西；attach 的 daemon 没有。场景层不是引擎自己的场景，不列进 `EngineProfile.scenes`：列了的会被滤掉，当缺省场景则被拒 |
+| `InstanceTemplate` | `InstanceTemplate::in_process(id, EngineProfile)` / `::spawn(id, EngineProfile)` / `::attach(id, AttachTo)`，再 `.data_root(pattern)`、`.param(name)`、`.ui()`、`.max(n)`、`.inherit_providers()`、`.reap_on_stop()`、`.contribute(\|e\| …)`。全名 `<扩展 id>.<模板 id>`。实例的 id 就是建它时给的 `name`，全进程唯一；名字和参数只能是字母、数字、`-`、`_`、`.`，不能以 `.` 开头。`data_root` 默认 `{name}`，可用 `{name}` 和声明过的参数，在 `~/.<product_id>/instances/` 下；建过的实例记在 `kernel/instances.json`。`.ui()`：界面能按它建（只填 `param` 放开的参数）。`.max(n)`：至多 n 台。`.inherit_providers()`：这个模板的实例也看得到 `main` 的 provider（设置页配的）——建实例时、以及每次 `settings.setProvider` 之后，Harnix 把它们（`providers` 列表与 `model.order`）并进实例数据根的 `settings.json`（0600）再让它 `engine.config.reload`；Harnix 写过哪些 id 记在 `.inherited-providers.json`，只动这些，实例自己配的同名 provider、自己写的 `model.order` 不覆盖。密钥不复制：provider 的密钥在产品的密钥库里（§17.3），每台实例都向它要。`.reap_on_stop()`（缺省关）：停下或重启时收掉会话留下的进程。引擎跑的每条命令各自成一个会话（`setsid`），连同它放到后台的进程，所以收它们的是引擎自己：两种载体都在实例的全局设置层打开引擎的 `sandbox.reap_on_close`，引擎正常停下时停掉它命令的进程组（进程内实例只有这一层）；spawn 的模板再给 daemon 带 `--reap`，引擎把这些进程组记在数据根的 `daemon/groups/harnix.json`，daemon 被 `kill -9` 或崩溃后再起来时，新引擎先停掉上一次留下的，再建会话。spawn 的 daemon 本身也自成一个会话：它退出、被杀、崩溃或看护重启时，Harnix 把还留在 daemon 会话里的进程（命令之外的那些）TERM、等 1.5 s、KILL。daemon 在自己的会话里收不到终端的 Ctrl-C，退出照旧跟着 stdin 关闭走；命令里再 `setsid` 出去、离开了记下的进程组的进程收不到；实例视图带 `reap: true`。`.contribute(\|e\| …)`：两种载体都有的原生贡献。进程内模板把它并在载体自己的贡献之后；spawn 模板的贡献留在产品进程里：它的工具、钩子与门经通往 daemon 的链路提供、在这里作答，场景层的会话建在 daemon 的基础场景上并带上该层追加的东西；attach 的 daemon 没有。场景层不是引擎自己的场景，不列进 `EngineProfile.scenes`：列了的会被滤掉，当缺省场景则被拒 |
 | `TemplateCarrier` | `InProcess { engine }`（只有扩展的模板能带原生贡献）、`Spawn { engine, program: Option<PathBuf>, args }`（`None` = 本二进制的 `daemon` 子命令）、`Attach(AttachTo { socket \| tcp + token })` |
-| `EngineContribution`（`r.engine()`） | `.scene(SceneLayer)`、`.provider(Arc<dyn ToolProvider>)`、`.prompt_gate(Arc<dyn PromptGate>)` |
-| `engine::EngineProfile` | `scene = "harnix"`、`scenes = []`、`model = "claude-sonnet-4-6"`、`max_tokens = 2000`、`session_cap = 32`、`session_idle_timeout_secs = 3600`、`permission_prompt_timeout_secs = 300`（括号里是默认值）；builder：`EngineProfile::new().scene(..).scenes(..).model(..)` |
-| `engine::Tool` 等 | `Tool`、`ToolSpec::new(name, description, schema)`（`.doc`、`.source`、`.read_only`、`.concurrency_safe`、`.destructive`）、`ToolCx`（`session_id()`、`project()`、`cwd()`、`depth()`、`chain()`、`cancel()`、`progress()`）、`ToolOutput`、`ToolError`、`Permission::{Allow, Ask, Deny}`、`ToolProvider`、`ToolHook`、`ToolCallFacts`、`HookDecision`、`SceneLayer`、`SceneBase::{builtin, builtin_with, named}`、`PromptText::{cached, plain}`、`PromptGate`、`PromptFacts`、`PromptDecision`、`Delivery`、读者 `engine::readers::{Recordings, Transcripts}` |
+| `EngineContribution`（`r.engine()`） | `.scene(SceneLayer)`、`.provider(Arc<dyn ToolProvider>)`、`.prompt_gate(Arc<dyn PromptGate>)`、`.agent_package(AgentPackage)`（扩展自带的 Agix 插件：`AgentPackage::new(name).file(path, bytes)`，要有 `plugin.toml`；§6.3。`r.engine()` 上的只到 `main` 实例，模板的实例在 `InstanceTemplate::contribute(\|e\| { e.agent_package(..); })` 里给） |
+| `engine::EngineProfile` | `scene = "harnix"`、`scenes = []`、`model = "claude-sonnet-4-6"`（没定义 provider 时引擎自带的 `anthropic` 用的模型）；`max_tokens`、`session_cap`、`session_idle_timeout_secs`、`permission_prompt_timeout_secs` 缺省不写：写了就在引擎的整个生命里压过每一层设置文件（引擎的 `cli` 层，设置页改不了它），不写就照设置（引擎的缺省分别是 32000、32、3600、300）；builder：`EngineProfile::new().scene(..).scenes(..).model(..)` |
+| `engine::Tool` 等 | `Tool`、`ToolSpec::new(name, description, schema)`（`.doc`、`.source`、`.read_only`、`.concurrency_safe`、`.destructive`）、`ToolCx`（`session_id()`、`root_session_id()`（委派会话发的调用是它的根会话）、`turn_id()`（根会话这一轮的 id，引擎没说时 `None`）、`turn()`（`TurnRef`）、`project()`、`cwd()`、`depth()`、`chain()`、`cancel()`、`progress()`）、`ToolOutput`、`ToolError`、`Permission::{Allow, Ask, Deny}`、`ToolProvider`、`ToolHook`、`ToolCallFacts`、`HookDecision`、`SceneLayer`（`.prompts_from(source)`）、`SceneBase::{builtin, builtin_with, named}`、`PromptText::{cached, plain}`（`.with_source(..)`、`.source()`，§6.1）、`PromptGate`、`PromptFacts`、`PromptDecision`、`Delivery`、读者 `engine::readers::{Recordings, Transcripts}` |
 
 ### 17.4 `Access`、能力、`Trust`、`Subject`
 
@@ -984,13 +1074,16 @@ pub trait Extension: Send + Sync + 'static {
 | 内核能力 | 意思 | 原生 | 扩展包 | 谁用 |
 |---|---|---|---|---|
 | `instances.admin` | 停、重启任何非内核拥有的实例；按任何模板建实例、列出全部模板 | ✔ | | —（应用自己的调试面） |
-| `engine.inspect` | 读**任何**会话的内部：`inspectContext`、`tasks`、`taskOutput`、`goal`、`history`；引擎里模型建的定时 `engine.schedule.list` | ✔ | | observability（会话的上下文、后台任务的输出）、flow、settings（会话的 MCP 上下文，可选）、schedule（可选） |
-| `engine.control` | 改任何会话的内部：`stopTask`、`messageTask`、`dropMessages`、`editMessage`、`compact`、`clear`、`setModel`、`setPermissionMode`、`rename`、`setGoal`、`updateGoal`；读、改项目的信任：`engine.project.status`、`engine.project.trust`；删引擎里模型建的定时 `engine.schedule.delete` | ✔ | | flow、harnix-app（项目信任，可选）、schedule（可选）、observability（替人停后台任务、改写或去掉人说的话：`stopTask`、`editMessage`、`dropMessages`，可选） |
-| `engine.config.read` / `engine.config.write` | 读 / 写引擎设置与 provider；后者含 `engine.config.reload`、`harnix.instances.inheritProviders`、宿主服务 `SettingsTiers`（§17.8） | ✔ | | settings、packages（写，可选） |
+| `engine.inspect` | 读**任何**会话的内部：`inspectContext`、`tasks`、`taskOutput`、`goal`、`history`；引擎里模型建的定时 `engine.schedule.list` | ✔ | | observability（会话的上下文、后台任务的输出）、flow、settings（会话的 MCP 上下文，可选）、schedule（可选）、devtools |
+| `engine.control` | 改任何会话的内部：`stopTask`、`messageTask`、`startAgent`（在一个会话下由宿主起一个子 Agent，花它的账、在它的权限下干活，每次都记进时间线）、`dropMessages`、`editMessage`、`compact`、`clear`、`setModel`、`setPermissionMode`、`rename`、`setGoal`、`updateGoal`；读、改项目的信任：`engine.project.status`、`engine.project.trust`；删引擎里模型建的定时 `engine.schedule.delete` | ✔ | | flow、harnix-app（项目信任，可选）、schedule（可选）、observability（替人停后台任务、改写或去掉人说的话：`stopTask`、`editMessage`、`dropMessages`，可选） |
+| `engine.config.read` / `engine.config.write` | 读 / 写引擎设置与 provider；后者含 `engine.config.reload`、`harnix.instances.inheritProviders`、宿主服务 `ProviderKeyStore` 与 `SettingsTiers`（§17.8） | ✔ | | settings、packages（写，可选） |
 | `engine.plugins` | Agix 插件的装、卸、启停、重读；往实例里放 skill | ✔ | | plugins、packages |
+| `engine.functions` | 调 Agix 插件的函数（`engine.plugin.call` / `cancel`）：在一个会话的环境里跑、走它整条工具管线，算宿主的调用（会话要问的视同允许，deny 与 plan 照拦）；每次调用都记进时间线。列出函数（`engine.plugin.functions`）不要它 | ✔ | | packages、flow（命令门禁）、devtools |
+| `sessions.observe` | 收到每个会话每一轮结束、每件任务完成时中枢的记录（`ExtensionContext::turns()`，§17.5）：工具名、次数、用量、耗时、模型与 provider、项目路径，**不含说了什么** | ✔ | | metrics、packages（告诉包自己 space 的一轮怎么结束）、devtools |
 | `engine.export` | `engine.session.export`、`harnix.session.import` | ✔ | | harnix-app |
 | `engine.mcp` | 引擎的 MCP 服务器与登录：`engine.mcp.addServer`、`updateServer`、`removeServer`、`setEnabled`（写 `tier` 指的那一层）、`reconnect`、`auth.start / complete / cancel / logout` | ✔ | | settings（可选） |
 | `recordings.read` · `transcripts.read` | 录像与用量的读者 · 转录的读者；都经引擎的协议读（`session.calls`、`call`、`callBlob`、`search`），每台实例各有一套，实例连不上读者返回 `Unavailable` | ✔ | | observability · harnix-app |
+| `recordings.rerun` | `engine.session.rerunCall`：录像里的一次调用换掉或去掉系统块、删掉消息后重发给真实 provider，答新应答与差异；不写录像、不改会话、不计入会话的花费，花 provider 的钱，整段系统提示词都发出去。回放照旧是进程的决定，不因它放开 | ✔ | | devtools（只在 `[dev] devtools = true` 时有） |
 | `process.observe` | 版本、运行时长、内存、线程、已连接的客户端；各扩展的日志 | ✔ | | observability（可选） |
 | `devices.manage` | 配对码、列设备、撤销设备 | ✔ | | devices |
 | `extensions.manage` | 拿 `harnix-host-api` 的 `HostServices`：运行期登记扩展、拉起扩展进程、收养扩展进程的引擎 | ✔ | | packages |
@@ -1017,16 +1110,17 @@ pub trait Extension: Send + Sync + 'static {
 | `product()` | `ProductNames`（`harnix::engine::ProductNames`）：`project_dir()` 项目数据目录的名字（`.harnix` 或 `.<product_id>`）、`data_dir_of(项目)`、`product_name()` 引擎自称的名字、`product_id()` 它的小写（§5.4、§18） |
 | `credentials()` | `&dyn Credentials`：`.get(reference) -> Result<Secret, String>` |
 | `topics()` | `Topics`（§17.3） |
-| `call(method, params)` | 以 `ext:<id>` 的身份调任何方法（根调用），和设备走同一个准入点、同样审计 |
+| `call(method, params)` | 以 `ext:<id>` 的身份调任何方法（根调用），和设备走同一个准入点、同样审计。从扩展的工具里发的，算调这个工具的那一轮的（`CallMeta::turn()`，审计照它记）；扩展自己 spawn 的任务里发的，不属于哪一轮 |
+| `turns()` | `sessions.observe`（只给原生扩展）：`TurnFeed`，从现在起中枢对每个会话每一轮结束、每件任务完成时做的记录。`recv().await` / `try_recv()` → `FeedItem::Record(Arc<SessionRecord>)`（`SessionRecord::Turn(TurnRecord)` 或 `::Task(TaskRecord)`）或 `FeedItem::Dropped(n)`：读得慢、落后 `RECORDS_CAPACITY`（1024）条时丢最旧的没读的并说丢了几条，不拖住中枢；`dropped()` 是一共丢的。一轮的记录在它的 `harnix.turn_settled` 帧发出之前做好；记录只有名字、次数、用量、时间——各步、工具（名字、耗时、出错与否）、压缩、换 provider、引擎的合计与 `usage_breakdown`、由谁发起、在哪个 space 与项目——**没有说了什么**；中枢没听全的一轮标 `partial`（各步可能不全，合计仍是引擎说的）。类型从 `harnix::ext`（即 `harnix_contract::s1`）取 |
 | `sessions()` | `Sessions`，见 §17.6 |
 | `instances()` | `Instances`：`create(template, name, params)`、`ensure(template, name, params)`（幂等，并发调同名也只建一台，`start` 里用）、`ensure_ready(template, name, params, timeout)`（同上，等到 `ready` 再返回；`down` 或超时报 `INSTANCE_UNAVAILABLE`）、`wait_ready(instance, timeout)`、`stop(instance)`（数据根留着） |
 | `engine(instance)` | `Option<EngineView>`，一台实例的只读视图：`instance()`、`active_scenes()`、`model()`、`trust()`；要能力的：`recordings()`（`recordings.read`；`calls`、`call`、`turns`、`envelopes`、`usage`、`usage_by_day`）、`transcripts()`（`transcripts.read`；`search`，返回 `Result`，实例连不上是 `ReadError::Unavailable`）。每台实例都有读者：`main`、进程内的模板实例、spawn、attach 的实例与 `proc.<id>`。
 录像按根会话存：整棵会话树（侧链、子 Agent）的调用在根会话的一份录像里，`calls` 的 `index` 是它在这份录像里的位置，行上有 `session_id` 与 `parent_session_id`。录像只覆盖最近一次运行（daemon 重启后第一次调用会把它重写），`calls`、`turns`、`envelopes`、`usage` 的结果带 `run`，读者见过上一次运行消失时标 `earlier_run`，用量不是跨运行的合计。`calls` 的列表只有每次调用的概况与工具调用的名字、字数，工具的输入与结果在 `call` 的详情里。`usage` 不叫醒休眠的模式 3 进程，给读过的旧数并标 `stale`，其余读者的调用会叫醒它。`usage_by_day(sessions, &DayWindow::new(since_ms, offset_minutes))` 把每个会话整棵树的调用按发出的那天（日界在东 `offset_minutes` 分钟）和模型加起来，`since_ms` 那天之前的不给，同样不叫醒；读者另记每个会话的这份合计，会话没再动就不重读录像。`Recordings` 的实现方不写它时，缺省答 `Unreadable` |
 | `process()` | `process.observe`：版本、运行时长、内存、线程、已连接的客户端 |
 | `bulk()` | 一次性上传凭据：`grant(max_bytes)`、`grant_named(name, max_bytes)`（文件名以清理过的 `name` 结尾，给按名字或后缀读它的，如 `plugins.upload`） |
-| `ui()` | `UiPublisher`：运行期发布的界面条目（`plugins` 发 Agix 包的 `[[ui]]`） |
+| `ui()` | `UiPublisher`：运行期发布的界面条目（`plugins` 发 Agix 包的 `[[x-harnix-ui]]`） |
 | `devices()` | `devices.manage`：`list`、`pair_begin`、`pair_complete`、`revoke` |
-| `service::<S>()` | 一个有名字的宿主服务；`S` 只给名字（`NAME`）和交出来的类型（`Handle`），要什么能力由提供它的宿主按名字定、按授予查——请求方自己写的类型说了不算。0.4.4 的服务是 `harnix_host_api::HostServices`（`extensions.manage`，只有宿主组件用）与过渡的 `SettingsTiers`（`engine.config.write`，只有 `settings` 用）（§17.8） |
+| `service::<S>()` | 一个有名字的宿主服务；`S` 只给名字（`NAME`）和交出来的类型（`Handle`），要什么能力由提供它的宿主按名字定、按授予查——请求方自己写的类型说了不算。现在的服务是 `harnix_host_api::HostServices`（`extensions.manage`，只有宿主组件用）、`ProviderKeyStore`（`engine.config.write`：产品保管的 provider 密钥）与过渡的 `SettingsTiers`（`engine.config.write`，只有 `settings` 用）（§17.8） |
 | `listen()` / `listening().await` | 进程监听在哪：`Listen { addrs, url }`（`addrs` 是实际绑上的地址，`--port 0` 时是系统给的端口；`url` 是 `http(s)://<第一个地址>/`，不带令牌）。扩展的 `start` 在监听**之前**，所以 `start` 里 `listen()` 是 `None`；要写运行记录就 `tokio::spawn` 一个任务 `listening().await` |
 | `provide(v)` / `provide_arc(arc)` / `state::<T>()` | 扩展状态，handler 里用 `call.state::<T>()` 拿 |
 
@@ -1041,7 +1135,7 @@ pub trait Extension: Send + Sync + 'static {
 
 | 方法 | 说明 |
 |---|---|
-| `create(SessionSpec) -> SessionRef` | `SessionSpec::new()` 再 `.space(..)`、`.instance(..)`、`.scene(..)`、`.project_root(..)`、`.provider(..)`、`.model(..)`、`.effort(..)`（会话自己的推理强度，`low` … `max`）、`.permission_mode(..)`、`.permission_rules(..)`、`.output_schema(..)`、`.recording(..)` |
+| `create(SessionSpec) -> SessionRef` | `SessionSpec::new()` 再 `.space(..)`、`.instance(..)`、`.scene(..)`、`.project_root(..)`、`.provider(..)`、`.model(..)`、`.effort(..)`（会话自己的推理强度，`low` … `max`）、`.permission_mode(..)`、`.ask(规则)`、`.deny(规则)`、`.output_schema(..)`、`.recording(..)`、`.token_budget(n)`（会话从建起至多花的 token：输入、写缓存与输出，引擎的 `session.token_budget`；花完了每一轮以 `stop_reason: "budget_exceeded"` 结束、不再调模型；只能比设置更窄）。推理强度、权限模式与规则是会话自己的一层设置（引擎的 `options.settings`），只能比设置更窄：更宽的模式被夹回，没有 allow——会话不能放开设置没放开的。规则是引擎的规则串：工具名（`Write`）、命名空间（`mcp__db`，下面所有工具）或带内容（`Bash(git push:*)`） |
 | `open_or_create(SessionSpec) -> Created {session, existed}` | 同 `create`，并说会话是不是本来就有：`SessionSpec::session_id(..)` 给的 id（引擎自己的写法，BASE58 的 UUID）已经是一个会话时答它本身，`existed: true`；场景、项目或选项不同则拒（`SESSION_EXISTS`）。流程扩展用它让开运行的会话幂等 |
 | `open(instance, session_id)` | 已有的会话（内存里的或只在磁盘上的） |
 | `send(&s, text, OnBusy)` | `OnBusy::{Queue（默认）, Reject, Interrupt, Steer}` |
@@ -1083,12 +1177,17 @@ pub trait Extension: Send + Sync + 'static {
 
 `packages` 与两个载体是**宿主组件**：写成扩展的形状、经同一个登记口与授予进来，但要碰几样普通扩展不该看到的管道（运行期登记、拉起扩展进程、收养引擎）。
 那几样在 `harnix-host-api`（S3），经 `cx.service::<HostServices>()` 拿，要 `extensions.manage`。**应用的扩展用不到它**；测试应用的 `fakehost` 经它演示。
-接口（`HostApi`、`DynamicRegistrar`、`ExtensionHandle`、`Carrier`、`AdoptedEngine`……）与宿主对动态描述做的七项结构检查写在
-[扩展包](harnix-ext-package.md) 的接口清单里。S3 随骨架变，不在扩展接口的稳定承诺内。
+接口（`HostApi`、`DynamicRegistrar`、`ExtensionHandle`、`Carrier`、`AdoptedEngine`……）写在 crate 自己的文档注释里（`crates/host-api/src/lib.rs`），
+宿主对动态描述做的七项结构检查与为什么这样分见 [concept](concept_and_architecture.md) §4.4。`Carrier::turn_settled(id, record)` 把中枢对一个包自己 space 的一轮的记录交给它的载体，
+载体经 `Control::turn_outcome` 告诉包的宿主，包的 `turn.settled` 由此带上 `outcome`（[扩展包](harnix-ext-package.md) §15）。S3 随骨架变，不在扩展接口的稳定承诺内。
 
 同一个 crate 里还有一个**过渡**服务 `SettingsTiers`（`cx.service::<SettingsTiers>()`，要 `engine.config.write`，句柄 `dyn SettingsFiles`：
 `global(instance)`、`scene(instance, scene)` 给出一台实例的引擎读的全局层与场景层 `settings.json` 在哪）。它是 Agix 设置目录的布局，只有第一方 `settings` 用，
 只用来在设置页上标出各层的文件——读写都经引擎的协议（`engine.config.get`、`engine.config.set`、`engine.mcp.*`），协议能报出各层的路径之后连它一起删；所以在 S3，不在 S1。
+
+**`ProviderKeyStore`**（`cx.service::<ProviderKeyStore>()`，要 `engine.config.write`，句柄 `dyn ProviderKeyring`：`set(provider, key)`、`present(provider)`）：
+provider 的密钥不在引擎的设置里，由产品保管，产品跑的每台引擎在 provider 的环境变量没给时向它要；引擎建 provider 的客户端时才读，
+所以这里写的密钥在下一次 `engine.config.reload` 生效。设置页的「模型」写它，读回来只有有没有，从来不给密钥本身。
 
 ### 17.9 日志：扩展日志
 
@@ -1101,14 +1200,19 @@ pub trait Extension: Send + Sync + 'static {
 |---|---|---|
 | 扩展进程（模式 3）的 stderr | 载体读 stderr 的那一端把每行记成这个扩展的（字段 `extension`、`stream = "stderr"`），级别照子进程那行写的 | `process` |
 | 宿主关于某个扩展的行 | 事件带 `extension` 字段（停用、迁移、扩展进程起来了……） | `host` |
-| WASM 扩展包 | 它的 `host::log`，以及它的载体关于它的行（字段 `app`）；`debug`、`trace` 的也留 | `package` |
+| WASM 扩展包 | 它的 `host::log`，以及它的载体关于它的行（字段 `package`）；`debug`、`trace` 的也留 | `package` |
 | 原生扩展 | 宿主在扩展被要求做的每件事外面开一个 span（`harnix_kernel::EXTENSION_SPAN`，即 `harnix.extension`，字段 `extension`）：应答一个方法、计算一个主题、订阅、`start`、`stop`。span 里 `info` 及以上的事件都是它的；一个扩展调另一个，被调的那个应答时写的是被调者的 | `call` |
 
 **原生扩展自己 `tokio::spawn` 的任务不在那个 span 里**，它写的行不进扩展日志（进程日志里照有）。要它们也算进来，把当前 span 带过去：
-`tokio::spawn(work.instrument(tracing::Span::current()))`，或在事件上写 `extension = %cx.id()`。
+`tokio::spawn(work.instrument(tracing::Span::current()))`，或在事件上写 `extension = %cx.id()`；这样带过去的行仍不属于哪一轮。
 
-读它：`harnix.extensions.log {extension?, level?, after?, limit?}`（要 `process.observe`；设备经 `observability.extensions.log`，它只转这四个键，设备直接调内核这一行被拒）。`level` 是要的最低级别，`after` 是一行的 `seq`
-（全进程递增），答 `after` 之后、合乎条件的最新 `limit` 行（缺省 500，至多 1000），旧的在前：`{lines: [{seq, at_ms, extension, level, origin, target, message}], last, extensions: [{extension, lines}], dropped}`。
+**一行带着它是在哪写的**：可选的四个键 `call_id`（这个扩展的方法的那次调用，本进程给的 id）、`session_id`、`turn_id`（调扩展的工具的那一轮：
+会话与宿主给这一轮起的 id，录像与遥测也用它）、`tool_use_id`（模型的那次工具调用），各取写这一行时**最内层带它的 span** 的。
+扩展的工具每次被调都在扩展的 span 里跑，带着这三样（`session_id` 是根会话：委派会话发的工具调用记的是它的根会话；引擎没说是哪一轮时没有 `turn_id`）；
+一个扩展的工具调另一个扩展，那一行算另一个扩展的调用，仍在工具的会话与轮次里。没有的键不出现在行里。
+
+读它：`harnix.extensions.log {extension?, session_id?, turn_id?, level?, after?, limit?}`（要 `process.observe`；`session_id`、`turn_id` 只留带这个会话、这一轮的行；设备经 `observability.extensions.log`，它只转这六个键，设备直接调内核这一行被拒）。`level` 是要的最低级别，`after` 是一行的 `seq`
+（全进程递增），答 `after` 之后、合乎条件的最新 `limit` 行（缺省 500，至多 1000），旧的在前：`{lines: [{seq, at_ms, extension, level, origin, target, message, call_id?, session_id?, turn_id?, tool_use_id?}], last, extensions: [{extension, lines}], dropped}`。
 `last` 是日志里最新一行的 `seq`，下一次读拿它当 `after`；`dropped` 是开机以来丢掉的行数。类型在 `harnix_contract::wire`（`ExtensionLog`）。
 
 ---
@@ -1127,10 +1231,11 @@ pub trait Extension: Send + Sync + 'static {
 scene = "harnix"
 scenes = []
 model = "claude-sonnet-4-6"
-max_tokens = 2000
-session_cap = 32
-session_idle_timeout_secs = 3600   # 会话闲置多久从内存里放下（转录在盘上，再开即回）
-permission_prompt_timeout_secs = 300   # 权限询问等人多久
+# 下面四个缺省不写，由设置决定；写了就固定下来，压过设置文件（设置页改不了）
+# max_tokens = 32000
+# session_cap = 32
+# session_idle_timeout_secs = 3600   # 会话闲置多久从内存里放下（转录在盘上，再开即回）
+# permission_prompt_timeout_secs = 300   # 权限询问等人多久
 
 [transport]
 topologies = ["single_duplex"]  # 缺省；还有 "split_streams"（在代理后面时加上）、"request_only"
@@ -1162,8 +1267,15 @@ runtime_modules = true         # false：扩展包的界面——受信包的模
 off = ["flow"]                 # 链进来、但关掉的扩展：注册（别人占不了它的名字），但不装、不迁移、不启动；方法连同授予一起撤，声称它的 space 的调用答 SPACE_MISMATCH
 default_space = "sessions"     # 盖过扩展用 SpaceDecl::default_space() 声明的缺省 space；必须是某个启用的扩展声明的
 
+[dev]                          # 只给开发用的 profile；发布用的不写
+devtools = false               # true：登记产品链进来的开发工具（AppBuilder::devtools，§17.1）；false 就完全没有它们
+
+[ext.metrics]                  # 用量账本（Harnix app §7.4）；人在设置里的选择压过这里
+enabled = true                 # 缺省开
+retention_days = 90
+
 [ext.plugins]                  # plugins 扩展
-ui_modules = true              # false：Agix 包的 [[ui]] 模块一律不进页面
+ui_modules = true              # false：Agix 包的 [[x-harnix-ui]] 模块一律不进页面
 
 [ext.packages]                 # packages 宿主组件；没有 enabled：链进来就开，要关写 [extensions] off = ["packages"]
 dev = false                    # true：未签名的包也能从文件装、能启动（开发应用用）
@@ -1223,6 +1335,7 @@ quote_api_key = { credential = "helm/quote-api" }
 | `--launch-link` | 同 `[transport] launch_link` |
 | `--exit-with-stdin`（隐藏） | stdin 关了就退出：桌面壳带走它的子进程 |
 | `ui export <dir>` | 把编进去的界面写出来，给 CDN / 反代 |
+| `dev profile [--profile <file>]` | 离线打印这个二进制会照着跑的 profile：每一节、它从哪来（文件、命令行、产品的缺省、没写）、它的值；像密钥的值印成 `<redacted>`。不起进程、只读那个文件；写在 `dev` 前面的旗标照算（[应用开发](app-development.md)） |
 | `daemon …`（隐藏） | spawn 的实例跑的就是它，开关取自模板的 `[engine]`：`--session-idle-timeout <秒>`、`--permission-prompt-timeout <秒>`（profile 里是带 `_secs` 的同名键）、`--lock-wait <秒>`，名字里不带单位，值都是秒。Harnix 起它时带 `--instance <id>`：它在 `<数据根>/.daemon-<id>.lock` 上持独占锁（内容是 pid），先等同一台实例的旧 daemon 放手（最多 `--lock-wait` 秒，默认 10）再建引擎；等不到就非零退出，实例记为 `down`，理由「the data root is held by pid N」。`reap_on_stop` 的模板再带 `--reap`：引擎把会话命令的进程组记在数据根里，起来时先停掉上一次被杀时留下的。模板写了 `program` 的不带这几个参数、不拿锁 |
 | `ext-proc …`（隐藏，feature `proc`） | 模式 3 的扩展进程：产品二进制自己以这个子命令重新执行；不读 profile、不拿状态目录的锁。用不到它——Harnix 拉起它 |
 
@@ -1295,28 +1408,32 @@ cookie。一帧最大 16 MiB（`MAX_FRAME_BYTES`），一次上传最大 32 MiB�
 
 | 组 | 方法 | 谁能调 |
 |---|---|---|
-| 握手与自述（装配） | `harnix.hello`（见下）、`harnix.reachable`、`harnix.diagnostics`、`harnix.audit`、`harnix.extensions`（每个扩展：id、信任、载体、版本、启用、授予、行数、停用理由）、`harnix.ui`（方法与主题同值：每个扩展的界面条目、Agix 包的界面模块、扩展包的面）、`harnix.bulk.upload` | 设备、扩展（`bulk.upload` 只设备） |
+| 握手与自述（装配） | `harnix.hello`（见下）、`harnix.reachable`、`harnix.diagnostics`、`harnix.audit`、`harnix.extensions`（每个扩展：id、信任、载体、版本、启用、授予、行数、停用理由）、`harnix.ui`（方法与主题同值：每个扩展的界面条目、Agix 包的界面模块、扩展包的面）、`harnix.bulk.upload`、`harnix.diagnostics.bundle`（一份诊断包的 JSON，[Harnix app](harnix-app.md) §12.3；记进时间线） | 设备、扩展（`bulk.upload`、`diagnostics.bundle` 只设备） |
 | 展示（中枢） | `harnix.session.expose {instance?, session_id, to, interact?}`、`.unexpose {instance?, session_id, to}`：把会话展示到另一个 space、收回（§17.6）；`harnix.sessions.list {space}` 把展示来的会话也列出，带 `exposed_from` | 扩展（只有建它的那个） |
 | 会话驱动（中枢） | `harnix.sessions.list {space? \| instance?}`、`harnix.session.attach`、`.detach`、`.send`、`.queue.remove`、`.queue.edit {session_id, item_id, message}`（改排队中一条的话，位置与附件不变；已开始或已撤回的答 REFUSED）、`.create`、`.interrupt`、`.close`、`.delete`、`.fork`、`.respond {instance?, session_id, prompt_id, prompt_type?, decision? | answer?, tool_use_id?}`（回答一个提问，先答者生效、后来的静默成功；权限与计划审阅（`prompt_type` 缺省或 `permission`）给 `decision`，模型的提问（`question`）给 `answer: {type: answer, text} | {type: decline, reason?}`，MCP server 的询问（`mcp_elicitation`）给 `answer: {type: accept, content?} | {type: decline} | {type: cancel}`，形状不合答 -32602；第一个被收下的回答由中枢写进会话的流（事件 `ask_answered {prompt_id, prompt_type, decision? | answer?, extension?}`，表单的 `content` 不带），类型 `RespondParams`、`AskReply`、`AskAnswered` 在 `harnix_contract::wire`；提问与询问只推给设备建的会话；flow 按策略作答）、`.tasks`、`.rename`（引擎的标题，标题只在引擎）、`.move {instance?, session_id, space}`、`.entries.append`、`.feedback {instance?, session_id, space?, turn_id, call_id?, rating, category?, note?}`（对一轮回答的反馈，只设备调，§7.3）、`.answerer {session_id, tool_use_id}`（回答该工具权限卡的设备 `device:<id>`，没有设备回答时是 `null`；读一次即忘，最多留最近 1024 条）、`.outline {instance?, session_id, space?}`（会话的各轮，见下）、`harnix.inbox {space?}`（等人处理的提问，同名主题的值，§21.3）、`harnix.topics.subscribe`、`.unsubscribe`、`harnix.spaces.list` | 设备、扩展（再按 `topic:<名>` 与范围判） |
 | 回退（中枢） | `harnix.session.rewind {instance?, session_id, space?, to: "start" \| {turn} \| {before_turn} \| {tool_use}, scope?, dry_run?, fork_first?, force?, allow_partial?}`：文件、对话或两者回到之前一点，先 `dry_run` 看计划（[Harnix app](harnix-app.md) §5.1）；答 `RewindResult`。设备只对它声称的 space 的会话，不跨 space（同 `setModel`）；做完向每个观看者推 `harnix.session_resync` | 设备、`engine.control` |
 | 导入（中枢） | `harnix.session.import {path, space?, project_root?}`：把一份会话数据包装成调用方声称的 space 里的新会话（引擎的 `engine.session.import`），`path` 是扩展核对过的文件；界面经 `harnix-app.sessions.importUpload` / `.import` 走它 | `engine.export` |
-| 会话看得到的（中枢） | `harnix.session.skills {instance?, session_id, space?}`：会话看得到的 skill（`engine.commands.list` 里展开成提示词的那些），每个带来源层 `tier`（`space`：Harnix 按 space 给会话列的扩展包目录，带 `package`；`project`：项目的 `.agents/skills`；`plugin`：Agix 插件包，带 `plugin`；`user`：引擎的全局层或场景层，`user_tier` 说是哪一层（`global` / `scene`）；`builtin`）、`dir`（读它的目录；`user` 的是那一层的 skills 目录）、`withheld`（项目未受信时被扣下一部分：内联命令不跑、`allowed-tools` 不给）；另有 `dirs`（Harnix 列的目录、状态、被遮住的同名 skill）、`listed`（会话不在引擎内存里时为 `false`、`skills` 为空）、`trust`。`harnix.session.hooks {instance?, session_id, space?}`：会话的轮次跑的 hook，`source` 是 `global` / `scene` / `project`（设置三层的 `hooks_config`）或 `host`（本进程在连接上登记的，带 `providers`），每条只有 `event`、`kind`（`command` / `prompt` / `http` / `agent` / `host` / `other`）、`matcher`（`if` 或工具模式，至多 80 字）、`label`、`on_error`、`in_force`、`withheld`（项目未受信）、`replaced_by`（同一事件被高层的列表整个替换）——**不带命令、地址、请求头、提示词**；`unread` 列出读不到的层。类型在 `harnix_contract::wire`（`SessionSkills`、`SessionHooks`） | 设备 |
-| 权限模式（中枢） | `harnix.session.setPermissionMode {instance?, session_id, mode, space?}`（`SessionPermissionModeParams`）：会话从此刻起的权限模式（`default`、`acceptEdits`、`plan`、`dontAsk`、`bypassPermissions`；程序专用的 `bubble` 引擎答 `INVALID_PARAMS`），正在跑的一轮后面的工具调用也照新模式判；按会话所在项目与场景的设置夹紧，同建会话时的 `options.permission_mode`。答 `PermissionModeSet {instance, session_id, mode, requested, clamped}`：`mode` 是会话此刻所在的模式，`clamped` 说设置把它夹窄了。切进 `plan` 等于从当前模式进入，模型的 `ExitPlanMode` 获准时回到那个模式。只作用于调用方声称的 space 的会话，会话属别的 space 答 `SPACE_MISMATCH`（同 `setModel`，展示出去的会话也只能从它自己的 space 改）。每个观看者都从引擎的事件听到变化（`permission_mode_changed {mode, source}`，`source` 为 `host` 或 `model`：模型自己 `EnterPlanMode` / `ExitPlanMode` 也推）；`harnix.instances.sessions` 的行与 attach 的 `session` 带中枢听到的 `permission_mode`（attach 时没听到过就向引擎读一次）。扩展改它用 `engine.session.setPermissionMode` | 设备 |
-| 扩展日志（装配） | `harnix.extensions.log {extension?, level?, after?, limit?}`（§17.9） | `process.observe` |
-| `[shell] model_switch` 开着时（profile 写的，或产品的 `.model_switch`，§17.1） | `harnix.session.setModel {instance?, session_id, model?, provider?, effort?, thinking_mode?, space?}`（`SessionModelParams`）：至少给一样，没给的不动；`effort`（`low` … `max`）、`thinking_mode`（`auto` / `off` / `on`）是这个会话自己的推理强度与思考开关，给 `null` 回到设置的值。只作用于调用方声称的 space 的会话，会话属别的 space 答 `SPACE_MISMATCH`；扩展改模型用 `engine.session.setModel`（要 `engine.control`） | 设备 |
+| 会话看得到的（中枢） | `harnix.session.skills {instance?, session_id, space?}`：会话看得到的 skill（`engine.commands.list` 里展开成提示词的那些），每个带来源层 `tier`（`space`：Harnix 按 space 给会话列的扩展包目录，带 `package`；`project`：项目的 `.agents/skills`；`plugin`：Agix 插件包，带 `plugin`；`user`：引擎的全局层或场景层，`user_tier` 说是哪一层（`global` / `scene`）；`builtin`）、`dir`（读它的目录；`user` 的是那一层的 skills 目录）、`withheld`（项目未受信时被扣下一部分：内联命令不跑、`allowed-tools` 不给）；另有 `dirs`（Harnix 列的目录、状态、被遮住的同名 skill）、`listed`（会话不在引擎内存里时为 `false`、`skills` 为空）、`trust`。`harnix.session.hooks {instance?, session_id, space?}`：会话的轮次跑的 hook，`source` 是 `global` / `scene` / `project`（设置三层的 `hooks`）或 `host`（本进程在连接上登记的，带 `providers`），每条只有 `event`、`kind`（`command` / `prompt` / `http` / `agent` / `host` / `other`）、`matcher`（`if` 或工具模式，至多 80 字）、`label`、`on_error`、`in_force`、`withheld`（项目未受信）、`replaced_by`（同一事件被高层的列表整个替换）——**不带命令、地址、请求头、提示词**；`unread` 列出读不到的层。类型在 `harnix_contract::wire`（`SessionSkills`、`SessionHooks`） | 设备 |
+| 权限模式（中枢） | `harnix.session.setPermissionMode {instance?, session_id, mode, space?}`（`SessionPermissionModeParams`）：会话从此刻起的权限模式（`default`、`acceptEdits`、`plan`、`dontAsk`、`bypassPermissions`；程序专用的 `bubble` 引擎答 `INVALID_PARAMS`），正在跑的一轮后面的工具调用也照新模式判；按会话所在项目与场景的设置夹紧，同建会话时的 `options.settings.permissions.mode`。答 `PermissionModeSet {instance, session_id, mode, requested, clamped}`：`mode` 是会话此刻所在的模式，`clamped` 说设置把它夹窄了。切进 `plan` 等于从当前模式进入，模型的 `ExitPlanMode` 获准时回到那个模式。只作用于调用方声称的 space 的会话，会话属别的 space 答 `SPACE_MISMATCH`（同 `setModel`，展示出去的会话也只能从它自己的 space 改）。每个观看者都从引擎的事件听到变化（`permission_mode_changed {mode, source}`，`source` 为 `host` 或 `model`：模型自己 `EnterPlanMode` / `ExitPlanMode` 也推）；`harnix.instances.sessions` 的行与 attach 的 `session` 带中枢听到的 `permission_mode`（attach 时没听到过就向引擎读一次）。扩展改它用 `engine.session.setPermissionMode` | 设备 |
+| 扩展日志（装配） | `harnix.extensions.log {extension?, session_id?, turn_id?, level?, after?, limit?}`（§17.9） | `process.observe` |
+| `[shell] model_switch` 开着时（profile 写的，或产品的 `.model_switch`，§17.1） | `harnix.session.setModel {instance?, session_id, model?, provider?, effort?, thinking?, space?}`（`SessionModelParams`）：至少给一样，没给的不动；`effort`（`low` … `max`）、`thinking`（`auto` / `off` / `on`）是这个会话自己的推理强度与思考开关，给 `null` 回到设置的值。改推理强度或思考开关要重建会话：一轮在跑、或有后台任务时答 `SESSION_BUSY`（`data.reason` 是 `turn_running` 或 `background_tasks`）。只作用于调用方声称的 space 的会话，会话属别的 space 答 `SPACE_MISMATCH`；扩展改模型用 `engine.session.setModel`（要 `engine.control`） | 设备 |
 | 实例（登记表） | `harnix.instances.list / templates / create / ensure / stop / restart / wait`。`create` / `ensure` 可带 `wait: "ready"`、`timeout_ms`（缺省 60000）：等这台变成 `ready` 再答，变成 `down` 立即以 `-31004` 报错（带理由），超时同样；`wait {instance, timeout_ms?}` 是对已有实例的同一种等。并发 `ensure` 同名同模板都拿到同一台。`templates` 只列调用方能建的 | 设备、扩展（`create` 只认 `ui` 模板；跨拥有者要 `instances.admin`） |
 | 　 | `harnix.instances.inheritProviders`：把 `main` 的 provider 并进所有 `inherit_providers` 模板的实例并让变了的重读，答 `{reloaded: [id…]}` | `engine.config.write` |
 | 引擎直通 | `engine.session.list / get / history / entries / resume`、`engine.scene.list / describe / activate`、`engine.commands.list`、`engine.mcp.status`、`engine.plugin.list`、`engine.daemon.status / ping / doctor` | 设备、扩展 |
 | 　 | `engine.session.tasks / taskOutput / inspectContext / goal` | `engine.inspect` |
-| 　 | `engine.session.stopTask / messageTask / dropMessages / editMessage / compact / clear / setModel / setPermissionMode / rename / setGoal / updateGoal` | `engine.control` |
+| 　 | `engine.session.stopTask / messageTask / startAgent / dropMessages / editMessage / compact / clear / setModel / setPermissionMode / rename / setGoal / updateGoal` | `engine.control` |
+| 　 | `engine.session.rerunCall {session_id, index, generation?, edits?, provider?, model?}`（录像里的一次调用改了重发，答 `{…, response, diff}`；Agix 的 `session.rerunCall`） | `recordings.rerun`（设备永远不能） |
+| 　 | `engine.plugin.functions`（引擎里各插件的 `[[function]]`） · `engine.plugin.call / cancel`（调一个，§6.3） | 设备、扩展 · `engine.functions`（设备永远不能） |
 | 　 | `engine.project.status / trust`（项目信任；信任记在引擎的全局设置里，所以扩展的引擎上同它的设置一样拒绝） | `engine.control` |
 | 　 | `engine.schedule.list` · `engine.schedule.delete`（引擎自己的定时：模型建的，按会话、按 UTC；经这里只能读、删，建不了） | `engine.inspect` · `engine.control` |
-| 　 | `engine.session.export` · `engine.config.get / getProvider` · `engine.config.set / setProvider / update / reload` · `engine.plugin.install / uninstall / enable / disable / reload` · `engine.mcp.addServer / updateServer / auth.start / auth.complete / auth.cancel / auth.logout` | `engine.export` · `engine.config.read` · `engine.config.write`（设备永远不能） · `engine.plugins` · `engine.mcp`（设备永远不能；扩展的引擎上同它的设置一样拒绝） |
+| 　 | `engine.session.export` · `engine.config.get / getProvider / explain`（`explain`：一个设置键的值从哪一层来、为什么） · `engine.config.set / setProvider / update / reload` · `engine.plugin.install / uninstall / enable / disable / reload` · `engine.mcp.addServer / updateServer / auth.start / auth.complete / auth.cancel / auth.logout` | `engine.export` · `engine.config.read` · `engine.config.write`（设备永远不能） · `engine.plugins` · `engine.mcp`（设备永远不能；扩展的引擎上同它的设置一样拒绝） |
 | 　 | `engine.import.*` | 只有内核 |
 | 　 | `engine.session.run_turn / subscribe / unsubscribe`、`engine.daemon.subscribeEvents / shutdown` | **中枢独占**：谁都不能、不能授予 |
 | `harnix-app` | `harnix-app.workspaces.*`、`.prefs.set`、`.projects.create`、`.recentProjects`、`.listDirectory`、`.files {session_id | project_root, query?, limit?}`（只走会话的项目或这里的项目，见 [Harnix app](harnix-app.md) §6）、`.search`、`.sessions.archive`、`.sessions.importUpload {name}`（一次性上传凭据，答 `{token, url, max_bytes}`；页面把 zip 送到 `url`，走大负载旁路）、`.sessions.import {token, space?, project_root?}`（把上传的数据包装成新会话，答引擎的 `{root_session_id, id_map, sessions, warnings}` 加 `instance`、`space`；包里的项目这台机器上没有就装成无项目会话并在 `warnings` 里说）、`.sessions.export {instance?, session_id, space?, format: markdown \| archive \| bundle, recording?}`（答 `{format, file, content}`：markdown 是可读的对话；archive 是引擎打的 zip（`encoding: "base64"`，另带 `bytes`、`sessions`、`attachments`、`recording`、`warnings`）；bundle 是 Harnix 拼的 JSON；超过一帧时拒绝）、`harnix-app.describe`（项目目录等）、`.projects.status {project_root, instance?, scene?}`、`.projects.trust {project_root, trusted, instance?}`、`.sessions.projectStatus {instance?, session_id, space?}`（项目信任，答的形状见 [Harnix app](harnix-app.md) §3）；主题 `harnix-app.trust` | 设备 |
 | `observability` | `observability.trace`、`.trace.call {index}`、`.turns`、`.usage {instance?, session_ids}`（一次至多 200 个会话）、`.usage.daily {instance?, session_ids, days?, tz_offset_min?}`（同上，按天按模型，缺省 30 天、至多 366 天，答 `{instance, days, since_ms, sessions: {<id>: {recording, days: [{day, model, calls, auxiliary, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, model_ms, errors}], run, stale?}}}`）、`.calls {instance?, session_id}`、`.context {instance?, session_id, space?}`（会话下一次调用要带的上下文，引擎的 `inspectContext` 另带 `measured`）、`.tasks.output {instance?, session_id, space?, task_id, tail_bytes?, from_byte?}`（后台任务的输出，引擎的 `taskOutput`）——这两个凭 `engine.inspect`、按会话判；`.tasks.stop {instance?, session_id, space?, task_id}`（引擎的 `stopTask`，答 `{stopped}`）、`.messages.edit {instance?, session_id, space?, at, text, total}`、`.messages.drop {instance?, session_id, space?, at: [..], total}`（引擎的 `editMessage`、`dropMessages`，`total` 必给，对不上引擎拒绝；之后中枢向观看者推 `harnix.session_resync`）——这三个凭 `engine.control`（可选）、按会话判，见 [Harnix app](harnix-app.md) §5.1、§6.1；`.process`（版本、运行时长、峰值内存、`threads`、已连接用户，凭 `process.observe`）、`.extensions.log {extension?, level?, after?, limit?}`（同 `harnix.extensions.log`，只转这四个键，凭 `process.observe`，§17.9） | 设备 |
 | `settings`、`plugins`、`devices` | `settings.*`（`setProvider` 的返回多一个 `reloaded_instances`；MCP 服务器的 `settings.mcp.*` 见 §22.9）、`plugins.*`、`devices.*` | 设备（`settings.mcp.context` 按会话） |
+| `metrics` | `metrics.usage {days?, tz_offset_min?, by?, filter?}`（按天、模型、provider、场景、space、项目、发起方或会话分组，带 `usage_breakdown` 的拆分；`filter.session_ids` 至多 5000）、`.tools`（各工具的次数、失败、p50/p95）、`.status`、`.configure {enabled?, retention_days?}`、`.clear`（[Harnix app](harnix-app.md) §7.4、§10.3） | 设备 |
+| `devtools`（只在 `[dev] devtools = true` 时有） | `devtools.frames`、`.unwatch`、`.watched`、`.functions`、`.call`、`.session`、`.rerun`、`.turns`，主题 `devtools.turns`（[应用开发](app-development.md)） | 设备 |
 | `packages` | `packages.*`：列、启停、装、升、卸、清数据、同意、商店。参数与答见 [扩展包](harnix-ext-package.md) | 设备 |
 | `flow` | `flow.*`（§23）；`flow.start`、`flow.get` 另对扩展 `schedule` 开（定时起任务、看上一次的运行还在不在） | 设备 |
 | `schedule` | `schedule.list {space?, project?}`、`.get`、`.create`、`.update {id, revision, …}`（版本不对答 `CONFLICT`）、`.delete`、`.enable`、`.disable`、`.runNow`、`.history`、`.model.delete {instance, id}`；主题 `schedule.list`（[Harnix app](harnix-app.md) §9） | 设备、持 `schedule.manage` 的扩展 |
@@ -1330,7 +1447,7 @@ cookie。一帧最大 16 MiB（`MAX_FRAME_BYTES`），一次上传最大 32 MiB�
 ```text
 { protocol_version, contrib_api_version, engine_protocol, limits,
   defaults: { instance: "main", space: <缺省 space> | null },
-  engine: { model, active_scenes, scene, data_root, has_credentials, providers, status },   // main 实例
+  engine: { model, active_scenes, scene, data_root, has_credentials, providers, features, status },   // main 实例；features：这个构建编进来的可选引擎 feature（"otel"）
   instances: [{ id, carrier, trust, status, version, protocol_version }],
   permission_prompt_timeout_secs, scenes, commands,
   shell: { brand: { name, icon, product_id, project_dir }, new_session, narrow_details, model_switch, user },
@@ -1381,7 +1498,7 @@ cookie。一帧最大 16 MiB（`MAX_FRAME_BYTES`），一次上传最大 32 MiB�
 正在跑的那一轮通常还不在历史里：界面把它从自己画着的对话里补上（`@harnix/core` 的 `mergeTurns`）。
 
 一轮结束时中枢发 `harnix.turn_settled { instance, session_id, turn_id, result | error, outcome? }`。`outcome` 是这一轮
-`turn_complete` 的要点：`stop_reason`、`usage`，有才有的 `structured_output`、`message`（例如 hook 截停的理由）；中枢没看到
+`turn_complete` 的要点：`stop_reason`、`usage`，有才有的 `usage_breakdown`（引擎拆的三份：这一轮自己的调用 `own`、旁路调用 `side`、子 Agent 的 `delegates`）、`structured_output`、`message`（例如 hook 截停的理由）；中枢没看到
 `turn_complete` 时没有这个字段。回答的全文不在里面，读 `engine.session.history`。
 
 ---
@@ -1420,11 +1537,15 @@ export function register(r: Registry, host: HostApi): Dispose | void
   不写 `extension` 的入口（应用自己的）总是调。
 - **扩展定义的贡献点**：`r.definePoint(name, spec)`，名字必须是 `<自己的扩展 id>.<名>`；别的包 `r.register(name, c, owner)`；注册进还没定义的点先挂着，
   全部注册完还没人定义就丢掉并记进诊断。定义者用 `r.list(name)` / `useContributions(name)` 读；后端在 `UiDecl.points` 里声明同一个点，进生成的目录。
+  `spec.accepts` 是定义者给扩展包留的口子：写 `{ surface: true }`，包的清单就能用 `[[surface]] point = "<这个点的全名>"` 往里放一个面，外壳代包
+  注册一条 `{ id, title(), order?, wide?, render(context) }`（`render` 画包的 iframe，`context` 里过得了 JSON 的部分给框架当 `params`）；
+  所以这样的点读它的贡献时只许用这四样。没写 `accepts` 的点，包的声明被拒、进诊断——包不能往一个没邀请它的点里放东西，
+  不论定义者先后。模块里的 `registry` 没有 `definePoint`（包不定义点，服务端也拒）。
 - **接不上就自己来**：`r.register(point, c, owner, { orElse: () => … })`——点在全部注册结束时还没定义就调 `orElse`。
 
-### 22.3 十二个贡献点
+### 22.3 十三个贡献点
 
-内核贡献点 **12 个**，形状与每个点的字段见 [贡献点](contribution_points.md)（点的清单由代码生成）：
+内核贡献点 **13 个**，形状与每个点的字段见 [贡献点](contribution_points.md)（点的清单由代码生成）：
 
 | 点 | 什么 |
 |---|---|
@@ -1440,6 +1561,7 @@ export function register(r: Registry, host: HostApi): Dispose | void
 | `sidebar.tab` | 右栏的一种页签类型：按 `patterns` 认领 `harnix-resource://` 地址，或按 `kind` 打开的页；§22.7 |
 | `shortcut` | 一条有快捷键的命令：按平台的缺省键、生效的地方、动作；设置的「快捷键」列出它、可改键；§22.8 |
 | `conversation.view` | 中区里对话之外的另一种视图（轨迹……）：有会话打开、有注册方时顶上出现「对话 \| …」的切换；§22.10 |
+| `conversation.follower` | 跟着打开的会话跑的一段代码：`follow(handle) => () => void`，`handle = {instance, sessionId, insert(type, data), subscribe(fn), isLoading()}`；外壳在会话打开时调每一个、关闭或换掉时调它们返回的收尾；`insert` 往流里放一个 `custom` 块（由 `flow.block` 画），会话还在读历史时答 `false`。只给编进外壳的 UI 包与运行期模块，iframe 面不开放。观测包用它把请求信封读进流里 |
 
 `settings.section` 可以不给 `render`，只声明字段，外壳按声明画表单（类型对应控件、「恢复缺省」、有风险的值先确认、
 值在读取之后被别处改过时提示「保留我的修改并复核」）：
@@ -1457,10 +1579,8 @@ r.register("settings.section", {
 
 `type` 是 `toggle`、`select`（`options`，`optionLabels` 给选项的文案键）、`number`（`min`、`max`）、
 `text`（`suggestions`：可选的候选，不在其中的也收）、`secret`（只写不读）、`list`、
-`rules`（`columns`：`{key, options?, required?, label?, check?}`，`check: "tool"` 的格是权限规则的工具，`Name` 或 `Name(内容)`，
-分成工具名和括号里的路径、命令或网址两格来填）、`route`（`routes: [{provider, default_model, models}]`：值是一个 provider 的 id，
-或 `{provider, model}`，引擎 `task_models` 条目的两种写法）、`json`（只显示，不写；`writable` 为空）；
-`additive: true` 的字段各层并联生效（`permission_rules`）：表单改的是所选那层自己的行；
+`list` 带 `check: "tool"`（每项是一条权限规则：`Name` 或 `Name(内容)`）、`json`（只显示，不写；`writable` 为空）；
+`additive: true` 的字段各层并联生效（`permissions.allow`、`allow_exact`、`ask`、`deny`）：表单改的是所选那层自己的行；
 `risk: {values?, message}` 让这些值先确认。引擎设置的字段由后端 `settings` 扩展的字段表声明，`settings.describe` 发给界面
 （模型名的 `suggestions`、路由的 `routes` 按这一对 (项目, 场景) 已配置的 provider 填；`FieldForm` 的 `listModels` 另把 provider 的端点上有的模型并进候选，
 设置页给的是 `settings.listModels {provider?}`，即引擎的 `engine.config.listModels`，问不到就只有已配置的、照样能手填），
@@ -1472,7 +1592,7 @@ provider 的 `models` 每项是模型 id，或 `{id, max_output?, context_window
 
 扩展定义的点（第一方）：`harnix-app.project.items`、`harnix-app.project.panels`、
 `harnix-app.session.badge`（[Harnix app](harnix-app.md) §3.2）、`harnix-app.inbox`（同上 §3.3）、`harnix-app.home.panels`（同上 §10），`flow.task.badge`、`flow.start.action`（同上 §3.2、§9.1；`@harnix/flow` 定义，
-定时的界面往里放下一次时间与「定时运行这个流程…」），`observability.usage.section`（同上 §10.3），不算进「12 个」。
+定时的界面往里放下一次时间与「定时运行这个流程…」），`observability.usage.section`（同上 §10.3），不算进「13 个」。
 `space` 的分组（0.4.2 的 25 个平铺成员按画在哪分四组）：
 
 ```ts
@@ -1565,20 +1685,20 @@ import map 的 hash，§22.6）：没有 `eval`、远程 import、CDN、内联�
 ### 22.6 Agix 插件（运行期包）的界面模块
 
 ```toml
-[[ui]]
+[[x-harnix-ui]]
 point = "tool.row"
 module = "rows.js"     # 包的 ui/ 下
-api_version = 4
+api_version = 5
 ```
 
 - 模块是**预编译好的 ES 模块**，不带 React：`import { jsx } from "react/jsx-runtime"`、
   `import { useHost } from "@harnix/react"`。页面的内联 import map 把 `react`、`react-dom`、
   `react-dom/client`、`react/jsx-runtime`、`@harnix/react` 指到外壳自己用的那几份，页面上只有一个 React。
 - 导出 `register(registry, host)`；`registry.register(point, c)`、`registry.tokens(t)`、
-  `registry.strings(locale, d)`，`owner` 一律是包名。
+  `registry.strings(locale, d)`，`owner` 一律是包名。给包的 `registry` 没有 `definePoint`：包往别人定义的点里注册，不自己定义点。
 - import map 是页面里唯一的内联脚本，服务端出页面时按它的 `sha256` 写进 CSP；没有 `unsafe-inline`、
   `unsafe-eval`。
-- `api_version` 不等于贡献点 API（§16，现在 4；没写按 v1 算）：这一条报「这一条不生效」并写明原因，包的其余部分照常。
+- `api_version` 不等于贡献点 API（§16，现在 5；没写按 v1 算）：这一条报「这一条不生效」并写明原因，包的其余部分照常。
 - `[ext.plugins] ui_modules = false`：一条都不提供、不服务。
 - 运行期包仍然**不能**新增 space。范例：`tests/fixtures/packages/demo-rows-v2/`。
 
@@ -1650,6 +1770,13 @@ r.register("sidebar.tab", {
 本版的页签由各自的 UI 包注册：`@harnix/observability` 的上下文、用量，`@harnix/harnix-app` 的文件、预览、改动（[Harnix app](harnix-app.md) §6），`@harnix/flow` 的流程，`@harnix/observability` 的输出（`kind: "output"`，`multiple` 且 `keepMounted`，地址 `harnix-resource://output/<实例>/<会话>/<任务>`，由 Bash、Monitor 工具行的 `session.action`「查看输出」打开）；上下文页签 `pinned`，在每个会话的页签栏末尾常驻。
 外壳只有引导页。
 
+**扩展包的 iframe 也能注册页签类型，也能开页签。** 清单里 `[[surface]] point = "sidebar.tab"`（`id` 就是它的 `kind` 的后半：`<扩展 id>.<id>`）由外壳代注册
+一个页面型的类型，页签体是包的框架，`params` 是 `{ address, params, session }`；它带一条引导页入口（`title`、`icon`、`order`），人从引导页打开它。
+框架经桥（`harnix-ui-bridge@3`）的 `sidebar.openResource(address, { params?, revealIfOpened?, kind? })` 与 `sidebar.openTab(kind, { params?, revealIfOpened? })`
+走 `host.sidebar`：`openResource` 开认领这个 `harnix-resource://` 地址的类型（`kind` 只许是包自己的页签），`openTab` 的 `kind` 只许是包自己的 `sidebar.tab` 面，
+或它自己的 space 在前台时那个 space 的页签 id（选中它）；别的 `kind` 被拒并记进诊断。桥的这两个请求取代了 0.4.x 的 `details.open` / `details.show`，没有别名。
+`conversation.view` 面同理：中区里对话旁的一种视图，`params` 是会话，只在包自己的 space 在前台时出现。
+
 ### 22.8 快捷键：`shortcut`
 
 一个键是一条**命令**的：内核点 `shortcut` 的一条注册。外壳一个监听器按键找命令、跑它；设置的「快捷键」一节列出全部命令，人可以改键
@@ -1686,6 +1813,12 @@ r.register("shortcut", {
 不用外壳的页面自己调。它们是全局的，读着对话、焦点不在输入框里时也能用；焦点在有字的文字框里时让给文字框（Mac 上 ⌥↑ / ⌥↓ 是按段移光标），
 空的输入框不算。作用在焦点所在的那个对话的轮次轨上，焦点不在任何对话里时是最后打开的那个。扩展包的页面（iframe）里按下的全局键交给外壳：外壳在环境的 `keys` 里说它们现在是哪些
 （[扩展包](harnix-ext-package.md)）。
+
+**扩展包不跑代码也能声明一条。** 清单的 `[[inline.shortcut]]`（`id`、`title`、`keys`、可选的 `scope`，再加 `method` 或 `surface` 二选一）由外壳代注册成一条
+`shortcut`：`method` 是包自己的、设备可调的方法，按键时以 `{ space, session }` 调它；`surface` 是 `modal:<id>` 或 `sidebar.tab:<id>`，打开包自己的面。
+键的写法与这里一样，装包时就查：要 Ctrl、Alt、Meta 或是功能键，不占 Escape 与复制粘贴一类。同理 `[[inline.session_action]]`（`id`、`title`、`icon?`、`method`、
+`at`：`header`/`menu`、`confirm?`）注册成只对会话出现的 `session.action`，点它以 `{ instance, session_id, space }` 调包的方法（[贡献点](contribution_points.md)）。
+
 
 ### 22.9 MCP 服务器：`settings.mcp.*`
 
@@ -1773,7 +1906,7 @@ r.register("conversation.view", {
 
 ## 23. 流程：`harnix-flow`、`harnix-ext-flow`、`@harnix/flow`
 
-可选的第一方扩展：产品自己列进去才有（`harnix::first_party::standard_with_flow(Flow::builder()….build())`，授予 `FLOW_GRANTS`：`engine.control`、`engine.inspect`）；
+可选的第一方扩展：产品自己列进去才有（`harnix::first_party::standard_with_flow(Flow::builder()….build())`，授予 `FLOW_GRANTS`：`engine.control`、`engine.inspect`、`engine.functions`）；
 Harnix 自己的二进制注册了它（`crates/cli/src/main.rs`）。
 对象与写法（站、执行者、出口条件、规则、策略与权限、门禁、钩子……）见流程指南 `crates/flow/docs/guide.zh-CN.md`
 （流程 space 右栏的「参考」就是它，`flow.guide {lang}` 也给它）。
@@ -1796,11 +1929,36 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | `.ensure_ms(ms)` | 站的模板实例等它 ready 的上限，缺省 60000，至少 1000 |
 | `.programs(impl Programs)` / `.tools(impl Tools)` / `.gates(impl Gates)` | 应用的程序（`kind: program`）、只读工具（`tool` 门禁）、检查（`host` 门禁，名字也要进目录） |
 | `.lease_ms(ms)` / `.tick_ms(ms)` | 扩展自己执行工作项时持的租约（干活时续），缺省 600000、至少 1000；多久找一次过期的租约，缺省 1000、至少 50 |
-| `.command_gates(bool)` | 让 `command` 门禁在本机跑命令（缺省关） |
+| `.command_gates(bool)` | 让 `command` 门禁跑命令（缺省关）：经引擎，在它的沙箱里、按它与项目的权限（扩展的 Agix 插件 `harnix-flow` 的函数 `harnix-flow.command`，`engine.plugin.call`）；引擎一次调用至多 600 秒（`ENGINE_CALL_LIMIT`），门禁的时限至多也是 600 秒，所以都经引擎 |
+| `.hook_transport(Arc<dyn HookTransport>)` | 钩子的 webhook 怎么发出：缺省 `HarnixWebhooks`；应用自己的出网策略（只许哪些主机、代理、自己的队列，或者干脆不发）就是这里给的一个 transport |
 | `.guarded_tools(…)` | 受限工具：没有权限说话时由流程的执行语义 `guard` 定（`auto`，缺省：在项目里放行；`strict`：拒绝），缺省引擎的 shell、文件编辑、notebook、解释器 |
 | `.authorizer(impl Authorizer)` | 谁能做什么（确认、认领、交付、编辑流程……，以及 `flow-author` 的工具读流程、读运行、试运行），`who` 交给它解释 |
 | `.space(id)` | 流程会话所在的 space，缺省 `flow` |
 | `.recording(…)` / `.main_recording(…)` / `.conversation_recording(…)` | 回放时工作项的会话、主会话、流程会话用哪份录像（只在 `--replay-dir` 下有意义） |
+
+**flow 的 Agent 部分。** `harnix-ext-flow` 也是三个部分的扩展：B 是上面的一切，C 是 `@harnix/flow` 的界面，A 是它用
+`r.engine().agent_package(…)` 带上的 Agix 插件 `harnix-flow`（`harnix_ext_flow::module::agent_package`），装在 `main` 上，只有一个
+`[[function]]`：`harnix-flow.command`。命令门禁由 B 经 `engine.plugin.call` 调它（不带会话，用 `cwd` 指门禁的目录；`writes: true`；
+这次调用的 `permission_rules` 只放行 Bash），函数用 `tools.Bash` 跑扩展拼好的命令行——命令在子 shell 里经 `env -i … sh -c` 跑，只带运行的变量与
+`PATH`、`HOME` 这几个基本的环境变量（引擎的 Bash 继承应用的环境，应用的密钥不给门禁），最后打印它的退出码——所以命令在引擎的沙箱里、按引擎与项目的规则跑：deny 照拦，要问人的直接失败（宿主的调用没人替它答）。
+所以清单要 `engine.functions`。A 里只有这一样，因为别的都不该进去：函数不进模型的工具表，所以「A 作用于实例的每个会话」对它无碍；
+`/flow` 要回调 `flow.start`，是 Agix 调 Harnix，留在前端；规则与协议层是按运行钉住的动态文本，留在协议层；子 Agent 站用用户写的
+`agent_type`，不另加；写流程的指南已有 `flow_guide` 工具，做成 skill 会进实例的每个会话。引擎一次调用至多 600 秒
+（`ENGINE_CALL_LIMIT`，`plugin_call_long`），门禁的时限缺省 600 秒、至多 600 秒（流程校验拦更长的），所以每个命令门禁都经引擎跑，
+没有在扩展进程里另跑的分支。
+
+**Agix 插件带的流程包。** 插件在自己的 `plugin.toml` 里写引擎不读的 `x-` 段：
+
+```toml
+[x-harnix-flows]
+dir = "flows"        # 相对插件根目录；下面是通常的流程包布局（flows/、skills/、rules/、policies/ …，同 DirPacks 读的）
+```
+
+流程扩展启动时问引擎 `engine.plugin.list`（不需要另外的授权），对每个启用的插件从它的 `root` 读这一段，用
+`DirPacks::with_plugin(插件名, root/dir)` 挂上；扩展自己的 Agix 插件（`source: "host"`）在同一个列表里，一并覆盖。
+`dir` 是绝对路径或经 `..` 出了插件根目录的，拒绝并记一行日志。引擎在安装、卸载、启用、停用时不发通知，所以重新读取发生在
+启动时、每次流程方法被调用时（5 秒内不重复问）和后台每 30 秒一次；插件停用或卸载后下一次读取就把它的流程摘掉
+（已在跑的运行照库的规则钉着定义继续）。这些流程的来源是 `Origin::Plugin`，流程空间里显示「插件：<名>」。
 
 运行在哪干活（引用 `${workspace}`）：带 `project_root` 的运行是项目任务，在项目里干活，`workspace: worktree` 的在项目之外的 worktree（扩展数据目录下 `worktrees/<运行>`，分支 `harnix/flow/<运行>`；扩展把这些作为 `ProjectLayout` 交给库，见库的[嵌入指南](../crates/flow/docs/embed.zh-CN.md) §2）；
 交付物在它的输出目录（`${output_dir}`），过程在 `<项目>/.harnix/runs/<运行>/`（流程指南「执行与运行」一节）。不带项目的运行，主会话的 scene 需要项目时，
@@ -1808,11 +1966,11 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 任务就在项目 space 里打开；扩展不认识任何 space 的名字，展示失败只记日志，运行照跑。记录与 `flow.runs` 的行带 `shown_in`；记录的 `session_keys` 是会话键 → `{id, opened_with}`（会话、开它时用的场景、模型、推理强度、放哪），按键共享的工作项开得不一样就不进那个会话。
 会话站和流程的 `main` 可以写 `effort`，扩展照它开会话（`SessionSpec::effort`）。任务的工具碰项目的 `.harnix/` 算碰项目之外（只有 `paths` 指到它里面的 `allow` 放开），其中引擎沙箱让会话写的 `state/scratchpad/`、`state/memory/` 除外（`ProjectLayout::agent_dirs`）；编写会话的 `flow_create` 是扩展自己的工具，不受这条限制。
 `start` 的 `from_session {instance?, session_id, space}` 是发起它的对话（`/flow`，[Harnix app](harnix-app.md) §3.2）：扩展声称那个 space、往对话里写一条条目
-`task_started {run, flow, flow_title, title, subject, project_root}`，界面把它画成链到任务的卡；对话本身不变成任务，写不进去只记日志，运行照跑。没写 `agent_type` 的子 Agent 站用引擎不带类型的子 Agent：跑在主会话的 scene 上、用它的工具。钩子是流程包里的文件（`hooks/`），扩展自己投递，没有 `Hooks` trait。
+`task_started {run, flow, flow_title, title, subject, project_root}`，界面把它画成链到任务的卡；对话本身不变成任务，写不进去只记日志，运行照跑。子 Agent 站的子 Agent 由扩展自己在运行的主会话下起（`engine.session.startAgent`，要 `engine.control`；库这边是 `SessionHost::start_agent`、`Engine::with_host_agents`）：不占主会话的一轮，同一站的几个并排跑，用 `StructuredOutput` 照站的契约交付，按 `tag` 找回（[Harnix app](harnix-app.md) §11）。没写 `agent_type` 的子 Agent 站用引擎不带类型的子 Agent：跑在主会话的 scene 上、用它的工具。流程与站的 `token_budget` 由内核软执行，站的预算另交给引擎：任务会话的 `SessionSpec::token_budget`，子 Agent 站的是 `session.startAgent` 的 `token_budget`（任务还剩多少）。钩子是流程包里的文件（`hooks/`），没有 `Hooks` trait；库不带 HTTP 客户端，投递经宿主的 transport：扩展缺省用自己的 `HarnixWebhooks`（本进程发 HTTP，走环境的代理，本机地址不走），应用用 `.hook_transport(…)` 换掉它。
 
 方法 `flow.*`（设备调用）：读——`defs {project?}`、`def`、`list {project?}`（一个项目的任务）、`get`、`history`、`catalog`、`schema`、`validate`、
-`parts {kind}`、`part`、`hooks`、`guide`、`sessions {run}`；写流程与件——`save`、`delete`、`part.save`、`part.delete`；
-运行——`start {flow, subject, inputs?, title?, project_root?, workspace?, output_dir?, trigger?, shown_in?, from_session?}`、`cancel`、`pause`、`resume`、`confirm`、`force`、`rework`、`retry`、`release`、`proposal`、`runOf {instance?, session_id}`（哪个运行的主会话，答 `{run}`，不是就 `null`）；项目与 worktree——`workspace_info {project_root}`（能不能在 worktree 里跑，答 `{git, reason?, branch?}`）、`worktree.merge` / `keep` / `discard {run}`（运行结束后它的分支怎么处理）；外部工作项——`claim`、
+`parts {kind}`、`part`、`hooks`、`guide`、`sessions {run}`（`list` 另收 `ended_before`、`deleting`）；写流程与件——`save`、`delete`、`part.save`、`part.delete`；
+运行——`start {flow, subject, inputs?, title?, project_root?, workspace?, output_dir?, trigger?, shown_in?, from_session?}`、`cancel`、`pause`、`resume`、`confirm`、`force`、`rework`、`retry`、`release`、`proposal`、`runOf {instance?, session_id}`（哪个运行的主会话，答 `{run}`，不是就 `null`）、`run.delete {run}`（删一个已结束的运行和它留下的，交付物不删，[Harnix app](harnix-app.md) §11）；项目与 worktree——`workspace_info {project_root}`（能不能在 worktree 里跑，答 `{git, reason?, branch?}`）、`worktree.merge` / `keep` / `discard {run}`（运行结束后它的分支怎么处理）；外部工作项——`claim`、
 `heartbeat`、`submit`、`fail`；对话——`session {flow?}`、`focus`；试运行——`dry_run.start` / `step` / `run` / `list`。
 错误码按类：没有这个运行、站、工作项或流程答 `NOT_FOUND`；不合运行的状态或契约答 `INVALID_PARAMS`；租约不是你的、
 版本已经往前走答 `CONFLICT`；`data.flow` 是内核自己的类别。`heartbeat` 只续租约：不进运行的历史，也不重发 `flow.runs`。
@@ -1831,10 +1989,12 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | `Backend` | `url`、`port`、`token`、`scratch`、`state`（`$HOME/.<product_id>`）、`project`、`pid`、`log()`、`stop()`（已弃用：发 SIGTERM、立刻删目录，不等退出）、`dispose()`（等进程退出——15 s 后 SIGKILL——再删目录；收尾用它，夹具与 `defineSuite` 已用它）、`halt(signal?)`、`restart()` |
 | `connect(backend, { topology? }) → TestClient` | 缺省说这次运行的拓扑（`HARNIX_TOPOLOGY`，没设是 `single_duplex`）。`call`、`refused`（期望被拒，返回错误）、`waitFor(pred, { timeout, describe })`、`events`、`eventsOfKind`、`text`、`close` |
 | `runTurn(api, session, message, { decision?, timeout? })` | 一轮：发 `message`，用 `decision`（缺省 `permit`）回答它引起的每个权限询问（子 Agent 的也算），等它结算；答 `{ settled, asks }`。缺省等 90 s |
-| `provideModel(...)` | 扩展的引擎只从设置页的 provider 拿模型；要真模型的套件用它在起来之后配一个（见 [测试](testing.md)） |
+| `provideModel(...)` | 扩展的引擎只从设置页的 provider 拿模型；要真模型的套件用它在起来之后配一个；多个 provider 用 `provideModels`（见 [测试](testing.md)） |
 | `dropSessions(api)` | 后端上每个实例、每个 space 的会话都停下、删掉。给共用一个后端的测试。从不抛错 |
 | `alive(pid)` / `gone(pid, within?)` | 进程还在不在；等它在 `within`（缺省 3 s）内退出 |
 | `STRICT_ROOT`、`LaunchOptions.fixedScratch` | 请求要和录下的逐字节一样时（`--replay-strict`），后端在固定的目录里跑：提示词里有项目、记忆、草稿的路径。`fixedScratch` 先清空这个目录；`record-fixture.mjs` 在 `<STRICT_ROOT>/<录像>` 里录 |
+| `record(name, { message, scene?, backend?, play?, into? })` | 对真模型录一份录像（要 `.env`）：后端在 `<STRICT_ROOT>/<name>` 里起，所有权限提问一律允许，轮结束后停掉后端、把录像拷到 `RECORDINGS/<name>`，子 Agent 的会话并进同一份；`backend(base)` 换二进制、profile、预置设置，`play(api)` 换成自己的玩法（先装包、自己回答提问、等后台任务）。答 `{ dir, sessions, text, toolUses }` |
+| `recordingsCheck(dir?)` | 录像文件自身的形状：每个目录有读得出的 `calls.jsonl`、第一行是 `recording` 头、每行是 JSON；答问题列表，空即无问题。哪些名字被用例回放归 `tests/recordings.mjs` 查 |
 | `test`、`expect` | Playwright Test，带 `api` 夹具 |
 | `inconclusive(reason)` | 环境不满足时标成「没结论」而不是通过 |
 | `--carrier` | 选扩展包的载体（`wasm` / `process`），对扩展包的套件跑两遍；见 [测试](testing.md) |
@@ -1865,7 +2025,7 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | 没有 MCP 服务端、角色令牌 | 外部 Agent 要连：扩展 `start()` 里自己起监听 | 0.4.4 之后 |
 | 批准原语 | 不进 Harnix：照 §10.1 用条目 + 主题 + 只许设备的方法自己做 | 不做 |
 | `harnix.session.respond` 没有单独的能力 | 现状是对扩展开（flow 按策略作答），扩展包被收窄到自己的 space | 0.4.4 之后再议（如加 `sessions.answer`，只授 flow） |
-| Agix 插件新增 space | Agix 插件的 `[[ui]]` 只能贡献内核点里除 `space` 之外的 | 不做：要自己的 space 的第三方代码写成扩展包（[扩展包](harnix-ext-package.md)） |
+| Agix 插件新增 space | Agix 插件的 `[[x-harnix-ui]]` 只能贡献内核点里除 `space` 之外的 | 不做：要自己的 space 的第三方代码写成扩展包（[扩展包](harnix-ext-package.md)） |
 | 子 Agent 的进度 | 后台任务页能读 Shell / 监视器边跑边出的输出、子 Agent 的回答，但看不到子 Agent 正在第几步；要看过程走它的侧链会话 | 引擎，有需要再提 Harnix issue |
 | 应用自己的 pnpm workspace 怎么摆 | 外部应用靠 Vite 去重解析 `react`、`@harnix/react`；类型检查与别的依赖要应用自己装（见迁移说明） | 消费者落地时定 |
 | 桌面壳在 Windows 上没有干净的停止 | 关窗口 5 秒后直接结束子进程，扩展的 `stop` 不跑 | 有需要再做 |

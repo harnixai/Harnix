@@ -7,8 +7,10 @@
 
 use std::sync::Arc;
 
-use harnix_contract::wire::{self, EngineProviders, HelloDefaults, HelloEngine, HelloShell, ProviderModels};
+use harnix_contract::wire::{self, HelloDefaults, HelloEngine, HelloShell};
 use harnix_contract::Limits;
+use harnix_engine::PASSTHROUGH;
+use harnix_engine_link::{known, Known};
 use harnix_hub::{Hub, MAIN};
 use harnix_instance::InstanceRegistry;
 use harnix_kernel::Rpc;
@@ -34,10 +36,10 @@ impl Hello {
     pub async fn answer(&self) -> Rpc<Value> {
         // Once per connection, and none of the four waits on another.
         let (status, scenes, commands, providers) = tokio::join!(
-            self.hub.passthrough(MAIN, "engine.daemon.status", json!({})),
-            self.hub.passthrough(MAIN, "engine.scene.list", json!({})),
-            self.hub.passthrough(MAIN, "engine.commands.list", json!({})),
-            self.hub.passthrough(MAIN, "engine.config.getProvider", json!({})),
+            self.hub.passthrough(MAIN, known(PASSTHROUGH, Known::DaemonStatus), json!({})),
+            self.hub.passthrough(MAIN, known(PASSTHROUGH, Known::SceneList), json!({})),
+            self.hub.passthrough(MAIN, known(PASSTHROUGH, Known::CommandsList), json!({})),
+            self.hub.models(MAIN),
         );
         let listed = |answer: Result<Value, _>, key: &str| -> Vec<Value> {
             answer.ok().and_then(|mut a| a.get_mut(key).map(Value::take)).and_then(|v| match v {
@@ -46,6 +48,10 @@ impl Hello {
             }).unwrap_or_default()
         };
         let facts = self.instances.facts(MAIN).map(|f| f.engine).unwrap_or_default();
+        let providers = providers.ok();
+        // Where a session goes when it names none, and whether the engine can reach it: the
+        // first provider of its route. With none set up, the engine's own runs the profile's model.
+        let default = providers.as_ref().and_then(|p| p.default_provider.as_ref().and_then(|id| p.providers.get(id)));
         let hello = wire::Hello {
             protocol_version: harnix_contract::PROTOCOL_VERSION,
             contrib_api_version: harnix_contract::CONTRIB_API_VERSION,
@@ -53,12 +59,13 @@ impl Hello {
             // answer — are its shape, not this protocol's: which shape is this version.
             engine_protocol: harnix_engine::AGIX_PROTOCOL,
             engine: HelloEngine {
-                model: facts.model.clone(),
+                model: default.and_then(|d| d.default_model.clone()).or_else(|| facts.model.clone()),
                 active_scenes: facts.active_scenes.clone(),
                 scene: facts.scene.clone(),
                 data_root: facts.root_label(),
-                has_credentials: facts.has_credentials,
-                providers: model_choices(providers.ok()),
+                has_credentials: default.is_some_and(|d| d.credential_present),
+                providers: providers.clone(),
+                features: harnix_engine::FEATURES.iter().map(|f| f.to_string()).collect(),
                 status: status.unwrap_or(json!({})),
             },
             instances: self.instances.identities(),
@@ -76,52 +83,5 @@ impl Hello {
             limits: self.limits.clone(),
         };
         Ok(wire::params(&hello))
-    }
-}
-
-/// What `engine.config.getProvider` answers, cut to what a client offers to switch a session to:
-/// each provider's default model and the others it allows, and which provider is the default —
-/// no key, no address. `None` when it could not be read: a client then does not say that no model
-/// is set up.
-fn model_choices(answer: Option<Value>) -> Option<EngineProviders> {
-    let answer = answer?;
-    let string = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
-    let providers = answer["providers"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(id, p)| {
-            // An entry is a model's id, or an object with its id and what the engine knows of it.
-            let models = p["models"]
-                .as_array()
-                .map(|m| m.iter().filter_map(|e| e.as_str().or_else(|| e.get("id")?.as_str())).map(str::to_string).collect())
-                .unwrap_or_default();
-            (id.clone(), ProviderModels { default_model: string(p.get("default_model")), models })
-        })
-        .collect();
-    Some(EngineProviders { providers, default_provider: string(answer.get("default_provider")) })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_client_is_told_the_models_and_nothing_of_how_they_are_reached() {
-        let answer = json!({
-            "default_provider": "acme",
-            "providers": {
-                "acme": {"api_type": "openai_compatible", "base_url": "https://acme.invalid/v1", "api_key": "sk-…", "default_model": "m-1", "models": ["m-2", {"id": "m-3", "max_output": 8192}]},
-                "bare": {"api_type": "anthropic"},
-            },
-        });
-        assert_eq!(
-            wire::params(&model_choices(Some(answer))),
-            json!({
-                "default_provider": "acme",
-                "providers": {"acme": {"default_model": "m-1", "models": ["m-2", "m-3"]}, "bare": {"default_model": null, "models": []}},
-            })
-        );
-        assert!(model_choices(None).is_none());
     }
 }

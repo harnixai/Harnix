@@ -191,6 +191,8 @@ test.describe("on loopback", () => {
       await api.call("plugins.install", {
         path: grant.path, name, version: "1.0.0", checksum: createHash("sha256").update(zip).digest("hex"),
       });
+      // Installed disabled, as the engine keeps a new package until the host enables it.
+      await api.call("plugins.enable", { name });
       // The `plugins` extension serves a package's `ui/` under its own route, to a caller with a
       // credential: the page puts its own on the module's address.
       const at = (path: string) =>

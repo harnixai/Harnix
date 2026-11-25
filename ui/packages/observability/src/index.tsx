@@ -10,13 +10,20 @@
  *   back, the model; **usage** (this run's figures, with the way into the trajectory); and
  *   **output**, one tab per background command or monitor, opened from the tool's row, with the way
  *   to stop it while it runs (`observability.tasks.stop`).
+ * - The request envelope (`conversation.follower`, `flow.block`, `details.panel`): what the model was
+ *   sent minus the messages, read into the open conversation as a row each time it changes
+ *   (`observability.calls`), the full text in the details pane.
  * - A person's message's menu (`session.action` at `message`): rewrite it, or take it out of the
  *   context (`observability.messages.edit`, `.drop`).
  * - Two blocks of the home page (`harnix-app.home.panels`), where the product has the Harnix app:
  *   the process at a glance (`observability.process`, the instances and their Agents, what waits),
- *   and the usage summary (`UsageSummaryTab`: every session's figures over the last 30 days by
- *   project, day and model, `observability.usage.daily`, with the sections other packages add to
- *   `observability.usage.section`).
+ *   and the usage summary (`UsageSummaryTab`: the last 30 days by project, day and model — what was
+ *   actually used, from the usage ledger (`metrics.usage`, `metrics.tools`) where the product has
+ *   the `metrics` extension, with tables by provider and scene and the slowest tools; otherwise
+ *   every session's figures from the recordings, `observability.usage.daily` — with the sections
+ *   other packages add to `observability.usage.section`).
+ * - The ledger's settings section (`settings.section` `metrics`), where the product has it:
+ *   recording on or off, how many days it keeps, clearing it.
  * - A block of the settings' diagnostics (`settings.section` `within: "diagnostics"`): each
  *   extension's log (`observability.extensions.log`), filtered, followed live, copied.
  *
@@ -26,13 +33,16 @@
  * `harnix-app.sessions.projectStatus` where the product has them.
  */
 
+import { isCommandTool } from "@harnix/core";
 import { t, type ActionTarget, type HostApi, type Registry } from "@harnix/react";
 
 import { ContextTab } from "./context.tsx";
+import { registerEnvelope } from "./envelope.tsx";
 import { EXTLOG, ExtensionLogView } from "./extlog.tsx";
 import { GlobalStats, HOME_PANELS, type HomeContext } from "./home.tsx";
+import { LEDGER_SECTION, LedgerSettings, hasLedger } from "./ledger.tsx";
 import { registerMessageActions } from "./messages.tsx";
-import { OUTPUT_KIND, OUTPUT_TOOLS, OutputTab, openToolOutput, outputTitle } from "./output.tsx";
+import { OUTPUT_KIND, OutputTab, openToolOutput, outputTitle } from "./output.tsx";
 import { TRAJECTORY_VIEW, type Observed } from "./shared.tsx";
 import { Trajectory } from "./trajectory/Trajectory.tsx";
 import { UsageTab } from "./usage.tsx";
@@ -46,6 +56,7 @@ export { OUTPUT_KIND, outputAddress, parseOutputAddress, stripAnsi, taskLabel } 
 export { TRAJECTORY_VIEW };
 export { GlobalStats, agentActive, type ProcessFigures } from "./home.tsx";
 export { EXTLOG, ExtensionLogView, lineText, merged } from "./extlog.tsx";
+export { METRICS, hasLedger, fromLedger, slowTools, type LedgerUsage, type LedgerTool } from "./ledger.tsx";
 
 /** The backend extension this package is the interface of. */
 export const extension = "observability";
@@ -123,6 +134,10 @@ export function register(r: Registry, host: HostApi): void {
   );
   // Each extension's log, in the settings' diagnostics.
   r.register("settings.section", { id: EXTLOG, within: "diagnostics", label: () => t("obs.extlog"), render: () => <ExtensionLogView host={host} /> }, extension);
+  // The usage ledger's own section, where the product has the ledger.
+  if (hasLedger(host)) {
+    r.register("settings.section", { id: LEDGER_SECTION, label: () => t("ledger.title"), render: () => <LedgerSettings host={host} /> }, extension);
+  }
   r.register(
     "session.action",
     {
@@ -130,7 +145,7 @@ export function register(r: Registry, host: HostApi): void {
       at: ["tool"],
       icon: "terminal",
       label: () => t("obs.output.view"),
-      match: (target: ActionTarget) => target.kind === "tool" && OUTPUT_TOOLS.has(target.tool),
+      match: (target: ActionTarget) => target.kind === "tool" && isCommandTool(target.tool),
       run: async (target: ActionTarget) => {
         if (target.kind !== "tool") return;
         if (!(await openToolOutput(host, target.session, target.toolUseId))) host.shell.notice(t("obs.output.noTask"));
@@ -139,4 +154,6 @@ export function register(r: Registry, host: HostApi): void {
     extension,
   );
   registerMessageActions(r, host, extension);
+  // The request envelope: read into the open conversation, drawn in the flow and in the details pane.
+  registerEnvelope(r, observed, extension);
 }

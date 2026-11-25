@@ -4,7 +4,7 @@
 //! its manifest, its capability gate, its sandbox, its disclosure, its lifecycle. Harnix neither
 //! reads a package nor runs one — anything here that parsed a manifest would be a second truth
 //! about what an extension may do, and the two would diverge. What is read is one section the
-//! engine has no opinion about, `[[ui]]` ([`packages`]); what is executed is nothing a package
+//! engine has no opinion about, `[[x-harnix-ui]]` ([`packages`]); what is executed is nothing a package
 //! brought.
 //!
 //! What is left for a host to do is the one thing Agix deliberately does not: **receive a file.**
@@ -37,7 +37,7 @@
 //! # What a package's interface is
 //!
 //! Every change to what is installed is followed by a re-read of it (`plugins.install`,
-//! `uninstall`, `enable`, `disable`, `reload`; and once at start). The enabled packages' `[[ui]]`
+//! `uninstall`, `enable`, `disable`, `reload`; and once at start). The enabled packages' `[[x-harnix-ui]]`
 //! modules are published to the page (`cx.ui()`), and their files are served from the package's
 //! own unpacked directory, which the engine says where is: under `/<this id>/ui/<package>/<file>`,
 //! and only from the package's `ui/`. With `[ext.plugins] ui_modules = false` nothing is
@@ -62,7 +62,7 @@ const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Whether installed packages' `[[ui]]` modules load. Off, none does.
+    /// Whether installed packages' `[[x-harnix-ui]]` modules load. Off, none does.
     pub ui_modules: bool,
 }
 
@@ -96,8 +96,10 @@ impl Extension for Plugins {
             .access(Access::device())
             .describe("a one-shot URL to send a package's .zip to")
             .raw(|call, params| async move { upload(&call, &params) });
+        // Every lifecycle call changes what code this process runs: kept in the timeline.
         r.method("install")
             .access(Access::device())
+            .consequential()
             .describe("hand the engine an uploaded package to install")
             .raw({
                 let served = self.served.clone();
@@ -115,6 +117,7 @@ impl Extension for Plugins {
             let served = self.served.clone();
             r.method(name)
                 .access(Access::device())
+                .consequential()
                 .describe("a lifecycle call for the engine, then a re-read of what is installed")
                 .raw(move |call, params| {
                     let served = served.clone();
@@ -200,7 +203,9 @@ async fn install(call: &Call, served: &Served, params: &Value) -> Rpc<Value> {
         }
     }
     let result = call.call("engine.plugin.install", request).await?;
-    // The package is on disk now, so what it contributes is knowable now.
+    // The package is on disk now, so what it contributes is knowable now. The engine installs it
+    // disabled (the result's `enabled` is false) unless its settings say otherwise: the refresh
+    // then lists it but serves none of its interface until `plugins.enable` re-reads again.
     refresh(call.ext(), served).await;
     Ok(result)
 }

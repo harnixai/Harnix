@@ -131,7 +131,7 @@ defineSuite("sessions", { feature: "sessions" }, {
 
     "the permission mode a session was created with cannot be read back":
       async ({ client }) => {
-        // `options.permission_mode` is what the new-session dialog sends, and
+        // `options.settings.permissions.mode` is what the new-session dialog sends, and
         // it decides whether tool calls ask at all — without it the engine
         // uses `AllowAllPermission` and no prompt is ever emitted. It is
         // accepted, and then **nothing reports it**: `engine.session.get` carries
@@ -142,7 +142,7 @@ defineSuite("sessions", { feature: "sessions" }, {
         // gap it is; when `engine.session.get` carries the mode, this should assert
         // the value instead.
         const created = await client.call("harnix.session.create",
-          { options: { permission_mode: "plan" } });
+          { options: { settings: { permissions: { mode: "plan" } } } });
         const info = await client.call("engine.session.get", { session_id: created.session_id });
         assert(info.session_id === created.session_id, "wrong session");
         assert(info.permission_mode === undefined && info.options === undefined,
@@ -151,8 +151,8 @@ defineSuite("sessions", { feature: "sessions" }, {
         // A mode the engine does not know is refused, and the refusal says
         // which option: the engine reads `options` strictly.
         const err = await client.call("harnix.session.create",
-          { options: { permission_mode: "not-a-real-mode" } }).catch((e) => e);
-        assert(err?.code === -32602 && err.data?.invalid_options?.some((o: { field: string }) => o.field === "permission_mode"),
+          { options: { settings: { permissions: { mode: "not-a-real-mode" } } } }).catch((e) => e);
+        assert(err?.code === -32602 && err.data?.invalid_options?.some((o: { field: string }) => o.field === "settings.permissions.mode"),
           `an unknown permission mode was not refused by name: ${JSON.stringify(err)}`);
         await finish(client, created.session_id);
       },
@@ -209,10 +209,11 @@ defineSuite("sessions", { feature: "sessions" }, {
         const again = await client.call("harnix.session.create", { session_id: created.session_id });
         assert(again.session_id === created.session_id, `the same id answered ${again.session_id}`);
         assert(again.existing === true, `a session there already is not said to be: ${JSON.stringify(again)}`);
-        const e = await client.refused("harnix.session.create", { session_id: created.session_id, options: { permission_mode: "plan" } });
+        const e = await client.refused("harnix.session.create", { session_id: created.session_id, options: { settings: { permissions: { mode: "plan" } } } });
         assert(e, "the same id under other options was not refused");
         assert(e.code === -32025, `refused with ${e.code}: ${e.message}`);
-        assert(JSON.stringify(e.data ?? {}).includes("permission_mode"), `the refusal does not say what differs: ${JSON.stringify(e)}`);
+        // The option that differs, by its top-level name: the permission mode is in `settings`.
+        assert(JSON.stringify(e.data?.options_differ ?? []).includes("settings"), `the refusal does not say what differs: ${JSON.stringify(e)}`);
         await finish(client, created.session_id);
       },
 

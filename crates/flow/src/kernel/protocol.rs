@@ -75,9 +75,10 @@ pub fn rule_tool(pattern: &str) -> String {
     }
 }
 
-/// A session's `ask` permission rules for tool patterns, each rule once: every call of those
-/// tools comes to be judged.
-pub fn ask_rules(patterns: &[String]) -> Value {
+/// A session's `ask` permission rules for tool patterns, as the engine's rule strings (a tool's
+/// name, or a namespace for every tool under it), each once: every call of those tools comes to
+/// be judged.
+pub fn ask_rules(patterns: &[String]) -> Vec<String> {
     let mut tools: Vec<String> = vec![];
     for p in patterns {
         let t = rule_tool(p);
@@ -85,12 +86,7 @@ pub fn ask_rules(patterns: &[String]) -> Value {
             tools.push(t);
         }
     }
-    Value::Array(
-        tools
-            .into_iter()
-            .map(|t| serde_json::json!({"source": "session", "behavior": "ask", "tool_name": t}))
-            .collect(),
-    )
+    tools
 }
 
 /// A SKILL.md body without its front matter.
@@ -151,7 +147,9 @@ pub struct TaskContext<'a> {
     /// How the output is handed in.
     pub delivery: Delivery,
     /// The task's executor: a sub-agent task (`kind: agent`) and a task in the main session
-    /// are told so.
+    /// are told so. A sub-agent task that hands in by structured output is told to its
+    /// sub-agent, which the host started; one that hands in with `flow_submit` to the main
+    /// Agent, which hands it to a sub-agent of its own.
     pub executor: Option<&'a Executor>,
     /// How a call no permission speaks for is judged (the flow's `guard`).
     pub guard: Guard,
@@ -186,15 +184,29 @@ pub fn render(t: &TaskContext) -> String {
     if let Some(item) = t.item {
         s.push_str(&format!("- Your item:\n\n```json\n{}\n```\n", pretty(item)));
     }
-    if t.executor.is_some_and(Executor::in_main) {
+    // A sub-agent the host started is told the task itself; the main Agent hands one on when
+    // the host starts none.
+    let host_agent = matches!(t.executor, Some(Executor::Agent { .. })) && t.delivery == Delivery::StructuredOutput;
+    let main_turn = t.executor.is_some_and(|e| e.turn_of_main() || (e.in_main() && !host_agent));
+    if host_agent {
+        s.push_str(
+            "- You are a sub-agent of this run's main agent, started by the flow for this task alone: \
+             do the task yourself. What you hand in is the task's output; nobody reads the rest \
+             of your reply.\n",
+        );
+    }
+    if main_turn {
         s.push_str(
             "- You are this run's main agent: this message is one task of the run, and the other \
              messages of this session belong to other tasks of it.\n",
         );
     }
-    if let Some(Executor::Agent {
-        agent_type, model, ..
-    }) = t.executor
+    if let (Some(Executor::Agent {
+        agent_type,
+        model,
+        provider,
+        ..
+    }), false) = (t.executor, host_agent)
     {
         let mut how = vec![format!(
             "`description: \"{}\"`",
@@ -208,6 +220,9 @@ pub fn render(t: &TaskContext) -> String {
         }
         if let Some(m) = model {
             how.push(format!("`model: \"{m}\"`"));
+        }
+        if let Some(p) = provider {
+            how.push(format!("`provider: \"{p}\"`"));
         }
         s.push_str(&format!(
             "- **This task is a sub-agent's.** Do not do it yourself: call the `Agent` tool once, \
@@ -368,14 +383,7 @@ mod tests {
     fn a_group_is_asked_by_its_namespace() {
         let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let rules = ask_rules(&v(&["Bash", "mcp__db__*", "mcp__db__insert", "Note*", "Bash"]));
-        let names: Vec<&str> = rules
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["tool_name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["Bash", "mcp__db", "mcp__db__insert", "Note"]);
-        assert!(rules.as_array().unwrap().iter().all(|r| r["behavior"] == "ask"));
+        assert_eq!(rules, ["Bash", "mcp__db", "mcp__db__insert", "Note"]);
     }
 
     #[test]
@@ -433,6 +441,37 @@ mod tests {
         let t = render(&c);
         assert!(t.contains("no `subagent_type`") && !t.contains("subagent_type: "), "{t}");
         assert!(t.contains("reply with the result only"), "{t}");
+        assert!(!t.contains("provider"), "{t}");
+    }
+
+    #[test]
+    fn a_sub_agent_the_host_starts_is_told_the_task_itself() {
+        let def = FlowDef::parse(
+            "name: d\nstations: [{id: a, executor: {kind: agent, model: strong, provider: cc}, skill: s, output: {type: object}, exit: [{kind: output}]}]",
+        )
+        .unwrap();
+        let gates = BTreeMap::new();
+        let mut c = ctx(&def, &[], &gates, &[], Delivery::StructuredOutput);
+        c.executor = def.stations[0].executor.as_ref();
+        let t = render(&c);
+        assert!(t.contains("You are a sub-agent of this run's main agent"), "{t}");
+        assert!(t.contains("`StructuredOutput`"), "{t}");
+        for not in ["main agent: this message", "`Agent` tool", "flow_submit", "provider", "description:"] {
+            assert!(!t.contains(not), "{not}: {t}");
+        }
+    }
+
+    #[test]
+    fn a_sub_agent_named_on_a_provider_is_called_with_it() {
+        let def = FlowDef::parse(
+            "name: d\nstations: [{id: a, executor: {kind: agent, model: strong, provider: cc}, skill: s, output: {type: object}, exit: [{kind: output}]}]",
+        )
+        .unwrap();
+        let gates = BTreeMap::new();
+        let mut c = ctx(&def, &[], &gates, &[], Delivery::FlowSubmit);
+        c.executor = def.stations[0].executor.as_ref();
+        let t = render(&c);
+        assert!(t.contains("`model: \"strong\"`, `provider: \"cc\"`"), "{t}");
     }
 
     #[test]

@@ -3,13 +3,15 @@
 //! The engine keeps one text a session adds at the end of its prompt. A session created in a scene
 //! layer has the layer's there already, so a caller does not set it straight on the engine
 //! (`engine.session.setPrompt` is the hub's): the hub keeps the caller's own text in its ledger and
-//! sends the engine the layer's text and the caller's, one after the other. The text replaces the
-//! settings' `prompt_append` for that session — the engine's rule for a session's own text.
+//! sends the engine the layer's blocks and the caller's text after them, each a block of its own
+//! named by who gave it ([`harnix_engine_link::append_blocks`]). They replace the settings'
+//! `prompt_append` for that session — the engine's rule for a session's own text.
 
 use std::sync::Arc;
 
 use harnix_contract::sync::lock;
 use harnix_contract::RpcError;
+use harnix_engine_link::{append_blocks, AppendBlock};
 use serde_json::{json, Value};
 
 use crate::Hub;
@@ -44,10 +46,9 @@ impl Say {
     }
 }
 
-/// The layer's text and the caller's, one after the other; `None` when neither has any.
-fn joined(layer: Option<&str>, own: Option<&str>) -> Option<String> {
-    let parts: Vec<&str> = [layer, own].into_iter().flatten().filter(|t| !t.trim().is_empty()).collect();
-    (!parts.is_empty()).then(|| parts.join("\n\n"))
+/// The blocks as the engine is sent them: none is `None`, back to the settings'.
+fn sent(blocks: Vec<AppendBlock>) -> Option<Vec<AppendBlock>> {
+    (!blocks.is_empty()).then_some(blocks)
 }
 
 impl Hub {
@@ -69,7 +70,8 @@ impl Hub {
             (spaces.layer_of(&key).map(str::to_string), spaces.prompt_of(&key).map(str::to_string))
         };
         let layers = linked.link.scene_layers();
-        let layer_text = layer_id.as_deref().and_then(|id| layers.get(id)).and_then(|l| l.prompt_append());
+        let layer = layer_id.as_deref().and_then(|id| layers.get(id));
+        let layer_text = layer.and_then(|l| l.prompt_append());
         let own = match &append {
             Say::Keep => kept,
             Say::Clear => None,
@@ -78,7 +80,7 @@ impl Hub {
         // Cleared and with no layer text: back to the settings'.
         let sent_append = match append {
             Say::Keep => None,
-            _ => Some(joined(layer_text.as_deref(), own.as_deref())),
+            _ => Some(sent(append_blocks(layer, own.as_deref()))),
         };
         let changed = sent_append.is_some();
         let mut answer = linked.ops().set_prompt(&key.1, sent_append, override_text.sent()).await?;
@@ -99,13 +101,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_engine_is_sent_the_layers_text_then_the_callers() {
-        assert_eq!(joined(Some("layer"), Some("mine")).as_deref(), Some("layer\n\nmine"));
-        assert_eq!(joined(None, Some("mine")).as_deref(), Some("mine"));
-        assert_eq!(joined(Some("layer"), None).as_deref(), Some("layer"));
-        assert_eq!(joined(None, Some("  ")), None);
+    fn a_call_says_set_clear_or_keep() {
         assert_eq!(Say::read(&json!({"append": null}), "append").unwrap(), Say::Clear);
         assert_eq!(Say::read(&json!({}), "append").unwrap(), Say::Keep);
         assert!(Say::read(&json!({"append": 1}), "append").is_err());
+        assert_eq!(sent(Vec::new()), None, "nothing to send is back to the settings'");
     }
 }

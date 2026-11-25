@@ -1,6 +1,6 @@
 //! A child started with a sandbox: on macOS inside `sandbox-exec`, on Linux under Landlock applied
 //! between fork and exec. What a real extension process can reach under it is
-//! `crates/proc/tests/sandbox.rs`.
+//! `crates/pkg-proc/tests/sandbox.rs`.
 
 use std::time::Duration;
 

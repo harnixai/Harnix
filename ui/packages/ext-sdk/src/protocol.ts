@@ -1,5 +1,5 @@
 /**
- * `harnix-ui-bridge@2`: what a package's isolated frame and the shell say to each other.
+ * `harnix-ui-bridge@3`: what a package's isolated frame and the shell say to each other.
  *
  * The shell makes the frame (`sandbox="allow-scripts allow-forms"`, an opaque origin, no network)
  * and, when its page has loaded, hands it one end of a `MessageChannel` — the only window message
@@ -13,7 +13,7 @@
  * this file is the protocol's definition.
  */
 
-export const PROTOCOL = "harnix-ui-bridge@2";
+export const PROTOCOL = "harnix-ui-bridge@3";
 
 /** The shell to a frame it made, once, with the port in `ports[0]`. */
 export interface Connect {
@@ -61,8 +61,8 @@ export interface ErrorData {
   data?: unknown;
 }
 
-/** Where a surface is (a package's manifest, `[[surface]] point`). */
-export type SurfacePoint =
+/** The kernel's points a surface may be on (a package's manifest, `[[surface]] point`). */
+export type KernelSurfacePoint =
   | "space"
   | "space.sidebar"
   | "space.tab"
@@ -70,7 +70,16 @@ export type SurfacePoint =
   | "details.panel"
   | "settings.section"
   | "home.card"
+  | "sidebar.tab"
+  | "conversation.view"
   | "modal";
+
+/** Where a surface is: one of the kernel's, or a point another extension defines
+ *  (`<extension>.<name>`, such as `harnix-app.home.panels`) whose definer takes surfaces. */
+export type SurfacePoint = KernelSurfacePoint | (string & {});
+
+/** The kernel's points whose frame fills its place rather than being sized to its content. */
+export const FILLING_POINTS: readonly KernelSurfacePoint[] = ["space", "space.sidebar", "space.tab", "space.secondary", "details.panel", "sidebar.tab", "conversation.view"];
 
 /** What a frame is: told at `hello`. */
 export interface SurfaceInfo {
@@ -81,7 +90,9 @@ export interface SurfaceInfo {
   id: string;
   /** The interface space it belongs to, for a space's surfaces. */
   space: string | null;
-  /** What it was opened with: a modal's or a secondary panel's params, a details panel's item. */
+  /** What it was opened with: a modal's or a secondary panel's params, a details panel's item, a
+   *  sidebar tab's `SidebarTabParams`, a conversation view's `SessionRef`, and for a panel on
+   *  another extension's page the data part of what that page gives its panels. */
   params: unknown;
   /** Whether the shell sizes the frame to its content: the SDK reports its height. */
   autoHeight: boolean;
@@ -120,6 +131,23 @@ export interface DetailItem {
   [key: string]: unknown;
 }
 
+/** What a `sidebar.tab` surface is opened with: the address or params the opener gave, and the
+ *  session whose right column it is in. */
+export interface SidebarTabParams {
+  /** The `harnix-resource://` address it was opened for; null for a tab opened by its kind. */
+  address: string | null;
+  params: Record<string, unknown>;
+  session: SessionRef | null;
+}
+
+/** What `sidebar.openResource` and `sidebar.openTab` take besides the address or kind. */
+export interface SidebarOpenOptions {
+  /** Handed to the tab as `SidebarTabParams.params`: JSON. */
+  params?: Record<string, unknown>;
+  /** The same content already open is focused rather than opened twice; false opens beside it. */
+  revealIfOpened?: boolean;
+}
+
 /** A key pressed in a frame that is the shell's to act on (see `shellKey`). */
 export interface KeyPress {
   key: string;
@@ -151,10 +179,12 @@ export interface FrameRequests {
   /** A new session, in the package's own space; opened there. */
   "harnix.session.create": { params: { scene?: string; options?: Record<string, unknown> }; result: SessionRef };
   "spaces.switch": { params: { space: string }; result: null };
-  /** Open the right column, on one of the package's space's tabs. */
-  "details.open": { params: { tab?: string }; result: null };
-  /** Show an item of the package's in the right column's details. */
-  "details.show": { params: { item: DetailItem }; result: null };
+  /** Open a resource in the right sidebar: the shell's tab type that claims `address`
+   *  (`harnix-resource://<type>/…`) draws it. Answers the tab's id. */
+  "sidebar.openResource": { params: { address: string; options?: SidebarOpenOptions & { kind?: string } }; result: { tab: string } };
+  /** Open a tab of the right sidebar by its kind: the package's own `sidebar.tab` surface
+   *  (`<id>.<surface id>`), or one of its own space's tabs (`space.tab`), which is selected. */
+  "sidebar.openTab": { params: { kind: string; options?: SidebarOpenOptions }; result: { tab: string } };
   /** Open the package's space's second side panel, with `params` for its frame. */
   "secondary.open": { params: { params?: unknown; title?: string }; result: null };
   "secondary.close": { params: Record<string, never>; result: null };
@@ -217,6 +247,12 @@ export function shellKey(press: KeyPress): "escape" | "new" | "sidebar" | "compo
   if (mod && !press.alt && press.key === "\\") return "sidebar";
   if (mod && !press.alt && press.key === "/") return "composer";
   return null;
+}
+
+/** Whether the shell sizes a point's frame to its content: a card, a dialog or section, and a
+ *  panel on another extension's page (a block in a page has no height of its own). */
+export function sizedToContent(point: SurfacePoint): boolean {
+  return !(FILLING_POINTS as readonly string[]).includes(point);
 }
 
 /** Whether a point's frame is drawn inside one of the shell's dialogs (Escape is the dialog's). */

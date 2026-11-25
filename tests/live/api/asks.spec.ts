@@ -105,7 +105,7 @@ test("a declined question goes back to the model as not answered", TAGS, async (
 });
 
 test("a plan is reviewed: changes asked for stay in plan mode, the next plan is approved", TAGS, async () => {
-  const session_id = await session("reviews-a-plan", { permission_mode: "plan" });
+  const session_id = await session("reviews-a-plan", { settings: { permissions: { mode: "plan" } } });
   try {
     const { turn_id } = await api.call("harnix.session.send", { session_id, message: "Plan a file." });
     const first = (await asked(api, session_id, (e) => e.tool_name === "ExitPlanMode")).params.event;

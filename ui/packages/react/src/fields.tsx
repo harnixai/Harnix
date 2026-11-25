@@ -20,27 +20,7 @@ import { Glyph } from "./glyph";
 import { useT, type Translate } from "./i18n/index";
 import { SettingsRow, useSettingsVersion } from "./settings";
 
-export type FieldType = "toggle" | "select" | "number" | "text" | "secret" | "list" | "rules" | "route" | "json";
-
-/** A provider a `route` field may send to, and the models it names. */
-export interface FieldRoute {
-  provider: string;
-  default_model?: string | null;
-  models?: string[];
-}
-
-/** A column of a `rules` field: text that is not blank, or one of its options. */
-export interface FieldColumn {
-  key: string;
-  type?: "text" | "select";
-  options?: string[];
-  required?: boolean;
-  /** Its heading's text key; the key itself when none. */
-  label?: string;
-  /** A text cell's own shape. `tool`: a permission rule's tool, `Name` or `Name(content)`
-   *  ([`toolPattern`]); edited as the tool and what is in its parentheses. */
-  check?: "tool";
-}
+export type FieldType = "toggle" | "select" | "number" | "text" | "secret" | "list" | "json";
 
 /** Values the page confirms before writing; none listed is every value. */
 export interface FieldRisk {
@@ -65,12 +45,10 @@ export interface FieldDecl {
   optionLabels?: Record<string, string>;
   min?: number;
   max?: number;
-  columns?: FieldColumn[];
   /** What a `text` field offers to pick from; a value not among them is accepted all the same. */
   suggestions?: string[];
-  /** The providers a `route` field offers. Its value is a provider's id (its default model), or
-   *  `{provider, model}`. */
-  routes?: FieldRoute[];
+  /** A `list` whose items are each a permission rule (`tool`): checked by [`toolPattern`]. */
+  check?: "tool";
   risk?: FieldRisk;
   /** The tiers that may write it (a tiered store's). */
   writable?: string[];
@@ -123,53 +101,18 @@ export function checkField(field: FieldDecl, value: unknown): { key: string; var
     case "text":
     case "secret":
       return text(value) ? null : { key: "settings.invalid.text" };
-    case "list":
-      return Array.isArray(value) && value.every(text) ? null : { key: "settings.invalid.list" };
-    case "json":
-      return { key: "settings.invalid.readonly" };
-    case "rules": {
-      if (!Array.isArray(value)) return { key: "settings.invalid.rules", vars: { row: 1 } };
-      const columns = field.columns ?? [];
-      for (const [i, row] of value.entries()) {
-        const bad = { key: "settings.invalid.rules", vars: { row: i + 1 } };
-        if (!row || typeof row !== "object" || Array.isArray(row)) return bad;
-        const cells = row as Record<string, unknown>;
-        if (Object.keys(cells).some((k) => !columns.some((c) => c.key === k))) return bad;
-        for (const column of columns) {
-          const cell = cells[column.key];
-          if (cell === undefined || cell === null) {
-            if (column.required) return bad;
-            continue;
-          }
-          const fits = column.options ? typeof cell === "string" && column.options.includes(cell) : text(cell);
-          if (!fits) return bad;
-          const shape = column.check === "tool" ? toolPattern(cell as string) : null;
-          if (shape) return { key: shape, vars: { row: i + 1 } };
-        }
+    case "list": {
+      if (!Array.isArray(value) || !value.every(text)) return { key: "settings.invalid.list" };
+      if (field.check !== "tool") return null;
+      for (const [i, item] of value.entries()) {
+        const shape = toolPattern(item as string);
+        if (shape) return { key: shape, vars: { row: i + 1 } };
       }
       return null;
     }
-    case "route": {
-      if (text(value)) return null;
-      const route = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-      const ok =
-        route !== null &&
-        text(route.provider) &&
-        (route.model === undefined || route.model === null || text(route.model)) &&
-        Object.keys(route).every((k) => k === "provider" || k === "model");
-      return ok ? null : { key: "settings.invalid.route" };
-    }
+    case "json":
+      return { key: "settings.invalid.readonly" };
   }
-}
-
-/** A route's provider and model; the model is null when it is the provider's default. */
-export function routeOf(value: unknown): { provider: string | null; model: string | null } {
-  if (typeof value === "string") return { provider: value, model: null };
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const route = value as Record<string, unknown>;
-    return { provider: typeof route.provider === "string" ? route.provider : null, model: typeof route.model === "string" ? route.model : null };
-  }
-  return { provider: null, model: null };
 }
 
 /**
@@ -187,18 +130,6 @@ export function toolPattern(text: string): string | null {
   if (!name || !name.split("__").every((s) => /^[A-Za-z0-9_.-]+$/.test(s))) return "settings.invalid.toolName";
   if (open >= 0 && !whole.slice(open + 1, -1).trim()) return "settings.invalid.toolEmpty";
   return null;
-}
-
-/** A tool cell as the tool and what is in its parentheses: `Bash(git push:*)` → `Bash`, `git push:*`. */
-function splitTool(text: string): { tool: string; content: string } {
-  const open = text.indexOf("(");
-  if (open < 0 || !text.endsWith(")")) return { tool: text, content: "" };
-  return { tool: text.slice(0, open), content: text.slice(open + 1, -1) };
-}
-
-/** Not trimmed: a space typed at the end of a command is the start of its next word. */
-function joinTool(tool: string, content: string): string {
-  return content ? `${tool}(${content})` : tool;
 }
 
 /** Whether writing `value` is one the page asks about first. */
@@ -297,8 +228,10 @@ export interface FieldFormProps<D extends FieldDoc> {
   /** After it refused one, other than for a revision that moved on (which the form handles). */
   onFailed?: (error: unknown) => void;
   /** The models an endpoint serves, offered beside the configured ones by a field that offers
-   *  model names (`suggestions`) or routes. */
+   *  model names (`suggestions`). */
   listModels?: ModelLister;
+  /** Fields drawn disabled, by key, with the text key of why (the build lacks what they need). */
+  unavailable?: Record<string, string>;
 }
 
 /**
@@ -358,7 +291,7 @@ function RefreshModels({ testId, fetched }: { testId: string; fetched: ReturnTyp
 type Problem = { key: string; vars?: Record<string, unknown> } | { text: string };
 
 /** The rows for a store's fields, written through it. */
-export function FieldForm<D extends FieldDoc>({ store, section, tier, tierName, header, title, onSaved, onFailed, listModels }: FieldFormProps<D>) {
+export function FieldForm<D extends FieldDoc>({ store, section, tier, tierName, header, title, onSaved, onFailed, listModels, unavailable }: FieldFormProps<D>) {
   const t = useT();
   const version = useSettingsVersion();
   // The store a caller made this render; read through a ref so a new one does not read again.
@@ -491,6 +424,7 @@ export function FieldForm<D extends FieldDoc>({ store, section, tier, tierName, 
             tierName={tierName}
             draft={drafts && field.key in drafts ? { value: drafts[field.key] } : null}
             moved={moved.includes(field.key)}
+            unavailable={unavailable?.[field.key]}
             problem={problems[field.key]}
             confirming={confirming?.key === field.key ? confirming : null}
             commit={(value, confirmed) => commit(field, value, confirmed)}
@@ -527,6 +461,7 @@ function FieldRow({
   tierName,
   draft,
   moved,
+  unavailable,
   problem,
   confirming,
   commit,
@@ -538,6 +473,8 @@ function FieldRow({
   tierName?: (tier: string) => string;
   draft: { value: unknown } | null;
   moved: boolean;
+  /** The text key of why the field cannot be changed in this build. */
+  unavailable?: string;
   problem?: Problem;
   confirming: { value: unknown } | null;
   commit: (value: unknown, confirmed?: boolean) => void;
@@ -547,7 +484,7 @@ function FieldRow({
   const tiered = field.tiers !== undefined && tier !== undefined;
   const own = tiered ? field.tiers![tier!] : undefined;
   const inherited = own === null || own === undefined;
-  const writable = !tiered || !field.writable || field.writable.includes(tier!);
+  const writable = unavailable === undefined && (!tiered || !field.writable || field.writable.includes(tier!));
   // An additive field edits this tier's own rows; the others' apply beside them.
   const additive = tiered && field.additive === true;
   const value = draft ? draft.value : additive ? (own ?? []) : field.effective;
@@ -556,13 +493,13 @@ function FieldRow({
 
   const notes: string[] = [];
   if (field.hint) notes.push(t(field.hint));
-  if (field.type === "route" && !field.routes?.length) notes.push(t("settings.routeNoProviders"));
   if (tiered) {
     if (additive) notes.push(t("settings.additive", { count: others }));
     else notes.push(inherited ? t("settings.inherited") : t("settings.setHere"));
     if (field.source) notes.push(t("settings.sourceTier", { tier: name(field.source) }));
     if (field.withheld) notes.push(t("settings.withheld"));
-    if (!writable) notes.push(t("settings.notWritableHere", { tiers: (field.writable ?? []).map(name).join(", ") }));
+    if (unavailable !== undefined) notes.push(t(unavailable));
+    else if (!writable) notes.push(t("settings.notWritableHere", { tiers: (field.writable ?? []).map(name).join(", ") }));
   }
   if (draft) notes.push(t("settings.draft", { value: shown(t, field, field.effective) }));
   if (moved) notes.push(t("settings.changedElsewhere"));
@@ -597,7 +534,7 @@ function FieldRow({
           ) : undefined
         }
       >
-        {field.type === "list" || field.type === "rules" ? null : <Control field={field} value={value} disabled={!writable} commit={commit} />}
+        {field.type === "list" ? null : <Control field={field} value={value} disabled={!writable} commit={commit} />}
         {tiered && !inherited && writable ? (
           <button type="button" className="btn sm outline" data-testid={`settings-${field.key}-clear`} title={t("settings.clearHint")} onClick={() => commit(null)}>
             {t("settings.clear")}
@@ -609,7 +546,7 @@ function FieldRow({
           </button>
         ) : null}
       </SettingsRow>
-      {field.type === "list" || field.type === "rules" ? (
+      {field.type === "list" ? (
         <div className="srow-wide" data-setting={field.key}>
           <Control field={field} value={value} disabled={!writable} commit={commit} />
         </div>
@@ -640,11 +577,7 @@ function shown(t: Translate, field: FieldDecl, value: unknown): string {
   if (field.type === "secret") return String(value);
   if (field.type === "toggle") return value ? t("settings.on") : t("settings.off");
   if (field.type === "select" && typeof value === "string") return optionName(t, field, value);
-  if (Array.isArray(value)) return field.type === "rules" ? t("settings.rulesCount", { count: value.length }) : value.join(", ");
-  if (field.type === "route") {
-    const { provider, model } = routeOf(value);
-    return model ? `${provider} · ${model}` : String(provider);
-  }
+  if (Array.isArray(value)) return value.join(", ");
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
@@ -684,10 +617,6 @@ function Control({ field, value, disabled, commit }: { field: FieldState; value:
       return <ListControl key={JSON.stringify(value ?? null)} testId={testId} value={value} disabled={disabled} commit={commit} />;
     case "json":
       return <code data-testid={testId}>{value === null || value === undefined ? t("common.none") : JSON.stringify(value)}</code>;
-    case "rules":
-      return <RulesControl key={JSON.stringify(value ?? null)} testId={testId} field={field} value={value} disabled={disabled} commit={commit} />;
-    case "route":
-      return <RouteControl key={JSON.stringify(value ?? null)} testId={testId} field={field} value={value} disabled={disabled} commit={commit} />;
   }
 }
 
@@ -729,52 +658,6 @@ function Suggestions({ id, names }: { id: string; names: readonly string[] }) {
         <option key={name} value={name} />
       ))}
     </datalist>
-  );
-}
-
-/**
- * A provider, picked from the ones configured, and a model of it: typed or picked from the ones it
- * names, blank for its default. Written as the provider's id alone when the model is its default.
- */
-function RouteControl({ testId, field, value, disabled, commit }: { testId: string; field: FieldState; value: unknown; disabled: boolean; commit: (value: unknown) => void }) {
-  const t = useT();
-  const list = useId();
-  const routes = field.routes ?? [];
-  const { provider, model } = routeOf(value);
-  const [text, setText] = useState(model ?? "");
-  const known = routes.find((r) => r.provider === provider);
-  const fetched = useFetchedModels(provider ?? undefined);
-  const models = joined(known?.models ?? [], fetched.names);
-  const ids = routes.map((r) => r.provider);
-  // A provider the options lack (gone since, or written by hand), or none: shown as it is.
-  const extra = provider === null ? [""] : ids.includes(provider) ? [] : [provider];
-  const to = (provider: string, model: string) => (model ? { provider, model } : provider);
-  return (
-    <span className="settings-route">
-      <select data-testid={testId} disabled={disabled || !routes.length} value={provider ?? ""} onChange={(e) => commit(e.target.value)}>
-        {[...extra, ...ids].map((id) => (
-          <option key={id} value={id} disabled={!ids.includes(id)}>
-            {id === "" ? t("common.none") : id}
-          </option>
-        ))}
-      </select>
-      <input
-        type="text"
-        data-testid={`${testId}-model`}
-        disabled={disabled || provider === null}
-        value={text}
-        placeholder={known?.default_model ?? t("settings.routeDefaultModel")}
-        list={models.length ? list : undefined}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={() => {
-          const next = text.trim();
-          if (provider === null || next === (model ?? "")) return;
-          commit(to(provider, next));
-        }}
-      />
-      {models.length ? <Suggestions id={list} names={models} /> : null}
-      {disabled ? null : <RefreshModels testId={testId} fetched={fetched} />}
-    </span>
   );
 }
 
@@ -822,101 +705,6 @@ function ListControl({ testId, value, disabled, commit }: { testId: string; valu
       <div className="hint">{t("settings.listHint")}</div>
     </>
   );
-}
-
-/** Rows of the field's columns, edited here and written together. */
-function RulesControl({ testId, field, value, disabled, commit }: { testId: string; field: FieldState; value: unknown; disabled: boolean; commit: (value: unknown) => void }) {
-  const t = useT();
-  const columns = field.columns ?? [];
-  const start = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
-  const [rows, setRows] = useState<Record<string, unknown>[]>(start);
-  const change = (i: number, key: string, cell: string) =>
-    setRows(rows.map((row, at) => (at === i ? cleaned({ ...row, [key]: cell }) : row)));
-  const blank = (): Record<string, unknown> =>
-    Object.fromEntries(columns.filter((c) => c.required && c.options?.length).map((c) => [c.key, c.options![0]]));
-  return (
-    <div className="settings-rules" data-testid={testId}>
-      <table>
-        <thead>
-          <tr>
-            {columns.map((c) => (
-              <th key={c.key}>{c.label ? t(c.label) : c.key}</th>
-            ))}
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, i) => (
-            <tr key={i} data-row={i}>
-              {columns.map((c) => (
-                <td key={c.key}>
-                  {c.options ? (
-                    <select disabled={disabled} value={String(row[c.key] ?? "")} onChange={(e) => change(i, c.key, e.target.value)}>
-                      {c.required ? null : <option value="">{t("common.none")}</option>}
-                      {c.options.map((o) => (
-                        <option key={o} value={o}>
-                          {o}
-                        </option>
-                      ))}
-                    </select>
-                  ) : c.check === "tool" ? (
-                    <ToolCell disabled={disabled} value={String(row[c.key] ?? "")} onChange={(cell) => change(i, c.key, cell)} />
-                  ) : (
-                    <input type="text" disabled={disabled} value={String(row[c.key] ?? "")} onChange={(e) => change(i, c.key, e.target.value)} />
-                  )}
-                </td>
-              ))}
-              <td>
-                <button type="button" className="btn sm ghost" disabled={disabled} data-testid="settings-rule-remove" onClick={() => setRows(rows.filter((_, at) => at !== i))}>
-                  {t("common.remove")}
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {!rows.length ? <div className="hint">{t("settings.rulesEmpty")}</div> : null}
-      <div className="settings-rules-actions">
-        <button type="button" className="btn sm outline" disabled={disabled} data-testid="settings-rule-add" onClick={() => setRows([...rows, blank()])}>
-          {t("common.add")}
-        </button>
-        {!same(rows, start) ? (
-          <button type="button" className="btn sm primary" disabled={disabled} data-testid="settings-rules-apply" onClick={() => commit(rows.map((row) => trimmed(row, columns)))}>
-            {t("common.save")}
-          </button>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-/** A permission rule's tool, edited as the tool's name and the path, command or URL pattern its
- *  parentheses hold — the same pair a flow's permission writes as `tools` and `paths`/`commands`. */
-function ToolCell({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (cell: string) => void }) {
-  const t = useT();
-  const { tool, content } = splitTool(value);
-  return (
-    <span className="settings-rule-tool">
-      <input type="text" data-testid="settings-rule-tool" disabled={disabled} placeholder="Bash" value={tool} onChange={(e) => onChange(joinTool(e.target.value, content))} />
-      <input type="text" data-testid="settings-rule-content" disabled={disabled} placeholder={t("settings.ruleContent")} title={t("settings.ruleContentHint")} value={content} onChange={(e) => onChange(joinTool(tool, e.target.value))} />
-    </span>
-  );
-}
-
-/** A row as it is written: its text without the spaces around it, a tool's inside its parentheses too. */
-function trimmed(row: Record<string, unknown>, columns: FieldColumn[]): Record<string, unknown> {
-  const trim = (key: string, v: unknown): unknown => {
-    if (typeof v !== "string") return v;
-    if (columns.find((c) => c.key === key)?.check !== "tool") return v.trim();
-    const { tool, content } = splitTool(v.trim());
-    return joinTool(tool.trim(), content.trim());
-  };
-  return cleaned(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, trim(k, v)])));
-}
-
-/** A row without its empty cells: an optional column left empty is not written. */
-function cleaned(row: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(row).filter(([, v]) => v !== "" && v !== null && v !== undefined));
 }
 
 /** For a section that only declares fields: its form, on the store it names or this browser's. */

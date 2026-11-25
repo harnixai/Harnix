@@ -20,7 +20,7 @@
  * cron that is never due, a zone it does not know: `INVALID_PARAMS`, shown where it applies).
  */
 
-import type { ScheduleTiming } from "@harnix/core";
+import type { ScheduleTiming } from "./generated/schedule";
 import { t } from "@harnix/react";
 
 import { formatWhen, isTime, localZone, momentOf, wallClockOf } from "./time";

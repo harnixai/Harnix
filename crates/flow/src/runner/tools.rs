@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::host::{Note, SessionId, ToolSpec};
 use super::state::Binding;
 use super::Runner;
-use crate::kernel::run::Actor;
+use crate::kernel::run::{Actor, Correlation};
 use crate::kernel::FlowError;
 
 pub const TOOL_STATE: &str = "flow_state";
@@ -57,6 +57,12 @@ impl FlowTools {
 
     /// Answer a call of `tool` from the session `session` (the id the host got from `open`).
     pub async fn call(&self, session: &SessionId, tool: &str, input: Value) -> ToolReply {
+        self.call_in(session, None, tool, input).await
+    }
+
+    /// [`FlowTools::call`], made in the session's turn `turn` when the host knows it: what the
+    /// call changes says, in the run's history, which turn it came from.
+    pub async fn call_in(&self, session: &SessionId, turn: Option<&str>, tool: &str, input: Value) -> ToolReply {
         let Some(rn) = super::upgrade(&self.runner) else {
             return ToolReply::error("the flow runner has stopped");
         };
@@ -68,7 +74,7 @@ impl FlowTools {
         };
         match tool {
             TOOL_STATE => state(&rn, &b).await,
-            TOOL_SUBMIT => submit(&rn, &b, session, input).await,
+            TOOL_SUBMIT => submit(&rn, &b, session, turn, input).await,
             TOOL_PROPOSE => propose(&rn, &b, session, input).await,
             other => ToolReply::error(format!("no flow tool `{other}`")),
         }
@@ -165,11 +171,12 @@ async fn state(rn: &Runner, b: &Binding) -> ToolReply {
     ToolReply::text(pretty(&state))
 }
 
-async fn submit(rn: &std::sync::Arc<Runner>, b: &Binding, session: &SessionId, input: Value) -> ToolReply {
+async fn submit(rn: &std::sync::Arc<Runner>, b: &Binding, session: &SessionId, turn: Option<&str>, input: Value) -> ToolReply {
     let output = input.get("output").cloned().unwrap_or(Value::Null);
+    let from = turn.map(Correlation::turn).unwrap_or_default();
     let result = rn
         .engine()
-        .submit(&b.run, &b.station, &b.task, &b.token, output, Actor::agent(session.clone()))
+        .submit_from(&b.run, &b.station, &b.task, &b.token, output, Actor::agent(session.clone()), &from)
         .await;
     match result {
         Ok(o) => {

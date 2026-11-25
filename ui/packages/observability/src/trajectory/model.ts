@@ -351,3 +351,138 @@ export function zoomed(shown: [number, number], whole: [number, number], at: num
 export function placeOf(t: number, [from, to]: [number, number]): number {
   return Math.min(Math.max((t - from) / Math.max(to - from, 1), 0), 1);
 }
+
+/* ── the cache ────────────────────────────────────────────────────────── */
+
+/** A system block as far as the cache is concerned: where it came from, its words, and whether it carries a cache marker. */
+export interface CacheBlock {
+  source?: string | null;
+  text?: string;
+  cache?: unknown;
+}
+
+/** Where a call's cached prefix stops matching the call before. */
+export interface CacheBreak {
+  /** The first system block that differs, from 1. */
+  block: number;
+  /** Its source, or `#N` when the recording names none. */
+  source: string;
+}
+
+/**
+ * Where the cache is invalidated between two calls' system blocks: compared by position, the first
+ * block that differs (or is added or taken away), when a block from there on carries a cache marker
+ * (a marker before it still holds). Null when the blocks match, or no marker sits at or after the change.
+ */
+export function cacheBreak(before: readonly CacheBlock[], after: readonly CacheBlock[]): CacheBreak | null {
+  const length = Math.max(before.length, after.length);
+  let at = -1;
+  for (let i = 0; i < length; i += 1) {
+    const a = before[i];
+    const b = after[i];
+    if (!a || !b || (a.text ?? "") !== (b.text ?? "") || (a.source ?? null) !== (b.source ?? null)) {
+      at = i;
+      break;
+    }
+  }
+  if (at < 0) return null;
+  const marked = [...before.slice(at), ...after.slice(at)].some((block) => block.cache != null);
+  if (!marked) return null;
+  const named = after[at] ?? before[at]!;
+  return { block: at + 1, source: named.source ?? `#${at + 1}` };
+}
+
+/* ── a turn's calls over time ─────────────────────────────────────────── */
+
+/** Whose a call is: the session's own loop, a sub-agent's, or a call beside the turn (compaction, memory, a title). */
+export type CallKind = "own" | "agent" | "side";
+
+/** One call on a turn's timeline: its place in the turn and the input it sent, split by how the cache served it. */
+export interface TurnPoint {
+  call: CallSummary;
+  /** The call's place in the turn, from 0, in recording order. */
+  x: number;
+  kind: CallKind;
+  /** Input tokens not from the cache. */
+  fresh: number;
+  /** Input tokens read from the cache. */
+  read: number;
+  /** Input tokens written to the cache. */
+  write: number;
+  /** The three, summed. */
+  total: number;
+}
+
+/** What happened at a call: compaction, the provider changing, the cache's prefix breaking. */
+export interface TurnMarker {
+  kind: "compact" | "switch" | "cache";
+  /** The point's place, the same as `TurnPoint.x`. */
+  x: number;
+  call: CallSummary;
+  /** `switch`: the provider before; `cache`: the first system block that differs. */
+  from?: string;
+  block?: string;
+}
+
+export interface TurnTimeline {
+  points: TurnPoint[];
+  markers: TurnMarker[];
+  /** The tallest stack, for the axis; at least 1. */
+  max: number;
+}
+
+export function kindOf(call: CallSummary): CallKind {
+  return call.parent_session_id ? "agent" : call.purpose ? "side" : "own";
+}
+
+/** A call's input in three parts, the way the usage tab splits it. */
+export function inputOf(usage: CallSummary["usage"]): { fresh: number; read: number; write: number } {
+  return { fresh: usage?.input_tokens ?? 0, read: usage?.cache_read_input_tokens ?? 0, write: usage?.cache_creation_input_tokens ?? 0 };
+}
+
+/**
+ * Where the cache broke between two own calls, from what a row knows of them: the system blocks'
+ * fingerprints stand for their text, every block counts as marked, and the later call must have
+ * written to the cache (a prefix that broke is rewritten). Null when the blocks match or nothing was written.
+ */
+export function callCacheBreak(before: CallSummary, after: CallSummary): CacheBreak | null {
+  if ((after.usage?.cache_creation_input_tokens ?? 0) <= 0) return null;
+  const blocks = (call: CallSummary): CacheBlock[] => call.input.system.map((b) => ({ source: b.source, text: b.digest ?? `${b.chars}`, cache: true }));
+  return cacheBreak(blocks(before), blocks(after));
+}
+
+/**
+ * A turn's calls — its own, the sub-agents' and the ones beside it — in recording order, each with
+ * its input split by cache, and the events among them: a compaction (`purpose: "compact"`), a
+ * provider that differs from the session's call before, and the cache breaking between two own
+ * loop calls. Null when the turn has no calls.
+ */
+export function turnTimeline(group: TurnGroup): TurnTimeline | null {
+  const all = [...group.calls, ...group.aux, ...group.agents.flatMap((a) => a.calls)].sort((a, b) => a.index - b.index);
+  if (!all.length) return null;
+  const points: TurnPoint[] = all.map((call, x) => {
+    const parts = inputOf(call.usage);
+    return { call, x, kind: kindOf(call), ...parts, total: parts.fresh + parts.read + parts.write };
+  });
+  const markers: TurnMarker[] = [];
+  let prevOwn: CallSummary | null = null;
+  let prevLoop: CallSummary | null = null;
+  for (const point of points) {
+    const { call } = point;
+    if (call.purpose === "compact" || call.purpose === "compaction") markers.push({ kind: "compact", x: point.x, call });
+    if (point.kind === "agent") continue;
+    if (prevOwn && prevOwn.provider !== call.provider) markers.push({ kind: "switch", x: point.x, call, from: prevOwn.provider });
+    prevOwn = call;
+    if (point.kind !== "own") continue;
+    const broke = prevLoop ? callCacheBreak(prevLoop, call) : null;
+    if (broke) markers.push({ kind: "cache", x: point.x, call, block: broke.source });
+    prevLoop = call;
+  }
+  return { points, markers, max: Math.max(1, ...points.map((p) => p.total)) };
+}
+
+/** The turn a call belongs to: among its own calls, the side calls or a sub-agent's. */
+export function turnOfCall(groups: readonly TurnGroup[], index: number | null): TurnGroup | null {
+  if (index == null) return null;
+  return groups.find((g) => g.calls.some((c) => c.index === index) || g.aux.some((c) => c.index === index) || g.agents.some((a) => a.calls.some((c) => c.index === index))) ?? null;
+}

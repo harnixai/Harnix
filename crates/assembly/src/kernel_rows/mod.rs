@@ -7,6 +7,7 @@
 //! Everything not named anywhere is refused — the table is an allow-list, so a new method is
 //! unreachable until someone writes it down (concept §3.4).
 
+mod bundle;
 mod hello;
 mod ui;
 
@@ -22,6 +23,7 @@ use serde_json::{json, Value};
 
 use crate::gate::{Behind, Diagnostics};
 
+pub(crate) use bundle::{profile_value, Bundle};
 pub(crate) use hello::Hello;
 pub(crate) use ui::{UiModules, UiTopic, UI};
 
@@ -40,7 +42,7 @@ impl Handler for Answer {
 
 /// `harnix.bulk.upload {name?, bytes?}`: a one-shot upload grant. What is too large for a frame
 /// — an attachment — goes over HTTP with the token, and the turn names the path it landed at.
-struct BulkUpload(Arc<OnceLock<Arc<crate::host::seat::HostUploads>>>);
+struct BulkUpload(Arc<OnceLock<Arc<harnix_host::seat::HostUploads>>>);
 
 #[async_trait::async_trait]
 impl Handler for BulkUpload {
@@ -115,7 +117,7 @@ where
 pub fn table(behind: &Behind) -> RouteTable {
     let mut hub_rows: Vec<Row> = Vec::new();
     let mut engine_rows: Vec<Row> = Vec::new();
-    for row in Hub::rows(&behind.hub) {
+    for row in Hub::rows(&behind.hub, harnix_engine::PASSTHROUGH) {
         let (owner, row) = hub_row(row);
         match owner {
             Owner::Engine => engine_rows.push(row),
@@ -145,6 +147,8 @@ pub fn table(behind: &Behind) -> RouteTable {
         // Every extension, and why one does nothing: what a person asks first.
         Row::method("harnix.extensions", Access::device().with_extensions(), answer(|d, _| d.list())),
         Row::method("harnix.diagnostics", Access::device().with_extensions(), answer(|d, _| d.report())),
+        // Everything a bug report needs, as one JSON, secrets as references and paths as hashes.
+        Row::method("harnix.diagnostics.bundle", Access::device().consequential(), Arc::new(Bundle(behind.diagnostics.clone()))),
         // Each extension's log: what this process logged as one extension's. Lines can say more
         // than a person meant a package to read, so it is for an extension granted to look into
         // the process; a device reads it through `observability.extensions.log`.
@@ -187,7 +191,8 @@ pub fn table(behind: &Behind) -> RouteTable {
 mod tests {
     use harnix_authz::Audit;
     use harnix_contract::Subject;
-    use harnix_hub::{ENGINE_REFUSALS, HUB_OWNED};
+    use harnix_engine::PASSTHROUGH;
+    use harnix_engine_link::RowAccess;
     use harnix_kernel::Dispatch;
     use harnix_router::Router;
 
@@ -212,7 +217,7 @@ mod tests {
     fn credential_and_endpoint_methods_are_refused() {
         let table = table(&Behind::default());
         let grants = harnix_kernel::GrantTable::new();
-        let names = ENGINE_REFUSALS.iter().map(|(m, _, _)| m).chain(HUB_OWNED.iter().map(|(m, _)| m));
+        let names = PASSTHROUGH.iter().filter(|r| matches!(r.access, RowAccess::Refused { .. } | RowAccess::HubOwned(_))).map(|r| &r.name);
         for method in names {
             assert!(
                 !table.reachable(&device(), &grants).contains(method),
@@ -246,7 +251,7 @@ mod tests {
     #[test]
     fn the_hubs_own_methods_cannot_be_listed() {
         let table = table(&Behind::default());
-        for (method, _) in HUB_OWNED {
+        for method in PASSTHROUGH.iter().filter(|r| matches!(r.access, RowAccess::HubOwned(_))).map(|r| r.name) {
             assert!(table.check_listed(method).is_err(), "{method} could be listed");
         }
     }

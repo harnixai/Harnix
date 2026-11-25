@@ -1,5 +1,6 @@
 /** A host for the tests: it answers calls by method, records them, and offers the few members the pages reach. */
 
+import { parseSessionEvent } from "@harnix/core";
 import type { HostApi } from "@harnix/react";
 
 export interface Scripted {
@@ -7,6 +8,8 @@ export interface Scripted {
   calls: { method: string; params: unknown }[];
   settle(sessionId: string): void;
   push(topic: string, value: unknown): void;
+  /** A session event as the host hands one on: the engine's frame, and the reading of it. */
+  event(sessionId: string, raw: unknown): void;
   /** What `host.conversation.show` was asked, and what `host.session.open` was asked. */
   shown: string[];
   opened: { instance: string; sessionId: string; options?: unknown }[];
@@ -17,6 +20,7 @@ export function scripted(answer: (method: string, params: unknown) => unknown, o
   const calls: Scripted["calls"] = [];
   const settled = new Set<(e: { session_id: string }) => void>();
   const topics = new Map<string, Set<(value: unknown) => void>>();
+  const listeners = new Set<{ sessionId: string; fn: (e: unknown) => void }>();
   const shown: string[] = [];
   const opened: Scripted["opened"] = [];
   const out: Scripted = {
@@ -26,6 +30,7 @@ export function scripted(answer: (method: string, params: unknown) => unknown, o
     confirmed: true,
     settle: (sessionId) => settled.forEach((fn) => fn({ session_id: sessionId })),
     push: (topic, value) => topics.get(topic)?.forEach((fn) => fn(value)),
+    event: (sessionId, raw) => listeners.forEach((l) => l.sessionId === sessionId && l.fn({ raw, parsed: parseSessionEvent(raw), trust: "product" })),
     host: {
       call: async (method: string, params: unknown) => {
         calls.push({ method, params });
@@ -43,7 +48,11 @@ export function scripted(answer: (method: string, params: unknown) => unknown, o
           settled.add(fn);
           return () => settled.delete(fn);
         },
-        onSessionEvent: () => () => undefined,
+        onSessionEvent: (ref: { sessionId: string }, fn: (e: unknown) => void) => {
+          const l = { sessionId: ref.sessionId, fn };
+          listeners.add(l);
+          return () => listeners.delete(l);
+        },
         onHostEvent: () => () => undefined,
       },
       defaults: { instance: "main", space: "sessions" },

@@ -64,13 +64,15 @@ pub struct HelloEngine {
     pub has_credentials: bool,
     /// What a session can be switched to; null when the engine could not say.
     pub providers: Option<EngineProviders>,
+    /// The optional engine features this build was compiled with (`"otel"`: OTLP export).
+    pub features: Vec<String>,
     /// `engine.daemon.status`'s answer, as the engine gave it.
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub status: Value,
 }
 
 /// The engine's model providers as `hello` tells them: their models only, nothing of how each is
-/// reached.
+/// reached. `default_provider` is where a session goes when it names none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EngineProviders {
@@ -78,12 +80,15 @@ pub struct EngineProviders {
     pub default_provider: Option<String>,
 }
 
-/// One provider's default model and the others it allows.
+/// One provider's default model and the others it allows, and whether the engine has a key for
+/// it (never the key).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProviderModels {
     pub default_model: Option<String>,
     pub models: Vec<String>,
+    #[serde(default)]
+    pub credential_present: bool,
 }
 
 /// Whose engine an instance runs, as the wire says it: `product` is one the product started or
@@ -791,6 +796,11 @@ pub struct TurnOutcome {
     pub stop_reason: Value,
     #[cfg_attr(feature = "ts", ts(type = "Usage | null"))]
     pub usage: Value,
+    /// `usage` split three ways — the turn's own calls, its side calls, its sub-agents' — when the
+    /// engine splits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "TurnUsageBreakdown"))]
+    pub usage_breakdown: Option<Value>,
     /// The answer's text, up to the hub's ceiling; `text_truncated` past it, the whole of it in
     /// the transcript.
     pub text: String,
@@ -825,6 +835,265 @@ pub struct TurnSettled {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub outcome: Option<TurnOutcome>,
+}
+
+/* ── what a turn and a task came to ────────────────────────────────────── */
+//
+// The records the hub makes as turns settle and tasks finish, for an observer granted
+// `sessions.observe`: names, counts, sizes and times, keyed by `(instance, session_id, turn_id)` as
+// every call made for the turn is. Nothing anyone said is in them: no text, no tool input or
+// output, no prompt.
+
+/// One model call of a turn.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct StepRecord {
+    /// The engine's count of the turn's calls, from 0.
+    pub step: u64,
+    /// From its first start to its end by the hub's clock, resends included; absent when its
+    /// start went unheard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ms: Option<u64>,
+    /// How many times it was sent: more than one when the engine resent it.
+    pub attempts: u32,
+    /// What this call used.
+    #[cfg_attr(feature = "ts", ts(type = "Usage | null"))]
+    pub usage: Value,
+    /// The provider and model that served it, when the call was routed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub model: Option<String>,
+}
+
+impl StepRecord {
+    pub fn new(step: u64) -> Self {
+        Self { step, attempts: 1, ..Self::default() }
+    }
+}
+
+/// One tool call of a turn: which tool, whether it failed, how long it took.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ToolRecord {
+    /// The call's `tool_use_id`.
+    pub id: String,
+    pub name: String,
+    /// Absent while it had no result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub is_error: Option<bool>,
+    /// From the call to its result by the hub's clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ms: Option<u64>,
+}
+
+impl ToolRecord {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self { id: id.into(), name: name.into(), ..Self::default() }
+    }
+}
+
+/// One compaction in a turn: the conversation's size before and after, as the engine estimated it.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CompactRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tokens_before: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tokens_after: Option<u64>,
+}
+
+impl CompactRecord {
+    pub fn new(tokens_before: Option<u64>, tokens_after: Option<u64>) -> Self {
+        Self { tokens_before, tokens_after }
+    }
+}
+
+/// A model call that went to another provider than the call before it: `task` is the kind of call.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ProviderSwitch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub task: Option<String>,
+}
+
+impl ProviderSwitch {
+    pub fn new(from: Option<String>, to: Option<String>, task: Option<String>) -> Self {
+        Self { from, to, task }
+    }
+}
+
+/// How a turn that failed failed: the error's code, and the engine's word for its kind when it
+/// gave one. Never its message.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TurnErrorRecord {
+    /// Absent for a failure only a watcher was told of, which says its kind and no code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub kind: Option<String>,
+}
+
+impl TurnErrorRecord {
+    pub fn new(code: Option<i32>, kind: Option<String>) -> Self {
+        Self { code, kind }
+    }
+}
+
+/// One turn, as the hub saw it from its start to its settling.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TurnRecord {
+    pub instance: String,
+    pub session_id: String,
+    pub turn_id: String,
+    /// The space the session belongs to.
+    pub space: String,
+    /// The scene layer it was created in, when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub scene_layer: Option<String>,
+    /// The project it works in, when the hub has read it: a path on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub project_root: Option<String>,
+    /// Who the turn is on behalf of: `ext:<id>` for the outermost extension of the calls that sent
+    /// it, `device` for a person, `kernel` for the process itself; absent for a turn the engine
+    /// started (`initiator` says why, when it says).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub initiator: Option<String>,
+    /// When it started and settled, in ms since the epoch by the hub's clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub started_ms: Option<u64>,
+    pub ended_ms: u64,
+    /// As the engine said when the turn completed; absent when the hub heard no completion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub stop_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub api_calls: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tool_calls: Option<u64>,
+    /// Every model call of the turn, its sub-agents' and side calls' among them: the completion's
+    /// when there was one, else the sum of the steps heard.
+    #[cfg_attr(feature = "ts", ts(type = "Usage | null"))]
+    pub usage: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "TurnUsageBreakdown"))]
+    pub usage_breakdown: Option<Value>,
+    /// The context its last call sent, by the provider's count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub context_tokens: Option<u64>,
+    pub steps: Vec<StepRecord>,
+    pub tools: Vec<ToolRecord>,
+    pub compactions: Vec<CompactRecord>,
+    pub provider_switches: Vec<ProviderSwitch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub error: Option<TurnErrorRecord>,
+    /// The hub did not hear the whole turn — its link went away, or its frames were dropped and
+    /// the turn was found over afterwards: the steps and tools may be short, the totals are still
+    /// the engine's when it said them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
+}
+
+impl TurnRecord {
+    pub fn new(instance: impl Into<String>, session_id: impl Into<String>, turn_id: impl Into<String>) -> Self {
+        Self { instance: instance.into(), session_id: session_id.into(), turn_id: turn_id.into(), ..Self::default() }
+    }
+}
+
+/// One task of a session that finished: work that outlives the turn that started it, and belongs
+/// to no turn.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TaskRecord {
+    pub instance: String,
+    pub session_id: String,
+    pub task_id: String,
+    /// The space the session belongs to.
+    pub space: String,
+    /// The engine's word for what it is (`agent`, `shell`, ...) and for how it ended.
+    pub kind: String,
+    pub status: String,
+    /// A sub-agent's own session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agent_session: Option<String>,
+    /// The tool call that started it, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tool_use_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub model: Option<String>,
+    /// What its own model calls used; `null` for a task that makes none.
+    #[cfg_attr(feature = "ts", ts(type = "Usage | null"))]
+    pub usage: Value,
+    /// How long it ran, by the engine's clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ms: Option<u64>,
+    /// When the hub heard it finish, in ms since the epoch.
+    pub ended_ms: u64,
+}
+
+impl TaskRecord {
+    pub fn new(instance: impl Into<String>, session_id: impl Into<String>, task_id: impl Into<String>) -> Self {
+        Self { instance: instance.into(), session_id: session_id.into(), task_id: task_id.into(), ..Self::default() }
+    }
+}
+
+/// How many records an observer of sessions may fall behind by before the oldest it has not read
+/// are dropped, and it is told how many.
+pub const RECORDS_CAPACITY: usize = 1024;
+
+/// One record an observer of sessions is fed.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "record", rename_all = "snake_case")]
+pub enum SessionRecord {
+    /// A turn settled; made before its `harnix.turn_settled` frame is sent.
+    Turn(TurnRecord),
+    /// A task finished.
+    Task(TaskRecord),
 }
 
 /// `harnix.queue`: the queue's whole value.
@@ -1097,16 +1366,16 @@ pub struct ModelChoice {
     #[cfg_attr(feature = "ts", ts(optional, type = "string | null"))]
     pub effort: Option<Option<String>>,
     /// The session's own thinking switch: `auto`, `off` or `on`; `null` gives it back to the
-    /// settings' `model.thinking_mode`.
+    /// settings' `model.thinking`.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "double_option")]
     #[cfg_attr(feature = "ts", ts(optional, type = "string | null"))]
-    pub thinking_mode: Option<Option<String>>,
+    pub thinking: Option<Option<String>>,
 }
 
 impl ModelChoice {
     /// Whether it says anything to change.
     pub fn is_empty(&self) -> bool {
-        self.model.is_none() && self.provider.is_none() && self.effort.is_none() && self.thinking_mode.is_none()
+        self.model.is_none() && self.provider.is_none() && self.effort.is_none() && self.thinking.is_none()
     }
 }
 
@@ -1457,6 +1726,22 @@ pub struct ExtensionLogLine {
     pub target: String,
     /// The message, then its other fields as `name=value`; cut short.
     pub message: String,
+    /// The call of the extension's method it was logged in, by this process's id for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub call_id: Option<String>,
+    /// The session whose turn it was logged in: the root session, for a delegate's tool call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub session_id: Option<String>,
+    /// That session's turn, by the id the host gave it (the engine's recordings name it too).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub turn_id: Option<String>,
+    /// The model's tool use of the extension's tool it was logged in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tool_use_id: Option<String>,
 }
 
 /// How many lines one extension has kept.
@@ -1494,11 +1779,11 @@ mod tests {
     #[test]
     fn a_session_model_change_tells_left_out_from_given_back() {
         let read = |v: serde_json::Value| serde_json::from_value::<SessionModelParams>(v).unwrap();
-        let both = read(json!({"session_id": "s", "model": "m", "effort": "high", "thinking_mode": null, "space": "chat"}));
-        assert_eq!(both.choice, ModelChoice { model: Some("m".into()), provider: None, effort: Some(Some("high".into())), thinking_mode: Some(None) });
+        let both = read(json!({"session_id": "s", "model": "m", "effort": "high", "thinking": null, "space": "chat"}));
+        assert_eq!(both.choice, ModelChoice { model: Some("m".into()), provider: None, effort: Some(Some("high".into())), thinking: Some(None) });
         assert_eq!(both.space.as_deref(), Some("chat"));
         // Written back as read: a key left out stays out, a `null` stays `null`.
-        assert_eq!(serde_json::to_value(&both).unwrap(), json!({"session_id": "s", "space": "chat", "model": "m", "effort": "high", "thinking_mode": null}));
+        assert_eq!(serde_json::to_value(&both).unwrap(), json!({"session_id": "s", "space": "chat", "model": "m", "effort": "high", "thinking": null}));
         let none = read(json!({"session_id": "s"}));
         assert!(none.choice.is_empty());
         assert!(serde_json::from_value::<SessionModelParams>(json!({"session_id": "s", "effort": 3})).is_err());
@@ -1649,5 +1934,29 @@ mod tests {
             no_sessions: false,
         };
         assert_eq!(params(&row)["default"], json!(true));
+    }
+
+    /// A record says which it is, writes nothing it does not have, and reads back as written.
+    #[test]
+    fn a_session_record_is_tagged_and_round_trips() {
+        let mut turn = TurnRecord::new("main", "s", "t1");
+        turn.space = "chat".into();
+        turn.ended_ms = 5;
+        turn.usage = json!(null);
+        turn.tools.push(ToolRecord::new("tu1", "Read"));
+        let value = params(&SessionRecord::Turn(turn.clone()));
+        assert_eq!(
+            value,
+            json!({"record": "turn", "instance": "main", "session_id": "s", "turn_id": "t1", "space": "chat", "ended_ms": 5,
+                "usage": null, "steps": [], "tools": [{"id": "tu1", "name": "Read"}], "compactions": [], "provider_switches": []})
+        );
+        assert_eq!(serde_json::from_value::<SessionRecord>(value).unwrap(), SessionRecord::Turn(turn));
+        let mut task = TaskRecord::new("main", "s", "k");
+        task.kind = "agent".into();
+        task.status = "done".into();
+        let value = params(&SessionRecord::Task(task.clone()));
+        assert_eq!(value["record"], "task");
+        assert_eq!(value["kind"], "agent");
+        assert_eq!(serde_json::from_value::<SessionRecord>(value).unwrap(), SessionRecord::Task(task));
     }
 }

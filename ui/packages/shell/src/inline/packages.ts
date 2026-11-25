@@ -7,7 +7,7 @@
  * Also the reader's choice of whether the mark is drawn, kept in this browser.
  */
 
-import type { Button, Command, Field, FlowBlock, Inline, PackagesList, SidebarGroup, ToolRow } from "@harnix/core";
+import type { Button, Command, Field, FlowBlock, Inline, PackagesList, SessionAction, Shortcut, SidebarGroup, ToolRow } from "@harnix/core";
 
 import type { App } from "../app.ts";
 
@@ -19,6 +19,8 @@ export type ButtonDecl = Button;
 export type FlowBlockDecl = FlowBlock;
 export type CommandDecl = Command;
 export type GroupDecl = SidebarGroup;
+export type SessionActionDecl = SessionAction;
+export type ShortcutDecl = Shortcut;
 
 /** One installed package, as the shell draws for it. */
 export interface RuntimePackage {
@@ -115,7 +117,7 @@ export function packagesOf(app: App): PackagesWatch {
   return watch;
 }
 
-/** The names a session knows a package's tool by (`harnix_package::tool_name`): the same in every session, of any instance. */
+/** The names a session knows a package's tool by (`harnix_pkg::tool_name`): the same in every session, of any instance. */
 export function toolNames(id: string, tool: string): string[] {
   return [`ext__${id.replace(/\./g, "_")}__${tool}`];
 }

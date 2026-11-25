@@ -370,7 +370,7 @@ pub struct DirPacks {
     dirs: Vec<PathBuf>,
     builtin: Option<MemPacks>,
     /// By name, sorted: the first that has a name offers it.
-    plugins: Vec<(String, PathBuf)>,
+    plugins: std::sync::RwLock<Vec<(String, PathBuf)>>,
     top: Option<PathBuf>,
     catalog: Catalog,
 }
@@ -392,7 +392,7 @@ impl DirPacks {
         Self {
             dirs: dirs.into_iter().map(Into::into).collect(),
             builtin: None,
-            plugins: vec![],
+            plugins: Default::default(),
             top: None,
             catalog: Catalog::default(),
         }
@@ -428,12 +428,31 @@ impl DirPacks {
     /// flows and parts off offer: runs already started keep the definition, policies and gates
     /// they pinned, and run on (a skill or rule is read when a task is sent: one the plugin took
     /// with it is missing from that task's message).
-    pub fn with_plugin(mut self, name: impl Into<String>, dir: impl Into<PathBuf>) -> Self {
+    pub fn with_plugin(self, name: impl Into<String>, dir: impl Into<PathBuf>) -> Self {
+        let mut list = self.plugin_list();
         let name = name.into();
-        self.plugins.retain(|(n, _)| *n != name);
-        self.plugins.push((name, dir.into()));
-        self.plugins.sort_by(|a, b| a.0.cmp(&b.0));
+        list.retain(|(n, _)| *n != name);
+        list.push((name, dir.into()));
+        self.set_plugins(list);
         self
+    }
+
+    /// Every plugin's directory at once, replacing what was mounted: for a host whose plugins
+    /// come and go while the packs stay in use. Names and directories as in
+    /// [`DirPacks::with_plugin`]; a name given twice keeps the last.
+    pub fn set_plugins(&self, plugins: Vec<(String, PathBuf)>) {
+        let mut list: Vec<(String, PathBuf)> = vec![];
+        for (name, dir) in plugins {
+            list.retain(|(n, _)| *n != name);
+            list.push((name, dir));
+        }
+        list.sort_by(|a, b| a.0.cmp(&b.0));
+        *self.plugins.write().unwrap_or_else(|e| e.into_inner()) = list;
+    }
+
+    /// The plugins mounted now, by name.
+    pub fn plugin_list(&self) -> Vec<(String, PathBuf)> {
+        self.plugins.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The names the application registered (directories cannot say).
@@ -445,11 +464,12 @@ impl DirPacks {
     /// What one plugin has that another plugin's of the same name hides: flows (`kind: None`),
     /// then parts kind by kind, each in name order.
     pub fn shadowed(&self) -> Vec<Shadowing> {
+        let plugins = self.plugin_list();
         let mut out = vec![];
         let mut each = |kind: Option<PartKind>, names_in: &dyn Fn(&Path) -> BTreeSet<String>| {
             let mut first: BTreeMap<String, &str> = BTreeMap::new();
             let mut found = vec![];
-            for (plugin, dir) in &self.plugins {
+            for (plugin, dir) in &plugins {
                 for name in names_in(dir) {
                     match first.get(&name) {
                         Some(by) => found.push(Shadowing { kind, name, plugin: plugin.clone(), by: by.to_string() }),
@@ -475,43 +495,45 @@ impl DirPacks {
     }
 
     /// Every directory, in no order that matters: for listing names.
-    fn all_dirs(&self) -> impl Iterator<Item = &Path> {
+    fn all_dirs(&self) -> Vec<PathBuf> {
         self.dirs
             .iter()
-            .chain(self.plugins.iter().map(|(_, d)| d))
-            .chain(self.top.iter())
-            .map(PathBuf::as_path)
+            .cloned()
+            .chain(self.plugin_list().into_iter().map(|(_, d)| d))
+            .chain(self.top.iter().cloned())
+            .collect()
     }
 
     /// The read-only directories in the order a name is looked up in: the plugins by name, then
     /// the directories, last given first.
-    fn lookup_dirs(&self) -> impl Iterator<Item = &Path> {
-        self.plugins
-            .iter()
-            .map(|(_, d)| d.as_path())
-            .chain(self.dirs.iter().rev().map(PathBuf::as_path))
+    fn lookup_dirs(&self) -> Vec<PathBuf> {
+        self.plugin_list()
+            .into_iter()
+            .map(|(_, d)| d)
+            .chain(self.dirs.iter().rev().cloned())
+            .collect()
     }
 
     /// The plugin that offers the flow `name` below the writable layer.
-    fn flow_plugin(&self, name: &str) -> Option<&str> {
+    fn flow_plugin(&self, name: &str) -> Option<String> {
         if !safe(name) {
             return None;
         }
-        self.plugins
-            .iter()
+        self.plugin_list()
+            .into_iter()
             .find(|(_, d)| Self::text_in(d, name).is_some())
-            .map(|(n, _)| n.as_str())
+            .map(|(n, _)| n)
     }
 
     /// The plugin that offers a part below the writable layer.
-    fn part_plugin(&self, kind: PartKind, name: &str) -> Option<&str> {
+    fn part_plugin(&self, kind: PartKind, name: &str) -> Option<String> {
         if !safe(name) {
             return None;
         }
-        self.plugins
-            .iter()
+        self.plugin_list()
+            .into_iter()
             .find(|(_, d)| Self::part_in(d, kind, name).is_some())
-            .map(|(n, _)| n.as_str())
+            .map(|(n, _)| n)
     }
 
     fn text_in(dir: &Path, name: &str) -> Option<String> {
@@ -522,7 +544,7 @@ impl DirPacks {
 
     /// Whether a layer below the writable one offers `name`.
     fn shipped(&self, name: &str) -> bool {
-        self.lookup_dirs().any(|d| Self::text_in(d, name).is_some())
+        self.lookup_dirs().iter().any(|d| Self::text_in(d, name).is_some())
             || self
                 .builtin
                 .as_ref()
@@ -534,10 +556,11 @@ impl DirPacks {
         if !safe(name) {
             return None;
         }
+        let lower = self.lookup_dirs();
         self.top
             .as_deref()
             .into_iter()
-            .chain(self.lookup_dirs())
+            .chain(lower.iter().map(PathBuf::as_path))
             .find_map(|d| Self::text_in(d, name))
             .or_else(|| self.builtin.as_ref().and_then(|b| b.flow_text(name)))
     }
@@ -608,7 +631,7 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 impl Packs for DirPacks {
     fn flows(&self) -> Vec<String> {
         let mut names = BTreeSet::new();
-        for d in self.all_dirs() {
+        for d in &self.all_dirs() {
             names.extend(flow_names(d));
         }
         if let Some(b) = &self.builtin {
@@ -630,11 +653,12 @@ impl Packs for DirPacks {
         if !safe(name) {
             return None;
         }
+        let lower = self.lookup_dirs();
         let body = self
             .top
             .as_deref()
             .into_iter()
-            .chain(self.lookup_dirs())
+            .chain(lower.iter().map(PathBuf::as_path))
             .find_map(|d| Self::part_in(d, kind, name))
             .or_else(|| {
                 self.builtin
@@ -672,7 +696,7 @@ impl Packs for DirPacks {
 
     fn parts(&self, kind: PartKind) -> Vec<String> {
         let mut names = BTreeSet::new();
-        for d in self.all_dirs() {
+        for d in &self.all_dirs() {
             names.extend(part_names(d, kind));
         }
         if let Some(b) = &self.builtin {
@@ -687,7 +711,7 @@ impl Packs for DirPacks {
                 .top
                 .as_ref()
                 .is_some_and(|t| Self::part_in(t, kind, name).is_some());
-        let shipped = self.lookup_dirs().any(|d| Self::part_in(d, kind, name).is_some())
+        let shipped = self.lookup_dirs().iter().any(|d| Self::part_in(d, kind, name).is_some())
             || self
                 .builtin
                 .as_ref()
@@ -701,11 +725,15 @@ impl Packs for DirPacks {
     }
 
     fn part_source(&self, kind: PartKind, name: &str) -> Option<String> {
-        self.part_plugin(kind, name).map(String::from)
+        self.part_plugin(kind, name)
     }
 
     fn writable(&self) -> bool {
         self.top.is_some()
+    }
+
+    fn set_plugins(&self, plugins: Vec<(String, PathBuf)>) {
+        DirPacks::set_plugins(self, plugins);
     }
 
     fn origin(&self, flow: &str) -> Origin {
@@ -723,7 +751,7 @@ impl Packs for DirPacks {
     }
 
     fn source(&self, flow: &str) -> Option<String> {
-        self.flow_plugin(flow).map(String::from)
+        self.flow_plugin(flow)
     }
 
     /// A plugin's flow another plugin's of the same name is offered over, once a name.

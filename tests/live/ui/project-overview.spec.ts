@@ -72,7 +72,7 @@ test("a project opened with nothing open shows its overview; a conversation open
   await expect(overview(page).getByTestId("inbox-empty")).toBeVisible();
   await expect(overview(page).getByTestId("overview-tasks")).toBeVisible();
   // Settings in force, each with a way to where it is changed; a new project is not trusted.
-  await expect(overview(page).locator('[data-testid="overview-setting"][data-setting="permission_mode"]')).toBeVisible();
+  await expect(overview(page).locator('[data-testid="overview-setting"][data-setting="permissions.mode"]')).toBeVisible();
   await expect(overview(page).locator('[data-testid="overview-setting"][data-setting="mcp"]')).toBeVisible();
   await expect(overview(page).getByTestId("overview-trust")).toHaveAttribute("data-trust", /^(untrusted|none)$/);
 

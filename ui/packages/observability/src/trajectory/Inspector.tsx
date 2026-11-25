@@ -4,16 +4,16 @@ import { useEffect, useState } from "react";
 import { Disclosure, clip, useT, Glyph, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, locateInConversation, messageText, sessionParams, usageText, type Observed, type TraceCall } from "../shared.tsx";
-import { failed } from "./model.ts";
+import { cacheBreak, failed } from "./model.ts";
 
 interface CallDetailData {
   input: {
-    system: { source?: string | null; origin?: unknown; text?: string }[];
+    system: { source?: string | null; origin?: unknown; text?: string; cache?: unknown }[];
     tools: { name: string; description?: string; input_schema?: unknown }[];
     messages: { role: string; content: unknown }[];
     model: string;
     max_tokens: number;
-    thinking_mode?: unknown;
+    thinking?: unknown;
     provider?: string;
     effort?: unknown;
   };
@@ -31,12 +31,22 @@ interface CallDetailData {
   };
 }
 
+/** Whether the developer tools are on this page: only then can a recorded call be sent again. */
+function hasDevtools(observed: Observed): boolean {
+  try {
+    return Boolean(observed.host.extensions?.list().some((e) => e.id === "devtools" && e.enabled));
+  } catch {
+    return false;
+  }
+}
+
 export function CallDetail({
   observed,
   session,
   call,
   ordinal,
   previous,
+  generation,
   onBack,
 }: {
   observed: Observed;
@@ -44,6 +54,8 @@ export function CallDetail({
   call: TraceCall;
   ordinal: number;
   previous: TraceCall | null;
+  /** The recording's generation the call was read from, handed on with it. */
+  generation?: number;
   onBack: () => void;
 }) {
   const tr = useT();
@@ -72,6 +84,11 @@ export function CallDetail({
     };
   }, [observed, session.instance, session.sessionId, call.index, previous?.index]);
   const copy = () => void navigator.clipboard?.writeText(JSON.stringify(data, null, 2)).catch(() => undefined);
+  // The developer tools' rerun pane, with this call: its system blocks edited, sent again, the answers compared.
+  const rerun = () =>
+    void observed.host.navigate
+      .open({ space: "devtools", selection: { rerun: { instance: session.instance, session_id: session.sessionId, index: call.index, ...(generation !== undefined ? { generation } : {}) } } })
+      .catch(() => undefined);
   return (
     <div className="traj-inspector call-detail" data-testid="call-detail" data-call={call.index}>
       <div className="cd-h">
@@ -89,6 +106,11 @@ export function CallDetail({
         <button type="button" className="btn sm outline" onClick={copy}>
           {tr("obs.copyJson")}
         </button>
+        {hasDevtools(observed) ? (
+          <button type="button" className="btn sm outline" data-testid="call-rerun" onClick={rerun}>
+            {tr("obs.rerun")}
+          </button>
+        ) : null}
         <button type="button" className="btn sm outline" data-testid="call-locate" onClick={() => void locateInConversation(observed.host, session, call.tools.at(0)?.id ?? null)}>
           {tr("obs.locateInConversation")}
         </button>
@@ -135,7 +157,7 @@ export function CallDetail({
             </Disclosure>
           ))}
           <div className="label">{tr("obs.config")}</div>
-          <pre className="hx-pre">{JSON.stringify({ model: data.input.model, max_tokens: data.input.max_tokens, thinking_mode: data.input.thinking_mode, effort: data.input.effort, provider: data.input.provider }, null, 2)}</pre>
+          <pre className="hx-pre">{JSON.stringify({ model: data.input.model, max_tokens: data.input.max_tokens, thinking: data.input.thinking, effort: data.input.effort, provider: data.input.provider }, null, 2)}</pre>
         </div>
       ) : null}
       {data && side === "output" ? (
@@ -173,6 +195,11 @@ export function CallDetail({
 export function CallDiff({ before, after }: { before: CallDetailData; after: CallDetailData }) {
   const tr = useT();
   const lines: { sign: "+" | "-" | "~"; text: string }[] = [];
+  const broke = cacheBreak(before.input.system, after.input.system);
+  if (broke) {
+    const usage = (after.output.usage ?? {}) as { cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+    lines.push({ sign: "~", text: tr("obs.diff.cache", { block: broke.block, source: broke.source, read: usage.cache_read_input_tokens ?? 0, write: usage.cache_creation_input_tokens ?? 0 }) });
+  }
   const blocks = (d: CallDetailData) => new Map(d.input.system.map((b, i) => [b.source ?? `#${i + 1}`, b.text ?? ""]));
   const was = blocks(before);
   const is = blocks(after);

@@ -426,60 +426,6 @@
   font-size: 13px;
 }
 
-.settings-rules table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.settings-rules th {
-  color: var(--label-caption);
-  font-weight: normal;
-  text-align: left;
-  padding: 4px 6px;
-}
-
-.settings-rules td {
-  padding: 3px 6px;
-}
-
-.settings-rules td input,
-.settings-rules td select {
-  width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--border-l2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-base);
-}
-
-/* A permission rule's tool and what its parentheses hold. */
-.settings-rule-tool {
-  display: flex;
-  gap: 4px;
-}
-
-.settings-rule-tool input:first-child {
-  flex: 0 0 34%;
-}
-
-.settings-rules-actions {
-  display: flex;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-/* A model route: the provider, then a model of it. */
-.settings-route {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.settings-route input {
-  min-width: 12em;
-}
-
 /* A risky value waiting for its confirmation; a write over settings that changed; a review. */
 .settings-risk,
 .settings-conflict,

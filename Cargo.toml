@@ -3,12 +3,13 @@ resolver = "2"
 exclude = ["agix", "examples"]
 members = [
     "crates/assembly",
-    "crates/wasm-host",
-    "crates/package",
-    "crates/proc",
-    "crates/wasm-port",
+    "crates/host",
+    "crates/pkg-host",
+    "crates/pkg",
+    "crates/pkg-proc",
+    "crates/pkg-port",
     "crates/carrier/shared",
-    "crates/carrier/wasm",
+    "crates/carrier/inproc",
     "crates/carrier/proc",
     "crates/instance",
     "crates/supervise",
@@ -21,9 +22,11 @@ members = [
     "crates/engine-link",
     "crates/ext/api",
     "crates/ext/devices",
+    "crates/ext/devtools",
     "crates/ext/flow",
     "crates/flow",
     "crates/ext/harnix-app",
+    "crates/ext/metrics",
     "crates/ext/observability",
     "crates/ext/packages",
     "crates/ext/plugins",
@@ -36,7 +39,7 @@ members = [
     "crates/router",
     "crates/testapp",
     "crates/transport",
-    "crates/wasm",
+    "crates/pkg-vm",
 ]
 
 # No `[workspace.package]`: each crate states its own version, licence,
@@ -53,42 +56,43 @@ members = [
 # The dependency direction is one-way and each layer is ignorant of the one
 # above it; `tests/layering.rs` asserts it rather than leaving it to review.
 #
-#   assembly ─→ router ─→ authz ─→ kernel ─→ contract (pure types, no deps)
+#   assembly ─→ host ─→ router ─→ authz ─→ kernel ─→ contract (pure types, no deps)
 #     ├───→ transport ─→ authz, kernel                 (no hub, no router: it calls a `Dispatch`)
 #     └───→ hub ─→ kernel
 #            └────→ instance → Agix
 #   client ─→ contract                               (a process's own clients: CLI, tests, desktop shell)
-#   wasm                                             (applications' WebAssembly; a leaf: the host
+#   pkg-vm                                           (packages' WebAssembly; a leaf: the host
 #                                                     implements its traits, and only it names wasmtime)
-#   package ─→ contract                          (a runtime application as it is distributed:
+#   pkg ─→ contract                          (an extension package as it is distributed:
 #                                                     manifest, package, signatures, store)
-#   wasm-port ─→ contract                             (the host's boundary: Platform and Control)
-#   wasm-host ─→ package, wasm-port, wasm          (the supervisor: lifecycle, dispatch, idling)
-#   proc ─→ wasm-host, wasm-port, package          (an extension process: `<product> ext-proc`, the
+#   pkg-port ─→ contract                              (the host's boundary: Platform and Control)
+#   pkg-host ─→ pkg, pkg-port, pkg-vm            (the supervisor: lifecycle, dispatch, idling)
+#   pkg-proc ─→ pkg-host, pkg-port, pkg           (an extension process: `<product> ext-proc`, the
 #                                                     host behind the extension wire; a library the
 #                                                     product links and re-executes itself as)
-#   ext/packages ─→ ext, host-api, package           (the host component that installs packages and
+#   ext/packages ─→ ext, host-api, pkg               (the host component that installs packages and
 #                                                     registers each as an extension)
-#   carrier/shared ─→ wasm-port, package, ext        (what both carriers do alike: the roster of running
+#   carrier/shared ─→ pkg-port, pkg, ext            (what both carriers do alike: the roster of running
 #                                                     packages, their interface entries, their tools as a
 #                                                     session sees them, /ext/<id>/ routes; no VM, no carrier)
-#   carrier/wasm ─→ shared, wasm-host, host-api, ext          (packages in this process: the port over an
+#   carrier/inproc ─→ shared, pkg-host, host-api, ext          (packages in this process: the port over an
 #                                                     extension handle and context, their tools in
 #                                                     every session, /ext/<id>/…; only a build with
 #                                                     the `wasm` feature links any of these)
-#   carrier/proc ─→ shared, wasm-port, host-api, ext          (packages in processes of their own: each one's
+#   carrier/proc ─→ shared, pkg-port, host-api, ext          (packages in processes of their own: each one's
 #                                                     `ext-proc` started, kept and driven over the
 #                                                     extension wire; names no VM; feature `proc`)
 # ──────────────────────────────────────────────
 [workspace.dependencies]
 harnix           = { path = "crates/harnix" }
 harnix-assembly  = { path = "crates/assembly" }
-harnix-wasm-host = { path = "crates/wasm-host" }
-harnix-package   = { path = "crates/package" }
-harnix-proc      = { path = "crates/proc" }
-harnix-wasm-port = { path = "crates/wasm-port" }
+harnix-host      = { path = "crates/host" }
+harnix-pkg-host = { path = "crates/pkg-host" }
+harnix-pkg   = { path = "crates/pkg" }
+harnix-pkg-proc      = { path = "crates/pkg-proc" }
+harnix-pkg-port = { path = "crates/pkg-port" }
 harnix-carrier-shared = { path = "crates/carrier/shared" }
-harnix-carrier-wasm = { path = "crates/carrier/wasm" }
+harnix-carrier-inproc = { path = "crates/carrier/inproc" }
 harnix-carrier-proc = { path = "crates/carrier/proc" }
 harnix-instance  = { path = "crates/instance" }
 harnix-supervise = { path = "crates/supervise" }
@@ -100,9 +104,11 @@ harnix-engine-api = { path = "crates/engine-api" }
 harnix-engine-link = { path = "crates/engine-link" }
 harnix-ext       = { path = "crates/ext/api" }
 harnix-ext-devices = { path = "crates/ext/devices" }
+harnix-ext-devtools = { path = "crates/ext/devtools" }
 harnix-ext-flow    = { path = "crates/ext/flow" }
 harnix-flow        = { path = "crates/flow" }
 harnix-ext-harnix-app = { path = "crates/ext/harnix-app" }
+harnix-ext-metrics = { path = "crates/ext/metrics" }
 harnix-ext-observability = { path = "crates/ext/observability" }
 harnix-ext-packages = { path = "crates/ext/packages" }
 harnix-ext-plugins = { path = "crates/ext/plugins" }
@@ -113,7 +119,7 @@ harnix-hub       = { path = "crates/hub" }
 harnix-kernel    = { path = "crates/kernel" }
 harnix-router    = { path = "crates/router" }
 harnix-transport = { path = "crates/transport" }
-harnix-wasm      = { path = "crates/wasm" }
+harnix-pkg-vm      = { path = "crates/pkg-vm" }
 
 # ──────────────────────────────────────────────
 # Agix (submodule at agix/)
@@ -130,7 +136,7 @@ harnix-wasm      = { path = "crates/wasm" }
 # out `mcp-oauth-jwt`: MCP's `private_key_jwt`, which brings a second crypto
 # library (aws-lc) for a sign-in Harnix does not offer. There is no WebSocket
 # listener either, which Harnix does not use. An application's own WebAssembly
-# (its backend and tools) is Harnix's and runs in `harnix-wasm`, which only a
+# (its backend and tools) is Harnix's and runs in `harnix-pkg-vm`, which only a
 # build that enables applications links.
 # ──────────────────────────────────────────────
 agix = { path = "agix/crates/agix", default-features = false, features = ["mcp", "agents", "skills", "web", "structured-output", "ptc", "scripts", "plugin-packages", "sandbox"] }

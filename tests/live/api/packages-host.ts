@@ -21,7 +21,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, relative } from "node:path";
 import { crc32, inflateRawSync } from "node:zlib";
 
-import { type Backend, type LaunchOptions, type ModelMode, type TestClient, ROOT, binary, carrier, expect, hasModel, launchFor, loadEnv, sleep, startHarnix, test } from "@harnix/testkit";
+import { type Backend, type LaunchOptions, type ModelMode, type TestClient, ROOT, binary, carrier, expect, launchFor, sleep, startHarnix } from "@harnix/testkit";
+
+import { provideModels } from "./models.ts";
 
 export const TARGET = join(ROOT, "target", "packages");
 export const SHOWCASE = join(ROOT, "examples", "packages", "showcase");
@@ -46,7 +48,7 @@ let built: { bin: string; pack: string } | null = null;
 /** `harnix` as it ships, and the packing tool beside the test application. */
 export function appsTools(): { bin: string; pack: string } {
   if (built) return built;
-  buildBeside("harnix-package", ["--features", "compile", "--bin", "harnix-pack"]);
+  buildBeside("harnix-pkg", ["--features", "compile", "--bin", "harnix-pack"]);
   built = { bin: binary("harnix"), pack: join(TARGET, "release", "harnix-pack") };
   return built;
 }
@@ -72,7 +74,7 @@ export function showcasePackage(): { path: string; fingerprint: string } {
   const { pack } = appsTools();
   const hash = createHash("sha256");
   hashTree(hash, SHOWCASE);
-  hashTree(hash, join(ROOT, "crates", "wasm", "wit"));
+  hashTree(hash, join(ROOT, "crates", "pkg-vm", "wit"));
   hash.update(String(statSync(pack).mtimeMs));
   const dir = join(TARGET, "showcase", hash.digest("hex").slice(0, 16));
   const out = join(dir, "showcase.hxext");
@@ -131,18 +133,17 @@ ${onCarrier(own)}${own}`,
 }
 
 /**
- * The live run's model as a provider on the settings page, for an extension's own engine: that
- * engine has the product's providers and nothing of its environment, and the run hands `main` its
- * model by environment alone. A provider that changes is pushed to the engine at once.
+ * The live run's DeepSeek model as a provider on the settings page, for an extension's own engine:
+ * that engine has the product's providers and nothing of its environment, and the run hands `main`
+ * its model by environment alone. A provider that changes is pushed to the engine at once.
+ * (`provideModels` in `models.ts` is the general form; this adds the check that the extension's
+ * engine was given it.)
  */
 export async function provideModel(api: TestClient): Promise<void> {
-  const env = loadEnv();
-  test.skip(!hasModel(env), "no model in .env");
-  const config: Record<string, string> = { api_type: "anthropic", api_key: env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || "" };
-  if (env.ANTHROPIC_BASE_URL) config.base_url = env.ANTHROPIC_BASE_URL;
-  if (env.ANTHROPIC_MODEL) config.default_model = env.ANTHROPIC_MODEL;
-  const set = await api.call("settings.setProvider", { provider_id: "live-run", config, default_provider: "live-run" });
-  expect(set.reloaded_instances, "the extension's engine was not given the provider").toContain(`proc.${SHOWCASE_ID}`);
+  // Reloaded by the write that changed what it inherits: writing the same again changes nothing.
+  const reloaded: string[] = [];
+  await provideModels(api, ["ds"], { keyStored: true, reloaded });
+  expect(reloaded, "the extension's engine was not given the provider").toContain(`proc.${SHOWCASE_ID}`);
 }
 
 /** What the showcase's last `recall {later}` timer came to (its `state.recalled`), once it fired. */

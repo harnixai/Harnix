@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::bulk::Bulk;
 use crate::credentials::Credentials;
+use crate::feed::TurnFeed;
 use crate::instances::Instances;
 use crate::internal::{Ports, View};
 use crate::sessions::Sessions;
@@ -293,7 +294,9 @@ impl ExtensionContext {
 
     /// Call any method it may reach, as itself: the admission point a device goes through, and
     /// the same audit. A call made while answering one is [`Call::call`](crate::Call::call),
-    /// which says so.
+    /// which says so. Made from one of the extension's tools, it is for the turn that called the
+    /// tool ([`CallMeta::turn`](crate::CallMeta::turn)), as audited; made from a task the
+    /// extension spawned itself, it is for no turn.
     pub async fn call(&self, method: &str, params: Value) -> Rpc<Value> {
         self.shared.ports.call_root(self.subject(), method, params).await
     }
@@ -332,6 +335,15 @@ impl ExtensionContext {
     /// Interface entries it publishes while it runs.
     pub fn ui(&self) -> UiPublisher<'_> {
         UiPublisher::new(self)
+    }
+
+    /// The hub's record of every session's turn as it settles and every task as it finishes, from
+    /// now on: names, counts, usage and times, never what was said. Needs `sessions.observe`, which
+    /// only a native extension is granted. A turn's record comes before its watchers hear it
+    /// settled; a feed that falls behind is told how many it lost ([`TurnFeed`]).
+    pub fn turns(&self) -> Rpc<TurnFeed> {
+        self.require(&caps::SESSIONS_OBSERVE)?;
+        Ok(TurnFeed::new(self.shared.ports.records()))
     }
 
     /// Paired devices. Needs `devices.manage`.

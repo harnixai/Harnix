@@ -4,7 +4,7 @@
  * the revision it was read at (harnix-app.md §9). Pure, so the rules are tested without a page.
  */
 
-import type { Concurrency, CreateParams, Missed, NewMode, Schedule, ScheduleTiming, Target, UpdateParams } from "@harnix/core";
+import type { Concurrency, CreateParams, Missed, NewMode, Schedule, ScheduleTiming, Target, UpdateParams } from "./generated/schedule";
 
 import { defaultFrequency, fromTiming, frequencyProblems, toTiming, type Frequency } from "./frequency";
 import { readInputs, type InputField } from "./inputs";

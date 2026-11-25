@@ -206,3 +206,16 @@ describe("the host API", () => {
     off();
   });
 });
+
+describe("what a package's runtime module is handed", () => {
+  it("signs what it registers with the package's name, and has no way to define a point", async () => {
+    const { signed } = await import("../src/packages.ts");
+    const registry = new Registry();
+    const facade = signed(registry, "acme.notes") as unknown as Record<string, unknown>;
+    expect("definePoint" in facade).toBe(false);
+    expect(Object.keys(facade).sort()).toEqual(["at", "icon", "icons", "list", "register", "strings", "tokens"]);
+    registry.definePoint("flow.task.badge", { kind: "render" }, "flow");
+    (facade as unknown as Registry).register("flow.task.badge", { id: "mine", render: () => null }, "someone-else");
+    expect(registry.list<{ owner: string }>("flow.task.badge").map((c) => c.owner)).toEqual(["acme.notes"]);
+  });
+});

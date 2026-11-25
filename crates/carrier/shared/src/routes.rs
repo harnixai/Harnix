@@ -3,7 +3,7 @@
 //!
 //! `GET /ext/<id>/ui/<file>` — a running package's interface: the modules a trusted publisher's
 //! runs in the page, same-origin, so the page can `import()` them; and the pages (and their
-//! scripts, styles, images) the shell's isolated frames load (`harnix_package::surface`). Only
+//! scripts, styles, images) the shell's isolated frames load (`harnix_pkg::surface`). Only
 //! files of a package that is running, only under its `ui/`; like the page's own files, served
 //! without a credential. Every one carries [`FRAME_CSP`]: a frame's page has no network, no
 //! plugins, no nested frames, and loads only what its own package has.
@@ -54,14 +54,14 @@ impl<H: Hosted> RouteHandler for UiFiles<H> {
         if req.method() != Method::GET && req.method() != Method::HEAD {
             return status(StatusCode::METHOD_NOT_ALLOWED, "read-only");
         }
-        let Some(app) = package_of(&cx, &*self.0) else {
+        let Some(package) = package_of(&cx, &*self.0) else {
             return status(StatusCode::NOT_FOUND, "no such package is running");
         };
         let file = req.uri().path().trim_start_matches('/').strip_prefix("ui/").unwrap_or_default().to_string();
-        if !harnix_package::manifest::safe_relative(&file) {
+        if !harnix_pkg::manifest::safe_relative(&file) {
             return status(StatusCode::NOT_FOUND, "not found");
         }
-        match tokio::fs::read(app.root.join("ui").join(&file)).await {
+        match tokio::fs::read(package.root.join("ui").join(&file)).await {
             Ok(bytes) => {
                 let mut response = Response::new(full(bytes));
                 let headers = response.headers_mut();

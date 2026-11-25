@@ -117,7 +117,7 @@ fn first_party(without: &str) -> Modules {
         modules = modules.extension(Devices, [caps::DEVICES_MANAGE]);
     }
     if without != "flow" {
-        modules = modules.extension(harnix_ext_flow::Flow::builder().build(), [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT]);
+        modules = modules.extension(harnix_ext_flow::Flow::builder().build(), [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS]);
     }
     modules
 }
@@ -448,9 +448,9 @@ mod scope {
 mod names {
     use super::*;
 
-    fn package(r: &Registered, app: &str) -> Result<(), TableError> {
-        let row = Row::method(format!("{app}.x"), Access::device(), Arc::new(scope_answer()));
-        r.router.install_package(&Subject::Kernel, app, vec![row])
+    fn package(r: &Registered, package: &str) -> Result<(), TableError> {
+        let row = Row::method(format!("{package}.x"), Access::device(), Arc::new(scope_answer()));
+        r.router.install_package(&Subject::Kernel, package, vec![row])
     }
 
     fn scope_answer() -> impl Handler {

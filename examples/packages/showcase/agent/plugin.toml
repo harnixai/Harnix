@@ -1,7 +1,8 @@
-# The showcase's agent side: an Agix package, installed into the instances the application's
-# manifest names (`[agent] install_into`). Agix reads this file; Harnix reads only its name and
-# version, to ask Agix to install it. `skills/` beside it is Harnix's: put in the package's own
-# skills directory, which the sessions of its spaces read.
+# The showcase's agent side (its Agent part): an Agix package, installed into the instances the
+# application's manifest names (`[agent] install_into`). Agix reads this file; Harnix reads only its
+# name and version, to ask Agix to install it. Calls go one way: the backend calls its function
+# (`describe`), and nothing here calls the backend or Harnix. `skills/` beside it is Harnix's: put
+# in the package's own skills directory, which the sessions of its spaces read.
 
 [plugin]
 name = "example-showcase"
@@ -24,3 +25,22 @@ description = "Shows what the showcase application does by trying its tools"
 prompt = "agents/guide.md"
 allowed_tools = ["ext__example_showcase__echo", "ext__example_showcase__config", "ext__example_showcase__count"]
 max_turns = 5
+
+# A function is for the host only: the application's backend calls it by name (`host.call-function`,
+# here from its `agent.describe` method), with a structured input, and gets a structured answer.
+# It is not in the model's tool list. QuickJS, as the scripts above; the signature is
+# `async function describe(input, ctx)`.
+[[function]]
+name = "describe"
+entry = "scripts/functions.js:describe"
+description = "Answers with its input and where it ran, for the backend's `agent.describe`"
+
+# A command, for the model and for a person: `showcase-steps` (or `showcase-steps step 2`) through
+# the RunExt tool, or `/showcase-steps` typed in the composer, run without a model call. It knows
+# only what it carries — like everything in the agent package, it cannot reach the backend — and it
+# writes nothing, so every form of it is read-only.
+[[command]]
+name = "showcase-steps"
+entry = "scripts/commands.js:steps"
+description = "The showcase's first steps, or one of them (showcase-steps step <n>)"
+read_only = ["", "help", "step"]

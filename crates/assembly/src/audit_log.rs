@@ -54,10 +54,16 @@ impl TimelineAudit {
     }
 }
 
+/// Whether an entry is worth a line in the session's timeline: a refusal always; an allow when the
+/// row it was decided by says its calls are (`Access::consequential`), which each row's declarer
+/// says for itself — this layer names no method.
+pub(crate) fn kept(entry: &AuditEntry) -> bool {
+    entry.decision != "allow" || entry.consequential
+}
+
 impl AuditSink for TimelineAudit {
     fn append(&self, entry: &AuditEntry) {
-        // Only what someone would come looking for.
-        if entry.decision == "allow" && !is_consequential(&entry.method) {
+        if !kept(entry) {
             return;
         }
         // A session id the engine does not know — a typo in a call that was refused, most likely —
@@ -67,11 +73,7 @@ impl AuditSink for TimelineAudit {
         let Some(session) = entry.session.as_deref() else {
             return;
         };
-        let payload = serde_json::json!({
-            "subject": entry.subject,
-            "method": entry.method,
-            "reason": entry.reason,
-        });
+        let payload = payload(entry);
         let (hub, session, event) = (self.hub.clone(), session.to_string(), entry.decision);
         self.handle.spawn(async move {
             if let Err(e) = hub.append_entry_to(harnix_hub::MAIN, &session, NS, event, payload).await {
@@ -81,125 +83,56 @@ impl AuditSink for TimelineAudit {
     }
 }
 
-/// Allows worth a timeline entry: the ones that change what this process is
-/// or what it may reach.
-fn is_consequential(method: &str) -> bool {
-    // A read of a session's inside — its recording, its context, a task's output — is worth going back for.
-    method.starts_with("observability.")
-        || matches!(
-            method,
-            "plugins.install"
-            | "plugins.uninstall"
-            | "plugins.enable"
-            | "plugins.disable"
-            // Picks up whatever is in the directory now, including a package
-            // put there by hand — so it can change the active set without any
-            // other call having been made.
-            | "plugins.reload"
-            | "devices.pair.complete"
-            | "devices.revoke"
-            | "settings.set"
-            | "settings.write"
-            | "settings.setProvider"
-            // Switching a package on or off changes what this process serves.
-            | "packages.enable"
-            | "packages.disable"
-            // Installing, updating or removing one changes what code this process runs.
-            | "packages.install"
-            | "packages.installFile"
-            | "packages.update"
-            | "packages.uninstall"
-            // Deleting what one keeps cannot be undone.
-            | "packages.clearData"
-            | "harnix.session.delete"
-            | "harnix.instances.create"
-            | "harnix.instances.stop"
-            | "harnix.instances.restart"
-            // Reloads every instance inheriting `main`'s providers with what was just written.
-            | "harnix.instances.inheritProviders"
-            // The engine's settings and plugins, written by an extension holding the capability
-            // (a device reaches none of these): where model traffic goes, what code is loaded.
-            | "engine.config.set"
-            | "engine.config.update"
-            | "engine.config.setProvider"
-            | "engine.config.reload"
-            | "engine.plugin.install"
-            | "engine.plugin.uninstall"
-            | "engine.plugin.enable"
-            | "engine.plugin.disable"
-            | "engine.plugin.reload"
-            // Trusting a project, or no longer: what its own hooks, MCP servers and settings may do.
-            | "harnix-app.projects.trust"
-            | "engine.project.trust"
-        )
+/// What an entry's line in the timeline says: who, what and why, and the turn the call was made
+/// for when it was made for one.
+fn payload(entry: &AuditEntry) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "subject": entry.subject,
+        "method": entry.method,
+        "reason": entry.reason,
+    });
+    if let Some(turn) = &entry.turn {
+        payload["turn"] = turn.clone().into();
+    }
+    payload
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The rule that keeps the timeline readable: a refusal is always worth a
-    /// line, a routine allow never is.
-    #[test]
-    fn only_consequential_allows_are_written() {
-        assert!(is_consequential("devices.revoke"));
-        assert!(is_consequential("plugins.install"));
-        assert!(!is_consequential("harnix.sessions.list"));
-        assert!(!is_consequential("engine.session.history"));
+    fn entry(decision: &'static str, consequential: bool) -> AuditEntry {
+        AuditEntry {
+            subject: "device:d".into(),
+            method: "anything".into(),
+            decision,
+            reason: None,
+            session: Some("s".into()),
+            at_ms: None,
+            call_id: None,
+            parent: None,
+            via: None,
+            turn: None,
+            consequential,
+        }
     }
 
-    /// Every extension lifecycle call is consequential, not just installing: disabling and
-    /// uninstalling a package must leave a trace too.
+    /// The rule that keeps the timeline readable: a refusal is always worth a line, an allow only
+    /// when its row says so. Which rows say so is pinned with the whole route table
+    /// (`crates/cli/tests/method_table.rs`).
     #[test]
-    fn the_whole_extension_lifecycle_is_audited() {
-        // The lifecycle is exactly the calls that change what is installed; `upload` hands over a
-        // file and `list` reads.
-        for prefix in ["plugins."] {
-            for call in ["install", "uninstall", "enable", "disable", "reload"] {
-                let method = format!("{prefix}{call}");
-                assert!(is_consequential(&method), "{method} changes what is installed and is not audited");
-            }
-            for call in ["upload", "list"] {
-                assert!(!is_consequential(&format!("{prefix}{call}")));
-            }
-        }
-        for call in ["install", "installFile", "update", "uninstall", "enable", "disable", "clearData"] {
-            let method = format!("packages.{call}");
-            assert!(is_consequential(&method), "{method} changes what is installed and is not audited");
-        }
-        // The engine's own lifecycle, which only an extension holding `engine.plugins` reaches:
-        // the `plugins` extension's call is one entry, the engine's under it another.
-        for call in ["install", "uninstall", "enable", "disable", "reload"] {
-            let method = format!("engine.plugin.{call}");
-            assert!(is_consequential(&method), "{method} changes what is installed and is not audited");
-        }
-        assert!(!is_consequential("engine.plugin.list"));
+    fn a_refusal_is_kept_and_an_allow_only_when_its_row_says_so() {
+        assert!(kept(&entry("refuse", false)));
+        assert!(kept(&entry("allow", true)));
+        assert!(!kept(&entry("allow", false)));
     }
 
-    /// What an extension writes into the engine's settings with its capability, and the reload
-    /// that carries a provider to the instances inheriting it.
+    /// A line says the turn its call was made for, and nothing of one when it was made for none.
     #[test]
-    fn writes_to_the_engines_settings_are_audited() {
-        for method in [
-            "engine.config.set",
-            "engine.config.update",
-            "engine.config.setProvider",
-            "engine.config.reload",
-            "harnix.instances.inheritProviders",
-        ] {
-            assert!(is_consequential(method), "{method}");
-        }
-        assert!(!is_consequential("engine.config.get"));
-        assert!(!is_consequential("engine.config.getProvider"));
-    }
-
-    /// Trusting a project lets its own hooks and MCP servers run: the device's decision and the
-    /// write it makes are both on the record; reading the status is not.
-    #[test]
-    fn trusting_a_project_is_audited() {
-        assert!(is_consequential("harnix-app.projects.trust"));
-        assert!(is_consequential("engine.project.trust"));
-        assert!(!is_consequential("harnix-app.projects.status"));
-        assert!(!is_consequential("engine.project.status"));
+    fn a_line_says_the_turn_of_its_call() {
+        let mut e = entry("refuse", false);
+        assert!(payload(&e).get("turn").is_none());
+        e.turn = Some("t1".into());
+        assert_eq!(payload(&e)["turn"], "t1");
     }
 }

@@ -111,10 +111,11 @@ impl Rig {
             instances: instances.clone(),
             spaces: harnix_hub::Spaces::load(root.join("state/spaces.json"), Vec::new(), Default::default()).unwrap(),
             turns: Default::default(),
+            engine_rows: harnix_engine::PASSTHROUGH,
         });
         instances.observe(hub.clone());
         let (hub_cell, instance_cell): (HubCell, RegistryCell) = Default::default();
-        let mut rows = handlers(Hub::rows(&hub_cell));
+        let mut rows = handlers(Hub::rows(&hub_cell, harnix_engine::PASSTHROUGH));
         rows.extend(InstanceRegistry::rows(&instance_cell).into_iter().filter_map(|row| match row {
             InstanceRow::Method { name, handler, .. } => Some((name, handler)),
             InstanceRow::Topic { .. } => None,
