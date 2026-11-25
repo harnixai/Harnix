@@ -1005,6 +1005,24 @@
     {
       "access": {
         "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [
+          "recordings.rerun"
+        ],
+        "scope": "session"
+      },
+      "kind": "method",
+      "name": "engine.session.rerunCall",
+      "owner": "engine"
+    },
+    {
+      "access": {
+        "consequential": false,
         "device": true,
         "extensions": [
           "*"

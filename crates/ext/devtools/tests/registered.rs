@@ -28,6 +28,13 @@ async fn without_the_dev_switch_there_is_no_devtools_at_all() {
     assert!(err.message.contains("devtools.turns"), "{err:?}");
     let spaces = kernel.call(Subject::device("d"), "harnix.spaces.list", json!({})).await.unwrap();
     assert!(!spaces.to_string().contains("\"devtools\""), "{spaces}");
+    // Nobody can send a recorded call again: no method of devtools' does it, no extension holds the
+    // capability, and a device is refused the engine's own row.
+    let rerun = json!({"session_id": "S", "index": 0});
+    assert!(kernel.call(Subject::device("d"), "devtools.rerun", rerun.clone()).await.is_err());
+    assert!(kernel.extensions().iter().all(|s| !s.granted.contains(&caps::RECORDINGS_RERUN.to_string())), "nobody holds recordings.rerun");
+    let err = kernel.call(Subject::device("d"), "engine.session.rerunCall", rerun).await.unwrap_err();
+    assert!(err.message.contains("not reachable by a device"), "{err:?}");
     kernel.shutdown().await;
 }
 
@@ -39,7 +46,7 @@ async fn under_the_dev_switch_it_answers_in_its_shapes() {
     let status = kernel.extensions();
     let devtools = status.iter().find(|s| s.id == "devtools").expect("registered");
     assert!(devtools.enabled, "{:?}", devtools.reason);
-    for cap in [caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE] {
+    for cap in [caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE, caps::RECORDINGS_RERUN] {
         assert!(devtools.granted.contains(&cap.to_string()), "{cap}");
     }
     let device = Subject::device("d");
@@ -61,6 +68,11 @@ async fn under_the_dev_switch_it_answers_in_its_shapes() {
     // A call the engine would not take is refused before it is sent.
     let err = call("devtools.call", json!({"function": "check"})).await.unwrap_err();
     assert!(err.message.contains("<plugin>.<name>"), "{err:?}");
+    // A rerun the engine would not take is refused before it is sent; a device still does not reach
+    // the engine's row itself.
+    let err = call("devtools.rerun", json!({"session_id": "S", "index": 0, "edits": "drop all"})).await.unwrap_err();
+    assert!(err.message.contains("edits"), "{err:?}");
+    assert!(call("engine.session.rerunCall", json!({"session_id": "S", "index": 0})).await.is_err());
     // A session there is none of cannot be watched.
     assert!(call("devtools.frames", json!({"session_id": "nobody"})).await.is_err());
     assert_eq!(call("devtools.watched", json!({})).await.unwrap()["watched"], json!([]));

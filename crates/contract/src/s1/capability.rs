@@ -115,6 +115,10 @@ pub mod caps {
     pub const ENGINE_EXPORT: Capability = Capability::new("engine.export");
     pub const ENGINE_MCP: Capability = Capability::new("engine.mcp");
     pub const RECORDINGS_READ: Capability = Capability::new("recordings.read");
+    /// Send a recorded call again to a real provider, its system blocks or messages edited, and be
+    /// told how the answer differs: nothing is written, the session is not changed. A developer's,
+    /// so no product grants it but under `[dev] devtools = true`.
+    pub const RECORDINGS_RERUN: Capability = Capability::new("recordings.rerun");
     pub const TRANSCRIPTS_READ: Capability = Capability::new("transcripts.read");
     /// Versions, uptime, memory, threads, the connected clients; each extension's log.
     pub const PROCESS_OBSERVE: Capability = Capability::new("process.observe");
@@ -143,6 +147,8 @@ pub mod caps {
         CapabilitySpec::new("engine.export", "导出、导入会话"),
         CapabilitySpec::new("engine.mcp", "给引擎加、改 MCP 服务器，登录远端的"),
         CapabilitySpec::new("recordings.read", "读模型调用录像与用量"),
+        CapabilitySpec::new("recordings.rerun", "把录像里的一次调用改过系统块或删过消息后重发给真实 provider，看新旧回答的差异：花 provider 的钱，不写录像、不改会话")
+            .native_only(),
         CapabilitySpec::new("transcripts.read", "读会话转录"),
         CapabilitySpec::new("process.observe", "版本、运行时长、内存、线程、已连接的客户端；各扩展的日志"),
         CapabilitySpec::new("devices.manage", "配对码、列设备、撤销设备"),
@@ -177,6 +183,7 @@ mod tests {
             caps::ENGINE_EXPORT,
             caps::ENGINE_MCP,
             caps::RECORDINGS_READ,
+            caps::RECORDINGS_RERUN,
             caps::TRANSCRIPTS_READ,
             caps::PROCESS_OBSERVE,
             caps::DEVICES_MANAGE,
@@ -196,5 +203,7 @@ mod tests {
         assert!(caps::kernel(&caps::UI_PAGE).unwrap().is_package());
         let observe = caps::kernel(&caps::SESSIONS_OBSERVE).unwrap();
         assert!(observe.is_native() && !observe.is_package(), "a package is told its turns by its host, not fed every session's");
+        let rerun = caps::kernel(&caps::RECORDINGS_RERUN).unwrap();
+        assert!(rerun.is_native() && !rerun.is_package(), "a package never sends a recording to a provider");
     }
 }

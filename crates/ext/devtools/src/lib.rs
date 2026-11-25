@@ -22,6 +22,11 @@
 //! - `devtools.turns {after?, limit?, session_id?}` — the hub's records (`sessions.observe`), the
 //!   last [`RECORDS_KEPT`] kept, each `{n, at_ms, record}`; the topic `devtools.turns` pushes the
 //!   newest [`PUSHED`] as each comes.
+//! - `devtools.rerun {instance?, session_id, index, generation?, edits?, provider?, model?}` — one
+//!   recorded call sent again through `engine.session.rerunCall` (`recordings.rerun`), its system
+//!   blocks replaced or taken out and messages dropped as `edits` says; the engine's answer (the new
+//!   response and how it differs from the recorded one) and how long it took. Kept in the
+//!   timeline; the recording and the session are not changed.
 //!
 //! Everything is held in memory and goes with the process.
 
@@ -57,8 +62,8 @@ const READ_MAX: usize = 2000;
 const READ_BYTES: usize = 4 * 1024 * 1024;
 
 /// What it is granted, and all it needs: a session's inside read (its tasks), the plugins'
-/// functions called, the hub's records fed.
-pub const GRANTS: [harnix_ext::Capability; 3] = [caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE];
+/// functions called, the hub's records fed, a recorded call sent again.
+pub const GRANTS: [harnix_ext::Capability; 4] = [caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE, caps::RECORDINGS_RERUN];
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -152,6 +157,54 @@ impl CallParams {
         }
         if let Some(ms) = self.timeout_ms {
             params["timeout_ms"] = json!(ms);
+        }
+        Ok(params)
+    }
+}
+
+/// `devtools.rerun`: a recorded call, by the session whose recording it is in, and what to change.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RerunParams {
+    #[serde(default)]
+    pub instance: Option<String>,
+    pub session_id: String,
+    /// The call's place in the recording, as `observability.trace` gives it.
+    pub index: u64,
+    /// The recording's generation the call was read from: a recording written over since is refused.
+    #[serde(default)]
+    pub generation: Option<u64>,
+    /// `{system?: [{index | source, text | null}], drop_messages?: [n]}`, the engine's to check.
+    #[serde(default)]
+    pub edits: Option<Value>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub space: Option<String>,
+}
+
+impl RerunParams {
+    /// The params of `engine.session.rerunCall`: what the caller gave, an empty provider or model
+    /// left out (the recorded one), and `edits` only when it is an object.
+    pub fn engine_params(&self) -> Rpc<Value> {
+        let mut params = json!({"session_id": self.session_id, "index": self.index});
+        if let Some(instance) = &self.instance {
+            params["instance"] = json!(instance);
+        }
+        if let Some(generation) = self.generation {
+            params["generation"] = json!(generation);
+        }
+        match &self.edits {
+            None | Some(Value::Null) => {}
+            Some(edits @ Value::Object(_)) => params["edits"] = edits.clone(),
+            Some(_) => return Err(RpcError::invalid_params("`edits` is `{system?, drop_messages?}`")),
+        }
+        for (key, value) in [("provider", &self.provider), ("model", &self.model)] {
+            if let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                params[key] = json!(value);
+            }
         }
         Ok(params)
     }
@@ -473,6 +526,16 @@ impl Extension for Devtools {
                 }
                 Ok(parts)
             });
+        r.method("rerun")
+            .access(device())
+            .consequential()
+            .describe("send a recorded call again to a real provider through engine.session.rerunCall as this extension, its system blocks or messages edited: {instance?, session_id, index, generation?, edits?, provider?, model?}; the new response, how it differs from the recorded one, and how long it took")
+            .handler(|call: Call, p: RerunParams| async move {
+                let params = p.engine_params()?;
+                let started = std::time::Instant::now();
+                let answer = call.call("engine.session.rerunCall", params).await?;
+                Ok(json!({"answer": answer, "ms": started.elapsed().as_millis() as u64}))
+            });
         r.method("turns")
             .access(device())
             .describe("the hub's records of turns and tasks as they settled: {after?, limit?, session_id?}; read on with `after`, the last `n` read")
@@ -521,7 +584,27 @@ mod tests {
     fn it_requires_what_it_is_granted_and_reaches_across_spaces() {
         let ext = Devtools::new();
         assert_eq!(ext.manifest().required(), GRANTS);
-        assert_eq!(GRANTS, [caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE]);
+        assert_eq!(GRANTS, [caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS, caps::SESSIONS_OBSERVE, caps::RECORDINGS_RERUN]);
+    }
+
+    #[test]
+    fn a_rerun_goes_to_the_engine_as_the_caller_wrote_it() {
+        let p: RerunParams = serde_json::from_value(json!({"session_id": "S", "index": 3})).unwrap();
+        assert_eq!(p.engine_params().unwrap(), json!({"session_id": "S", "index": 3}));
+        let edits = json!({"system": [{"index": 1, "text": "shorter"}, {"source": "memory.session", "text": null}], "drop_messages": [0]});
+        let p: RerunParams = serde_json::from_value(json!({
+            "instance": "side", "session_id": "S", "index": 0, "generation": 17, "edits": edits, "provider": " anthropic ", "model": "", "space": "devtools"
+        }))
+        .unwrap();
+        assert_eq!(
+            p.engine_params().unwrap(),
+            json!({"session_id": "S", "index": 0, "instance": "side", "generation": 17, "edits": edits, "provider": "anthropic"}),
+            "an empty model is the recorded one; the space is not the engine's"
+        );
+        let refused = |v: Value| serde_json::from_value::<RerunParams>(v).map_err(|e| e.to_string()).and_then(|p| p.engine_params().map_err(|e| e.message));
+        assert!(refused(json!({"session_id": "S", "index": 0, "edits": [1]})).unwrap_err().contains("edits"));
+        assert!(refused(json!({"session_id": "S"})).is_err(), "a call names its index");
+        assert!(refused(json!({"session_id": "S", "index": 0, "max_tokens": 9})).is_err(), "nothing the engine does not take");
     }
 
     #[test]

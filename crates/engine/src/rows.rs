@@ -76,6 +76,10 @@ pub const PASSTHROUGH: &[PassthroughRow] = &[
     PassthroughRow::new("engine.session.setGoal", Cap(caps::ENGINE_CONTROL, RowScope::Session)).after(After::Goal),
     PassthroughRow::new("engine.session.updateGoal", Cap(caps::ENGINE_CONTROL, RowScope::Session)).after(After::Goal),
     PassthroughRow::new("engine.session.export", Cap(caps::ENGINE_EXPORT, RowScope::Session)),
+    // A recorded call sent again to a real provider, edited: it writes nothing and changes no
+    // session, but it spends and carries the whole system prompt out, so it takes a developer's
+    // capability. Replay stays the process's: this is the one way a recording reaches a provider.
+    PassthroughRow::new("engine.session.rerunCall", Cap(caps::RECORDINGS_RERUN, RowScope::Session)),
     PassthroughRow::new("engine.config.get", Cap(caps::ENGINE_CONFIG_READ, RowScope::Open)).settings(),
     PassthroughRow::new("engine.config.getProvider", Cap(caps::ENGINE_CONFIG_READ, RowScope::Open)).settings(),
     // Why a settings key has the value it has, tier by tier (and a session's own layer, given
@@ -244,6 +248,21 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(audited, expected);
+    }
+
+    /// A recording reaches a provider by one row alone, behind the developer's capability and for
+    /// one session; no other row asks for that capability.
+    #[test]
+    fn a_recorded_call_is_sent_again_only_with_recordings_rerun() {
+        let rerun: Vec<_> = PASSTHROUGH
+            .iter()
+            .filter(|r| matches!(&r.access, Cap(cap, _) | Refused { capability: Some(cap), .. } if *cap == caps::RECORDINGS_RERUN))
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(rerun, ["engine.session.rerunCall"]);
+        let row = harnix_engine_link::find(PASSTHROUGH, "engine.session.rerunCall").unwrap();
+        assert!(matches!(row.access, Cap(_, RowScope::Session)));
+        assert!(!row.settings && !row.reads_session && !row.context_request, "it changes no session and reads none for another space");
     }
 
     /// What an exposed session lets another space do by looking, and the context requests the hub

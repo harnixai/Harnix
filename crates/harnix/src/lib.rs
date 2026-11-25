@@ -124,9 +124,9 @@ pub mod first_party {
     pub const SCHEDULE_GRANTS: [harnix_ext::Capability; 2] = harnix_ext_schedule::GRANTS;
 
     /// What the devtools extension is granted: a session's tasks read, the plugins' functions
-    /// called, the hub's records of turns fed.
+    /// called, the hub's records of turns fed, a recorded call sent again.
     #[cfg(feature = "devtools")]
-    pub const DEVTOOLS_GRANTS: [harnix_ext::Capability; 3] = harnix_ext_devtools::GRANTS;
+    pub const DEVTOOLS_GRANTS: [harnix_ext::Capability; 4] = harnix_ext_devtools::GRANTS;
 
     /// The developer tools, for [`AppBuilder::devtools`](crate::AppBuilder::devtools): registered
     /// only when the profile says `[dev] devtools = true`, and not otherwise there at all.
