@@ -220,9 +220,18 @@ impl Agent<'_> {
                     return;
                 }
             };
+            // Nothing handed in: the next sub-agent is told so, as the protocol promises, within the
+            // same corrections a wrong output gets.
             let Some(output) = output else {
-                let why = format!("the sub-agent ended without handing its output in with `{STRUCTURED_OUTPUT_TOOL}`");
-                fail_from(rn, key, self.token(), &why, &from).await;
+                if corrections < CORRECTIONS && renew(rn, key, self.token()).await {
+                    corrections += 1;
+                    prompt = not_handed_in(&message);
+                    continue;
+                }
+                if standing(rn, key, self.token()).await == Standing::Claimed {
+                    let why = format!("the sub-agent ended without handing its output in with `{STRUCTURED_OUTPUT_TOOL}`");
+                    fail_from(rn, key, self.token(), &why, &from).await;
+                }
                 return;
             };
             let mut problem = None;
@@ -449,6 +458,14 @@ pub(crate) fn correction(message: &str, output: &Value, wrong: &str) -> String {
         "{message}\n\n## An earlier output\n\nA sub-agent before you handed this in for the task:\n\n```json\n{pretty}\n```\n\n\
          {}. Do what is missing, then hand the whole output in again with `{STRUCTURED_OUTPUT_TOOL}`.\n",
         capitalized(wrong)
+    )
+}
+
+/// The task told again to a sub-agent after one that ended without handing anything in.
+pub(crate) fn not_handed_in(message: &str) -> String {
+    format!(
+        "{message}\n\n## An earlier attempt\n\nA sub-agent before you ended without handing anything in for the task. \
+         Do the task, then hand the output in with `{STRUCTURED_OUTPUT_TOOL}`: that call is how the task is done.\n"
     )
 }
 

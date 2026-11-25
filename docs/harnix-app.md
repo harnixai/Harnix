@@ -955,7 +955,7 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 
 **子 Agent 站**：`kind: agent` 的工作项由 `flow` 扩展自己起子 Agent（`engine.session.startAgent`，父会话是运行的主会话，
 `tag` 为 `flow:<运行>/<站>/<任务>@<认领>`，`notify_parent: false`），不占主会话的一轮：同一站的几个工作项并排跑，一个运行同时至多 4 个，
-引擎那边满了（`TASK_LIMIT`）就稍后再起。子 Agent 用 `StructuredOutput` 照站的契约交付，没有 `flow_submit`；它的权限询问在主会话上问
+引擎那边满了（`TASK_LIMIT`）就稍后再起。子 Agent 用 `StructuredOutput` 照站的契约交付，没有 `flow_submit`；交的不对、或者什么都没交就结束了，同一次认领下再起一个子 Agent，告诉它上次怎么了（至多补正几次，之后这个任务失败）；它的权限询问在主会话上问
 （问句带 `task_id` 与 `agent_session_id`，认不出是哪个任务的留给人答），流程照这个任务的权限答；它调的 `flow_state`、`flow_propose` 算这个任务的。它自己的用量记到这个站上，
 主会话各轮的用量里没有它。进程重启后按 `tag` 在 `engine.session.tasks` 里找回它；找不到就在同一次认领下重起一次。
 

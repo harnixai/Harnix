@@ -770,6 +770,26 @@ async fn a_sub_agents_output_the_flow_refuses_is_fixed_by_another() {
     assert!(rn.stop(Duration::from_secs(5)).await);
 }
 
+/// A sub-agent that ends without handing anything in is followed by another told so; one that
+/// hands in passes. Past the corrections, the task fails.
+#[tokio::test(start_paused = true)]
+async fn a_sub_agent_that_hands_nothing_in_is_followed_by_another_told_so() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.agent("check", vec![runner::AgentScript::Ends, runner::AgentScript::Hands { output: json!({"ok": true}), usage: None }]);
+    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a"])).await;
+    let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
+    assert_eq!(rec.stations["check"].tasks[0].attempt, 1);
+    let started = host.agents_started();
+    assert_eq!(started.len(), 2);
+    assert_eq!(started[0].tag, started[1].tag, "the same claim's");
+    assert!(started[1].prompt.starts_with(&started[0].prompt), "the task as before");
+    assert!(started[1].prompt.contains("ended without handing anything in"), "{}", started[1].prompt);
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
 /// After a restart the claim's sub-agent is asked for by its tag: one over is taken as it ended,
 /// one still running is waited for, one the host no longer knows is started again — all under the
 /// same claims.
