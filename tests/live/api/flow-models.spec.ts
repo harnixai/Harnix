@@ -40,9 +40,12 @@ let workspace = "";
 
 test.describe.configure({ mode: "serial" });
 
-/** Each task hands in `{ok: true}`; one short sentence is all it is asked for. */
+/** Each task hands in `{ok: true}`; one short sentence is all it is asked for. What a task is told
+ * to do is its skill's (`say-ok`): a station's `description` is for people, not in the protocol. The
+ * skill names handing in as the one tool call: told to use no tools, a model may not hand in at all.
+ * A real model still now and then ends without handing in: another sub-agent is told so. */
 const OUTPUT = "output: {type: object, required: [ok], properties: {ok: {type: boolean}}}";
-const ASK = 'description: "Reply with one short sentence, then hand in ok as true. Use no tools."';
+const ASK = 'description: "Reply with one short sentence, then hand in ok as true."';
 
 /** The main session on ds; one sub-agent on its tier, one named on cc. */
 function subAgentsYaml(ds: LiveProvider): string {
@@ -53,8 +56,8 @@ stations:
   - id: agents
     ${ASK}
     tasks:
-      - {id: a_ds, executor: {kind: agent, model: strong, description: one short sentence}}
-      - {id: a_cc, executor: {kind: agent, model: strong, provider: cc, description: one short sentence}}
+      - {id: a_ds, executor: {kind: agent, model: strong, description: one short sentence}, skill: say-ok}
+      - {id: a_cc, executor: {kind: agent, model: strong, provider: cc, description: one short sentence}, skill: say-ok}
     ${OUTPUT}
     exit: [{kind: output}]
 `;
@@ -68,8 +71,8 @@ function flowYaml(name: string, ds: LiveProvider, cc: LiveProvider | null): stri
   const agents = `  - id: agents
     ${ASK}
     tasks:
-      - {id: a_strong, executor: {kind: agent, model: strong, description: one short sentence}}
-      - {id: a_fast, executor: {kind: agent, model: fast, description: one short sentence}}
+      - {id: a_strong, executor: {kind: agent, model: strong, description: one short sentence}, skill: say-ok}
+      - {id: a_fast, executor: {kind: agent, model: fast, description: one short sentence}, skill: say-ok}
     ${OUTPUT}
     exit: [{kind: output}]`;
   return `name: ${name}
@@ -101,7 +104,7 @@ test.beforeAll(async ({ mode }) => {
   mkdirSync(join(dir, "skills", "say-ok"), { recursive: true });
   writeFileSync(
     join(dir, "skills", "say-ok", "SKILL.md"),
-    "---\nname: say-ok\ndescription: Say one short sentence and hand in ok.\n---\n\nSay one short sentence. Then hand in `ok` as true. Use no tools.\n",
+    "---\nname: say-ok\ndescription: Say one short sentence and hand in ok.\n---\n\nSay one short sentence. Then hand in `ok` as true: handing it in is the one tool call to make.\n",
   );
   writeFileSync(join(dir, "models-ds.yaml"), flowYaml("models-ds", set.ds, null));
   writeFileSync(join(dir, "models-mixed.yaml"), flowYaml("models-mixed", set.ds, set.cc ?? null));
@@ -187,9 +190,9 @@ async function subAgentFacts(done: View, station: string, ids: string[]): Promis
     // The engine lists the main session's agent tasks only while it has the session in memory.
     const tag = frames.map((f: any) => f.detail?.tag as string).find((g: string) => g?.startsWith(`flow:${run}/${station}/${id}@`));
     if (sessions.tasks_active) expect(tag, `${id}: no agent task tagged for it in ${JSON.stringify(frames).slice(0, 600)}`).toBeTruthy();
-    const agent = agents.find((a: any) => a.flow?.task === id);
-    expect(agent, `${id}: not among the run's agents ${JSON.stringify(agents)}`).toBeTruthy();
-    expect(`${agent.instance}/${agent.agent_session_id}`, id).toBe(t.session);
+    // The one that handed in: a sub-agent that ended without handing in is followed by another.
+    const agent = agents.find((a: any) => a.flow?.task === id && `${a.instance}/${a.agent_session_id}` === t.session);
+    expect(agent, `${id}: its session ${t.session} not among the run's agents ${JSON.stringify(agents)}`).toBeTruthy();
     expect(t.usage?.input_tokens, `${id}: no usage on the task`).toBeGreaterThan(0);
     rows.push({ id, session: t.session, tag, usage: t.usage });
   }
@@ -217,7 +220,7 @@ test("a session task of its own on ds is served by ds with ds's model; sub-agent
   await subAgentFacts(done, "agents", ["a_strong", "a_fast"]);
   const mainRef = done.record.session_keys["@main"].id as string;
   const agents = (await api.call("flow.sessions", { run: done.record.id })).agents;
-  expect(agents.map((a: any) => a.flow.task).sort(), JSON.stringify(agents)).toEqual(["a_fast", "a_strong"]);
+  expect([...new Set(agents.map((a: any) => a.flow.task))].sort(), JSON.stringify(agents)).toEqual(["a_fast", "a_strong"]);
   // The trace of a session holds its own calls; the usage reader folds the whole tree, a row for
   // each sub-agent with the models that served it (it names no provider: the model is ds's).
   const mainId = ref(mainRef).session_id;
@@ -261,7 +264,7 @@ test("sub-agents of a main session on ds: one on ds's tier is served by ds, one 
   const done = await runFlow("models-sub");
   for (const id of ["a_ds", "a_cc"]) expect(task(done, "agents", id).output, id).toMatchObject({ ok: true });
   const agents = (await api.call("flow.sessions", { run: done.record.id })).agents;
-  expect(agents.map((a: any) => a.flow.task).sort(), JSON.stringify(agents)).toEqual(["a_cc", "a_ds"]);
+  expect([...new Set(agents.map((a: any) => a.flow.task))].sort(), JSON.stringify(agents)).toEqual(["a_cc", "a_ds"]);
 
   await subAgentFacts(done, "agents", ["a_ds", "a_cc"]);
   const mainRef = done.record.session_keys["@main"].id as string;
