@@ -61,6 +61,8 @@ Harnix 自己发布的二进制 `harnix`（`crates/cli`）链进全部第一方�
 **中区的视图**：会话打开时中区顶上是「对话 | 轨迹」的切换（贡献点 `conversation.view`，[Harnix 扩展](harnix-ext.md) §22.10）。对话是缺省；
 轨迹是 `@harnix/observability` 注册的，把这个会话记录下来的每一次模型调用按轮列成一张表，带时间概览与检查器。每个会话各记自己的选择，刷新后还在；
 产品没链 `observability` 就没有切换。
+开发工具在（profile 写了 `[dev] devtools = true`）时，检查器的标题行多一个「改了重发」：把这次调用带到开发工具的「重跑调用」，
+换掉或去掉系统块、删掉消息后重发给真实的 provider，看新旧回答的差异（[应用开发](app-development.md)）；不写录像、不改会话。
 
 轨迹工具栏上的「这一轮」打开一块时间线面板，画当前打开（没有就是最近一次点过）那一轮的所有调用：横轴是调用在这一轮里的序号，纵轴是输入 token
 （本次输入、缓存写、缓存读叠在一起），按谁发的着色——本会话自己的循环、子 Agent（`parent_session_id` 有值）、轮外的旁路调用（`purpose` 有值：压缩、记忆、起名）。
@@ -996,7 +998,7 @@ worktree 有没提交的改动、分支上有没合进项目 `HEAD` 的提交就
 
 `host.settings.open("packages.runtime")` 打开设置并停在诊断上。
 
-要看一个会话的原始帧、Agix 插件的函数、中枢的轮次记录，用开发工具的 space（`devtools`）：它只在开发用的 profile 写了 `[dev] devtools = true` 时有，
+要看一个会话的原始帧、Agix 插件的函数、中枢的轮次记录，或者把录下的一次调用改了重发，用开发工具的 space（`devtools`）：它只在开发用的 profile 写了 `[dev] devtools = true` 时有，
 见 [应用开发](app-development.md)。
 
 ### 12.1 扩展包运行状况

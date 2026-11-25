@@ -31,12 +31,22 @@ interface CallDetailData {
   };
 }
 
+/** Whether the developer tools are on this page: only then can a recorded call be sent again. */
+function hasDevtools(observed: Observed): boolean {
+  try {
+    return Boolean(observed.host.extensions?.list().some((e) => e.id === "devtools" && e.enabled));
+  } catch {
+    return false;
+  }
+}
+
 export function CallDetail({
   observed,
   session,
   call,
   ordinal,
   previous,
+  generation,
   onBack,
 }: {
   observed: Observed;
@@ -44,6 +54,8 @@ export function CallDetail({
   call: TraceCall;
   ordinal: number;
   previous: TraceCall | null;
+  /** The recording's generation the call was read from, handed on with it. */
+  generation?: number;
   onBack: () => void;
 }) {
   const tr = useT();
@@ -72,6 +84,11 @@ export function CallDetail({
     };
   }, [observed, session.instance, session.sessionId, call.index, previous?.index]);
   const copy = () => void navigator.clipboard?.writeText(JSON.stringify(data, null, 2)).catch(() => undefined);
+  // The developer tools' rerun pane, with this call: its system blocks edited, sent again, the answers compared.
+  const rerun = () =>
+    void observed.host.navigate
+      .open({ space: "devtools", selection: { rerun: { instance: session.instance, session_id: session.sessionId, index: call.index, ...(generation !== undefined ? { generation } : {}) } } })
+      .catch(() => undefined);
   return (
     <div className="traj-inspector call-detail" data-testid="call-detail" data-call={call.index}>
       <div className="cd-h">
@@ -89,6 +106,11 @@ export function CallDetail({
         <button type="button" className="btn sm outline" onClick={copy}>
           {tr("obs.copyJson")}
         </button>
+        {hasDevtools(observed) ? (
+          <button type="button" className="btn sm outline" data-testid="call-rerun" onClick={rerun}>
+            {tr("obs.rerun")}
+          </button>
+        ) : null}
         <button type="button" className="btn sm outline" data-testid="call-locate" onClick={() => void locateInConversation(observed.host, session, call.tools.at(0)?.id ?? null)}>
           {tr("obs.locateInConversation")}
         </button>

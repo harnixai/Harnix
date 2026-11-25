@@ -1,5 +1,5 @@
 /**
- * The left column under the space list: the three panes, and every session of every space to
+ * The left column under the space list: the four panes, and every session of every space to
  * choose one from (`harnix.sessions.list` claiming `devtools`, which reaches across spaces).
  */
 

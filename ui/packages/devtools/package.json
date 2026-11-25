@@ -2,7 +2,7 @@
   "name": "@harnix/devtools",
   "version": "0.1.0",
   "private": true,
-  "description": "The devtools extension's interface, there only under a profile that says [dev] devtools = true: a space with a session's raw frames, the Agix plugins' functions called once beside what the engine says of the session, and the turn records as they come.",
+  "description": "The devtools extension's interface, there only under a profile that says [dev] devtools = true: a space with a session's raw frames, the Agix plugins' functions called once beside what the engine says of the session, a recorded call edited and sent again, and the turn records as they come.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

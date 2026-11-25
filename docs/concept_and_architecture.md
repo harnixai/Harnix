@@ -755,6 +755,7 @@ fn main() -> anyhow::Result<()> {
 | `engine.export` | 导出、导入会话 | ✔ | | harnix-app |
 | `engine.mcp` | 在引擎的任一层加、改、删、停用 MCP 服务器，重连它，登录远端的 | ✔ | | settings（可选） |
 | `recordings.read` · `transcripts.read` | 录像与用量的读者 · 转录的读者；都经引擎的协议读（`session.calls`、`call`、`callBlob`、`search`），每台实例各有一套，实例连不上读者返回 `Unavailable` | ✔ | | observability · harnix-app |
+| `recordings.rerun` | 录像里的一次调用改了系统块或删了消息后重发给真实 provider，看新旧回答的差异（`engine.session.rerunCall`）；不写录像、不改会话 | ✔ | | devtools（只在开发用的 profile 里） |
 | `process.observe` | 版本、运行时长、内存、线程、已连接的客户端；各扩展的日志 | ✔ | | observability（可选） |
 | `devices.manage` | 配对码、列设备、撤销设备 | ✔ | | devices |
 | `extensions.manage` | 拿宿主组件接口：运行期登记扩展、拉起扩展进程、收养扩展进程的引擎 | ✔ | | packages |
@@ -1180,6 +1181,7 @@ space 自己的会话。这件事错一次就是把消息发进了别的产品�
 转过去的调用照设备声称的 space——**它不跨 space**；扩展日志只转 `extension`、`session_id`、`turn_id`、`level`、`after`、`limit` 六个键，内核那一行不对设备与扩展包开放。
 
 **录像里有完整的系统提示词，敏感级别和 transcript 相同**（§6.4），所以只能经要能力的方法读（`observability.*` 要 `recordings.read`），录像目录永不经 HTTP 暴露。
+把录下的一次调用改了重发给 provider（`engine.session.rerunCall`）另要 `recordings.rerun`，只有开发用的 `devtools` 有；它不写录像、不改会话，回放仍是进程的决定。
 录像存哪由链路定：建会话时问引擎生效的 `recorder.root`（没配用 `<数据根>/recordings`），写进会话的 `recorder.dir`；整棵会话树在根会话的一份录像里。它只覆盖最近一次运行，所以用量也只算这次运行，读用量的结果标 `run`/`earlier_run`；休眠的模式 3 进程不为读用量叫醒，给旧数并标 `stale`。
 产品不要这些，就不链 `observability`，或者 `[extensions] off = ["observability"]`：它的方法连同授予一起没有——**撤的是方法，不只是不画**。
 

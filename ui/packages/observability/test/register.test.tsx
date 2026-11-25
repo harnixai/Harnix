@@ -133,6 +133,30 @@ describe("the trajectory", () => {
     expect(container.querySelector('[data-testid="call-detail"]')).toBeNull();
   });
 
+  it("offers to send a call again only where the developer tools are, handing them the call and its recording's generation", async () => {
+    const s = scripted(answering);
+    const { container, unmount } = drawn(s.host);
+    await act(tick);
+    fireEvent.click(container.querySelector('[data-testid="system-call"]')!);
+    await act(tick);
+    expect(container.querySelector('[data-testid="call-detail"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="call-rerun"]')).toBeNull();
+    unmount();
+
+    const navigated: unknown[] = [];
+    const dev = scripted(answering);
+    Object.assign(dev.host, {
+      extensions: { list: () => [{ id: "devtools", enabled: true }], onChange: () => () => undefined },
+      navigate: { open: async (target: unknown) => void navigated.push(target) },
+    });
+    const page = drawn(dev.host);
+    await act(tick);
+    fireEvent.click(page.container.querySelector('[data-testid="system-call"]')!);
+    await act(tick);
+    fireEvent.click(page.container.querySelector('[data-testid="call-rerun"]')!);
+    expect(navigated).toEqual([{ space: "devtools", selection: { rerun: { instance: "main", session_id: "s1", index: 0, generation: 1 } } }]);
+  });
+
   it("reads again when a turn of the session settles, and says a failure in its own words", async () => {
     const s = scripted(answering);
     const { container } = drawn(s.host);

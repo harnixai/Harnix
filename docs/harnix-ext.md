@@ -1083,6 +1083,7 @@ pub trait Extension: Send + Sync + 'static {
 | `engine.export` | `engine.session.export`、`harnix.session.import` | ✔ | | harnix-app |
 | `engine.mcp` | 引擎的 MCP 服务器与登录：`engine.mcp.addServer`、`updateServer`、`removeServer`、`setEnabled`（写 `tier` 指的那一层）、`reconnect`、`auth.start / complete / cancel / logout` | ✔ | | settings（可选） |
 | `recordings.read` · `transcripts.read` | 录像与用量的读者 · 转录的读者；都经引擎的协议读（`session.calls`、`call`、`callBlob`、`search`），每台实例各有一套，实例连不上读者返回 `Unavailable` | ✔ | | observability · harnix-app |
+| `recordings.rerun` | `engine.session.rerunCall`：录像里的一次调用换掉或去掉系统块、删掉消息后重发给真实 provider，答新应答与差异；不写录像、不改会话、不计入会话的花费，花 provider 的钱，整段系统提示词都发出去。回放照旧是进程的决定，不因它放开 | ✔ | | devtools（只在 `[dev] devtools = true` 时有） |
 | `process.observe` | 版本、运行时长、内存、线程、已连接的客户端；各扩展的日志 | ✔ | | observability（可选） |
 | `devices.manage` | 配对码、列设备、撤销设备 | ✔ | | devices |
 | `extensions.manage` | 拿 `harnix-host-api` 的 `HostServices`：运行期登记扩展、拉起扩展进程、收养扩展进程的引擎 | ✔ | | packages |
@@ -1421,6 +1422,7 @@ cookie。一帧最大 16 MiB（`MAX_FRAME_BYTES`），一次上传最大 32 MiB�
 | 引擎直通 | `engine.session.list / get / history / entries / resume`、`engine.scene.list / describe / activate`、`engine.commands.list`、`engine.mcp.status`、`engine.plugin.list`、`engine.daemon.status / ping / doctor` | 设备、扩展 |
 | 　 | `engine.session.tasks / taskOutput / inspectContext / goal` | `engine.inspect` |
 | 　 | `engine.session.stopTask / messageTask / startAgent / dropMessages / editMessage / compact / clear / setModel / setPermissionMode / rename / setGoal / updateGoal` | `engine.control` |
+| 　 | `engine.session.rerunCall {session_id, index, generation?, edits?, provider?, model?}`（录像里的一次调用改了重发，答 `{…, response, diff}`；Agix 的 `session.rerunCall`） | `recordings.rerun`（设备永远不能） |
 | 　 | `engine.plugin.functions`（引擎里各插件的 `[[function]]`） · `engine.plugin.call / cancel`（调一个，§6.3） | 设备、扩展 · `engine.functions`（设备永远不能） |
 | 　 | `engine.project.status / trust`（项目信任；信任记在引擎的全局设置里，所以扩展的引擎上同它的设置一样拒绝） | `engine.control` |
 | 　 | `engine.schedule.list` · `engine.schedule.delete`（引擎自己的定时：模型建的，按会话、按 UTC；经这里只能读、删，建不了） | `engine.inspect` · `engine.control` |
@@ -1431,7 +1433,7 @@ cookie。一帧最大 16 MiB（`MAX_FRAME_BYTES`），一次上传最大 32 MiB�
 | `observability` | `observability.trace`、`.trace.call {index}`、`.turns`、`.usage {instance?, session_ids}`（一次至多 200 个会话）、`.usage.daily {instance?, session_ids, days?, tz_offset_min?}`（同上，按天按模型，缺省 30 天、至多 366 天，答 `{instance, days, since_ms, sessions: {<id>: {recording, days: [{day, model, calls, auxiliary, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, model_ms, errors}], run, stale?}}}`）、`.calls {instance?, session_id}`、`.context {instance?, session_id, space?}`（会话下一次调用要带的上下文，引擎的 `inspectContext` 另带 `measured`）、`.tasks.output {instance?, session_id, space?, task_id, tail_bytes?, from_byte?}`（后台任务的输出，引擎的 `taskOutput`）——这两个凭 `engine.inspect`、按会话判；`.tasks.stop {instance?, session_id, space?, task_id}`（引擎的 `stopTask`，答 `{stopped}`）、`.messages.edit {instance?, session_id, space?, at, text, total}`、`.messages.drop {instance?, session_id, space?, at: [..], total}`（引擎的 `editMessage`、`dropMessages`，`total` 必给，对不上引擎拒绝；之后中枢向观看者推 `harnix.session_resync`）——这三个凭 `engine.control`（可选）、按会话判，见 [Harnix app](harnix-app.md) §5.1、§6.1；`.process`（版本、运行时长、峰值内存、`threads`、已连接用户，凭 `process.observe`）、`.extensions.log {extension?, level?, after?, limit?}`（同 `harnix.extensions.log`，只转这四个键，凭 `process.observe`，§17.9） | 设备 |
 | `settings`、`plugins`、`devices` | `settings.*`（`setProvider` 的返回多一个 `reloaded_instances`；MCP 服务器的 `settings.mcp.*` 见 §22.9）、`plugins.*`、`devices.*` | 设备（`settings.mcp.context` 按会话） |
 | `metrics` | `metrics.usage {days?, tz_offset_min?, by?, filter?}`（按天、模型、provider、场景、space、项目、发起方或会话分组，带 `usage_breakdown` 的拆分；`filter.session_ids` 至多 5000）、`.tools`（各工具的次数、失败、p50/p95）、`.status`、`.configure {enabled?, retention_days?}`、`.clear`（[Harnix app](harnix-app.md) §7.4、§10.3） | 设备 |
-| `devtools`（只在 `[dev] devtools = true` 时有） | `devtools.frames`、`.unwatch`、`.watched`、`.functions`、`.call`、`.session`、`.turns`，主题 `devtools.turns`（[应用开发](app-development.md)） | 设备 |
+| `devtools`（只在 `[dev] devtools = true` 时有） | `devtools.frames`、`.unwatch`、`.watched`、`.functions`、`.call`、`.session`、`.rerun`、`.turns`，主题 `devtools.turns`（[应用开发](app-development.md)） | 设备 |
 | `packages` | `packages.*`：列、启停、装、升、卸、清数据、同意、商店。参数与答见 [扩展包](harnix-ext-package.md) | 设备 |
 | `flow` | `flow.*`（§23）；`flow.start`、`flow.get` 另对扩展 `schedule` 开（定时起任务、看上一次的运行还在不在） | 设备 |
 | `schedule` | `schedule.list {space?, project?}`、`.get`、`.create`、`.update {id, revision, …}`（版本不对答 `CONFLICT`）、`.delete`、`.enable`、`.disable`、`.runNow`、`.history`、`.model.delete {instance, id}`；主题 `schedule.list`（[Harnix app](harnix-app.md) §9） | 设备、持 `schedule.manage` 的扩展 |

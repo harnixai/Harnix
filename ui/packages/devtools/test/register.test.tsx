@@ -101,4 +101,92 @@ describe("@harnix/devtools", () => {
     expect(topics).toContain("devtools.turns");
     expect(page.getAllByTestId("devtools-record")).toHaveLength(1);
   });
+
+  it("takes a recorded call handed over, edits its blocks and messages, sends it again and shows how the answer differs", async () => {
+    const r = new Registry();
+    const detail = {
+      index: 4,
+      input: {
+        system: [
+          { source: "scene.main", text: "You are a helper." },
+          { source: "memory.session", text: "Remember the cat." },
+        ],
+        tools: [],
+        messages: [
+          { role: "user", content: "hello" },
+          { role: "assistant", content: [{ type: "text", text: "hi" }] },
+          { role: "user", content: "and now?" },
+        ],
+        model: "m-1",
+        provider: "anthropic",
+      },
+      output: { text: "old", tool_uses: [] },
+    };
+    const diff = {
+      same: false,
+      text: { same: false, recorded: "old", live: "new" },
+      tool_uses: { same: false, steps: [{ status: "name_differs", recorded: "Bash", live: null }] },
+      stop_reason: { same: false, recorded: "tool_use", live: "end_turn" },
+      usage: { recorded: { input_tokens: 10 }, live: { input_tokens: 7 } },
+    };
+    const { host, calls } = fakeHost({
+      "harnix.sessions.list": { sessions: [] },
+      "observability.trace": { recording: true, calls: [{ index: 3, turn: 0, model: "m-1", purpose: null }, { index: 4, turn: 1, model: "m-1", purpose: null }], run: { created_at: "", generation: 5 } },
+      "observability.trace.call": detail,
+      "devtools.rerun": {
+        answer: { session_id: "S1", index: 4, generation: 7, provider: "anthropic", model: "m-1", response: { status: "ok", text: "new", tool_uses: [], stop_reason: "end_turn", usage: { input_tokens: 7 } }, diff },
+        ms: 12,
+      },
+    });
+    r.activate(extension, () => register(r, host));
+    const space = (r.at("space") as SpaceContribution[])[0]!;
+    const page = render(
+      <HarnixUiProvider client={client} strings={en}>
+        {space.center!.overview!()}
+      </HarnixUiProvider>,
+    );
+    // Not a call: nothing happens.
+    act(() => space.accept!({ other: true }));
+    expect(page.getByTestId("devtools").dataset.pane).toBe("frames");
+    act(() => space.accept!({ rerun: { instance: "main", session_id: "S1", index: 4, generation: 7 } }));
+    await settle();
+    expect(page.getByTestId("devtools").dataset.pane).toBe("rerun");
+    expect(calls.find(([m]) => m === "observability.trace.call")?.[1]).toEqual({ instance: "main", session_id: "S1", index: 4 });
+    expect((page.getByTestId("devtools-rerun-call") as HTMLSelectElement).value).toBe("4");
+
+    // The first block rewritten, the second taken out, the first message dropped.
+    const blocks = page.getAllByTestId("devtools-rerun-block");
+    fireEvent.click(page.getAllByTestId("devtools-rerun-block-toggle")[0]!);
+    fireEvent.change(page.getByTestId("devtools-rerun-text"), { target: { value: "You are terse." } });
+    fireEvent.click(page.getAllByTestId("devtools-rerun-block-toggle")[1]!);
+    fireEvent.click(page.getAllByTestId("devtools-rerun-delete")[1]!);
+    expect(blocks[1]!.dataset.state).toBe("error");
+    fireEvent.click(page.getAllByTestId("devtools-rerun-drop")[0]!);
+    fireEvent.change(page.getByTestId("devtools-rerun-model"), { target: { value: " m-2 " } });
+    fireEvent.click(page.getByTestId("devtools-rerun-send"));
+    await settle();
+    expect(calls.find(([m]) => m === "devtools.rerun")?.[1]).toEqual({
+      instance: "main",
+      session_id: "S1",
+      index: 4,
+      generation: 7,
+      edits: { system: [{ index: 0, text: "You are terse." }, { index: 1, text: null }], drop_messages: [0] },
+      model: "m-2",
+    });
+    const answer = page.getByTestId("devtools-rerun-answer");
+    expect([answer.dataset.same, answer.dataset.status]).toEqual(["false", "ok"]);
+    expect(page.getAllByTestId("devtools-rerun-part").map((p) => [p.dataset.id, p.dataset.state])).toEqual([
+      ["text", "error"],
+      ["tool_uses", "error"],
+      ["stop_reason", "error"],
+      ["usage", "ok"],
+    ]);
+    expect(answer.textContent).toContain("new");
+
+    // Another call of the list: picked, read, and its own edits start afresh.
+    fireEvent.change(page.getByTestId("devtools-rerun-call"), { target: { value: "3" } });
+    await settle();
+    expect(calls.filter(([m]) => m === "observability.trace.call").at(-1)?.[1]).toEqual({ instance: "main", session_id: "S1", index: 3 });
+    expect(page.queryByTestId("devtools-rerun-answer")).toBeNull();
+  });
 });

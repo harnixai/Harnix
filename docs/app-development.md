@@ -184,16 +184,23 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 - **开发工具：开发用的 profile 写 `[dev] devtools = true`。** 产品把 `devtools` 扩展链进来（feature `devtools`，
   `App::builder()….devtools(harnix::first_party::devtools())`，`harnix` 自己就这样），它只在 profile 写了这一行时才登记：
   不写（发布用的 profile 都不写）就完全没有它，没有方法、没有 space、路由表里没有它的行，界面包 `@harnix/devtools` 也就不激活。
-  `dev profile` 打印 `[dev]` 这一节。它授予 `engine.inspect`、`engine.functions`、`sessions.observe`，space `devtools` 跨 space
-  （`cross_space`），在左栏底部，左栏下面是三个面与所有 space 的会话：
+  `dev profile` 打印 `[dev]` 这一节。它授予 `engine.inspect`、`engine.functions`、`sessions.observe`、`recordings.rerun`，space `devtools` 跨 space
+  （`cross_space`），在左栏底部，左栏下面是四个面与所有 space 的会话：
   - **原始帧**：选中会话的帧，和中枢发给客户端的一模一样（`devtools.frames`：第一次读时开一个 tap，留最近 2000 帧，带游标 `after`
     接着读，按 `turn_id` 筛；同时至多看 8 个会话，`devtools.unwatch` 放开）；
   - **Agix 插件**：引擎里插件的 `[[function]]`（`devtools.functions`），用写下的输入调一次（`devtools.call`，以扩展的名义经
     `engine.plugin.call`，记进时间线；不带会话也不给目录时在扩展自己的数据目录里跑；不另加权限规则），旁边是引擎对选中会话的说法
     （`devtools.session`：脚本、插件健康、已花费，以及它的任务）；
+  - **重跑调用**：选中会话录下的一次调用（经 observability 读：`observability.trace` 列出，`observability.trace.call` 取全文），
+    换掉或去掉系统块、删掉消息，可以另选 provider 与模型，再发给真实的 provider（`devtools.rerun {instance?, session_id, index,
+    generation?, edits?, provider?, model?}`，以扩展的名义经引擎的 `engine.session.rerunCall`，要 `recordings.rerun`，记进时间线），
+    新回答与录下的并排看：文字、工具调用（逐个位置）、结束原因、用量。不写录像、不改会话、不计入会话的花费，但要花 provider 的钱；
+    录像重写过（`generation` 对不上）就被拒，重新读一遍再发。轨迹检查器里的「改了重发」把那次调用直接带到这里；
+    回放照旧是整个进程的决定，这条路不放开它；
   - **轮次记录**：每一轮结束、每件任务完成时中枢做的记录（`devtools.turns`，留最近 500 条，带游标；主题 `devtools.turns` 每来一条推最新的 50 条）。
 
-  都只在内存里，进程停了就没了。帧里有会话说了什么，所以它只给开发的人用，不进发布的 profile。
+  都只在内存里，进程停了就没了。帧里有会话说了什么，重跑把整段系统提示词发出去，所以它只给开发的人用，不进发布的 profile；
+  `recordings.rerun` 也只有它有。
 
 ## 8. 扩展包：两种载体共用的写法
 

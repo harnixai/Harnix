@@ -12,9 +12,10 @@ import { Disclosure, useT, type HostApi } from "@harnix/react";
 import { parseInput, writes, type PluginFunction } from "./model.ts";
 import type { ChosenSession } from "./store.ts";
 
-type Loaded<T> = { state: "loading" } | { state: "ok"; value: T } | { state: "failed"; error: string };
+export type Loaded<T> = { state: "loading" } | { state: "ok"; value: T } | { state: "failed"; error: string };
 
-function useLoaded<T>(read: () => Promise<T>, deps: unknown[]): [Loaded<T>, () => void] {
+/** What `read` answers, read again when `deps` change or the second item is called. */
+export function useLoaded<T>(read: () => Promise<T>, deps: unknown[]): [Loaded<T>, () => void] {
   const [loaded, setLoaded] = useState<Loaded<T>>({ state: "loading" });
   const [again, setAgain] = useState(0);
   useEffect(() => {

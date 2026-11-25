@@ -153,7 +153,7 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
   if (!calls) return null;
   const opened = selected != null && inspecting ? (all.find((c) => c.index === selected) ?? null) : null;
   const previous = opened ? (all.filter((c) => c.index < opened.index && !c.purpose && c.session_id === opened.session_id).pop() ?? null) : null;
-  const inspector = opened ? <CallDetail observed={observed} session={session} call={opened} ordinal={all.indexOf(opened) + 1} previous={previous} onBack={() => setInspecting(false)} /> : null;
+  const inspector = opened ? <CallDetail observed={observed} session={session} call={opened} ordinal={all.indexOf(opened) + 1} previous={previous} generation={run?.generation} onBack={() => setInspecting(false)} /> : null;
   // The turn the chart draws: the picked call's, else the last turn that has calls.
   const chartGroup = chart ? (turnOfCall(groups, selected) ?? [...groups].reverse().find((g) => g.calls.length || g.aux.length || g.agents.length) ?? null) : null;
   const chartTimeline = chartGroup ? turnTimeline(chartGroup) : null;

@@ -146,3 +146,112 @@ export function parseInput(text: string): { ok: true; value: unknown } | { ok: f
 export function writes(fn: PluginFunction): boolean {
   return Array.isArray(fn.writes) ? fn.writes.length > 0 : !!fn.writes;
 }
+
+/** A recorded call, as the inspector hands it over (`host.navigate.open`'s selection) and the pane keeps it. */
+export interface RerunTarget {
+  instance: string;
+  sessionId: string;
+  index: number;
+  generation?: number;
+}
+
+/** The selection `{ rerun: { instance, session_id, index, generation? } }`, or null when it is not one. */
+export function rerunTarget(selection: unknown): RerunTarget | null {
+  const rerun = (selection as { rerun?: unknown } | null)?.rerun as Record<string, unknown> | undefined;
+  if (!rerun || typeof rerun !== "object") return null;
+  const { instance, session_id: sessionId, index, generation } = rerun;
+  if (typeof instance !== "string" || typeof sessionId !== "string" || !sessionId || !Number.isInteger(index) || (index as number) < 0) return null;
+  return { instance, sessionId, index: index as number, ...(typeof generation === "number" ? { generation } : {}) };
+}
+
+/** `devtools.rerun`'s `edits`: blocks by their place in the recorded call, messages by theirs. */
+export interface RerunEdits {
+  system?: { index: number; text: string | null }[];
+  drop_messages?: number[];
+}
+
+/**
+ * What the person changed, as the engine takes it: each block whose text is not the recorded one
+ * (`null` is taken out), each message dropped once and in order; null when nothing was changed.
+ */
+export function rerunEdits(recorded: readonly { text?: string | null }[], edited: readonly (string | null | undefined)[], dropped: Iterable<number>): RerunEdits | null {
+  const system: { index: number; text: string | null }[] = [];
+  recorded.forEach((block, index) => {
+    const now = edited[index];
+    if (now === undefined) return;
+    if (now === null || now !== (block.text ?? "")) system.push({ index, text: now });
+  });
+  const messages = [...new Set(dropped)].filter((n) => Number.isInteger(n) && n >= 0).sort((a, b) => a - b);
+  if (!system.length && !messages.length) return null;
+  return { ...(system.length ? { system } : {}), ...(messages.length ? { drop_messages: messages } : {}) };
+}
+
+/** One step of `diff.tool_uses`: the two calls at a place, and their arguments when the names agree. */
+export interface RerunStep {
+  status: "same" | "args_differ" | "name_differs";
+  recorded: string | null;
+  live: string | null;
+  args?: { key: string; same: boolean; recorded?: unknown; live?: unknown }[];
+}
+
+/** How the new answer differs from the recorded one (`session.rerunCall`'s `diff`). */
+export interface RerunDiff {
+  same: boolean;
+  text: { same: boolean; recorded: string; live: string };
+  tool_uses: { same: boolean; steps: RerunStep[] };
+  stop_reason: { same: boolean; recorded: string | null; live: string | null };
+  usage: { recorded: Record<string, unknown> | null; live: Record<string, unknown> | null };
+}
+
+/** What `devtools.rerun` answers: the engine's answer, and how long it took. */
+export interface RerunRead {
+  answer: {
+    session_id: string;
+    index: number;
+    generation: number;
+    provider: string | null;
+    model: string | null;
+    response: {
+      status: string;
+      text: string;
+      thinking_chars?: number;
+      tool_uses: { id?: string; name: string; input?: unknown }[];
+      stop_reason: string | null;
+      usage: Record<string, unknown> | null;
+      ttft_ms?: number | null;
+      duration_ms?: number | null;
+      error?: unknown;
+    };
+    diff: RerunDiff;
+  };
+  ms: number;
+}
+
+/** The two usages side by side, a row per figure either has, in the order they came. */
+export function usageRows(recorded: Record<string, unknown> | null | undefined, live: Record<string, unknown> | null | undefined): { key: string; recorded?: number; live?: number }[] {
+  const keys: string[] = [];
+  for (const u of [recorded, live]) for (const [k, v] of Object.entries(u ?? {})) if (typeof v === "number" && !keys.includes(k)) keys.push(k);
+  return keys.map((key) => {
+    const at = (u: Record<string, unknown> | null | undefined) => (typeof u?.[key] === "number" ? (u[key] as number) : undefined);
+    const a = at(recorded);
+    const b = at(live);
+    return { key, ...(a !== undefined ? { recorded: a } : {}), ...(b !== undefined ? { live: b } : {}) };
+  });
+}
+
+/** A step in a line: the tool on each side, and the arguments that differ. */
+export function stepLine(step: RerunStep): string {
+  const side = (name: string | null) => name ?? "—";
+  if (step.status === "same") return side(step.recorded);
+  const differing = (step.args ?? []).filter((a) => !a.same).map((a) => a.key);
+  return `${side(step.recorded)} → ${side(step.live)}${differing.length ? ` (${differing.join(", ")})` : ""}`;
+}
+
+/** A recorded message's text in a line: its text parts, else what its other parts are. */
+export function messageLine(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part: { type?: string; text?: unknown; name?: unknown }) => (typeof part?.text === "string" ? part.text : part?.type === "tool_use" && typeof part.name === "string" ? `[${part.name}]` : `[${part?.type ?? "?"}]`))
+    .join(" ");
+}
