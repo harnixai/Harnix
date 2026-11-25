@@ -110,8 +110,8 @@ impl Filter {
             && is(&self.scene, at.scene.as_deref())
             && is(&self.project, at.project.as_deref())
             && is(&self.origin, at.origin.as_deref())
-            && is(&self.provider, atom.provider.as_deref())
-            && is(&self.model, atom.model.as_deref())
+            && is(&self.provider, atom.provider)
+            && is(&self.model, atom.model)
     }
 
     fn passes_place(&self, at: &Place) -> bool {
@@ -461,7 +461,7 @@ pub fn tools(rows: &[Row], params: &ToolsParams, since_ms: u64, days: &[String])
             (p95, row)
         })
         .collect();
-    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out.sort_by_key(|row| std::cmp::Reverse(row.0));
     json!({
         "since_ms": since_ms,
         "days": days,
@@ -545,7 +545,7 @@ mod tests {
         rows
     }
 
-    fn group<'a>(answer: &'a Value, key: Value) -> &'a Value {
+    fn group(answer: &Value, key: Value) -> &Value {
         answer["groups"].as_array().unwrap().iter().find(|g| g["key"] == key).unwrap_or_else(|| panic!("no {key} in {answer:#}"))
     }
 
