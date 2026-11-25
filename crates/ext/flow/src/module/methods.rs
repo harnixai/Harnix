@@ -514,7 +514,7 @@ async fn run_sessions(cx: &Call, rec: &crate::RunRecord) -> Answer {
         })
         .collect();
     let Some(main) = rec.main_session().map(super::session_ref) else {
-        return Ok(json!({"main": null, "own": own, "tasks": [], "sidechains": []}));
+        return Ok(json!({"main": null, "own": own, "tasks": [], "tasks_active": false, "sidechains": []}));
     };
     let module = cx.ext();
     let target = json!({"instance": main.instance, "session_id": main.session_id});
@@ -523,6 +523,9 @@ async fn run_sessions(cx: &Call, rec: &crate::RunRecord) -> Answer {
     if let Err(e) = &listed {
         tracing::warn!(run = rec.id, error = %e.message, "a main session's tasks not listed");
     }
+    // The engine lists a session's sub-agents only while it is in memory (`session.tasks`'s
+    // `active`): once it has let the main session go, the run's own `agents` are what remains.
+    let tasks_active = listed.as_ref().ok().and_then(|v| v.get("active")).and_then(Value::as_bool).unwrap_or(false);
     let tasks: Vec<Value> = listed
         .ok()
         .and_then(|v| v.get("tasks").and_then(Value::as_array).cloned())
@@ -566,7 +569,7 @@ async fn run_sessions(cx: &Call, rec: &crate::RunRecord) -> Answer {
         .collect();
     Ok(json!({
         "main": {"instance": main.instance, "session_id": main.session_id},
-        "own": own, "tasks": tasks, "sidechains": sidechains,
+        "own": own, "tasks": tasks, "tasks_active": tasks_active, "sidechains": sidechains,
     }))
 }
 
@@ -855,10 +858,10 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "sessions",
-        "a run's sessions (xops-03 §2): {run} → {main, own: [{station, task, session}], agents: [the main session's sub-agents as its events showed them: {agent_session_id, instance, agent_type, tool_use_id, description, flow: {station, task}?, status}], tasks: [the engine's tasks of the main session], sidechains: [its sub-agents' sessions on disk]}",
+        "a run's sessions (xops-03 §2): {run} → {main, own: [{station, task, session}], agents: [the main session's sub-agents as its events showed them: {agent_session_id, instance, agent_type, tool_use_id, description, flow: {station, task}?, status}], tasks: [the engine's tasks of the main session], tasks_active: whether the engine had the main session in memory to list them (when not, only its scheduled tasks are there), sidechains: [its sub-agents' sessions on disk]}",
         |sh, _, cx, p: RunIn| async move {
             if in_sandbox(&sh, &p.run).await {
-                return Ok(json!({"main": null, "own": [], "tasks": [], "sidechains": []}));
+                return Ok(json!({"main": null, "own": [], "tasks": [], "tasks_active": false, "sidechains": []}));
             }
             let mut rec = engine(&sh)?.record(&p.run).await.map_err(rpc_error)?;
             // Every run has its main session; one that has none (made where the module was not

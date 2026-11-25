@@ -146,13 +146,18 @@ test("a sub-agent station: the host starts the task's sub-agent under the main s
   const asked = messages.filter((m: any) => m.role === "user" && JSON.stringify(m).includes("Your flow task"));
   expect(asked, JSON.stringify(asked).slice(0, 400)).toEqual([]);
 
-  // The main session's task frames: one agent task, tagged `flow:<run>/<station>/<task>@<token>`.
+  // The main session's task frames: one agent task, tagged `flow:<run>/<station>/<task>@<token>` —
+  // while the engine still has the main session in memory; once it lets it go it lists none
+  // (`session.tasks`'s `active`), and the run's own record below is what says it.
   const sessions = await api.call("flow.sessions", { run });
   expect(sessions.main).toEqual(ref(session));
-  const frame = sessions.tasks.find((t: any) => t.kind === "agent");
-  expect(frame, JSON.stringify(sessions.tasks)).toBeTruthy();
-  expect(frame.detail.tag).toMatch(/^flow:demo-agent-1\/check\/check@\S+$/);
-  expect(frame.flow).toBeUndefined(); // the legacy description-based tie is not what finds it now
+  expect(typeof sessions.tasks_active).toBe("boolean");
+  if (sessions.tasks_active) {
+    const frame = sessions.tasks.find((t: any) => t.kind === "agent");
+    expect(frame, JSON.stringify(sessions.tasks)).toBeTruthy();
+    expect(frame.detail.tag).toMatch(/^flow:demo-agent-1\/check\/check@\S+$/);
+    expect(frame.flow).toBeUndefined(); // the legacy description-based tie is not what finds it now
+  }
   // The run lists it, tied to the flow task, with its own session (a side chain of the main one).
   const agent = sessions.agents[0];
   expect(agent, JSON.stringify(sessions)).toBeTruthy();

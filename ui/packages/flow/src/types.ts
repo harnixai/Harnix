@@ -258,6 +258,8 @@ export interface RunSessions {
   agents?: RunAgent[] | null;
   own?: { station: string; task: string; session: SessionWire }[] | null;
   tasks?: SessionTask[] | null;
+  /** Whether the engine had the main session in memory to list `tasks`; when not, only its scheduled tasks are there. */
+  tasks_active?: boolean | null;
   sidechains?: ({ session_id: string; instance: string; name?: string | null; title?: string | null; created_at?: unknown } & Record<string, unknown>)[] | null;
 }
 
