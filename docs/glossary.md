@@ -65,7 +65,7 @@
 | **步** | step | 一轮里的一次模型调用及其工具执行 |
 | **场景** | scene | Agix 的概念：一套系统提示词与工具集。会话创建时选定 |
 | **场景层** | `SceneLayer` | 原生扩展包装一个场景的写法：只说要改的几样（追加的系统块、工具、交互方式、是否要项目、命名），其余照底版；由中枢在建会话时展开 |
-| **追加段的部分** | prompt part，会话描述的 `prompt_parts: [{source, chars}]` | 引擎收到的追加提示是一段，中枢列出它由哪几块拼成、各自来源：`harnix:<扩展 id>`（扩展的场景层，宿主记的）、`session`（调用方自己的文本）。上下文页签照它切块 |
+| **追加块** | `AppendBlock`，`prompt.append` 的 `[{name, text}]` | 中枢发给引擎、追加在提示词后的块，一个来源一块，块名就是来源：`harnix:<扩展 id>`（扩展的场景层，宿主记的）、`session`（调用方自己的文本），同名的加 `.2` 起的序号。引擎列成 `host.<名>`、各自计 token，上下文页签照名字标来源 |
 | **关联键** | `(instance, session_id, turn_id)`，`TurnRef`、`CallMeta::turn` | 一轮在哪都叫的同一个名字：`turn_id` 是 Harnix 开这一轮时起的，引擎的录像与遥测用同一个；调用、审计、扩展日志都带它。见 [concept](concept_and_architecture.md) §5.5 |
 | **轮次记录** | `SessionRecord`（`TurnRecord`、`TaskRecord`），`ExtensionContext::turns()`，能力 `sessions.observe` | 中枢给每一轮收尾、每件任务完成做的无内容的记录：步骤、工具、压缩、换 provider、引擎的合计与 `usage_breakdown`、为谁、在哪；没听全的标 `partial`。只喂给被授予 `sessions.observe` 的原生扩展 |
 

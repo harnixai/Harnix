@@ -1198,8 +1198,9 @@ OTel span 用同一个值，不另起 `trace_id`。轮次之下的调用之间�
 （实例的状态目录下，不进项目），不含提示词与消息，缺省开、留 90 天，人在设置里能关、能清；首页、流程的用量有它时读它，没有时读录像。
 Agix 自己的遥测缺省关，OTLP 导出是可选的构建 feature `otel`。
 
-**追加段按来源分块。** 场景层的每一块提示带来源（扩展的由宿主记成 `harnix:<扩展 id>`），引擎收到的仍是用空行拼成的一段（它只把追加段当一块）；
-中枢在会话的描述里列出各部分与来源（`prompt_parts`），上下文页签照它把引擎报的那一块切回几块。引擎能收多块之后（harnixai/Agix#107）就不必再切。
+**追加段按来源分块。** 场景层的每一块提示带来源（扩展的由宿主记成 `harnix:<扩展 id>`），中枢把它们连同调用方自己的文本（`session`）各作一块发给引擎
+（`prompt.append` 的数组形式，能力位 `prompt_append_blocks`），块名就是来源；引擎把每块列成 `host.<名>`，token 各算各的，缓存标记由引擎定。
+上下文页签照块名标出谁给的，不切块、不估算。
 
 **Agix 没给的，不画假的。** 页签或按钮在 Agix 补上之前不出现，而不是做成灰的或者在 Harnix 侧模拟。
 
@@ -1718,7 +1719,7 @@ Harnix 依赖 Agix 提供的、并且已经由它提供的：
 | 会话的内部（右栏的上下文与输出、轨迹、用量） | 上下文可查看；会话的后台任务可列、输出可读；录像 |
 | 扩展条目 | 引擎的 `appendEntry` 与 `entries`（Harnix 这边是 `harnix.session.entries.append` 与 `engine.session.entries`）、`extension_entry` 帧；分叉带上条目 |
 | Agix 插件 | 包方案与载体解耦；`engine.plugin.list` 带包的 `root`、`script_faults`；装不上的包不会假装装上；manifest 里不认识的段只告警 |
-| 工具与场景进会话 | 连接级登记的宿主工具与 hook（引擎回调本进程执行）；会话选项里的 `host_tools`、`skill_dirs`、`attended`、`prompt` 与会话的 `setPrompt`；内置场景 |
+| 工具与场景进会话 | 连接级登记的宿主工具与 hook（引擎回调本进程执行）；会话选项里的 `host_tools`、`skill_dirs`、`attended`、`prompt` 与会话的 `setPrompt`（追加段可分块，能力位 `prompt_append_blocks`）；内置场景 |
 | 扩展的 Agent 部分 | 宿主自带插件（`EmbedConfig.plugins`、daemon 的 `--plugin`）；宿主调插件的 `[[function]]`（`plugin.call`，能力位 `plugin_functions`）；manifest 里引擎不读的 `x-` 段 |
 | 流程的子 Agent 站、预算 | 宿主在一个会话下起子 Agent（`session.startAgent`，能力位 `host_agents`，带 `tag`、`output_schema`、`notify_parent`、`token_budget`，能力位 `agent_token_budget`；子 Agent 的询问带 `task_id`、`agent_session_id`，能力位 `prompt_task`）；`session.token_budget`、`turn_complete` 的 `usage_breakdown` |
 | 关联键 | 宿主开一轮时给的 `turn_id` 进录像、遥测，宿主工具的调用带它所属的那一轮 |

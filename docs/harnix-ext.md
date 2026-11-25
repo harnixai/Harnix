@@ -379,9 +379,9 @@ fn register(&self, r: &mut Registrar<'_, ()>) {
   任何一层的 deny 与 ask 规则照样压过它（会话自己给的 allow 会被引擎扣下，所以不走设置）。
   `requires_project` 由中枢检查（没有项目的会话建不了）；`PromptText::cached` 保留但不起作用。
 - **提示块带来源**：`PromptText::with_source(..)` 给一块记上来源，`SceneLayer::prompts_from(..)` 给一层的每一块记上同一个。宿主把扩展的层的每一块记成
-  `harnix:<扩展 id>`，压过扩展自己写的——谁给的由宿主说；直接交给 engine link 的层保留自己给的来源。引擎收到的仍是用空行拼起来的一段，
-  中枢在会话的描述里列出 `prompt_parts: [{source, chars}]`：按发送的次序，层的块从最底层起，最后是调用方自己的文本（`session`），`chars` 按 Unicode 字符计
-  （上下文页签怎么用它切块见 [Harnix app](harnix-app.md) §6.1）。
+  `harnix:<扩展 id>`，压过扩展自己写的——谁给的由宿主说；直接交给 engine link 的层保留自己给的来源。中枢把每一块单独发给引擎，块名就是来源
+  （同名的第二块起加 `.2`、`.3`……，没有来源的叫 `scene`），层的块从最底层起，最后是调用方自己的文本（`session`）；引擎各块各自计 token，
+  在上下文里列成 `host.<来源>`（上下文页签怎么标来源见 [Harnix app](harnix-app.md) §6.1）。
   不同场景层里**同名的工具必须是同一个对象**（同一个 `Arc`）：宿主工具按连接登记，一个名字只有一个执行者；要在几层里共用，只造一份。
 - **会话的提示词**经 `harnix.session.setPrompt` 改（权限同 `setModel`）；`engine.session.setPrompt` 归中枢独占，因为中枢要让场景层的文字在前。
 - **中枢拒收调用方给的 `host_tools`、`skill_dirs`、`attended`、`auto_name`、`prompt`、`prompt_types`**：这些由中枢按场景层与会话所在的 space 自己填，会话 `options` 里写了就报错；认不出的字段同样报错。

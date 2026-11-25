@@ -560,12 +560,12 @@ transcript 里没有 diff。所以**一轮结束时，中枢把这一轮写过�
 
 这个会话一轮结束后、项目的信任变了（主题 `harnix-app.trust`）时，各部分重读。
 
-**追加段按来源分块。** 引擎把追加在提示词后的文本当一块（`config.prompt_append`，来源 `config`）。中枢发给它的是几部分用空行拼起来的一段：
-会话所在场景层的各块（基层在前；扩展的块由宿主记成 `harnix:<扩展 id>`），最后是调用方自己的文本（`harnix.session.setPrompt` 的 `append`）。
-中枢在会话的描述（`engine.session.get`、`engine.session.list` 的行、建与分叉的答）里补 `prompt_parts: [{source, chars}]`，次序即发送的次序，
-`source` 是 `harnix:<扩展 id>`、`session`，或没人说时的 `null`，`chars` 按 Unicode 标量计。`observability.context` 照它把那一块切成几块，
-各块名字照旧，来源写成 `{"harnix": "<扩展 id>"}` 或 `"session"`（`null` 的保留 `config`）；整块的 token 按字符数分给各块，带 `apportioned: true`。
-切不开的（文本与各部分的长度、中间的空行对不上：managed 层追加的那一块，或场景层在会话建好之后变了）保持整块。
+**追加段按来源分块。** 中枢把追加在提示词后的内容一个来源一块发给引擎（建会话的 `options.settings.prompt.append` 与 `session.setPrompt` 的
+`append` 都是 `[{name, text}]`）：会话所在场景层的各块（基层在前；扩展的块由宿主记成 `harnix:<扩展 id>`，没人说来源的叫 `scene`），
+最后是调用方自己的文本（`harnix.session.setPrompt` 的 `append`，叫 `session`）。块名就是来源，引擎不收的字符换成 `_`，同名的第二块起加 `.2`、`.3`……；
+空白的块不发。引擎把每块列成 `host.<名>`、来源 `{"host": "<名>"}`，token 各自估。`observability.context` 把这些块的来源改写成
+`{"harnix": "<扩展 id>"}` 或 `"session"`（去掉序号；别的照名字），块名与 token 照引擎的。managed 层或设置文件追加的仍是引擎自己的块
+（`config.prompt_append` 或 `config.<名>`），不改。轨迹里同一块的 `source` 是 `host.<名>`。
 
 **用量**页签另显示最近一轮的三份拆分：这一轮自己的调用、旁路调用、子 Agent，取自页签开着时收到的 `turn_complete` 帧的 `usage_breakdown`（老引擎没有这个键就不显示）。
 
