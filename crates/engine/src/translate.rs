@@ -63,7 +63,8 @@ pub const PLUGIN_LIST: &str = "plugin.list";
 /// tools and hooks a connection registers, a session's own `attended`, `skill_dirs` and settings
 /// (`options.settings`: its effort, permission mode and rules, and the scene layer's prompt), its
 /// recorded calls and search, the entries a host appends, a host tool's own `permit`, a
-/// sub-agent's own provider, a sub-agent the host starts (`session.startAgent`), the plugins'
+/// sub-agent's own provider, a sub-agent the host starts (`session.startAgent`) with a token budget
+/// of its own, the task and session a sub-agent's question names (`prompt_task`), the plugins'
 /// functions a host calls (`plugin.call`), and the hooks a connection registered asked about such a
 /// call made with no session (without that, the call waits out its timeout).
 pub const REQUIRED_CAPABILITIES: &[&str] = &[
@@ -79,6 +80,8 @@ pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "session_search",
     "extension_entries",
     "host_agents",
+    "agent_token_budget",
+    "prompt_task",
     "plugin_functions",
     "plugin_call_hooks",
 ];

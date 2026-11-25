@@ -22,8 +22,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::dispatch::{apply, dispatcher, fail, fail_from, renew, renew_every, settle, settle_quiet};
-use super::host::{AgentError, AgentSpec, AgentStatus, AgentTask, SessionId};
+use super::dispatch::{apply, dispatcher, fail, fail_for_good_from, fail_from, renew, renew_every, settle, settle_quiet};
+use super::host::{AgentError, AgentSpec, AgentStatus, AgentTask, SessionId, TurnEnd};
 use super::session::{standing, standing_of, task_message_from, Standing};
 use super::state::{AgentNews, Binding, TaskKey};
 use super::tools::TOOL_SUBMIT;
@@ -205,7 +205,12 @@ impl Agent<'_> {
                 AgentStatus::Done => over.output.clone().filter(|v| !v.is_null()),
                 AgentStatus::Failed => {
                     let why = over.error.as_deref().unwrap_or("no reason given");
-                    fail_from(rn, key, self.token(), &format!("the sub-agent failed: {why}"), &from).await;
+                    // Stopped at a token budget: another sub-agent would be stopped at it too.
+                    if why.starts_with(TurnEnd::BUDGET_EXCEEDED) {
+                        fail_for_good_from(rn, key, self.token(), &format!("the sub-agent failed: {why}"), &from).await;
+                    } else {
+                        fail_from(rn, key, self.token(), &format!("the sub-agent failed: {why}"), &from).await;
+                    }
                     return;
                 }
                 _ => {

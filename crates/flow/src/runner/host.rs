@@ -248,16 +248,6 @@ impl Frame {
     }
 }
 
-/// The sub-agent a permission question on a parent session comes from, read off its message: the
-/// engine puts `[sub-agent <its session>] ` before a sub-agent's question (the first such mark is
-/// the parent's own sub-agent, a nested one's comes after it). `None` for a question of the
-/// session's own. A host uses it until the engine names the task on the question itself.
-pub fn sub_agent_of_prompt(message: &str) -> Option<&str> {
-    let rest = message.strip_prefix("[sub-agent ")?;
-    let (id, _) = rest.split_once(']')?;
-    (!id.is_empty() && !id.contains(char::is_whitespace)).then_some(id)
-}
-
 /// A sub-agent for the runner to start under a run's main session ([`SessionHost::start_agent`]):
 /// a `kind: agent` task, which hands its output in by structured output.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -628,16 +618,5 @@ mod tests {
         assert_eq!(asked.turn(), None);
         assert!(AgentStatus::Stopped.is_over() && !AgentStatus::Waiting.is_over());
         assert_eq!(AgentError::Busy("6 running".into()).to_string(), "too many sub-agents now: 6 running");
-    }
-
-    /// The mark the engine puts before a sub-agent's question, as it is now: a host reads the
-    /// sub-agent off it until the question names its task.
-    #[test]
-    fn a_sub_agents_question_is_known_by_its_mark() {
-        assert_eq!(sub_agent_of_prompt("[sub-agent 0193-abc] Allow Write to /p/a.md?"), Some("0193-abc"));
-        assert_eq!(sub_agent_of_prompt("[sub-agent outer] [sub-agent inner] Allow Bash?"), Some("outer"));
-        for none in ["Allow Write?", "[sub-agent ] x", "[sub-agent a b] x", "[sub-agent abc", " [sub-agent a] x"] {
-            assert_eq!(sub_agent_of_prompt(none), None, "{none:?}");
-        }
     }
 }

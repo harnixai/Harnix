@@ -11,7 +11,7 @@
 //! A run's sub-agent tasks are the host's to start (`engine.session.startAgent` under the run's main
 //! session, tagged `flow:…`): what becomes of each comes on the main session's frames as the
 //! engine's `task_*` frames, put as `AgentTask`; its permission questions, which the engine asks on
-//! the parent marked `[sub-agent <its session>]`, as `AgentAsked`. Its calls of the flow's tools are
+//! the parent naming its task and session, as `AgentAsked`. Its calls of the flow's tools are
 //! its own session's, which the runner binds to the task.
 
 use std::collections::{HashMap, HashSet};
@@ -28,7 +28,7 @@ use crate::kernel::host::Placement;
 use crate::kernel::protocol::ask_rules;
 use crate::kernel::run::Usage;
 use crate::runner::{
-    sub_agent_of_prompt, AgentError, AgentSpec, AgentStarted, AgentStatus, AgentTask, Decision, Frame, HostError, Note, OpenSpec,
+    AgentError, AgentSpec, AgentStarted, AgentStatus, AgentTask, Decision, Frame, HostError, Note, OpenSpec,
     Opened, SessionHost, SessionId, SessionInfo, TurnEnd, Watch,
 };
 
@@ -167,7 +167,9 @@ pub(crate) fn start_params(spec: &AgentSpec, parent: &harnix_ext::SessionRef) ->
     if !spec.disallowed_tools.is_empty() {
         o.insert("disallowed_tools".into(), json!(spec.disallowed_tools));
     }
-    // The engine takes no budget for a sub-agent yet: the kernel holds the task to the station's.
+    if let Some(tokens) = spec.token_budget {
+        o.insert("token_budget".into(), json!(tokens));
+    }
     p
 }
 
@@ -628,18 +630,15 @@ impl Translator {
                                 .and_then(Value::as_array)
                                 .map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect())
                                 .unwrap_or_default();
-                            // A sub-agent's question is asked on its parent, marked with its session:
-                            // one started for a flow task is its task's, not the parent's turn's.
+                            // A sub-agent's question is asked on its parent and names its task and
+                            // session: one started for a flow task is its task's, not the parent's turn's.
                             let marked = match &agent {
                                 Some(a) => Some(a.clone()),
-                                None => str_of("message")
-                                    .as_deref()
-                                    .and_then(sub_agent_of_prompt)
-                                    .map(|id| format!("{}/{id}", self.instance)),
+                                None => str_of("agent_session_id").map(|id| format!("{}/{id}", self.instance)),
                             }
                             .filter(|a| self.is_flow_agent(a));
                             match marked {
-                                Some(a) => out.push(Frame::AgentAsked { task: None, agent: Some(a), ask, call, tool, paths }),
+                                Some(a) => out.push(Frame::AgentAsked { task: str_of("task_id"), agent: Some(a), ask, call, tool, paths }),
                                 None => out.push(Frame::Asked { turn, ask, call, tool, paths, agent }),
                             }
                         }
@@ -792,7 +791,7 @@ mod tests {
             json!({
                 "instance": "main", "session_id": "parent", "prompt": "Do it.", "description": "check/a of flow run r-1",
                 "subagent_type": "reviewer", "provider": "deepseek", "output_schema": {"type": "object"},
-                "disallowed_tools": ["flow_submit"], "notify_parent": false, "tag": "flow:r-1/check/a@tok",
+                "disallowed_tools": ["flow_submit"], "token_budget": 1000, "notify_parent": false, "tag": "flow:r-1/check/a@tok",
             })
         );
         let bare = start_params(&AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go"), &session_ref("main/p"));
@@ -850,13 +849,13 @@ mod tests {
         assert!(lock(&agents).contains("main/side"));
         // Its question, on the parent, with no turn.
         let prompt = json!({"kind": "prompt", "prompt_type": "permission", "prompt_id": "p1", "tool_name": "Write",
-            "message": "[sub-agent side] Allow Write to /p/a.md?", "paths": ["/p/a.md"]});
+            "message": "Allow Write to /p/a.md?", "paths": ["/p/a.md"], "task_id": "k1", "agent_session_id": "side", "tool_use_id": "c1"});
         assert_eq!(
             t.translate(&ev("", prompt)),
-            [Frame::AgentAsked { task: None, agent: Some("main/side".into()), ask: "p1".into(), call: None, tool: "Write".into(), paths: vec!["/p/a.md".into()] }]
+            [Frame::AgentAsked { task: Some("k1".into()), agent: Some("main/side".into()), ask: "p1".into(), call: Some("c1".into()), tool: "Write".into(), paths: vec!["/p/a.md".into()] }]
         );
-        // Another sub-agent's (one the main Agent started) is the turn's, as before.
-        let theirs = json!({"kind": "prompt", "prompt_type": "permission", "prompt_id": "p2", "tool_name": "Bash", "message": "[sub-agent model-1] Allow Bash?"});
+        // Another sub-agent's (one the model's Agent tool started) is the turn's, as before.
+        let theirs = json!({"kind": "prompt", "prompt_type": "permission", "prompt_id": "p2", "tool_name": "Bash", "message": "Allow Bash?", "task_id": "k7", "agent_session_id": "model-1"});
         assert_eq!(
             t.translate(&ev("t1", theirs)),
             [Frame::Asked { turn: "t1".into(), ask: "p2".into(), call: None, tool: "Bash".into(), paths: vec![], agent: None }]

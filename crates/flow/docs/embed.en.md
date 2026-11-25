@@ -202,7 +202,7 @@ own session `agent`. `AgentSpec` (`#[non_exhaustive]`) is what the runner starts
 sub-agent started again under the claim to fix its output has the same), the `prompt` (the
 protocol layer, the rules, the skill), a `description`, `agent_type`, `model`, `provider`, the
 `output_schema` (the station's contract, which the engine holds the output to),
-`disallowed_tools` (`flow_submit`) and `token_budget` (kept for an engine that takes one). `TurnEnd` is `Done`,
+`disallowed_tools` (`flow_submit`) and `token_budget` (Harnix gives it to Agix's `session.startAgent`; a sub-agent the engine stops at it ends `failed` with an `error` starting `budget_exceeded`, and the task fails with no attempt after it). `TurnEnd` is `Done`,
 `Interrupted` or `Error { retryable, kind, message }` — a turn that failed for good (no
 credentials) fails the attempt at once; one that may go through again (a rate limit) is treated as
 a turn that handed in nothing. `HostError` is `Gone` (the attempt fails: "the session went away"),
@@ -231,8 +231,7 @@ failure; the lease lapses and the next start recovers) or `Other` (logged, as `U
   `tag` (or at least its `task`), from its start to its end; frames of sub-agents the main Agent
   started itself go as before (`AgentStarted`, `AgentEnded`, a `ToolCall` with `agent`). A
   sub-agent's permission question comes as `AgentAsked` naming its task, or its own session when
-  the host knows only that (an engine that marks the question `[sub-agent <session>]`:
-  `sub_agent_of_prompt(message)` reads it); one the host cannot put down to a sub-agent comes as
+  the host knows only that (Agix's question carries `task_id` and `agent_session_id`); one the host cannot put down to a sub-agent comes as
   no `AgentAsked` at all, and a person answers it. `answer` goes to the parent session. After a
   `Lagged`, the runner asks `agent_task` what became of each sub-agent it waits for; one the host
   no longer knows is started again once under the same claim. A claim that is lost (the task
@@ -567,7 +566,7 @@ added while the number was still 1 (after Harnix 0.4.7):
   `Engine::host_agents`, `Executor::turn_of_main`; `SessionHost::starts_agents`, `start_agent`,
   `agent_task` and `stop_agent` (defaults: none started), with `AgentSpec` and `AgentTask`
   (`#[non_exhaustive]`, `AgentSpec::new`, `AgentTask::new`), `AgentStarted`, `AgentError`,
-  `AgentStatus`; the frames `Frame::AgentTask` and `Frame::AgentAsked`; `sub_agent_of_prompt`;
+  `AgentStatus`; the frames `Frame::AgentTask` and `Frame::AgentAsked`;
   `Runner::set_agents_per_run`, `Runner::agents_per_run` and `AGENTS_PER_RUN`; `ScriptedHost::agent`,
   `starting_agents`, `agents_started`, `agent_tasks`, `agents_running`, `agent_stops`,
   `finish_agent`, `spend_agent`, `forget_agent` and `AgentScript`; `Usage::budgeted` (input, cache

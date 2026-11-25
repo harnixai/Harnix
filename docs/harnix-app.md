@@ -954,12 +954,12 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 **子 Agent 站**：`kind: agent` 的工作项由 `flow` 扩展自己起子 Agent（`engine.session.startAgent`，父会话是运行的主会话，
 `tag` 为 `flow:<运行>/<站>/<任务>@<认领>`，`notify_parent: false`），不占主会话的一轮：同一站的几个工作项并排跑，一个运行同时至多 4 个，
 引擎那边满了（`TASK_LIMIT`）就稍后再起。子 Agent 用 `StructuredOutput` 照站的契约交付，没有 `flow_submit`；它的权限询问在主会话上问
-（消息以 `[sub-agent <侧链会话>]` 开头），流程照这个任务的权限答；它调的 `flow_state`、`flow_propose` 算这个任务的。它自己的用量记到这个站上，
+（问句带 `task_id` 与 `agent_session_id`，认不出是哪个任务的留给人答），流程照这个任务的权限答；它调的 `flow_state`、`flow_propose` 算这个任务的。它自己的用量记到这个站上，
 主会话各轮的用量里没有它。进程重启后按 `tag` 在 `engine.session.tasks` 里找回它；找不到就在同一次认领下重起一次。
 
 **token 预算**：流程与站的 `token_budget` 由内核按记下的用量软执行（指南「token 预算」一行）。`flow` 扩展另把站的预算交给引擎：
 任务自己的会话开时带 `options.settings.session.token_budget`（这一站的预算，每次尝试一样）；引擎截住的一轮（`stop_reason: "budget_exceeded"`）
-算作不可重试的失败，这次尝试立刻结束，它花的照记。子 Agent 站的预算引擎还不收，只靠内核。运行因预算暂停时，`run.paused` 事件带
+算作不可重试的失败，这次尝试立刻结束，它花的照记。子 Agent 站的预算也交给引擎（`session.startAgent` 的 `token_budget`，是任务还剩多少）：引擎截住的子 Agent 以 `failed`、`error` 以 `budget_exceeded` 开头结束，任务失败、不再重试；内核照旧按记下的用量管。运行因预算暂停时，`run.paused` 事件带
 `{reason: "budget", used, budget}`，暂停人是 `flow:budget`，记录里的 `budget_paused_at` 是那一刻；恢复后不再因预算暂停。主会话不设引擎的预算：
 它用完了主会话就再也开不了一轮，人恢复运行也接不下去。
 

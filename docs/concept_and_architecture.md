@@ -1720,7 +1720,7 @@ Harnix 依赖 Agix 提供的、并且已经由它提供的：
 | Agix 插件 | 包方案与载体解耦；`engine.plugin.list` 带包的 `root`、`script_faults`；装不上的包不会假装装上；manifest 里不认识的段只告警 |
 | 工具与场景进会话 | 连接级登记的宿主工具与 hook（引擎回调本进程执行）；会话选项里的 `host_tools`、`skill_dirs`、`attended`、`prompt` 与会话的 `setPrompt`；内置场景 |
 | 扩展的 Agent 部分 | 宿主自带插件（`EmbedConfig.plugins`、daemon 的 `--plugin`）；宿主调插件的 `[[function]]`（`plugin.call`，能力位 `plugin_functions`）；manifest 里引擎不读的 `x-` 段 |
-| 流程的子 Agent 站、预算 | 宿主在一个会话下起子 Agent（`session.startAgent`，能力位 `host_agents`，带 `tag`、`output_schema`、`notify_parent`）；`session.token_budget`、`turn_complete` 的 `usage_breakdown` |
+| 流程的子 Agent 站、预算 | 宿主在一个会话下起子 Agent（`session.startAgent`，能力位 `host_agents`，带 `tag`、`output_schema`、`notify_parent`、`token_budget`，能力位 `agent_token_budget`；子 Agent 的询问带 `task_id`、`agent_session_id`，能力位 `prompt_task`）；`session.token_budget`、`turn_complete` 的 `usage_breakdown` |
 | 关联键 | 宿主开一轮时给的 `turn_id` 进录像、遥测，宿主工具的调用带它所属的那一轮 |
 
 这些曾经一条条是给 Agix 提的 issue。

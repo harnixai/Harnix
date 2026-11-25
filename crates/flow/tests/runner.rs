@@ -723,6 +723,26 @@ async fn the_host_is_told_the_stations_budget() {
     assert!(rn.stop(Duration::from_secs(5)).await);
 }
 
+/// A sub-agent the engine stopped at its token budget fails the task for good, retries or not.
+#[tokio::test(start_paused = true)]
+async fn a_sub_agent_stopped_at_its_budget_fails_the_task_with_no_retry() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.agent("check", vec![runner::AgentScript::Fails { error: "budget_exceeded: the task's token budget of 300 is used up".into() }]);
+    let packs = MemPacks::new().skill("report", "Report what you found.").flow(&FAN.replace("skill: report,", "skill: report, retry: {max: 2},"));
+    let (rn, engine) = runner_with(host.clone(), Some(packs), data.path(), true);
+    rn.start().await;
+    let run = start_fan(&rn, json!(["a"])).await;
+    until("the sub-agent started", || !host.agents_started().is_empty()).await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    let rec = engine.record(&run).await.unwrap();
+    let task = &rec.stations["check"].tasks[0];
+    assert_eq!(task.status, TaskStatus::Failed, "{task:?}");
+    assert!(task.error.as_deref().unwrap_or_default().contains("budget_exceeded"), "{task:?}");
+    assert_eq!(host.agents_started().len(), 1, "no attempt after it");
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
 /// An output the flow does not take starts another sub-agent with what was wrong; a second one
 /// that is right passes.
 #[tokio::test(start_paused = true)]

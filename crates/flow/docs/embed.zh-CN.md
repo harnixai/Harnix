@@ -156,7 +156,7 @@ Feature：
 调用的 `usage`（结束时记到它的任务上，只记一次：父会话的轮次里不能再含它，Agix 就不含）、`error`；`AgentAsked` 是它问的权限问句，带它的 `task`，不知道时带它自己的会话 `agent`。`AgentSpec`
 （`#[non_exhaustive]`）是派工器起子 Agent 用的：`run`、`parent`、`tag`（`flow:<运行>/<站>/<任务>@<token>`，每次认领一个；同一次认领下
 为补正再起的子 Agent 用同一个）、`prompt`（协议层、规则、skill）、`description`、`agent_type`、`model`、`provider`、`output_schema`
-（站的契约，由引擎校验）、`disallowed_tools`（`flow_submit`）和 `token_budget`（留给收预算的引擎）。`TurnEnd` 是 `Done`、`Interrupted` 或
+（站的契约，由引擎校验）、`disallowed_tools`（`flow_submit`）和 `token_budget`（留给收预算的引擎；Harnix 把它交给 Agix 的 `session.startAgent`，引擎截住的子 Agent 以 `failed`、`error` 以 `budget_exceeded` 开头结束，任务照样失败、不再重试）。`TurnEnd` 是 `Done`、`Interrupted` 或
 `Error { retryable, kind, message }`——不会好转的失败（没凭据）立刻让这次尝试失败；可能会好的（限流）当作一轮什么都没交。
 `HostError` 是 `Gone`（尝试失败：「the session went away」）、`Refused`（尝试失败并带原因）、`Unavailable`（派工器放弃、不记失败；
 租约过期后下次启动恢复）或 `Other`（记日志，当 `Unavailable`）。
@@ -175,7 +175,7 @@ Feature：
 - 派工器只靠不再等来停，从不要求宿主取消。任务结束时轮还在跑的，打断并等它结束（30 秒），会话才给下一个任务。
 - 起子 Agent 的宿主把每个子 Agent 从起到结束都作为 `AgentTask` 报在父会话的帧里，带上它的 `tag`（至少带 `task`）；主 Agent 自己起的
   子 Agent 照旧（`AgentStarted`、`AgentEnded`、带 `agent` 的 `ToolCall`）。子 Agent 的权限问句作为 `AgentAsked` 送来，带它的任务，
-  宿主只知道它的会话时带会话（引擎在问句前标 `[sub-agent <会话>]` 的，用 `sub_agent_of_prompt(message)` 读）；认不出是哪个子 Agent
+  宿主只知道它的会话时带会话（Agix 的问句自带 `task_id` 与 `agent_session_id`）；认不出是哪个子 Agent
   的问句不发 `AgentAsked`，留给人答。`answer` 发到父会话。收到 `Lagged` 后，派工器对它等着的每个子 Agent 问一次 `agent_task`；宿主
   不认识了的，在同一次认领下再起一次。只有认领丢了（任务取消、过期、运行结束）派工器才调 `stop_agent`；派工器停下时子 Agent 照跑，
   下次启动按 tag 接回。
@@ -401,7 +401,7 @@ cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
 - **子 Agent 工作项的子 Agent 可以由宿主自己起**：`Engine::with_host_agents` 与 `Engine::host_agents`、`Executor::turn_of_main`；
   `SessionHost::starts_agents`、`start_agent`、`agent_task`、`stop_agent`（缺省都不起），以及 `AgentSpec` 与 `AgentTask`
   （`#[non_exhaustive]`，`AgentSpec::new`、`AgentTask::new`）、`AgentStarted`、`AgentError`、`AgentStatus`；帧 `Frame::AgentTask`、
-  `Frame::AgentAsked`；`sub_agent_of_prompt`；`Runner::set_agents_per_run`、`Runner::agents_per_run` 与 `AGENTS_PER_RUN`；
+  `Frame::AgentAsked`；`Runner::set_agents_per_run`、`Runner::agents_per_run` 与 `AGENTS_PER_RUN`；
   `ScriptedHost::agent`、`starting_agents`、`agents_started`、`agent_tasks`、`agents_running`、`agent_stops`、`finish_agent`、
   `spend_agent`、`forget_agent` 与 `AgentScript`；`Usage::budgeted`（输入、写入缓存的与输出：token 预算算的就是这些）；`Subject::agent_prompt` 和一致性检查 `a_sub_agent_is_started_and_hands_in`。引擎保持原样的宿主
   什么都不用改：主 Agent 照旧转交子 Agent 工作项。
