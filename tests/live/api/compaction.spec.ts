@@ -58,12 +58,14 @@ test("a compaction is told as it happens, what replaced the older messages stays
     expect(after.total).toBe(told.messages_after);
 
     // A device that opens it now reads the compacted transcript, not only the compaction's turn:
-    // the transcript got shorter, and that is it having caught up, not it lagging behind.
+    // the transcript got shorter, and that is it having caught up, not it lagging behind. The
+    // engine tells the compaction before its turn ends, so the turn may still be running: its
+    // history is then cut where the compaction left it, and nothing from before is caught up on.
     const fresh = await connect(backend);
     try {
       const attached = await fresh.call("harnix.session.attach", { session_id });
       expect(attached.history_total).toBe(after.total);
-      expect(attached.replay).toEqual([]);
+      expect(JSON.stringify(attached.replay)).not.toContain('"kind":"user_message"');
     } finally {
       fresh.close();
     }
