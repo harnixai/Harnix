@@ -38,7 +38,6 @@ use std::sync::Arc;
 use harnix_contract::sync::{lock, read, write};
 use harnix_contract::wire::{self, ExposureRow, SessionExposed, SessionsList, SpaceRow, SpacesList, StartedBy};
 use harnix_contract::{codes, DefaultInstance, RpcError, SpaceDecl, Subject};
-use harnix_engine_link::SceneLayers;
 use harnix_kernel::{CallContext, Listed};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -413,22 +412,15 @@ impl Spaces {
         self.save();
     }
 
-    /// What the hub adds to a session's description: the scene layer it was created in, its
-    /// caller's own prompt text, and the parts of the text the engine is sent after its prompt,
-    /// each with its source (`prompt_parts`, [`crate::prompt::parts`]); `layers` are the instance's.
-    pub(crate) fn decorate(&self, key: &SessionKey, layers: &SceneLayers, row: &mut Value) {
+    /// What the hub adds to a session's description: the scene layer it was created in and its
+    /// caller's own prompt text.
+    pub(crate) fn decorate(&self, key: &SessionKey, row: &mut Value) {
         let Some(obj) = row.as_object_mut() else { return };
-        let layer = self.layer_of(key);
-        if let Some(layer) = layer {
+        if let Some(layer) = self.layer_of(key) {
             obj.insert("scene_layer".into(), json!(layer));
         }
-        let own = self.prompt_of(key);
-        if let Some(own) = own {
+        if let Some(own) = self.prompt_of(key) {
             obj.insert("prompt_append".into(), json!(own));
-        }
-        let parts = crate::prompt::parts(layer.and_then(|id| layers.get(id)), own);
-        if !parts.is_empty() {
-            obj.insert("prompt_parts".into(), json!(parts));
         }
     }
 
@@ -1086,21 +1078,11 @@ mod tests {
         let again = Spaces::load(dir.path().join("spaces.json"), Vec::new(), Default::default()).unwrap();
         assert_eq!((again.layer_of(&a), again.prompt_of(&a)), (Some("flow-author"), Some("mine")));
         let mut row = json!({"session_id": "a", "scene": "harnix"});
-        again.decorate(&a, &SceneLayers::default(), &mut row);
-        assert_eq!(
-            row,
-            json!({"session_id": "a", "scene": "harnix", "scene_layer": "flow-author", "prompt_append": "mine", "prompt_parts": [{"source": "session", "chars": 4}]}),
-            "a layer the instance no longer has adds no parts"
-        );
-        let layers = SceneLayers::new(&[harnix_engine_api::SceneLayer::new("flow-author", harnix_engine_api::SceneBase::builtin("code"))
-            .prompt(harnix_engine_api::PromptText::plain("writé").with_source("harnix:flow"))])
-        .unwrap();
-        let mut row = json!({"session_id": "a"});
-        again.decorate(&a, &layers, &mut row);
-        assert_eq!(row["prompt_parts"], json!([{"source": "harnix:flow", "chars": 5}, {"source": "session", "chars": 4}]));
+        again.decorate(&a, &mut row);
+        assert_eq!(row, json!({"session_id": "a", "scene": "harnix", "scene_layer": "flow-author", "prompt_append": "mine"}));
         let mut row = json!({"session_id": "z"});
-        again.decorate(&key("main", "z"), &layers, &mut row);
-        assert_eq!(row, json!({"session_id": "z"}), "nothing of the hub's, no parts");
+        again.decorate(&key("main", "z"), &mut row);
+        assert_eq!(row, json!({"session_id": "z"}), "nothing of the hub's");
         s.copy_session(&a, &b);
         assert_eq!((s.layer_of(&b), s.prompt_of(&b)), (Some("flow-author"), Some("mine")));
         s.set_prompt(&b, None);

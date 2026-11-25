@@ -168,7 +168,7 @@ impl EngineOps for FakeLink {
     async fn set_model(&self, session: &str, _: &harnix_contract::wire::ModelChoice) -> Answer<Value> {
         Ok(self.session(session))
     }
-    async fn set_prompt(&self, session: &str, _: Option<Option<String>>, _: Option<Option<String>>) -> Answer<Value> {
+    async fn set_prompt(&self, session: &str, _: Option<Option<Vec<harnix_engine_link::AppendBlock>>>, _: Option<Option<String>>) -> Answer<Value> {
         Ok(json!({"session_id": session}))
     }
     async fn set_skill_dirs(&self, session: &str, dirs: &[PathBuf]) -> Answer<Value> {

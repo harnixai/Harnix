@@ -36,18 +36,58 @@ pub struct ExpandedScene {
 }
 
 impl ExpandedScene {
-    /// What it adds at the end of the system prompt, its blocks one after another; `None` when it
-    /// adds nothing.
+    /// The text of what it adds at the end of the system prompt, its blocks one after another, a
+    /// blank line between; `None` when it adds nothing.
     pub fn prompt_append(&self) -> Option<String> {
         let blocks: Vec<&str> = self.prompt_blocks().map(PromptText::text).collect();
         (!blocks.is_empty()).then(|| blocks.join("\n\n"))
     }
 
-    /// The blocks [`ExpandedScene::prompt_append`] joins, in its order, each with the source it
-    /// was given: the base-most layer's first. A blank block is not sent and is not here.
+    /// The blocks it adds at the end of the system prompt, in the order sent, each with the source
+    /// it was given: the base-most layer's first. A blank block is not sent and is not here.
     pub fn prompt_blocks(&self) -> impl Iterator<Item = &PromptText> {
         self.prompts.iter().filter(|p| !p.text().trim().is_empty())
     }
+}
+
+/// One block the engine is sent to add at the end of a session's system prompt
+/// (`prompt.append` as `[{name, text}]`); the engine shows it as `host.<name>`, its origin
+/// `{"host": "<name>"}`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AppendBlock {
+    pub name: String,
+    pub text: String,
+}
+
+/// The name the caller's own text is sent by.
+const SESSION_BLOCK: &str = "session";
+
+/// The name a layer's block that nobody said the source of is sent by.
+const UNNAMED_BLOCK: &str = "scene";
+
+/// What a session adds at the end of its system prompt, as the engine is sent it: `layer`'s
+/// blocks, base-most first, then the caller's own text (`own`, named [`SESSION_BLOCK`]). Each is
+/// named by its source, a character the engine does not take in a name read as `_`; a name
+/// already given gets `.2`, `.3`, … — no extension id has a segment starting with a digit, so a
+/// reader can take the suffix off. A blank text is not sent.
+pub fn append_blocks(layer: Option<&ExpandedScene>, own: Option<&str>) -> Vec<AppendBlock> {
+    let layered = layer.into_iter().flat_map(|l| l.prompt_blocks()).map(|b| (b.source().unwrap_or(UNNAMED_BLOCK), b.text()));
+    let own = own.filter(|t| !t.trim().is_empty()).map(|t| (SESSION_BLOCK, t));
+    let mut taken = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (source, text) in layered.chain(own) {
+        let base: String = source.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-') { c } else { '_' }).collect();
+        // The engine's own names for the one-string forms are not a block's.
+        let base = match base.as_str() {
+            "" => UNNAMED_BLOCK.to_string(),
+            "prompt_append" | "prompt_override" => format!("{UNNAMED_BLOCK}:{base}"),
+            _ => base,
+        };
+        let name = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}.{n}") }).find(|n| !taken.contains(n)).expect("an unused name");
+        taken.insert(name.clone());
+        out.push(AppendBlock { name, text: text.to_string() });
+    }
+    out
 }
 
 impl std::fmt::Debug for ExpandedScene {
@@ -297,6 +337,32 @@ mod tests {
             [sourced("flow", Some("harnix:flow")), sourced("one", Some("harnix:review")), sourced("two", Some("harnix:review")), sourced("three", None)]
         );
         assert_eq!(layers.get("bare").unwrap().prompt_append().as_deref(), Some("flow\n\none\n\ntwo\n\nthree"));
+    }
+
+    /// The engine is sent each block by its source, then the caller's own text: a name it would
+    /// refuse is made one it takes, and one already given gets a suffix.
+    #[test]
+    fn the_blocks_sent_are_named_by_their_sources_each_once() {
+        let flow = SceneLayer::new("flow", SceneBase::builtin("code")).prompt(PromptText::plain("a")).prompt(PromptText::plain("b")).prompts_from("harnix:flow");
+        let over = SceneLayer::new("over", SceneBase::named("flow"))
+            .prompt(PromptText::plain("c"))
+            .prompt(PromptText::plain(" "))
+            .prompt(PromptText::plain("d").with_source("my ext/1"))
+            .prompt(PromptText::plain("e").with_source("session"))
+            .prompt(PromptText::plain("f").with_source("prompt_append"));
+        let layers = SceneLayers::new(&[flow, over]).unwrap();
+        let sent = |own: Option<&str>| -> Vec<(String, String)> {
+            append_blocks(layers.get("over"), own).into_iter().map(|b| (b.name, b.text)).collect()
+        };
+        let pair = |n: &str, t: &str| (n.to_string(), t.to_string());
+        assert_eq!(
+            sent(Some("mine")),
+            [pair("harnix:flow", "a"), pair("harnix:flow.2", "b"), pair("scene", "c"), pair("my_ext_1", "d"), pair("session", "e"), pair("scene:prompt_append", "f"), pair("session.2", "mine")]
+        );
+        assert_eq!(sent(Some("  ")).len(), 6, "a blank text of the caller's is not sent");
+        assert_eq!(append_blocks(None, Some("mine")), [AppendBlock { name: "session".into(), text: "mine".into() }]);
+        assert_eq!(append_blocks(None, None), []);
+        assert_eq!(serde_json::to_value(append_blocks(None, Some("x"))).unwrap(), json!([{"name": "session", "text": "x"}]));
     }
 
     #[test]

@@ -14,11 +14,10 @@ export interface ContextReportData {
   provider?: string;
   max_tokens?: number;
   /**
-   * The engine's blocks. The one of text added after the prompt comes cut into its parts, each with
-   * who gave it (`{harnix: "<extension>"}`, `"session"`); `apportioned`: its tokens are the whole
-   * block's, shared by characters.
+   * The engine's blocks, each with its own estimate. Those the hub added after the prompt say who
+   * gave them (`{harnix: "<extension>"}`, `"session"`).
    */
-  system?: { name: string; origin: unknown; tokens: number; text: string; apportioned?: boolean }[];
+  system?: { name: string; origin: unknown; tokens: number; text: string }[];
   tools?: { name: string; source?: string; tokens?: number }[];
   messages?: { count: number; tokens: number };
   total_tokens?: number;

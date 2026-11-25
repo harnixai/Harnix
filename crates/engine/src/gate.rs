@@ -103,7 +103,7 @@ impl EngineOps for GatedOps {
         self.awake().await?;
         self.agix.set_model(session, choice).await
     }
-    async fn set_prompt(&self, session: &str, append: Option<Option<String>>, override_text: Option<Option<String>>) -> Answer<Value> {
+    async fn set_prompt(&self, session: &str, append: Option<Option<Vec<harnix_engine_link::AppendBlock>>>, override_text: Option<Option<String>>) -> Answer<Value> {
         self.awake().await?;
         self.agix.set_prompt(session, append, override_text).await
     }

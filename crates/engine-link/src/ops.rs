@@ -17,7 +17,7 @@ use harnix_contract::RpcError;
 use serde_json::{json, Value};
 
 use crate::events::Prompt;
-use crate::scene::ExpandedScene;
+use crate::scene::{AppendBlock, ExpandedScene};
 
 pub type Answer<T> = Result<T, RpcError>;
 
@@ -96,10 +96,10 @@ pub trait EngineOps: Send + Sync {
     /// own reasoning effort and thinking switch; a key the choice leaves out is left as it is.
     async fn set_model(&self, session: &str, choice: &ModelChoice) -> Answer<Value>;
 
-    /// The session's own system-prompt text: `append` at the end of the prompt, `override` in place
-    /// of all of it. For each, `None` leaves it as it is, `Some(None)` clears it (back to the
-    /// settings'), `Some(Some(text))` sets it.
-    async fn set_prompt(&self, session: &str, append: Option<Option<String>>, override_text: Option<Option<String>>) -> Answer<Value>;
+    /// The session's own system prompt: `append`, the blocks at the end of the prompt, `override`
+    /// in place of all of it. For each, `None` leaves it as it is, `Some(None)` clears it (back to
+    /// the settings'), `Some(Some(_))` sets it.
+    async fn set_prompt(&self, session: &str, append: Option<Option<Vec<AppendBlock>>>, override_text: Option<Option<String>>) -> Answer<Value>;
 
     /// Replace the host skill directories the session lists, as a whole (none: it lists none).
     /// The next turn sees them; a session not in memory has them from when it is resumed.

@@ -262,8 +262,7 @@ impl Hub {
         let total = self.history_total(&key).await;
         let compactions = info.compactions();
         let mut session = info.into_value();
-        let layers = linked.link.scene_layers();
-        lock(&self.spaces).decorate(&key, &layers, &mut session);
+        lock(&self.spaces).decorate(&key, &mut session);
 
         let mut guard = self.inner.lock().await;
         let state = guard.sessions.entry(key).or_default();
@@ -452,7 +451,7 @@ impl Hub {
             if let Some(layer) = &layer {
                 spaces.note_layer(&key, &layer.id);
             }
-            spaces.decorate(&key, &linked.link.scene_layers(), &mut value);
+            spaces.decorate(&key, &mut value);
         }
         if let Some(obj) = value.as_object_mut() {
             obj.insert("instance".into(), json!(instance));

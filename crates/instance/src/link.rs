@@ -126,7 +126,7 @@ impl EngineOps for DownLink {
     async fn set_model(&self, _: &str, _: &harnix_contract::wire::ModelChoice) -> Answer<Value> {
         Err(self.unavailable())
     }
-    async fn set_prompt(&self, _: &str, _: Option<Option<String>>, _: Option<Option<String>>) -> Answer<Value> {
+    async fn set_prompt(&self, _: &str, _: Option<Option<Vec<harnix_engine_link::AppendBlock>>>, _: Option<Option<String>>) -> Answer<Value> {
         Err(self.unavailable())
     }
     async fn set_skill_dirs(&self, _: &str, _: &[std::path::PathBuf]) -> Answer<Value> {

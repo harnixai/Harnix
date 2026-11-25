@@ -246,8 +246,8 @@ impl PromptText {
         Self { text: text.into(), cached: false, source: None }
     }
 
-    /// The same block, said to come from `source`: what a session's description names it by
-    /// (`prompt_parts`). The host writes `harnix:<extension id>` on every block of an extension's
+    /// The same block, said to come from `source`: the name the engine is sent it by, so its
+    /// context names it (`host.<source>`). The host writes `harnix:<extension id>` on every block of an extension's
     /// layers, over whatever the extension wrote; a layer given to the engine link straight keeps
     /// the source it was given.
     pub fn with_source(mut self, source: impl Into<String>) -> Self {

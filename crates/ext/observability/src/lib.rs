@@ -337,9 +337,8 @@ fn change_params(target: &Value, params: &Value, keys: &[&str]) -> Rpc<Value> {
 /// counted for the last call that was made (`engine.session.get`'s `context`, read before the
 /// context), absent before the first one. The interface sizes the bar by the measured figure and only divides it by the
 /// estimates, so an estimate never passes for a count. `engine_session` carries what the same
-/// `engine.session.get` says of the session beside the context ([`engine_session`]). The engine's
-/// one block of added text is cut into the parts the hub sent it, each with who gave it
-/// ([`split_appended`]).
+/// `engine.session.get` says of the session beside the context ([`engine_session`]). Each block
+/// the hub sent after the prompt says who gave it ([`name_host_blocks`]).
 async fn inspect_context(call: &Call, params: &Value) -> Rpc<Value> {
     let target = session_target(params)?;
     // Asked as the caller before anything else: the engine's `inspectContext` knows nothing of
@@ -356,114 +355,38 @@ async fn inspect_context(call: &Call, params: &Value) -> Rpc<Value> {
     if let (Some(session), Some(obj)) = (engine_session(&info), context.as_object_mut()) {
         obj.insert("engine_session".into(), session);
     }
-    if let Some(parts) = prompt_parts(&info) {
-        split_appended(&mut context, &parts);
-    }
+    name_host_blocks(&mut context);
     Ok(context)
 }
 
-/// The engine's name for the block of text added after a session's prompt.
-const APPENDED: &str = "config.prompt_append";
-
-/// One part of the added text as the hub lists it (`prompt_parts` on the session): who gave it, and
-/// how many characters it has.
-#[derive(Debug, Clone, PartialEq)]
-struct Part {
-    source: Option<String>,
-    chars: usize,
-}
-
-/// The session's `prompt_parts`, when the hub listed some and every one reads.
-fn prompt_parts(info: &Value) -> Option<Vec<Part>> {
-    let listed = info.get("prompt_parts")?.as_array()?;
-    let parts: Option<Vec<Part>> = listed
-        .iter()
-        .map(|p| {
-            let chars = usize::try_from(p.get("chars")?.as_u64()?).ok()?;
-            let source = match p.get("source") {
-                Some(Value::String(s)) => Some(s.clone()),
-                None | Some(Value::Null) => None,
-                Some(_) => return None,
-            };
-            Some(Part { source, chars })
-        })
-        .collect();
-    parts.filter(|p| !p.is_empty())
-}
-
-/// The engine's added-text block cut into the parts the hub sent it, in place: each part a block of
-/// its own, named as the engine named the whole, its origin who gave it — `{"harnix": "<ext>"}` for
-/// an extension's layer, `"session"` for the caller's own text, the block's own when nobody said.
-/// The engine estimated the whole block's tokens only, so the parts share them by characters and
-/// say so (`apportioned`). The parts must be the block's text exactly, a blank line between each
-/// two; a block they do not cut — the managed layer's, or a text sent before the layers changed —
-/// is left whole.
-fn split_appended(context: &mut Value, parts: &[Part]) {
+/// The blocks the hub sent after the prompt, in place: the engine says each came from the host
+/// (`{"host": "<name>"}`), the hub named each by who gave it, and that is the origin a reader is
+/// told — `{"harnix": "<ext>"}` for an extension's layer, `"session"` for the caller's own text,
+/// the name itself for anyone else. The engine counted each block's tokens itself.
+fn name_host_blocks(context: &mut Value) {
     let Some(blocks) = context.get_mut("system").and_then(Value::as_array_mut) else { return };
-    let Some((at, texts)) = blocks.iter().enumerate().find_map(|(i, b)| {
-        let named = b.get("name").and_then(Value::as_str) == Some(APPENDED);
-        named.then(|| b.get("text").and_then(Value::as_str).and_then(|t| cut(t, parts))).flatten().map(|t| (i, t))
-    }) else {
-        return;
-    };
-    let whole = blocks.remove(at);
-    let tokens = whole.get("tokens").and_then(Value::as_u64).unwrap_or(0);
-    let shares = apportion(tokens, &parts.iter().map(|p| p.chars).collect::<Vec<_>>());
-    let split = parts.len() > 1;
-    let cut_blocks = parts.iter().zip(texts).zip(shares).map(|((part, text), share)| {
-        let mut block = whole.clone();
-        block["text"] = json!(text);
-        block["tokens"] = json!(share);
-        if let Some(origin) = part.source.as_deref().map(origin_of) {
-            block["origin"] = origin;
-        }
-        if split {
-            block["apportioned"] = json!(true);
-        }
-        block
-    });
-    blocks.splice(at..at, cut_blocks.collect::<Vec<_>>());
+    for block in blocks {
+        let Some(name) = block.get("origin").and_then(|o| o.get("host")).and_then(Value::as_str) else { continue };
+        let origin = origin_of(block_source(name));
+        block["origin"] = origin;
+    }
 }
 
-/// The origin a part's source names.
+/// The source a block was sent by: its name, the `.<n>` the hub gave a second block of one
+/// source taken off (no extension id has a segment starting with a digit).
+fn block_source(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((source, n)) if !source.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => source,
+        _ => name,
+    }
+}
+
+/// The origin a source names.
 fn origin_of(source: &str) -> Value {
     match source.strip_prefix("harnix:") {
         Some(ext) => json!({"harnix": ext}),
         None => json!(source),
     }
-}
-
-/// `text` cut into `parts` by their lengths, a blank line between each two; `None` unless that
-/// is exactly the text.
-fn cut(text: &str, parts: &[Part]) -> Option<Vec<String>> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut at: usize = 0;
-    let mut out = Vec::with_capacity(parts.len());
-    for (i, part) in parts.iter().enumerate() {
-        let end = at.checked_add(part.chars).filter(|&e| e <= chars.len())?;
-        out.push(chars[at..end].iter().collect());
-        at = end;
-        if i + 1 < parts.len() {
-            (chars.get(at..at + 2)? == ['\n', '\n']).then_some(())?;
-            at += 2;
-        }
-    }
-    (at == chars.len()).then_some(out)
-}
-
-/// `tokens` shared by `weights`, rounded down, the last taking what rounding left: the shares add
-/// up to `tokens`.
-fn apportion(tokens: u64, weights: &[usize]) -> Vec<u64> {
-    let total: u128 = weights.iter().map(|&w| w as u128).sum();
-    let mut shares: Vec<u64> = weights
-        .iter()
-        .map(|&w| (tokens as u128 * w as u128).checked_div(total).unwrap_or(0) as u64)
-        .collect();
-    let left = tokens - shares.iter().sum::<u64>();
-    if let Some(last) = shares.last_mut() {
-        *last += left;
-    }
-    shares
 }
 
 /// What `engine.session.get` says of the session that the context's reader wants beside it, each
@@ -593,62 +516,39 @@ mod tests {
         assert_eq!(engine_session(&json!({"scripts": null})), None, "null is not a value");
     }
 
-    fn parts(listed: &[(Option<&str>, usize)]) -> Vec<Part> {
-        listed.iter().map(|(s, n)| Part { source: s.map(str::to_string), chars: *n }).collect()
-    }
-
-    /// The hub's list reads only when every part does.
+    /// The blocks the hub sent say who gave them, the engine's own counts kept; the engine's
+    /// other blocks stay as they were.
     #[test]
-    fn the_parts_are_read_off_the_sessions_description() {
-        let info = json!({"prompt_parts": [{"source": "harnix:flow", "chars": 3}, {"source": null, "chars": 2}, {"source": "session", "chars": 1}]});
-        assert_eq!(prompt_parts(&info), Some(parts(&[(Some("harnix:flow"), 3), (None, 2), (Some("session"), 1)])));
-        for bad in [json!({}), json!({"prompt_parts": []}), json!({"prompt_parts": [{"source": 1, "chars": 3}]}), json!({"prompt_parts": [{"source": "x"}]})] {
-            assert_eq!(prompt_parts(&bad), None, "{bad}");
-        }
-    }
-
-    /// The added-text block is cut into its parts where they are exactly its text, each with who
-    /// gave it and a share of its tokens by characters; the others stay as they were.
-    #[test]
-    fn the_added_text_is_cut_into_its_parts() {
-        let managed = json!({"name": "config.prompt_append", "role": "system", "origin": "config", "tokens": 9, "text": "deployment"});
-        let ours = json!({"name": "config.prompt_append", "role": "system", "origin": "config", "tokens": 10, "text": "flöw\n\nab\n\nmine!!"});
-        let mut context = json!({"system": [{"name": "scene.main", "origin": "scene", "tokens": 100, "text": "You are"}, managed, ours], "total_tokens": 119});
-        let listed = parts(&[(Some("harnix:flow"), 4), (None, 2), (Some("session"), 6)]);
-        split_appended(&mut context, &listed);
-        let system = context["system"].as_array().unwrap();
-        assert_eq!(system.len(), 5);
-        assert_eq!(system[1], managed, "a block the parts do not cut stays whole");
-        let cut: Vec<(&Value, &str, u64)> = system[2..].iter().map(|b| (&b["origin"], b["text"].as_str().unwrap(), b["tokens"].as_u64().unwrap())).collect();
-        assert_eq!(cut, [(&json!({"harnix": "flow"}), "flöw", 3), (&json!("config"), "ab", 1), (&json!("session"), "mine!!", 6)]);
-        assert!(system[2..].iter().all(|b| b["name"] == APPENDED && b["apportioned"] == true && b["role"] == "system"));
-        assert_eq!(context["total_tokens"], 119, "the whole is the engine's");
-
-        // One part: its origin, the engine's own count.
-        let mut one = json!({"system": [{"name": "config.prompt_append", "origin": "config", "tokens": 7, "text": "mine"}]});
-        split_appended(&mut one, &parts(&[(Some("session"), 4)]));
-        assert_eq!(one["system"][0], json!({"name": "config.prompt_append", "origin": "session", "tokens": 7, "text": "mine"}));
-    }
-
-    /// Parts that are not exactly the text — longer, shorter, not a blank line apart — leave it
-    /// whole.
-    #[test]
-    fn parts_that_do_not_match_leave_the_block_whole() {
-        let block = json!({"name": "config.prompt_append", "origin": "config", "tokens": 10, "text": "layer\n\nmine"});
-        for listed in [
-            parts(&[(Some("harnix:a"), 5), (Some("session"), 5)]),
-            parts(&[(Some("harnix:a"), 5), (Some("session"), 3)]),
-            parts(&[(Some("harnix:a"), 4), (Some("session"), 5)]),
-            parts(&[(Some("harnix:a"), 12)]),
-            parts(&[(Some("harnix:a"), 50)]),
-        ] {
-            let mut context = json!({"system": [block.clone()]});
-            split_appended(&mut context, &listed);
-            assert_eq!(context["system"], json!([block.clone()]), "{listed:?}");
-        }
-        assert_eq!(apportion(10, &[1, 1, 1]), [3, 3, 4]);
-        assert_eq!(apportion(5, &[0, 0]), [0, 5]);
-        assert_eq!(origin_of("myapp"), json!("myapp"));
+    fn the_hubs_blocks_say_who_gave_them() {
+        let block = |name: &str, origin: Value, tokens: u64| json!({"name": name, "role": "system", "origin": origin, "tokens": tokens, "text": "t"});
+        let mut context = json!({"system": [
+            block("scene.main", json!("scene"), 100),
+            block("config.prompt_append", json!("config"), 9),
+            block("host.harnix:flow", json!({"host": "harnix:flow"}), 3),
+            block("host.harnix:flow.2", json!({"host": "harnix:flow.2"}), 4),
+            block("host.harnix:example.showcase", json!({"host": "harnix:example.showcase"}), 5),
+            block("host.session", json!({"host": "session"}), 6),
+            block("host.scene", json!({"host": "scene"}), 7),
+            block("plugin.x", json!({"plugin": "x"}), 8),
+        ], "total_tokens": 142});
+        name_host_blocks(&mut context);
+        let origins: Vec<(&Value, u64)> = context["system"].as_array().unwrap().iter().map(|b| (&b["origin"], b["tokens"].as_u64().unwrap())).collect();
+        assert_eq!(
+            origins,
+            [
+                (&json!("scene"), 100),
+                (&json!("config"), 9),
+                (&json!({"harnix": "flow"}), 3),
+                (&json!({"harnix": "flow"}), 4),
+                (&json!({"harnix": "example.showcase"}), 5),
+                (&json!("session"), 6),
+                (&json!("scene"), 7),
+                (&json!({"plugin": "x"}), 8),
+            ]
+        );
+        assert_eq!(context["system"][3]["name"], "host.harnix:flow.2", "the engine's name is kept");
+        assert_eq!(context["total_tokens"], 142);
+        assert_eq!((block_source("session.10"), block_source("a.b"), block_source(".2"), block_source("x.")), ("session", "a.b", ".2", "x."));
     }
 
     /// The window starts at midnight where the caller is, `days - 1` days before today there.

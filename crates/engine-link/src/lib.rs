@@ -28,4 +28,4 @@ pub use link::{EngineControl, EngineIdentity, EngineLink, EventReceiver, HostHoo
 pub use ops::{Answer, EngineOps, Entry, HistoryPage, Message, Said, SessionCreated, SessionInfo, SessionSetup, Subscribed, Tasks, TurnInput, HUB_OWNED_OPTIONS};
 pub use passthrough::{find, known, After, Known, PassthroughRow, RowAccess};
 pub use readers::Readers;
-pub use scene::{ExpandedScene, SceneLayers};
+pub use scene::{append_blocks, AppendBlock, ExpandedScene, SceneLayers};
