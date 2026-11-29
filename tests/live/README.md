@@ -5,7 +5,14 @@ through its own protocol, `ui/` drives the interface in chromium.
 
 ```sh
 pnpm live                       # both, model calls replayed
-pnpm live --project api --live  # the API suites against the model in .env
+pnpm live --project api --live  # the API suites against the main model (below)
 ```
+
+The model's credentials come from `.env` in this checkout, else `../Agix/.env` beside it (the
+engine's own LIVE tier's, same variables), or the file `HARNIX_LIVE_ENV` names. The main provider,
+the one a live run's engine defaults to and recordings are made with, is `HARNIX_LIVE_PRIMARY`:
+`cc` (Claude's endpoint, `CLAUDE_*`; the default) or `ds` (DeepSeek, `ANTHROPIC_*`); the other is
+the second provider of the multi-model cases (`api/models.ts`). `loadEnv` in
+`ui/packages/testkit/src/env.ts` does this, for the suites and for `scripts/check.sh` alike.
 
 How to run, write, record and read the coverage table: [docs/testing.md](../../docs/testing.md).

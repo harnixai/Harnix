@@ -23,7 +23,7 @@ import { crc32, inflateRawSync } from "node:zlib";
 
 import { type Backend, type LaunchOptions, type ModelMode, type TestClient, ROOT, binary, carrier, expect, launchFor, sleep, startHarnix } from "@harnix/testkit";
 
-import { provideModels } from "./models.ts";
+import { mainProvider, provideModels } from "./models.ts";
 
 export const TARGET = join(ROOT, "target", "packages");
 export const SHOWCASE = join(ROOT, "examples", "packages", "showcase");
@@ -133,7 +133,7 @@ ${onCarrier(own)}${own}`,
 }
 
 /**
- * The live run's DeepSeek model as a provider on the settings page, for an extension's own engine:
+ * The live run's main model (`mainProvider`) as a provider on the settings page, for an extension's own engine:
  * that engine has the product's providers and nothing of its environment, and the run hands `main`
  * its model by environment alone. A provider that changes is pushed to the engine at once.
  * (`provideModels` in `models.ts` is the general form; this adds the check that the extension's
@@ -142,7 +142,7 @@ ${onCarrier(own)}${own}`,
 export async function provideModel(api: TestClient): Promise<void> {
   // Reloaded by the write that changed what it inherits: writing the same again changes nothing.
   const reloaded: string[] = [];
-  await provideModels(api, ["ds"], { keyStored: true, reloaded });
+  await provideModels(api, [mainProvider()], { keyStored: true, reloaded });
   expect(reloaded, "the extension's engine was not given the provider").toContain(`proc.${SHOWCASE_ID}`);
 }
 

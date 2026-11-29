@@ -1,21 +1,29 @@
 /**
- * The providers a multi-model LIVE test runs on, read from `.env` (docs/testing.md, "多模型").
+ * The providers a multi-model LIVE test runs on, read from the model environment (`loadEnv` in
+ * `@harnix/testkit`: `.env`, else `../Agix/.env`; docs/testing.md, "多模型").
  *
  * Two of them, so a test can tell which one served a call:
  *
- * - `ds`: DeepSeek's Anthropic-compatible endpoint, a flash model (`ANTHROPIC_BASE_URL`,
- *   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_MODEL`).
  * - `cc`: Claude's own endpoint, a sonnet model (`CLAUDE_BASE_URL`, `CLAUDE_API_KEY`,
  *   `HARNIX_LIVE_CC_MODEL`, else `claude-sonnet-5-5`).
+ * - `ds`: DeepSeek's Anthropic-compatible endpoint, a flash model (`ANTHROPIC_BASE_URL`,
+ *   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_MODEL` in the file, kept as `HARNIX_LIVE_DS_*` by `loadEnv`).
+ *
+ * `mainProvider()` is the main one (`HARNIX_LIVE_PRIMARY`, `cc` by default), the one a live run's
+ * engine defaults to; the other is the second provider of a comparison.
  *
  * The key is never written into a setting: `api_key_env` names the variable the backend reads, and
- * a live run hands the backend all of `.env` (`launchFor`). A provider whose variables are missing
- * is `null`, and a test that needs it skips with the reason rather than failing.
+ * a live run hands the backend all of `loadEnv()` (`launchFor`). A provider whose variables are
+ * missing is `null`, and a test that needs it skips with the reason rather than failing.
  */
 
-import { type TestClient, expect, loadEnv, sleep, test } from "@harnix/testkit";
+import { type TestClient, expect, livePrimary, loadEnv, sleep, test } from "@harnix/testkit";
 
 export type ProviderId = "ds" | "cc";
+
+/** The main provider (`HARNIX_LIVE_PRIMARY`: `cc` unless it says `ds`), and the second one. */
+export const mainProvider = (): ProviderId => livePrimary();
+export const secondProvider = (): ProviderId => (mainProvider() === "cc" ? "ds" : "cc");
 
 export interface LiveProvider {
   id: ProviderId;
@@ -28,23 +36,23 @@ export interface LiveProvider {
 /** The provider the env names, or why it cannot be had. */
 function build(id: ProviderId, env: Record<string, string>): LiveProvider | { missing: string } {
   if (id === "ds") {
-    const missing = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL"].filter((k) => !env[k]);
-    if (missing.length) return { missing: `${missing.join(", ")} not in .env` };
-    const model = env.ANTHROPIC_MODEL!;
+    const missing = ["BASE_URL", "API_KEY", "MODEL"].filter((k) => !env[`HARNIX_LIVE_DS_${k}`]);
+    if (missing.length) return { missing: `DeepSeek's ${missing.join(", ")} (ANTHROPIC_*) not in the model environment` };
+    const model = env.HARNIX_LIVE_DS_MODEL!;
     return {
       id,
       model,
       config: {
         vendor: "deepseek",
         api: "anthropic",
-        base_url: env.ANTHROPIC_BASE_URL,
-        api_key_env: "ANTHROPIC_AUTH_TOKEN",
+        base_url: env.HARNIX_LIVE_DS_BASE_URL,
+        api_key_env: "HARNIX_LIVE_DS_API_KEY",
         models: [model],
         tiers: { strong: model },
       },
     };
   }
-  if (!env.CLAUDE_API_KEY) return { missing: "CLAUDE_API_KEY not in .env" };
+  if (!env.CLAUDE_API_KEY) return { missing: "CLAUDE_API_KEY not in the model environment" };
   const model = env.HARNIX_LIVE_CC_MODEL || "claude-sonnet-5-5";
   return {
     id,
