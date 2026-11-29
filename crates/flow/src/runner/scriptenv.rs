@@ -436,8 +436,8 @@ impl Env {
 }
 
 impl super::Runner {
-    /// `flow.exec`'s scope for a script of run `rec` working in `ws`, under `profile`: the host's
-    /// `Exec`, the rule for every process a project asks for, the bundle's declaration the run
+    /// `flow.exec`'s scope for a script of run `rec` working in `ws`, under `profile` (`None`, not
+    /// offered, when the host gives no `Exec`): the host's `Exec`, the rule for every process a project asks for, the bundle's declaration the run
     /// pinned, the record into the run's history (`station`, `task`, `what` it was for).
     pub(crate) fn run_exec_scope(
         &self,
@@ -450,7 +450,7 @@ impl super::Runner {
     ) -> Option<ExecScope> {
         let audit = super::exec::Audit::run(self.engine().clone(), &rec.id, station, task, what);
         let refused = self.exec_refused(rec.project_root.as_deref());
-        ExecScope::new(self.exec().clone(), refused, ws, profile, rec.parts.exec.as_ref(), &self.config().env_deny, audit)
+        ExecScope::new(self.exec()?.clone(), refused, ws, profile, rec.parts.exec.as_ref(), &self.config().env_deny, audit)
     }
 
     /// The same outside any run, for a bundle's script in the project at `root` (a command run for
@@ -460,7 +460,7 @@ impl super::Runner {
         let decl = bundle.and_then(|b| bundle::exec_decl(packs, b));
         let refused = refused.or_else(|| self.exec_refused(root.to_str()));
         let audit = super::exec::Audit::log(what);
-        ExecScope::new(self.exec().clone(), refused, root, crate::kernel::host::ExecProfile::Read, decl.as_ref(), &self.config().env_deny, audit)
+        ExecScope::new(self.exec()?.clone(), refused, root, crate::kernel::host::ExecProfile::Read, decl.as_ref(), &self.config().env_deny, audit)
     }
 }
 

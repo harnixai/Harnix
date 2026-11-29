@@ -85,12 +85,12 @@ pub use host::{
     AgentTask, AgentTaskStatus, Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId, SessionInfo,
     ToolSpec, TurnEnd, Watch,
 };
-pub use hooks::{HookTransport, QUEUE_KEPT};
+pub use hooks::{HookTransport, QUEUE_KEPT, TIMEOUT as HOOK_TIMEOUT};
 pub use state::{Binding, TaskKey};
 pub use testing::{ScriptedHost, Turn};
 pub use hooks::redact_url;
 pub use commands::{split_command, ByKind, CommandBy, CommandCall, CommandReply};
-pub use exec::{exec_record, run_plain, PlainExec};
+pub use exec::exec_record;
 #[cfg(feature = "script")]
 pub use doctor::{doctor, doctor_with, DoctorExec, DoctorFinding, DoctorLevel, DoctorReport, DOCTOR_TIMEOUT};
 pub use tools::{command_tool_spec, tool_specs, FlowTools, ToolReply, TOOL_COMMAND, TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
@@ -98,13 +98,13 @@ pub use trust::withheld;
 pub use turns::{NUDGE, NUDGE_STRUCTURED};
 pub use worktree::{info as worktree_info, EndError};
 
-#[cfg(feature = "webhooks")]
-pub use hooks::Webhooks;
-
 /// The tools that change something outside the conversation, as the engine Harnix runs on names
 /// them: the shell, the file editors, the notebook editor, the interpreters. What a flow task is
 /// refused unless a permission allows it, when the host names nothing else.
 pub const DEFAULT_GUARDED: &[&str] = &["Bash", "PowerShell", "REPL", "Write", "Edit", "NotebookEdit"];
+
+/// Why no process starts where the host gave the runner no [`crate::Exec`].
+pub(crate) const NO_EXEC: &str = "this host starts no processes: it gives the runner no exec service";
 
 /// The recording a session task's session replays, by its work item (hosts that replay).
 pub type RecordingFn = Arc<dyn Fn(&WorkItem) -> Option<String> + Send + Sync>;
@@ -151,14 +151,16 @@ pub struct RunnerConfig {
     pub gates: Option<Arc<dyn Gates>>,
     /// How `via: mcp` confirmations call their tools; without it they are errors.
     pub approvals: Option<Arc<dyn crate::kernel::host::Approvals>>,
-    /// How webhooks go out; [`Webhooks`] (feature `webhooks`) when none is given and the feature
-    /// is on, else no hook is delivered.
+    /// How webhooks go out: the library sends nothing over the network itself. Without one no
+    /// hook is delivered, and each hook's status says so.
     pub hook_transport: Option<Arc<dyn HookTransport>>,
     /// Whether projects are trusted, as last heard: shared with the packs the engine reads
     /// ([`CatalogPacks`]), so a project's own flows are read only while it is.
     pub trust: Arc<ProjectTrust>,
     /// How processes are started for projects and bundles: command gates, a plan's runs,
-    /// `flow.exec`. [`PlainExec`] when none is given.
+    /// `flow.exec`. Without one none starts — command gates and a plan's runs are errors,
+    /// `flow.exec` is not offered — whatever `command_gates` says. [`crate::PlainExec`] (feature
+    /// `plain-exec`) starts them as plain children.
     pub exec: Option<Arc<dyn crate::kernel::host::Exec>>,
 }
 
@@ -215,7 +217,7 @@ pub struct Runner {
     tasks: TaskTracker,
     cancel: CancellationToken,
     tick: Mutex<Option<JoinHandle<()>>>,
-    exec: Arc<dyn crate::kernel::host::Exec>,
+    exec: Option<Arc<dyn crate::kernel::host::Exec>>,
 }
 
 impl Runner {
@@ -224,7 +226,7 @@ impl Runner {
         let (events, _) = broadcast::channel(EVENTS_KEPT);
         let (changes, _) = broadcast::channel(EVENTS_KEPT);
         let hooks = hooks::Hooks::new(cfg.hook_transport.clone());
-        let exec = cfg.exec.clone().unwrap_or_else(|| Arc::new(exec::PlainExec));
+        let exec = cfg.exec.clone();
         let rn = Arc::new(Self {
             cfg,
             engine,
@@ -350,15 +352,19 @@ impl Runner {
         &self.cfg.trust
     }
 
-    /// How processes are started for projects and bundles ([`RunnerConfig::exec`]).
-    pub fn exec(&self) -> &Arc<dyn crate::kernel::host::Exec> {
-        &self.exec
+    /// How processes are started for projects and bundles ([`RunnerConfig::exec`]); `None`: none
+    /// is.
+    pub fn exec(&self) -> Option<&Arc<dyn crate::kernel::host::Exec>> {
+        self.exec.as_ref()
     }
 
     /// Why a project's (or a bundle's) process may not start for a run in `project` (`None`: no
     /// project), or `None` when it may: command gates turned on, the project trusted. One rule
     /// for every process a project or a bundle asks for.
     pub(crate) fn exec_refused(&self, project: Option<&str>) -> Option<String> {
+        if self.exec.is_none() {
+            return Some(NO_EXEC.into());
+        }
         if !self.cfg.command_gates {
             return Some("commands are not turned on here (the host's switch for every command a project or a bundle runs)".into());
         }

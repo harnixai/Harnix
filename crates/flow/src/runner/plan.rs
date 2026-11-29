@@ -256,7 +256,11 @@ async fn run_all(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, plan: Pla
             }
         };
         let req = super::gate::granted(gate_request(rn, argv, r.cwd.clone(), g, site, &context_file, &context, seconds), access);
-        let (o, e, code) = match super::exec::run_audited(rn.exec().as_ref(), req, &audit.for_(format!("gate {} run {}", g.name, r.name))).await {
+        let Some(exec) = rn.exec() else {
+            findings.push(Finding::new(&r.name, format!("{}: {}", r.name, super::NO_EXEC)));
+            return errored(findings, format!("{} not run: {}", r.name, super::NO_EXEC));
+        };
+        let (o, e, code) = match super::exec::run_audited(exec.as_ref(), req, &audit.for_(format!("gate {} run {}", g.name, r.name))).await {
             Ok(o) if o.timed_out => {
                 log.push_str(&format!("ran longer than {seconds}s: killed\n"));
                 findings.push(Finding::new(&r.name, format!("{}: ran longer than {seconds}s", r.name)));

@@ -28,6 +28,7 @@
 //! dryrun.rs           dry runs: the kernel in a sandbox, everything outside it mocked
 //! wire.rs             the library's own rows (`DefRow`)
 //! runner/             the runner (feature `runner`): a run's work carried out in a host's sessions
+//! plain.rs            PlainExec (feature `plain-exec`): processes started as plain children
 //! author.rs           the authoring tools (feature `runner`): writing flows, working runs from a conversation
 //! conformance.rs      what every runner host must do, checked against a live one
 //! docs/guide.*.md     the flow guide: what a flow is and how one is written
@@ -56,6 +57,8 @@ pub mod kernel;
 pub mod packs;
 #[cfg(feature = "runner")]
 pub mod conformance;
+#[cfg(feature = "plain-exec")]
+pub mod plain;
 #[cfg(feature = "runner")]
 pub mod runner;
 pub mod store;
@@ -77,6 +80,8 @@ pub use kernel::host::{
     Programs, RunStore, StoreError, SystemClock, Tools, Withheld, WorkItem, EVENT_KINDS,
 };
 pub use kernel::layout::ProjectLayout;
+#[cfg(feature = "plain-exec")]
+pub use plain::{run_plain, PlainExec};
 pub use kernel::parts::{
     glob, judge, judge_under, part_schema, permissions_of, rules_of, Call, Effect, GateDef, GateKind, Granted,
     HookDef, HookKind, PartKind, Permission, Pinned, PolicyDef, Verdict, narrow_writes, resolve_writes, WriteScope, WRITE_TOOLS,

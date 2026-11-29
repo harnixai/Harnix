@@ -24,8 +24,11 @@
 //! ```
 //!
 //! Each event of the run goes to stdout as a line of JSON; `run` ends when the run is over or
-//! waits for a person, and says which. A host that copies the library runs this unchanged, which
-//! is the check that the copy loads, validates and runs a pack.
+//! waits for a person, and says which. Command gates run here, as plain processes on this machine
+//! ([`PlainExec`], feature `plain-exec`), when the catalog (`--catalog`) turns them on. Hooks are
+//! not sent: each delivery goes to stderr as a line of JSON instead ([`PrintHooks`]). A host that
+//! copies the library runs this unchanged, which is the check that the copy loads, validates and
+//! runs a pack.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -33,7 +36,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use harnix_flow::dryrun::{SandboxConfig, StartIn};
-use harnix_flow::runner::{CatalogPacks, Runner, RunnerConfig, ScriptedHost, Turn};
+use harnix_flow::runner::{redact_url, CatalogPacks, HookTransport, Runner, RunnerConfig, ScriptedHost, Turn};
 use harnix_flow::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -237,14 +240,18 @@ async fn run(args: &[String]) -> i32 {
     let temp = tempfile_dir();
     let state = named.get("state").map(PathBuf::from).unwrap_or_else(|| temp.clone());
     std::fs::create_dir_all(&state).expect("the state directory");
+    let catalog = catalog_of(&named);
     let cfg = RunnerConfig {
         profiles: vec![PROFILE.into()],
         submit_profiles: [PROFILE.to_string()].into(),
         main_profile: Some(PROFILE.into()),
         tick_ms: 200,
+        command_gates: catalog.command_gates,
+        exec: Some(Arc::new(PlainExec)),
+        hook_transport: Some(Arc::new(PrintHooks)),
         ..Default::default()
     };
-    let packs = CatalogPacks::over(&cfg, vec![], packs_at(dir, catalog_of(&named)));
+    let packs = CatalogPacks::over(&cfg, vec![], packs_at(dir, catalog));
     let layout = ProjectLayout::new(".flow", state.join("worktrees"), "flow");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
@@ -327,4 +334,20 @@ fn tempfile_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("flowctl-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     dir
+}
+
+/// Hooks printed rather than sent: each delivery a line of JSON on stderr, `{hook_delivery: {url,
+/// headers, body}}` (the URL without its query or credentials). The library sends nothing over
+/// the network; a host gives the transport, and this one is for looking.
+struct PrintHooks;
+
+#[async_trait::async_trait]
+impl HookTransport for PrintHooks {
+    /// Status `0`: printed, not sent.
+    async fn post(&self, url: &str, headers: &[(String, String)], body: Vec<u8>) -> std::result::Result<u16, String> {
+        let body: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+        let headers: BTreeMap<&str, &str> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        eprintln!("{}", json!({"hook_delivery": {"url": redact_url(url), "headers": headers, "body": body}}));
+        Ok(0)
+    }
 }

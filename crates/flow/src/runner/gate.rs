@@ -249,6 +249,7 @@ pub(crate) fn granted(mut req: crate::ExecRequest, (dirs, network): (Vec<std::pa
 /// [`command_gate`] at a site, command gates allowed.
 pub(crate) async fn command_at(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, audit: &super::exec::Audit) -> GateResult {
     let fail = GateResult::errored;
+    let Some(exec) = rn.exec() else { return fail(format!("gate {}: {}", g.name, super::NO_EXEC)) };
     let Some(command) = g.command.clone().filter(|c| !c.trim().is_empty()) else {
         return fail(format!("gate {} has no command", g.name));
     };
@@ -280,7 +281,7 @@ pub(crate) async fn command_at(rn: &Runner, g: &crate::GateDef, site: &GateSite<
         Err(e) => return fail(format!("gate {}: {e}", g.name)),
     };
     let req = granted(gate_request(rn, vec!["sh".into(), "-c".into(), command.clone()], cwd, g, site, &context_file, &context, g.timeout_seconds()), access);
-    let (o, e, code) = match super::exec::run_audited(rn.exec().as_ref(), req, audit).await {
+    let (o, e, code) = match super::exec::run_audited(exec.as_ref(), req, audit).await {
         Ok(o) if o.timed_out => return fail(format!("`{command}` ran longer than {}s", g.timeout_seconds())),
         Ok(o) => (o.stdout, o.stderr, o.code),
         Err(crate::ExecError::Lost(e)) => return fail(format!("`{command}` was lost: {e}")),
@@ -740,6 +741,7 @@ mod tests {
 
     fn command(cfg: &mut RunnerConfig) {
         cfg.command_gates = true;
+        cfg.exec = Some(Arc::new(crate::PlainExec));
     }
 
     /// Where the run works, with the run in its environment and nothing of this process's but
@@ -787,6 +789,12 @@ mod tests {
         let (_, check, detail) = g.judged().await;
         assert_eq!(check, CheckStatus::Error);
         assert!(detail.contains("command gates are not turned on here"), "{detail}");
+        // Turned on, but the host gives nothing to start a process with: none starts.
+        let g = Gated::new("{name: build, kind: command, command: 'true'}", Arc::new(MemStore::new()), |c| c.command_gates = true).await;
+        g.run_it().await;
+        let (_, check, detail) = g.judged().await;
+        assert_eq!(check, CheckStatus::Error);
+        assert!(detail.contains(crate::runner::NO_EXEC), "{detail}");
     }
 
     #[tokio::test]
@@ -816,7 +824,7 @@ mod tests {
             r#"{name: build, kind: command, env: [FLOW_GATE_ENV_OK, FLOW_GATE_ENV_P*], command: 'test "$FLOW_GATE_ENV_OK" = yes && test "$FLOW_GATE_ENV_P1" = 1 && test -z "$FLOW_GATE_ENV_PKEY" && test -z "$FLOW_GATE_ENV_OTHER"'}"#,
             Arc::new(MemStore::new()),
             |cfg| {
-                cfg.command_gates = true;
+                command(cfg);
                 // A leading `*` is a suffix: denied by it alone.
                 cfg.env_deny = vec!["*KEY".into()];
             },
@@ -831,7 +839,7 @@ mod tests {
     /// argument, profile `read`, no network; what ran (not what it printed) is in the run's history.
     #[tokio::test]
     async fn a_command_gate_runs_through_the_hosts_exec_and_is_recorded_in_the_run() {
-        let backend = Arc::new(super::super::exec::Recording::default());
+        let backend = Arc::new(crate::plain::Recording::default());
         let b = backend.clone();
         let g = Gated::new("{name: build, kind: command, command: 'echo printed-not-kept'}", Arc::new(MemStore::new()), move |cfg| {
             cfg.command_gates = true;
@@ -863,7 +871,7 @@ mod tests {
             return;
         }
         let gated = |def: &'static str| async move {
-            let backend = Arc::new(super::super::exec::Recording::default());
+            let backend = Arc::new(crate::plain::Recording::default());
             let b = backend.clone();
             let g = Gated::with(def, Arc::new(MemStore::new()), move |cfg| {
                 cfg.command_gates = true;

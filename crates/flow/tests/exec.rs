@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use harnix_flow::runner::{run_plain, CatalogPacks, CommandBy, CommandCall, Runner, RunnerConfig, ScriptedHost};
+use harnix_flow::runner::{CatalogPacks, CommandBy, CommandCall, Runner, RunnerConfig, ScriptedHost};
 use harnix_flow::*;
 use serde_json::{json, Value};
 
@@ -96,6 +96,11 @@ struct Setup {
 }
 
 fn setup(exec: &str, commands: bool, trusted: bool) -> Setup {
+    setup_with(exec, commands, trusted, true)
+}
+
+/// The same, the host giving the runner its `Exec` or none.
+fn setup_with(exec: &str, commands: bool, trusted: bool, offered: bool) -> Setup {
     let (packs_dir, data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     write_bundle(packs_dir.path(), exec);
     let root = project.path().canonicalize().unwrap();
@@ -108,7 +113,7 @@ fn setup(exec: &str, commands: bool, trusted: bool) -> Setup {
         tick_ms: 1000,
         command_gates: commands,
         env_deny: vec!["*_API_KEY".into()],
-        exec: Some(seen.clone()),
+        exec: offered.then(|| seen.clone() as Arc<dyn Exec>),
         ..Default::default()
     };
     cfg.trust.set(&root.to_string_lossy(), trusted);
@@ -251,6 +256,16 @@ async fn nothing_starts_where_the_switch_is_off_or_the_project_untrusted() {
         assert!(r["threw"].as_str().unwrap().contains(why), "{why}: {r}");
         assert!(s.seen.all().is_empty());
     }
+}
+
+/// A host that gives the runner no `Exec` starts nothing, whatever its switch says: `flow.exec` is
+/// not offered.
+#[tokio::test]
+async fn nothing_starts_where_the_host_gives_no_exec() {
+    let s = setup_with("", true, true, false);
+    let r = s.report("show").await;
+    assert!(r["threw"].as_str().unwrap().contains("not offered"), "{r}");
+    assert!(s.seen.all().is_empty());
 }
 
 /// A doctor's script may start a process the host offers, reading, in the project.

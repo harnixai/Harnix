@@ -2250,11 +2250,11 @@ version = "0.4.8-2026112501"
 dependencies = [
  "async-trait",
  "futures",
+ "harnix-flow",
  "jsonschema",
  "libc",
  "quote",
  "regex",
- "reqwest 0.12.28",
  "rquickjs",
  "schemars",
  "serde",

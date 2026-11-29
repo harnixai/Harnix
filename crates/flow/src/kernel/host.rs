@@ -806,8 +806,9 @@ impl std::fmt::Display for ExecError {
 
 /// Starts processes: every one the library starts for a project or a bundle — command gates, the
 /// runs of a plan, `flow.exec` — goes through it, so that one place says how a process is confined.
-/// The library's own is a plain child process (`runner::PlainExec`); a host that can confine one
-/// gives its own. What was run is recorded by the library around the call (a run's history, else
+/// The library starts none itself: a host gives one that confines what it starts, and with none
+/// given every command is refused. `PlainExec` (feature `plain-exec`) is a plain child process,
+/// for tools and tests. What was run is recorded by the library around the call (a run's history, else
 /// the log), whatever the backend.
 #[async_trait]
 pub trait Exec: Send + Sync {
