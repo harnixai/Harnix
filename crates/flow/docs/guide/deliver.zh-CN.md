@@ -6,10 +6,13 @@
 | 执行者 | 怎么交付 | 核实什么 |
 |---|---|---|
 | `session` | 会话调 `flow_submit {output}` | 契约 |
-| `agent` | 主会话派子 Agent 去做，拿到结果后 `flow_submit` | 契约；有一个按约定命名的子 Agent 已经答完 |
+| `agent` | 应用自己起子 Agent 时：子 Agent 用结构化输出交付；否则主会话派子 Agent 去做，拿到结果后 `flow_submit` | 契约；有一个按约定命名的子 Agent 已经答完 |
 | `program` | 应用的代码返回 | 契约 |
 | `external` | 外面认领后 `flow.submit` | 契约；租约 |
 | `subflow` | 子运行结束 | 子流程声明的 `result` |
+
+**交上的活被接受，这一轮就结束。** `flow_submit` 被接受时，会话的这一轮随这个回答结束：之后说的话谁也收不到。
+所以别的事先做完——笔记、文件、最后检查一遍——最后再交。没被接受的会写明哪里不对；改好再调 `flow_submit`。
 
 ## 子 Agent 站
 
@@ -21,14 +24,17 @@
     exit: [{kind: output}]
 ```
 
-主会话收到这个工作项时，协议会让它用 `Agent` 工具派一个子 Agent，`description` 是流程定下的
+应用自己起子 Agent 时（Harnix 是这样），流程为每个工作项在主会话下起一个，同时几个，协议、规则与 skill 就是它的提示词；
+它用结构化输出交付、照契约校验，输出不合格就告诉它、让它接着做。否则主会话收到这个工作项时，协议会让它用 `Agent`
+工具派一个子 Agent，`description` 是流程定下的
 `flow:<运行>/<站>/<工作项>`。主会话 `flow_submit` 时，应用去主会话的任务里找这个名字的子 Agent：
 
-- 有一个已经答完：收下，记下子 Agent 的任务、它的会话和用量。
+- 有一个已经答完：收下，记下子 Agent 的任务与它的会话，它花的 token 记在这个工作项上。
 - 还在跑：不收，等它答完再交。
 - 一个都没有、都失败了：不收。主会话自己做完的不算子 Agent 站的交付。
 
-所以写子 Agent 站时，skill 写给子 Agent 看（它拿到的是主会话转交的任务）；要子 Agent 用别的模型，写在 `model`。
+所以写子 Agent 站时，skill 写给子 Agent 看（它拿到的是流程或主会话转交的任务）；要子 Agent 用别的模型，写在 `model`，
+用别的服务商写在 `provider`。
 
 ## 子流程：`result` 与 `children`
 

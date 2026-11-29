@@ -6,10 +6,14 @@ delivery records who handed it in, when, and as which kind of executor. Each exe
 | Executor | Hands in by | What is checked |
 |---|---|---|
 | `session` | the session calls `flow_submit {output}` | the contract |
-| `agent` | the main session has a sub-agent do it, then `flow_submit`s its result | the contract; a sub-agent named as agreed has answered |
+| `agent` | where the application starts sub-agents: the sub-agent hands its output in by structured output; otherwise the main session has a sub-agent do it, then `flow_submit`s its result | the contract; a sub-agent named as agreed has answered |
 | `program` | the application's code returns | the contract |
 | `external` | claimed from outside, then `flow.submit` | the contract; the lease |
 | `subflow` | the child run finishes | the child flow's declared `result` |
+
+**A hand-in that is taken ends the turn.** When `flow_submit` is accepted, the session's turn ends with that answer:
+nothing said after it reaches anyone. So do everything else first — notes, files, a last check — and hand in last. A
+submission that is refused says what is wrong; fix it and call `flow_submit` again.
 
 ## Sub-agent stations
 
@@ -21,16 +25,19 @@ delivery records who handed it in, when, and as which kind of executor. Each exe
     exit: [{kind: output}]
 ```
 
-The main session getting this task is told by the protocol to start a sub-agent with the `Agent` tool, its
+Where the application starts sub-agents itself (Harnix does), the flow starts one for each work item under the main
+session, a few at a time, with the protocol, the rules and the skill as its prompt; it hands in by structured output,
+held to the contract, and a sub-agent whose output falls short is told so and goes on. Otherwise the main session
+getting this task is told by the protocol to start a sub-agent with the `Agent` tool, its
 `description` the one the flow sets: `flow:<run>/<station>/<task>`. When the main session calls `flow_submit`, the
 application looks for a sub-agent of that name among the main session's tasks:
 
-- One has answered: taken; the sub-agent's task, its session and its usage are recorded.
+- One has answered: taken; the sub-agent's task and its session are recorded, and its tokens count on the work item.
 - One is still running: not taken; hand in once it has answered.
 - None, or all failed: not taken. Work the main session did itself is no delivery of a sub-agent station.
 
-So in a sub-agent station, the skill is written for the sub-agent (it gets the task as the main session passes it
-on); a sub-agent on another model says so in `model`.
+So in a sub-agent station, the skill is written for the sub-agent (it gets the task as the flow or the main session
+passes it on); a sub-agent on another model says so in `model`, on another provider in `provider`.
 
 ## Subflows: `result` and `children`
 

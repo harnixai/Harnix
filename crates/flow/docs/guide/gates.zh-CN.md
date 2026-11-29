@@ -19,8 +19,8 @@
 | 要跑第三方工具（测试、lint、编译） | `kind: command` | `cargo test`、`npm run lint` |
 | 应用自己带的检查 | `kind: script` + `function:` | 插件提供的函数 |
 
-能声明就用 `check`：不写代码，结果最稳。`script` 次之：只读、在沙箱里跑、证据由运行时记。`command` 最后：它在
-机器上跑任意命令，要应用打开命令门禁、项目受信才跑。
+能声明就用 `check`：不写代码，结果最稳。`script` 次之：只读、在沙箱里跑、证据由运行时记。`command` 最后：它起一个程序，
+要应用打开命令门禁、能起进程、项目受信才跑——门禁不另写就只读、不联网。
 
 ## 共同的字段
 
@@ -159,10 +159,18 @@ name: unit-tests
 kind: command
 command: cargo test --quiet
 cwd: "."                       # 可选：相对工作目录
-timeout_seconds: 600           # 缺省 600；超时整组进程杀掉，算 error
+timeout_seconds: 600           # 缺省 600，至多 3600；超时杀掉进程，算 error
 env: [CARGO_HOME, RUSTUP_HOME] # 可选：透传的环境变量；缺省一个不传（PATH、HOME、语言这些基础的总在）
+writable: [target]             # 可选：它能写的目录，须是运行工作处被 git 忽略的；缺省一个没有
+network: false                 # 可选：能不能联网；不写取流程包的 exec.network
 result: json                   # 可选：按命令打印的结果判，见下
 ```
+
+- 命令在应用起进程的地方跑，应用有沙箱就在沙箱里：**缺省只读、不联网**。门禁是判活的，不能改它要判的东西；构建要写产物，
+  就在 `writable` 里写出目录（相对运行工作的地方、且在那里被 git 忽略——`target/`、缓存），要下载就写 `network: true`。
+  两者都可以写 `"${settings.<路径>}"`。应用不起进程时，命令门禁一律是 `error`。
+- 用 `plan: <脚本>` 代替 `command`：由包里的脚本决定跑什么——它返回门禁结果，或 `{runs: [{name, argv, cwd?, timeout_seconds?}],
+  summary?}`，每条按 `argv` 起、不经 shell。脚本从人声明的东西里挑；模型写的东西进不了命令行。
 
 - 退出码 0 为 `pass`，其他为 `fail`，输出的末尾进 `summary`，全文在这一站的 `gate-<门禁>.log`。
 - 起不来、超时、被信号杀掉是 `error`。

@@ -38,7 +38,8 @@ tool call does them.
 ```
 
 - Each decision is one vote of the round; the exit passes once `min` approvals are in ("1 of 2 approvals" shows
-  meanwhile). An outside approval (`via: mcp`) counts as one vote. A rework to the station starts the count again.
+  meanwhile). A rework to the station starts the count again. An outside approval (`via: mcp`, below) is not a vote
+  among these: it is decided there.
 - Authors may confirm their own work unless the exit says `not: [author]`; then their vote is refused, saying why.
   `separate: true` says the same as an on/off.
 - **From the project's settings**: in a bundle whose `bundle.yaml` declares `settings`, `min`, `reject`, `separate` and
@@ -84,6 +85,9 @@ made in an outside approval system (Feishu, DingTalk, Jira…) through MCP tools
 - Making the request failing, or reading it failing 5 times in a row, makes this exit an `error`: not reworked by
   itself; a person looks, then the station's checks run again.
 - The decision records who decided (`by`) and the request's id or link.
+- **Decided there alone.** No one decides it in the application — a person's vote there does not count for it, and a
+  station whose every confirmation is `via: mcp` takes none. One decision decides it: `min` and `reject` do not apply
+  (`min` above 1 is refused). When a person here must agree as well, write a second `confirm` exit beside it.
 - Find out the server and the tools first: which MCP servers the application has, what their tools are called, what
   making a request takes and what reading one gives back — ask the user or read the server's description, do not
   guess.

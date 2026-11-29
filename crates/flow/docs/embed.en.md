@@ -2,16 +2,17 @@
 
 [中文](embed.zh-CN.md)
 
-`harnix-flow` is the flow library: it reads flow definitions (flow packs) and run state (run
-records), moves a run through its stations, and — with the runner — drives a host's sessions
+`harnix-flow` is the flow library: it reads flow definitions (flow packs and bundles) and run state
+(run records), moves a run through its stations, and — with the runner — drives a host's sessions
 through the flow and its skills. It links no Harnix crate and no Agix, and the directory can be
 copied whole into another workspace. Harnix's own host is the extension `harnix-ext-flow`
 (`crates/ext/flow`), which re-exports the library whole (`pub use harnix_flow::*`), gives the
-runner Harnix's sessions, and connects runs to Harnix's methods and topics.
+runner Harnix's sessions, processes and approvals, and connects runs to Harnix's methods and topics.
 
 What a flow is and how one is written (stations, executors, exit conditions, rules, policies and
-permissions, gates, hooks…) is the [flow guide](guide.en.md); this document is about how a host
-uses the library.
+permissions, gates, hooks, bundles…) is the [flow guide](guide.en.md) and its chapters
+([gates](guide/gates.en.md), [confirmations](guide/confirm.en.md), [deliveries](guide/deliver.en.md));
+this document is about how a host uses the library.
 
 ## 1. What you get
 
@@ -20,23 +21,28 @@ crates/flow/
   Cargo.toml           every dependency's version written here, none inherited from a workspace
   src/lib.rs           FLOW_API_VERSION, DEFINITION_FORMAT, RUN_FORMAT, the names at the root
   src/kernel/          the kernel: definitions, validation, references, run records, the engine,
-                       parts and judging a call, the protocol layer
+                       parts and judging a call, confirmations, routes, the protocol layer
   src/store.rs         MemStore, FileStore, Hooked
   src/packs.rs         MemPacks, DirPacks, ProjectPacks
+  src/bundle.rs        flow bundles: bundle.yaml, its commands, settings, jobs, requirements
+  src/archive.rs       a finished run's archive, read back and checked
   src/dryrun.rs        dry runs: the kernel in a sandbox, everything outside it mocked
   src/wire.rs          the library's own rows (DefRow, defs_list)
+  src/plain.rs         PlainExec (feature `plain-exec`): processes started as plain children
   src/runner/          the runner (feature `runner`): a run's work carried out in a host's sessions
     host.rs            SessionHost — what the runner asks of the host — and what crosses it
     mod.rs             Runner, RunnerConfig, Changed, CatalogPacks
     testing.rs         ScriptedHost: a host played from a script
-    …                  dispatch, sessions, turns, the main session, gates, hooks, worktrees, git,
-                       the process directory, trust, the flow's tools
+    …                  dispatch, sessions, turns, the main session, sub-agents, gates and their
+                       scripts, commands, hooks, approvals, worktrees and child runs' forks, git,
+                       the process directory, archives, deletion, the doctor, trust, the flow's tools
   src/author.rs        the authoring tools (feature `runner`): writing flows, working runs in a conversation
   src/conformance.rs   what every SessionHost must do, checked against a live one
   packs/examples/      an example pack (example-review): a host that copies the library loads,
                        validates and runs it with `MemPacks::examples()` (the library
                        `include_str!`s it); Harnix builds it into its app
   docs/guide.*.md      the flow guide (it is GUIDE_EN, GUIDE_ZH)
+  docs/guide/          its chapters, given whole by `flow_guide {topic}` (GUIDE_TOPICS)
   docs/embed.*.md      this document
   tests/               the kernel's tests; runner.rs (the runner end to end over ScriptedHost);
                        conformance.rs; the two guards surface.rs and deps.rs; golden.rs with its
@@ -49,11 +55,15 @@ Features:
 
 | feature | on by default | brings |
 |---|---|---|
-| `runner` | yes | the runner, `ScriptedHost`, the conformance suite (`tokio-util`, `futures`; tokio's `time`, `process`, `macros`, `io-util`) |
-| `webhooks` | yes | `Webhooks`, the hooks' HTTP transport (`reqwest` over rustls); off, a host gives its own `HookTransport` or no hook is delivered |
+| `runner` | yes | the runner, `ScriptedHost`, the conformance suite, the authoring tools (`tokio-util`, `futures`; tokio's `macros`) |
+| `script` | yes | script gates, `foreach` scripts, a bundle's commands and doctor in an embedded QuickJS (`rquickjs`); implies `runner` |
+| `plain-exec` | no | `PlainExec` and `run_plain`: processes started as plain children of this one, nothing confined (tokio's `process`, `io-util`) — for a tool that runs flows on the machine it is on (`flowctl`), not for an application's sessions |
 | `ts` | no | TypeScript declarations of the definitions, run records and the like (`ts-rs`), generated by the host |
 
-With `default-features = false` the crate is the kernel alone, as it was before the runner.
+With `default-features = false` the crate is the kernel alone. With its default features it sends
+nothing over the network and starts no process: a hook's delivery is the host's `HookTransport`,
+every process (a command gate's, a plan's runs, `flow.exec`) the host's `Exec` (§2). `tests/deps.rs`
+holds the default build to that.
 
 ### Dependencies
 
@@ -65,17 +75,19 @@ With `default-features = false` the crate is the kernel alone, as it was before 
 | `schemars` | `1` | the JSON Schemas of definitions and run records | no |
 | `jsonschema` (no default features) | `0.49` | output contracts and inputs, checked | no |
 | `async-trait` | `0.1` | the host traits | yes |
-| `sha2` | `0.10` | parts' digests (pinning) | yes |
+| `sha2` | `0.10` | parts' digests (pinning), evidence, archives | yes |
 | `uuid` (`v4`) | `1` | claim tokens, `DirPacks`'s temporary file names | yes |
-| `tokio` (`rt`, `sync`) | `1` | `FileStore`'s disk work on the blocking pool; the dry runs' lock | yes |
-| `tracing` | `0.1` | what `FileStore` skips, said | yes |
+| `tokio` (`rt`, `sync`, `time`) | `1` | `FileStore`'s disk work on the blocking pool; the dry runs' lock; the pause before a transaction tries again | yes |
+| `tracing` | `0.1` | what `FileStore` skips, said; a process started outside a run | yes |
 | `libc` | `0.2` | `FileStore`'s flush to disk (`fsync`) on macOS; the local date in an output directory's name | yes |
+| `regex` | `1` | `check: text` gates | yes |
+| `rquickjs` (`std`, `loader`; feature `script`) | `0.12` | scripts in QuickJS — the same version as Agix's: two copies of QuickJS's C library in one binary do not link | yes |
 | `tokio-util` (`rt`; feature `runner`) | `0.7` | the runner's tasks, tracked and told to stop | yes |
 | `futures` (feature `runner`) | `0.3` | a session read as a stream of frames | yes |
-| `reqwest` (rustls, no default features; feature `webhooks`) | `0.12` | the hooks' webhooks | yes |
 | `ts-rs` (optional, feature `ts`) | `12` | TypeScript declarations | yes |
+| dev: `harnix-flow` (itself, `plain-exec`) | — | the tests start real processes through the library's own backend | — |
 | dev: `tempfile` | `3` | the tests' temporary directories | yes |
-| dev: `tokio` (`macros`, `test-util`) | `1` | `#[tokio::test]`, paused time | yes |
+| dev: `tokio` (`rt`, `macros`, `test-util`) | `1` | `#[tokio::test]`, paused time | yes |
 | dev: `syn` (`full`), `quote` | `2`, `1` | `tests/surface.rs` reads the source | no |
 
 Where both have a crate, the versions are written the same (Harnix's `tests/crate-metadata.mjs`
@@ -83,39 +95,104 @@ checks).
 
 ## 2. What the host provides
 
-The kernel does not know where runs are stored, who the users are, who may do what, or how a gate
-runs: those are the traits in `kernel::host`, and the host hands them in.
+The kernel does not know where runs are stored, who the users are, who may do what, how a gate
+runs or how a process starts: those are the traits in `kernel::host`, and the host hands them in.
 
 | trait | does | ready in the library |
 |---|---|---|
-| `RunStore` | reads and writes run records and their history; `commit` is atomic and compares revs | `MemStore`, `FileStore::new(dir)`; `Hooked` wraps one, to change ids or refuse commits in tests |
-| `Packs` | the flow pack: flows, skills, rules, policies, gates, hooks, and the catalog (`Catalog`: the scenes, programs, gates, tools… known here) | `MemPacks` (given in code), `DirPacks` (layered directories, `with_builtin`, `with_plugin`, `with_writable`), `ProjectPacks` (a project's own pack, read only when the project is trusted) |
-| `Authorizer` | who may do what (confirm, claim, hand in, edit flows…, and what the authoring tools read); the host interprets `Actor` | `AllowAll` |
+| `RunStore` | reads and writes run records and their history; `commit` is atomic and compares revs; `delete(run, rev)` takes a run away (the default refuses) | `MemStore`, `FileStore::new(dir)`; `Hooked` wraps one, to change ids or refuse commits in tests |
+| `Packs` | the flow pack: flows, skills, rules, policies, gates, hooks, scripts, bundles and their files, the catalog (`Catalog`: the scenes, programs, gates, tools… known here), what is governed | `MemPacks` (given in code), `DirPacks` (layered directories, `with_builtin`, `with_plugin`, `set_plugins`, `with_writable`), `ProjectPacks` (a project's own pack, read only when the project is trusted) |
+| `Authorizer` | who may do what (confirm, claim, hand in, edit flows…, and what the authoring tools read); the host interprets `Actor` — but confirming, forcing and releasing are refused to anyone not a person whatever it says (below) | `AllowAll` |
 | `Tools` | the read-only tools `tool` gates call | `NoTools` |
-| `Gates` | `host` gates: the application's own checks, by name | — |
+| `Gates` | the application's own checks a script gate names with `function:` (`host` gates), by name; `run_for_task` for a task-level exit | — |
 | `Programs` | `kind: program` tasks: the application's code | — |
-| `Exec` | starts every process the library starts for a project or a bundle (command gates, a plan's runs, `flow.exec`), under the profile the caller fixed (`ExecProfile`: `Read`, `Workspace {writable}`, `Host`) and the network it may have; a backend that confines says what it enforced (`Enforcement`) | `runner::PlainExec` (a plain child process, nothing enforced; the runner's default), `runner::run_plain` for a backend that wraps the request and starts it itself |
+| `Exec` | starts every process the library wants started (command gates, a plan's runs, `flow.exec`), under the profile the caller fixed and the network it may have; says what it enforced (below) | `PlainExec` (feature `plain-exec`), `run_plain` |
+| `Approvals` | calls an MCP server's tool for a `confirm` exit `via: mcp` (below) | — |
 | `Clock` | what time it is | `SystemClock`, `FixedClock`, `ManualClock` (tests) |
 
 `Engine::new(store, packs)` builds the engine; `with_authorizer`, `with_tools`, `with_clock`,
 `with_lease_ms`, `with_retries`, `with_guarded`, `with_submit_scenes`, `with_main_scene`,
-`with_workspaces` and `with_layout` configure it. Each operation (`create`, `submit`, `confirm`, `tick`…) loads,
-computes and commits against revs, and only after the commit returns an
+`with_host_agents`, `with_workspaces` and `with_layout` configure it. `with_host_agents(true)` says
+the host starts a `kind: agent` task's sub-agent itself (`SessionHost::start_agent`, below): such a
+task's work item then has no session key and hands in by structured output, the station's contract
+as its output schema, its protocol layer told to the sub-agent; off (the default), the main Agent is
+told to hand it to a sub-agent with its own `Agent` tool and hand the result in with `flow_submit`,
+in a turn of the main session. Each operation (`create`, `submit`, `confirm`, `tick`…) loads,
+computes and commits against revs — after a conflict it pauses a little longer each time and tries
+again, up to `DEFAULT_RETRIES` times (`with_retries`) — and only after the commit returns an
 `Outcome { value, events, work, bookkeeping }`:
 
 - `events`: what happened (`EVENT_KINDS` lists every kind), for the host to pass to its subscribers;
-- `work`: the `WorkItem`s for the host to carry out after the commit — `Task` (a session, sub-agent
-  or program task, already claimed by `flow:dispatch`, with its token), `Gate` (run a `command` or
-  `host` gate and hand the result back through `gate_result`), `CloseSession` (a session a
-  cancelled task used);
+- `work`: the `WorkItem`s for the host to carry out after the commit — `Task` (a session, sub-agent,
+  program or command-step task, already claimed by `flow:dispatch`, with its token and its `writes`),
+  `Gate` (a gate to run, its result handed back through `gate_result`), `TaskGate` (a task-level
+  exit's gate, back through `task_gate_result`), `Items` (a `foreach` script's items, back through
+  `foreach_items`), `Approval` (an outside approval to ask for or poll, back through the
+  `approval_*` methods), `Fork` and `Join` (a child run's worktree made and merged back, through
+  `subflow_forked` and `subflow_joined`), `CloseSession` (a session a cancelled task used);
 - `bookkeeping`: only a lease moved on; nothing in the run's summary changed, so the host need not
   publish its list of runs again.
 
-Carrying the work out — `WorkItem::Task` (opening a session, sending the skill, taking the
-hand-in, answering permission asks), `WorkItem::Gate`, hooks, worktrees, the process directory —
-is the runner's (`harnix_flow::runner::Runner`, below). A host that uses the kernel alone does it
-itself, calling `Gates` and `Programs` when it carries a work item out; they are not given to
-`Engine`.
+Carrying the work out — opening sessions, sending the skill, taking the hand-in, answering
+permission asks, running gates and scripts, starting processes, hooks, worktrees, the process
+directory, archives — is the runner's (`harnix_flow::runner::Runner`, below). A host that uses the
+kernel alone does it itself, calling `Gates` and `Programs` when it carries a work item out; they
+are not given to `Engine`.
+
+### Who decides: people
+
+Confirming a station, forcing one past its conditions and releasing a held one are a person's
+decisions alone. `Engine::confirm`, `force` and `release` refuse (`FlowError::Denied`, "… is not a
+person …") any `by` that is not one before anything else, whatever the `Authorizer` would allow: a
+model that may call them would pass its own work. `Actor::is_person()` is true for the kinds in
+`PERSON_KINDS` — `person` (`Actor::person(id)`, a person as the host names them) and `device`
+(`Actor::device(id)`, a person through the device that called). A conversation acting for a person
+(`conversation`), a session handing in its own task (`agent`), the kernel (`flow`), an extension
+or a scheduler, and every other kind are not. Who among the people may decide (a confirmation's
+`who`, `Op::Confirm`, `Op::Force`, `Op::Release`) is still the host's `Authorizer`.
+
+No model-facing tool does these: the authoring tools have none of them (§4), a station's sessions
+are told they cannot, and a host gives its people a way of their own (Harnix: the flow space's
+buttons, as the device). A `confirm` exit `via: mcp` is decided by its approval system alone
+(`approval_decided`): a person's vote does not count for it, and `Engine::confirm` on a station
+whose every confirmation is `via: mcp` is refused.
+
+### Processes: `Exec`
+
+The library starts no process itself. Every process it wants started — a command gate's command
+(`sh -c <command>`), a plan's runs (their `argv`), a bundle script's `flow.exec` — is an
+`ExecRequest { argv, cwd, profile, network, env, inherit_env, timeout, stdin, keep, deny_read }`
+handed to `RunnerConfig.exec`'s `Exec::run`, which answers `ExecOutcome { code, signal, stdout,
+stderr, timed_out, truncated, ms, enforced }` or `ExecError` (`Refused`, `NotStarted`, `Lost`).
+The caller fixes the profile (`ExecProfile`): `Read` (writes nothing of the project — a gate, a
+plan, a doctor, a read-only command, any command outside a run), `Workspace { writable }` (the run's
+directory, the bundle's data directory, the station's `writes`, a command gate's declared
+`writable`), or `Host`. The network is off unless the gate or the bundle's `exec` declares it; the
+environment is what they name, less `RunnerConfig.env_deny` and the application's secrets; the
+directories in `deny_read` are not to be read. A backend that confines says what it held in
+`Enforcement { backend, filesystem, network, unmet }`; one that does not says `Enforcement::none`.
+Every process is recorded: in a run a history line `exec` (`Engine::note_exec`; never the output),
+outside one a `tracing` line (target `flow::exec`); `runner::exec_record` is the line's shape, for
+a host that records processes of its own.
+
+With no `Exec` given none starts: a command gate and a plan are an `error` ("the host runs no
+processes"), `flow.exec` is not offered (it throws), whatever `command_gates` says. `PlainExec`
+(feature `plain-exec`) starts a request as a plain child process in a process group of its own,
+killed whole when time is up, nothing confined; `run_plain(req, enforced)` is that for a backend
+that wraps the request (a sandbox's command line) and starts it itself. Harnix gives an `Exec` over
+its engine's `exec.run`, in the engine's sandbox.
+
+### Outside approvals: `Approvals`
+
+A `confirm` exit `via: mcp` names an MCP server and the tools that open an approval request and
+read it. The kernel hands out `WorkItem::Approval`; the runner calls `RunnerConfig.approvals`'s
+`Approvals::call(run, server, tool, arguments)` to open the request once a round, then polls it
+every `poll`, and reports through `Engine::approval_requested`, `approval_polled`,
+`approval_decided` (recorded as a confirmation `via: mcp`, by whoever the system names, with the
+request's reference) and `approval_failed` (the exit is an `error` until someone runs the
+station's checks again, `Engine::rerun_gates`). The open request is kept in the run
+(`StationRec::approvals`): after a restart it is polled, not opened again. Without `Approvals` such
+an exit is an `error`. Harnix calls its engine's `mcp.callTool`.
 
 ### The runner and the host's sessions: `SessionHost`
 
@@ -127,19 +204,26 @@ the next start recovers their work). Every outcome of an engine call goes throug
 events are broadcast (`events()`), the runs it touched are projected into their process
 directories and told to the host (`changes()` → `Changed { runs, substantive }`, for a host that
 publishes them), the hooks are told, and each work item is started on a task of the runner's own.
-`start_run(input, by)` starts a run as the runner does (trust heard, worktree made, output
-directory claimed); `end_worktree`, `ensure_main`, `hook_status`, `agents_of`, `run_of_session`,
-`set_trust`, `hear` are the rest a host's methods call.
+`start_run(input, by)` starts a run as the runner does (trust heard, a bundle's settings read,
+worktree made, output directory claimed); `delete_run(run, by)` deletes one that is over (§3);
+`run_command(CommandCall)` runs a bundle's command (§3) and `is_read_only` says whether a call of
+one writes; `end_worktree`, `ensure_main`, `hook_status`, `agents_of`, `run_of_session`,
+`set_trust`, `hear`, `exec` are the rest a host's methods call. `set_agents_per_run(n)` (before
+`start`; `AGENTS_PER_RUN`, 4, by default) is how many sub-agents of one run the runner has the host
+start at once: the others wait for a slot, their claims renewed — fewer than an engine runs under
+one session, so the main Agent can start its own.
 
 `RunnerConfig` is what the host offers sessions and hands in: `profiles` (the scene names
 definitions write, which the catalog offers), `submit_profiles` (those whose sessions hand in with
 `flow_submit`), `main_profile`, `project_profiles` (whose sessions need a project: a run of none
-works in a directory of its own), `guarded` (`DEFAULT_GUARDED`), `command_gates`, `lease_ms`,
-`tick_ms`, `hook_headers` (the prefix of a delivery's headers; Harnix: `X-Harnix`), `recording`
-and `main_recording` (hosts that replay), `programs`, `gates`, `hook_transport`, and `trust` (an
-`Arc<ProjectTrust>` shared with the packs). `CatalogPacks::new(&cfg, templates)` wraps the host's
-packs with what the runner adds to the catalog (the profiles, the guarded tools, whether command
-gates run, the host's own templates) and gives each project its view (`set_layout` first).
+works in a directory of its own), `guarded` (`DEFAULT_GUARDED`), `command_gates` (whether command
+gates may run at all), `env_deny` (variables no process is given, whatever a gate names; a name may
+end in `*`), `lease_ms`, `tick_ms`, `hook_headers` (the prefix of a delivery's headers; Harnix:
+`X-Harnix`), `recording` and `main_recording` (hosts that replay), `programs`, `gates`,
+`approvals`, `hook_transport`, `exec`, and `trust` (an `Arc<ProjectTrust>` shared with the packs).
+Build it with `..Default::default()`: fields are added. `CatalogPacks::new(&cfg, templates)` wraps
+the host's packs with what the runner adds to the catalog (the profiles, the guarded tools, whether
+command gates run, the host's own templates) and gives each project its view (`set_layout` first).
 
 The runner knows sessions only through the trait `SessionHost` (`runner::host`): the host opens
 them, sends to them, streams their frames, answers their questions. Everything that crosses it is
@@ -156,7 +240,12 @@ runner keeps in run records:
 | `answer(id, ask, Decision)` | a permission question: `Allow`, or `Deny { reason }` |
 | `note(id, Note)` | a card for people in the session's record (`flow_propose`'s proposal) |
 | `project_trusted(root)` | whether the project is trusted (Harnix asks its engine) |
+| `agent_tasks(parent, tag) -> Option<Vec<AgentTask>>` | the sub-agents under `parent` tagged `tag`, as they are now, oldest first (the newest counts): one the main Agent started for a sub-agent task, tagged by its `Agent` call's `description` (`agent_tag(run, station, task)`), and one the runner had the host start, tagged `AgentSpec::tag`; `None` when the host cannot tell — the main session's `flow_submit` of a sub-agent task is then taken at its word; a host that starts sub-agents must tell (default: `None`) |
 | `run_over(run)` | the run is over: what the host made for it alone can go (default: nothing) |
+| `run_deleted(run, sessions)` | the run is being deleted: its sessions (main, keyed, the tasks' own, the sub-agents') can go, and what else the host keeps for it; asked again when a deletion goes on, so a session gone already is fine (default: nothing) |
+| `starts_agents()` | whether the host starts sub-agents itself; it must with `Engine::with_host_agents(true)`, or each sub-agent task fails saying so (default: `false`) |
+| `start_agent(AgentSpec) -> AgentStarted { task, agent }` | starts a sub-agent under `spec.parent` (the run's main session), at once; `AgentError::Busy` when too many run there now (the runner asks again later, no failed attempt), `AgentError::Host` otherwise (the attempt fails) (default: refused) |
+| `stop_agent(parent, task)` | stops it; one that is over already is `Ok` (default: nothing) |
 
 `OpenSpec` carries the `key` (`flow:<run>/<station>/<task>@<token>` for a task's own session,
 `flow:<run>#<key>` for a shared one, `flow:<run>@main` for the main session), the `run`, `main`,
@@ -164,17 +253,52 @@ the `profile`, the main session's `title`, the `project_root`, the `Placement` (
 `effort`, and `instance`/`template`/`params`/`space` — names the host interprets, and refuses
 rather than ignores when it does not know them), `asks` (tool patterns each call of which must come
 as `Frame::Asked`), `output_schema` (with `Delivery::StructuredOutput`), `delivery`, `shown_in`,
-`recording`, and `tools` (the flow's tools to register, §4). It is `#[non_exhaustive]`: fields
-are added, never removed.
+`recording`, `tools` (the flow's tools to register, §4), `deny_read` (directories the session must
+not read, absolute: a child run in a worktree of its own is kept from its parent's and its
+siblings' worktrees — the host denies them in its sandbox too, not only in its file tools; Harnix
+gives them to its engine as the session's read deny), and `token_budget` (a task's session of its
+own: its station's budget, the same for every attempt, for an engine that holds a session to a
+limit — Harnix gives it to Agix as `session.token_budget`; the kernel holds the task to it across
+attempts either way). It is `#[non_exhaustive]`: fields are added, never removed. A turn the engine
+stopped at a budget is best reported as `TurnEnd::Error { retryable: false, kind:
+TurnEnd::BUDGET_EXCEEDED, .. }` with its usage: the task fails with no attempt after it, its tokens
+counted — however few were, since an engine may stop before calling a model at all.
 
 `Frame` is what the host reports of a session: `TurnStarted { turn, text }`, `ToolCall`,
 `ToolResult`, `Asked { turn, ask, call, tool, paths, agent }`, `AgentStarted`, `AgentEnded`,
-`TurnSettled { turn, end: TurnEnd, output, usage }` and `Lagged`. `TurnEnd` is `Done`,
-`Interrupted` or `Error { retryable, kind, message }` — a turn that failed for good (no
-credentials) fails the attempt at once; one that may go through again (a rate limit) is treated as
-a turn that handed in nothing. `HostError` is `Gone` (the attempt fails: "the session went away"),
-`Refused` (the attempt fails with the reason), `Unavailable` (the runner gives up without a
-failure; the lease lapses and the next start recovers) or `Other` (logged, as `Unavailable`).
+`TurnSettled { turn, end: TurnEnd, output, usage }`, `AgentTask(AgentTask)`,
+`AgentAsked { task, agent, ask, call, tool, paths }` and `Lagged`. The two `Agent…` frames are of
+the sub-agents the runner had the host start, on their parent's frames and part of no turn
+(`turn()` is `None`): `AgentTask` when one started, changed and is over — its `task`, `tag`,
+`agent` (its own session), `status` (`AgentStatus`: `Running`, `Waiting` for an answer, `Done`,
+`Failed`, `Stopped`), the `output` it handed in by structured output, the `usage` of its own model
+calls (counted on its task once, when it is over: the parent's turns must not hold it too), the
+`error`; `AgentAsked` when it asks a permission question, naming its `task` or else its own session
+`agent`. `AgentTask` is also what `agent_tasks` answers, for both kinds of sub-agent. `AgentSpec`
+(`#[non_exhaustive]`) is what the runner starts one with: the `run`, the `parent`, the `tag`
+(`flow:<run>/<station>/<task>@<token>`, one for each claim; a sub-agent started again under the
+claim to fix its output has the same), the `prompt` (the protocol layer, the rules, the skill), a
+`description`, `agent_type`, `model`, `provider`, the `output_schema` (the station's contract,
+which the engine holds the output to), `disallowed_tools` (`flow_submit`), `token_budget` (what the
+task has left; a sub-agent the engine stops at it ends `failed` with an `error` starting
+`budget_exceeded`, and the task fails with no attempt after it), `deny_read` (the run's, as
+`OpenSpec::deny_read`) and `writes` (the station's `writes` resolved for the task: the runner
+answers the sub-agent's questions about writes by it, and a host that can hold a sub-agent to it in
+its sandbox does). `TurnEnd` is `Done`, `Interrupted` or `Error { retryable, kind, message }` — a
+turn that failed for good (no credentials) fails the attempt at once; one that may go through again
+(a rate limit) is treated as a turn that handed in nothing. `HostError` is `Gone` (the attempt
+fails: "the session went away"), `Refused` (the attempt fails with the reason), `Unavailable` (the
+runner gives up without a failure; the lease lapses and the next start recovers) or `Other`
+(logged, as `Unavailable`).
+
+A turn's `usage` (`Usage`) is what its model calls spent: input, output, cache read and written,
+and `by_model` (model → `Tokens`) — what each model the calls actually went to spent, which a host
+fills from its engine's per-call `served` model (the session's own calls and its sub-agents'); what
+no call names (side calls) is left out, so the parts may sum to less than the whole.
+`Usage::budgeted()` is what a token budget counts (input, cache written, output). Each turn's
+tokens are counted once, on the task it worked on or on the run: a task's own session by its turns,
+the main session by its watch (the last turn is waited for, up to 30 s, before its session closes),
+a sub-agent the runner started when it is over or stopped.
 
 **The contract** (what the runner relies on; the conformance suite checks it, §5):
 
@@ -192,23 +316,43 @@ failure; the lease lapses and the next start recovers) or `Other` (logged, as `U
 - Only permission questions come as `Asked`; a question for words (the model's, an MCP server's)
   is a person's. The host sends `Asked` for the tools the spec's `asks` named, and for what it
   holds back on its own (a write outside the project, into a reserved directory).
+- What `deny_read` names is not read by the session, by any tool.
 - The runner stops only by not waiting; it never asks the host to cancel. A task that is over
   while its turn runs is interrupted and waited for (30 s) before its session serves the next.
+- A host that tells sub-agents apart answers `agent_tasks` for the main Agent's own too, by the
+  description its `Agent` call gave, and nothing for a description never called.
+- A host that starts sub-agents reports each on its parent's frames as `AgentTask`, carrying its
+  `tag` (or at least its `task`), from its start to its end; frames of sub-agents the main Agent
+  started itself go as before (`AgentStarted`, `AgentEnded`, a `ToolCall` with `agent`). A
+  sub-agent's permission question comes as `AgentAsked` naming its task, or its own session when
+  the host knows only that; one the host cannot put down to a sub-agent comes as no `AgentAsked` at
+  all, and a person answers it. `answer` goes to the parent session. After a `Lagged`, the runner
+  asks `agent_tasks` what became of each sub-agent it waits for; one the host no longer knows is
+  started again once under the same claim. A claim that is lost (the task cancelled, expired, the
+  run over) is the only time the runner calls `stop_agent`; a runner that stops leaves its
+  sub-agents running and takes them up by their tags at its next start.
+- A tool answer with `ToolReply::end_turn` ends the turn (§4).
 
 `ScriptedHost` (`runner::testing`) is a `SessionHost` played from scripts of turns
-(`Turn::{Ends, Runs, Asks, Errors}`), by station, for the main session, or for a shared key: with
-it the runner drives a whole pack from start to finish with no model (`tests/runner.rs`,
-`examples/flowctl.rs`).
+(`Turn::{Ends, Runs, Asks, Errors, Spent, Delegates}`), by station, for the main session, or for a
+shared key: with it the runner drives a whole pack from start to finish with no model
+(`tests/runner.rs`, `examples/flowctl.rs`). `Turn::Delegates { description, output, then }` plays
+the main Agent's `Agent` call; `agent_task(tag, task)` and `tells_agent_tasks()` say what
+`agent_tasks` answers for those. `agent(station, starts)` scripts the sub-agents it starts, one
+`AgentScript::{Hands, Ends, Fails, Runs, Asks, Busy}` for each start; `agents_started`,
+`agents_now`, `agents_running`, `agent_stops`, `finish_agent`, `spend_agent` and `forget_agent`
+(an engine that restarted) are what a test looks at and does to them;
+`interrupted_turns_spend(u)` makes interrupted turns settle late with `u` spent, as an engine's do.
 
 ### Where it writes for a project: `ProjectLayout`
 
 The library has no name of its own for a project's data directory, and no place for worktrees: the
-host says, with `ProjectLayout { dir, worktrees_root, branch_prefix, agent_dirs, runs }`
-(`Engine::with_layout`; there is no default; built with `ProjectLayout::new` and the `with_*`
-methods). Harnix gives `.harnix`, its flow extension's data directory's `worktrees`, `harnix/flow`,
-and the directories of `.harnix/` its engine's sandbox lets a session write (`with_agent_dirs`), and
-keeps the default `runs` for process directories; a branded application built on Harnix gives its
-own `.<product_id>` and `<name>/flow`. Codix gives
+host says, with `ProjectLayout { dir, worktrees_root, branch_prefix, agent_dirs, runs, artifacts,
+commit_word }` (`Engine::with_layout`; there is no default; built with `ProjectLayout::new` and the
+`with_*` methods). Harnix gives `.harnix`, its flow extension's data directory's `worktrees`,
+`harnix/flow`, and the directories of `.harnix/` its engine's sandbox lets a session write
+(`with_agent_dirs`), and keeps the default `runs` for process directories; a branded application
+built on Harnix gives its own `.<product_id>` and `<name>/flow`. Codix gives
 `ProjectLayout::new(".codix", <repository root>/.wkts, "codix/flow").with_agent_dirs(["state/scratchpad", "state/memory"]).with_runs_dir("state/codix/runs")`.
 
 ```text
@@ -216,9 +360,16 @@ own `.<product_id>` and `<name>/flow`. Codix gives
                                 the layout; read only while the project is trusted)
 <project>/<dir>/<runs>/<run>/   a run's process directory (<runs>: `runs` unless `with_runs_dir`
                                 says, relative to the data directory)
+<project>/<artifacts>/runs/<run>/  with `with_artifacts_dir`: a bundle's run's own directory
+                                (its `${output_dir}`), its process projection in `_run/` there
+<project>/<artifacts>/<bundle>/ a bundle's data directory (`${data_dir}`), its archives in
+                                `archive/`
 <worktrees_root>/<run>/         a run's worktree, on <branch_prefix>/<run>: in the host's state, or
                                 in the project where git ignores it
 ```
+
+`with_commit_word(word)` is the word a run's commits start with (`DEFAULT_COMMIT_WORD` otherwise):
+fork, delivery and merge commits land in the user's history, so the host names itself.
 
 The data directory may be shared with others — Harnix shares `.harnix` with its engine, which keeps
 its settings, memory and its own worktrees there — so the library uses `flows/` and the runs
@@ -229,7 +380,8 @@ before its worktree is made) the library asks git whether the repository's rules
 directory already (`git check-ignore`, on `<dir>/<runs>/`): if they do — it is under the engine's
 `state/`, say — nothing is written; if they do not, or git cannot say (not installed, no
 repository), `<dir>/.gitignore` gets one line, the runs directory's relative path (`runs/` by
-default), the rest of the file untouched. The file comes with a cloned repository, so: a `<dir>`
+default), the rest of the file untouched. With an artifacts directory the line (`runs/`) goes in
+that directory's `.gitignore` instead. The file comes with a cloned repository, so: a `<dir>`
 that is a symbolic link, or resolves out of the project, is not written in; the `.gitignore` is
 opened with `O_NOFOLLOW`, and one that is a link is left alone, as is what it points at. What cannot
 be written is logged; the run goes on.
@@ -251,7 +403,9 @@ task's tools may not touch them unless an `allow` whose own `paths` point into o
 `${workspace}/**` does not. The directories in it the host names as its sessions' own
 (`Call::agent_dirs`; `ProjectLayout::agent_dirs_in(root)`) are judged as any path in the project.
 Whatever the host writes there itself (a flow saved by its authoring tool, the process
-directories) is not judged.
+directories) is not judged. A station's `writes` (a list of globs) narrows a task's writes in the
+project further: `WorkItem::Task::writes` carries it resolved (`WriteScope`), and a host that judges
+calls itself calls `narrow_writes(&scope, verdict, &call, station)` after `judge_under`.
 
 ### What a session is opened with
 
@@ -270,58 +424,180 @@ session. `opened_with` is the host's own JSON; the kernel only keeps it.
 ## 3. Storage, packs and what is written for a project
 
 - **Runs**: a `RunStore` — `FileStore::new(dir)` keeps `<id>.json`, `<id>.history.jsonl`,
-  `ids.json` and `FORMAT` in `dir`; `MemStore` for tests and dry runs.
+  `ids.json` and `FORMAT` in `dir`; `MemStore` for tests and dry runs. `RunQuery` filters by flow,
+  status, subject, parent, project and `ended_before` (epoch ms; a run still going never matches).
+  A history entry may name the turn it came from and the sub-agent its task went to
+  (`History::turn`, `agent_task`, `agent_session`), which the engine's `*_from` methods write from a
+  `Correlation`; with the session's id they are what a ledger of turns and tasks is joined by.
+  `RunSummary::sessions` lists a run's sessions, its sub-agents' own among them.
+- **Deleting a run** that is over: `Engine::mark_deleted(run, by)` marks it and every run under it
+  (`RunRecord::deleting`) in one commit — refused while any of them is active, the message naming it
+  and its phase — and answers them children first; marked runs are refused by every other
+  operation and left out of `list` unless `RunQuery::deleting` asks for them alone.
+  `Engine::forget(run)` then takes the record and history away (`RunStore::delete`, event
+  `run.deleted`), children first. The kernel touches no file: a runner host calls
+  `Runner::delete_run(run, by)`, which does both and in between, run by run, takes away what the
+  run left — what the runner holds for it, its sessions (`SessionHost::run_deleted`), its process
+  directory, its own directory in the artifacts directory (`<artifacts>/runs/<run>/`, its `_run/`
+  first), a run of no project's own directory, its worktree and branch (a child's of its own, and
+  the branch a child's end kept, among them). A worktree holding uncommitted changes (or files git
+  ignores in its output directory), or a branch with commits the project's `HEAD` lacks, is kept,
+  and so is a run of no project's directory holding its deliverables or its bundle's data directory;
+  output directories are never deleted — but for a bundle's run's own directory, which goes once
+  the run is archived: the archive holds what it delivered, and archives are never touched. Nothing is deleted while the
+  bundle's data directory is being written (a command, an archive): that is `failed: data_dir`. It
+  answers `Deleted { runs: [DeletedRun { run, deleted, removed, kept, failed }] }`, each `Item {
+  what, path, branch, why }`. Anything in `failed` leaves that run marked (`deleted: false`):
+  deleting it again goes on, every step finding done what was done.
 - **Packs**: a `Packs` — `DirPacks::new([dirs…])` reads `flows/*.yaml`, `skills/<name>/SKILL.md`,
-  `rules/*.md`, `policies/*.yaml`, `gates/*.yaml`, `hooks/*.yaml` from layered directories
-  (`with_writable` for one that is saved into, `with_builtin` for a `MemPacks` underneath,
-  `with_plugin` for a plugin's read-only layer, `with_catalog` for the names the host knows);
-  `CatalogPacks` over it for the runner.
+  `rules/*.md`, `policies/*.yaml`, `gates/*.yaml`, `hooks/*.yaml`, `scripts/*.js` and bundles from
+  layered directories (`with_writable` for one that is saved into, `with_builtin` for a `MemPacks`
+  underneath, `with_plugin` for a plugin's read-only layer, `with_catalog` for the names the host
+  knows); `CatalogPacks` over it for the runner.
+- **Bundles** (module `bundle`): a subdirectory of a pack directory with a `bundle.yaml` is a bundle
+  — one or more flows and every part they use, offered as `<bundle>/<flow>` (`flow.yaml` as the
+  bundle's name) and `<bundle>/<name>`; every name a flow says is made the bundle's
+  (`bundle::qualify`), nothing is looked up elsewhere. A project's bundle with a `bundle.yaml` stands
+  whole for one of that name below; a directory without one only adds `local.md` to skills.
+  `Packs::bundle_file` reads a bundle's files (`templates/`, `commands/`, `lib/`). A run's id is its
+  flow's name with `/` made `.`. `bundle.yaml` says (`BundleMeta`): `requires: {app: ">=x.y.z",
+  flow_api: N}` (`BundleRequires::unmet(app, version)` checks it against the host's own name and
+  version, and the library's `FLOW_API_VERSION`), `flows` (their order), `start: {route, triage}`
+  and `pace`, `commands`, `settings: {file, defaults}`, `exec: {network, env}`, `doctor`, `jobs`,
+  `archive`. A bundle's command names, flow names and station ids are one namespace (`help`,
+  `status` reserved); which names a host's command line refuses is the host's.
+- **A bundle's commands**: `commands/<name>.js`, declared in `bundle.yaml` (a list: every subcommand
+  writes; or `{name: {read_only: [first args…], description}}`), pinned with a run; run in the
+  library's QuickJS, writing only the run's directory (not `_run/`) and the bundle's data directory.
+  `Runner::run_command(CommandCall { bundle, command, args, run?, by: CommandBy { kind: person |
+  model | station, id }, project_root?, … })` runs one with or without a run (without: the current
+  packs, writing only the data directory; a call whose first argument is declared read-only gets a
+  writer that throws; a model outside a run may make only those). Writes to one bundle's data
+  directory are serialized across runs.
+- **A bundle's settings**, pinned per run: `start_run` reads the project's file, merges it over the
+  defaults and pins it (`Prepared::settings`, `Pinned::settings`); a `confirm` exit's `min`,
+  `reject`, `separate` and `not` may be `${settings.<path>}` (`OrSetting`), checked when the run
+  starts.
+- **Artifacts and archives**: with an artifacts directory a bundle's run works in
+  `<artifacts>/runs/<run>/`, its deliverables put there from their templates before the task is
+  sent; a finished run is archived to `<data_dir>/archive/<name>/` with a `record.json` listing every
+  file with its digest, and the run records it (`RunRecord::archive`, `Engine::note_archive`). The
+  `archive` module reads one back and checks it: `verify(dir, ledger)`, `ledger_record`.
+- **A bundle's doctor**: `doctor(packs, layout, bundle, project)` (feature `script`) runs the
+  bundle's doctor script for a project outside any run, read-only, and answers a `DoctorReport`
+  (`findings` at `info`, `warn` or `error`, each with a `fix` for a person); `doctor_with(…,
+  Some(&DoctorExec))` lets it start processes through the host's `Exec`.
+- **A bundle's suggested jobs** (`bundle.yaml`'s `jobs`, `JobDecl`): checked for their shape; the
+  library runs none — adding them to a project's schedule is the host's.
 - **Runs of no project**: `Engine::with_workspaces(dir)` — a run of no project that needs a
   directory (a session on a `project_profiles` profile, a gate, its output directory) gets
-  `<dir>/<run>`.
+  `<dir>/<run>`. With neither a project nor such a directory a run has no place of its own, and
+  nothing is made where the process works.
 - **In a project** (`ProjectLayout`, above): its own pack in `<project>/<dir>/flows/`, read while
   trusted; each run's process directory `<project>/<dir>/<runs>/<run>/` — `task.json` (the run as
   it stands, rewritten after each change), `flow.yaml` (the definition and parts pinned at start),
   `stations/<station>/` with each hand-in (`output.json`, or `<task>.json` each), a command gate's
   `context.json` and `gate-<gate>.log`; unless the repository ignores it already, `<dir>/.gitignore`
   gets a line with its relative path (`runs/` by default). A run of no project has the same
-  `<dir>/<runs>/<run>/` under its own directory. A run's
-  output directory (the start's `output_dir`, the flow's, or `flows/${flow}-${date}${seq}`) is
-  made at start, inside the project (inside its worktree for a worktree run).
+  `<dir>/<runs>/<run>/` under its own directory. A run's output directory (the start's
+  `output_dir`, the flow's, or `flows/${flow}-${date}${seq}`) is made at start, inside the project
+  (inside its worktree for a worktree run).
 - **Worktrees** (`workspace: worktree`): `<worktrees_root>/<run>` on `<branch_prefix>/<run>` from
-  the project's `HEAD`, made at start; once the run is over, `Runner::end_worktree(run, how, by)`
-  merges the branch into the project's current branch (fast-forward or a merge commit; a conflict
-  is `EndError::Conflict { files, .. }` with the project untouched), keeps it, or discards it. The
-  project's data directory in the worktree is not committed, but for its `flows/`.
+  the project's `HEAD`, made at start (`RunRecord::base_commit`); once the run is over,
+  `Runner::end_worktree(run, how, by)` merges the branch into the project's current branch
+  (fast-forward or a merge commit; a conflict is `EndError::Conflict { files, .. }` with the project
+  untouched), keeps it, or discards it. The project's data directory in the worktree is not
+  committed, but for its `flows/`. A child run with `workspace: worktree` under a parent in a
+  worktree gets one of its own, forked from its parent's at a fork commit and merged back when it
+  delivers (`WorkItem::Fork`, `WorkItem::Join`); its sessions are kept from its parent's and its
+  siblings' worktrees (`deny_read`).
 - **Plugins**: `DirPacks::with_plugin(name, dir)` mounts the pack a plugin brings (laid out as
-  above), read-only. Top down: the project's own (`ProjectPacks`) > the writable layer > plugins (by
-  plugin name) > the directories of `DirPacks::new` > `with_builtin`. A plugin's flows and parts are
-  `Origin::Plugin`, the plugin named by `Packs::source(flow)` and `Packs::part_source(kind, name)`
-  (`DefRow::source`, the rows' `source`); one saved again in the writable layer is an
-  `Origin::Override` (`source` still that plugin: deleting the override brings its back). Of two
-  plugins with a flow or part of one name, the plugin whose name sorts first wins; the other's flow
-  is in `withheld_flows` (`Withheld::Shadowed`, once a name — the name is offered and started as
-  usual, and the listing has the winner's row alone), and the details of flows and parts are in
-  `DirPacks::shadowed()` (`Shadowing { kind, name, plugin, by }`). The same plugin name mounted again
-  replaces its directory. A plugin disabled or uninstalled (its directory gone, or the packs built
-  again without it) takes its flows off offer; runs already started finish as they would — their
-  definition, policies and gates are pinned in the run record at start; skills and rules are read
-  when a task is sent (only their digests are pinned on station entry), so one the plugin took with
-  it is missing from later tasks' messages. Harnix itself mounts no plugin in this release.
+  above), read-only; `set_plugins(Vec<PluginPack>)` replaces the whole plugin layer while it is in
+  use (after a plugin is installed, disabled or removed), `plugin_list()` reads it back;
+  `Packs::set_plugins` lets a `CatalogPacks` or `ProjectPacks` over it pass it on. A
+  `PluginPack { name, dir, governed }` may govern its flows (`Governed::No`, `All`, or `Only` a set
+  of flows; `with_governed` for one already mounted): a governed flow and every part a plugin brings
+  are the plugin's in every project — a project's own of those names is withheld
+  (`Withheld::Governed`) and cannot be saved; a run of one is `RunRecord::governed` and
+  `Engine::force` refuses it. Top down: the project's own (`ProjectPacks`) > the writable layer >
+  plugins (by plugin name) > the directories of `DirPacks::new` > `with_builtin`. A plugin's flows
+  and parts are `Origin::Plugin`, the plugin named by `Packs::source(flow)` and
+  `Packs::part_source(kind, name)` (`DefRow::source`, the rows' `source`); one saved again in the
+  writable layer is an `Origin::Override` (`source` still that plugin: deleting the override brings
+  its back). Of two plugins with a flow or part of one name, the plugin whose name sorts first wins;
+  the other's flow is in `withheld_flows` (`Withheld::Shadowed`, once a name — the name is offered
+  and started as usual, and the listing has the winner's row alone), and the details of flows and
+  parts are in `DirPacks::shadowed()` (`Shadowing { kind, name, plugin, by }`). The same plugin name
+  mounted again replaces its directory. A plugin disabled or uninstalled takes its flows off offer;
+  runs already started finish as they would — their definition, policies, gates, scripts and
+  commands are pinned in the run record at start; skills and rules are read when a task is sent
+  (only their digests are pinned on station entry), so one the plugin took with it is missing from
+  later tasks' messages. Harnix mounts them: its flow extension reads `[x-harnix-flows] dir = "…"`
+  from each enabled Agix plugin's `plugin.toml` (relative to the plugin root; one that leaves the
+  root is refused) and calls `set_plugins` with the whole set on every read.
 - **Hooks**: each event of a run goes to the hooks of the pack (and of the project's) that want it,
-  as `POST`s through the `HookTransport` with the headers `<prefix>-Event`, `-Delivery`,
-  `-Timestamp` and, with `secret_env`, `-Signature` (HMAC-SHA256 of `<timestamp>.<body>`);
-  `Runner::hook_status()` lists each hook with its last delivery.
+  as `POST`s through the host's `HookTransport` (`RunnerConfig.hook_transport`; a try may take
+  `HOOK_TIMEOUT`) with the headers `<prefix>-Event`, `-Delivery`, `-Timestamp` and, with
+  `secret_env`, `-Signature` (HMAC-SHA256 of `<timestamp>.<body>`); `Runner::hook_status()` lists
+  each hook with its last delivery. The library has no HTTP client: with no transport no hook is
+  delivered, and each hook's status says so. `flowctl` prints each delivery instead
+  (`PrintHooks`); Harnix's flow extension posts them itself (`docs/harnix-ext.md`).
+- **Repinning, for development**: `Engine::repin(run, by)` pins a run that has not ended to its flow
+  as the packs hold it now, keeping its settings and every station's record. For developing a
+  bundle only: the host decides when, and offers it to no model.
+
+### Bundle JavaScript: imports and `flow.*`
+
+Scripts (`scripts/*.js`: gates, plans, `foreach` items, a doctor) and commands (`commands/*.js`) of a
+bundle run in the library's QuickJS (feature `script`).
+
+- They may `import` other files of the same bundle by relative path (`../lib/specs.js`); `lib/` is
+  the intended place. A bare specifier (`fs`), a path leaving the bundle, or any import in a flow
+  outside a bundle is an error. What a run's scripts and commands import is pinned with it
+  (`Pinned::libs`); the loader reads only that.
+- `flow.yaml.{parse, stringify, parseFrontmatter, stringifyFrontmatter}`, `flow.glob.{test,
+  filter}` (pure; `flow.glob(pattern)` lists files), `flow.path.*` (as `path.posix`),
+  `flow.sha256` / `flow.hash.sha256` (strings only), `flow.json.validate(schema, value)`.
+- `flow.git.base()` (`RunRecord::base_commit`, also `${base_commit}`), `flow.git.head()`,
+  `flow.git.changed({since?})` (committed since, staged, unstaged and untracked; sorted; without
+  what the layout names — the artifacts directory, the data directory); `flow.runs.list({bundle?,
+  active?})` and `flow.runs.get(id)` (a snapshot of the project's runs).
+- `flow.settings`: the bundle's settings the run pinned (`{}` for a bundle that declares none); for
+  a command outside a run, and in a gate trial, the project's file now over the defaults.
+- `flow.exec({argv, cwd?, timeout_seconds?, stdin?})` → `{code, signal, stdout, stderr, timed_out,
+  truncated, ms, enforced}`, through the host's `Exec`: argv only (no shell), `cwd` inside the
+  script's directory, each stream at most 4 MiB (head; `truncated`), the timeout at most what the
+  script has left. Profile by caller: gate, plan, `foreach` and doctor scripts, read-only
+  subcommands, any command outside a run → `Read`; writing subcommands in a run and command steps →
+  `Workspace` (the run's directory, the bundle's data directory, the static prefix of each of the
+  station's `writes`). Network and environment as `bundle.yaml`'s `exec` declares, less the host's
+  deny list. Offered only where `command_gates` is on, an `Exec` is given and the project is trusted.
+  A non-zero exit, a signal or a time-out is an answer; a refusal, a process that cannot start or a
+  wrong call throws (`code: "exec"`).
 
 ## 4. The flow's tools and the questions it answers
 
-Every flow session has three tools of the flow's own — `flow_state`, `flow_submit {output}`,
-`flow_propose {kind, to?, reason}` — which the host registers to the session (`OpenSpec::tools`
-carries their specs; `runner::tool_specs()` gives them without a runner) and answers by routing
-each call to `Runner::tools().call(session, tool, input)` with the session's id: the runner finds
-the task the session serves and answers in text (`ToolReply { text, is_error }`). Harnix wraps
-each of its scenes as `flow-<scene>` with the three tools added; a host over an engine's RPC
-registers them as the session's host tools and answers each call the same way.
+Every flow session has the flow's own tools — `flow_state`, `flow_submit {output}`,
+`flow_propose {kind, to?, reason}` and `flow_command {command, args, run?}` (a bundle's commands) —
+which the host registers to the session (`OpenSpec::tools` carries their specs;
+`runner::tool_specs()` gives them without a runner) and answers by routing each call to
+`Runner::tools().call_in(session, tool, input, CallAt { turn, project })` with the session's id
+(`call` gives no `CallAt`): the runner finds the task the session serves and answers in text,
+`ToolReply { text, is_error, end_turn }`. `CallAt::turn` is the turn the call is made in, written
+into the run's history; `CallAt::project` is the project `flow_command` is answered for when the
+session serves no task — the main conversation runs a bundle's command as `bundle:command` outside
+a run, `command_tool_spec()` being that tool's spec alone. Harnix wraps each of its scenes as
+`flow-<scene>` with the tools added; a host over an engine's RPC registers them as the session's
+host tools and answers each call the same way.
+
+**A hand-in that is taken ends its turn.** `ToolReply::end_turn` is set on an accepted
+`flow_submit` — from a station's own session and from the main session alike (each of its turns is
+one task's) — and never on a refusal, which the model fixes and hands in again. The host ends the
+calling turn with that answer, no model call after it (an engine over RPC: the tool result's
+`end_turn`; Harnix: Agix's `end_turn`, the turn completing `ended_by_tool`). Left running, the turn
+goes on to one more call, and the last station's turn is stopped mid-call when its run closes: a
+whole prompt paid for nothing, settled `cancelled`. A host that ignores the flag is no worse off
+than that. The protocol and `flow_submit`'s description tell the model to do everything else first.
 
 A task's permission questions are the runner's to answer: the host opens the session so that each
 call of the tools in `OpenSpec::asks` (every guarded tool and every tool a permission of the
@@ -336,13 +612,14 @@ a turn no task owns (a person talking to the main Agent) is not answered by the 
 Writing flows and working their runs in a conversation is a second set of tools, in
 `harnix_flow::author` (feature `runner`): `flow_list`, `flow_show`, `flow_schema`, `flow_validate`,
 `flow_create`, `flow_update`, `flow_delete`, `flow_part_set`, `flow_part_delete`, `flow_dry_run`,
-`flow_start`, `flow_guide`, `flow_runs`, `flow_run`, and the run tools `flow_pause`, `flow_resume`,
-`flow_cancel`, `flow_confirm`, `flow_force`, `flow_rework`, `flow_retry`, `flow_release` (`RUN_TOOLS`).
-The host registers `author::tool_specs()` to the conversations that may write flows — the same
-names, inputs and texts in every host — and routes each call to
-`AuthorTools::call(session, tool, input, &by)`; `AuthorTools::new(&runner, sandbox, host)` is made
-once the runner is. The tools work through the engine, the runner (a real start, a project's
-trust) and the dry runs' `Sandbox`, and answer in text (`ToolReply`).
+`flow_gate_try`, `flow_start`, `flow_guide`, `flow_runs`, `flow_run`, and the run tools
+`flow_pause`, `flow_resume`, `flow_cancel`, `flow_rework`, `flow_retry`, `flow_switch`
+(`RUN_TOOLS`). There is no tool to confirm, force or release: those are a person's (§2), and
+`flow_run` tells the conversation to ask the user. The host registers `author::tool_specs()` to the
+conversations that may write flows — the same names, inputs and texts in every host — and routes
+each call to `AuthorTools::call(session, tool, input, &by)`; `AuthorTools::new(&runner, sandbox,
+host)` is made once the runner is. The tools work through the engine, the runner (a real start, a
+project's trust) and the dry runs' `Sandbox`, and answer in text (`ToolReply`).
 
 - **Targets.** A tool acting on a flow takes it in `flow`, one acting on a run in `run`. Absent,
   the host's current one (`AuthorHost::current`, `current_run`); neither, the call is refused with
@@ -350,52 +627,71 @@ trust) and the dry runs' `Sandbox`, and answer in text (`ToolReply`).
   `AuthorHost::pinned`: a flow named that is not its current one, and a run of another flow, are
   refused (Harnix: the flow selected beside the conversation).
 - **Scope.** Before a tool acts, the engine's `Authorizer` is asked as `by` (the host's `Actor`,
-  carrying the calling session): `read_flows` (list, schema, validate), `read_flow` (show),
-  `list_runs`, `read_run` (with the run), `dry_run`, `edit_flow`/`edit_part` (before anything is
-  written), and — inside the engine as ever — `create` for a start and the run operations with the
-  run. A host that keeps a session working in a run to its own run checks `run` there.
+  carrying the calling session; `CONVERSATION_KIND` for the run tools, which is no person): `read_flows`
+  (list, schema, validate), `read_flow` (show), `list_runs`, `read_run` (with the run), `dry_run`,
+  `edit_flow`/`edit_part` (before anything is written), and — inside the engine as ever — `create`
+  for a start and the run operations with the run. A host that keeps a session working in a run to
+  its own run checks `run` there.
 - **What is the host's** (`AuthorHost`): the conversation's current flow and project
   (`current`, `project`, `set_project` when `flow_create` names a `project_root`), what becomes of a
-  flow it created (`created`, which may make it current and returns a note for the model), and
-  `notice` (packs changed, a flow deleted, a dry run moved) to tell its own people. A project's own
-  flows are read and saved in `ProjectLayout::pack_dir`, only while the project is trusted.
-- `flow_guide` is `GUIDE_EN`/`GUIDE_ZH`; `catalog_json`, `part_schemas` and `parts_used` are the
-  shapes the tools answer with, for a host's own methods.
+  flow it created (`created`, which may make it current and returns a note for the model),
+  `notice` (packs changed, a flow deleted, a dry run moved) to tell its own people, and
+  `guide_notes(topic, zh)` — what its own application does that the guide leaves open (who
+  confirms, where flows are saved, what is turned on), added to `flow_guide`'s answer. A project's
+  own flows are read and saved in `ProjectLayout::pack_dir`, only while the project is trusted.
+- `flow_guide` is `GUIDE_EN`/`GUIDE_ZH`, and with `topic` one chapter whole (`GUIDE_TOPICS`:
+  `gates`, `confirm`, `deliver`; `guide_topic(topic, zh)`); `catalog_json`, `part_schemas` and
+  `parts_used` are the shapes the tools answer with, for a host's own methods.
+- `flow_gate_try` judges a gate (saved, or `text` and `script` not saved yet) once on a sample or a
+  directory of the project, nothing recorded; a command gate runs only in a trusted project, through
+  the host's `Exec`. `flow_start` may name a bundle and is routed or answered with its triage
+  (`Engine::route`, `resolve_start`); `flow_switch` moves a run to another flow of its bundle while
+  its first station is open (`Engine::switch`).
 
 ## 5. Dry runs, `flowctl` and the conformance suite
 
-A dry run (`Sandbox::new(packs, config)`) needs only the flow pack: the real kernel runs in memory
-(`MemStore`), and no session, program, gate or tool is called — the caller mocks their results
-(`Mocks`), or the contract's examples stand in.
+A dry run (`Sandbox::new(packs, config)`, `start_in` over the packs a conversation reads) needs only
+the flow pack: the real kernel runs in memory (`MemStore`), and no session, program, gate, tool or
+process is called — the caller mocks their results (`Mocks`: outputs, gates, facts, tools, items),
+or the contract's examples stand in. A confirmation and a held station wait for a person, through
+the same engine methods as a real run.
 
-`examples/flowctl.rs` is the library from the command line, with nothing of any host:
+`examples/flowctl.rs` is the library from the command line, with nothing of any host (it needs the
+feature `plain-exec`: command gates start on this machine when the catalog turns them on):
 
 ```text
-cargo run -p harnix-flow --example flowctl -- validate <pack-dir> [--catalog catalog.json]
-cargo run -p harnix-flow --example flowctl -- schema definition|run|tools|policy|gate|hook
-cargo run -p harnix-flow --example flowctl -- dry-run <pack-dir> <flow> [--inputs '{}'] [--mocks '{}']
-cargo run -p harnix-flow --example flowctl -- run <pack-dir> <flow> --script script.yaml [--state <dir>] [--project <dir>]
-cargo run -p harnix-flow --example flowctl -- show <state-dir> <run>
+cargo run -p harnix-flow --features plain-exec --example flowctl -- validate <pack-dir> [--catalog catalog.json]
+cargo run -p harnix-flow --features plain-exec --example flowctl -- schema definition|run|tools|policy|gate|hook
+cargo run -p harnix-flow --features plain-exec --example flowctl -- dry-run <pack-dir> <flow> [--inputs '{}'] [--mocks '{}']
+cargo run -p harnix-flow --features plain-exec --example flowctl -- run <pack-dir> <flow> --script script.yaml [--state <dir>] [--project <dir>]
+cargo run -p harnix-flow --features plain-exec --example flowctl -- show <state-dir> <run>
 ```
 
 `run` drives the flow with the runner over a `FileStore` and sessions played from a YAML script
-(the main session's turns, each station's, each shared key's), printing each event; it ends when
-the run is over or waits for a person. A host that copied the library runs it unchanged: that is
-the check that the copy loads, validates and runs the example pack.
+(the main session's turns, each station's, each shared key's, the sub-agents'), printing each event;
+it ends when the run is over or waits for a person. A host that copied the library runs it
+unchanged: that is the check that the copy loads, validates and runs the example pack.
 
 `harnix_flow::conformance::run_all(&Subject)` is what every `SessionHost` must do, checked against
 a live one: a key opens once; a send starts exactly one turn, which settles; an idle interrupt is
 `Ok`; a question comes and is answered; a closed session is gone; a note and the trust question are
-answered. A host gives its `Subject` — itself, a profile, a message that makes a session answer and
-stop, and (when it can) one that makes it call a guarded tool — and asserts the failures are none.
-`ScriptedHost` runs it with a script (`tests/conformance.rs`), which keeps the suite itself honest;
-Harnix runs it against its hub with a recording.
+answered; for a host that starts sub-agents and a subject with an `agent_prompt`, a sub-agent is
+started, reports on its parent's frames by its tag, hands in and is found again by its tag; with a
+`delegating_turn(text, description)`, the main Agent's own sub-agent is found by its description
+(and nothing by one never called); with a `reading_turn(text)` (`{path}` put in for it), a session
+opened with `deny_read` on a directory does not hand in the secret written there. A host gives its
+`Subject` — itself, a profile, a message that makes a session answer and stop, and (when it can)
+the other messages — and asserts the failures are none; a check whose message is not given is
+skipped. `ScriptedHost` runs it with a script (`tests/conformance.rs`), which keeps the suite
+itself honest; Harnix runs it against its hub with a recording. A taken hand-in ending its turn is
+not among the checks: it is the host's answer to the runner's tools, which a session host alone
+does not route.
 
 ## 6. Versions and formats
 
 | number | now | where | goes up when |
 |---|---|---|---|
-| `FLOW_API_VERSION` | `1` | `src/lib.rs` | the library's Rust interface changes in a way that breaks a host: the traits a host implements (`SessionHost` among them), the types they hand over and take, the names at the root, how the stores and packs are built, what the runner offers. `tests/surface.rs` keeps those tables |
+| `FLOW_API_VERSION` | `3` | `src/lib.rs` | the library's Rust interface changes in a way that breaks a host: the traits a host implements (`SessionHost` among them), the types they hand over and take, the names at the root, how the stores and packs are built, what the runner offers, the authoring tools. `tests/surface.rs` keeps those tables. A bundle may require one (`requires.flow_api`) |
 | `DEFINITION_FORMAT` | `1` | `src/lib.rs` | the meaning of the definition and part formats changes. Adding a field with a default does not raise it (definitions refuse unknown fields, so an older library reading a newer field says so clearly) |
 | `RUN_FORMAT` | `1` | `src/lib.rs` | the format of run records, histories and run ids changes. `tests/golden.rs` keeps the records and histories of a few runs, which move with it |
 
@@ -424,11 +720,12 @@ The promise:
 
 1. Copy the whole `crates/flow` directory into your workspace and list it in `members`. It reads
    neither `[workspace.dependencies]` nor `[workspace.package]`, so its `Cargo.toml` needs no
-   change; to share a version your workspace already has, compare with the table above.
+   change; to share a version your workspace already has, compare with the table above (`rquickjs`
+   must be the one any other QuickJS in your binary is).
 2. `cargo test -p harnix-flow`: the kernel's and the runner's tests, and two guards —
-   - `tests/deps.rs` reads `cargo metadata` in your workspace: nothing of Harnix, nothing of Agix
-     and no crate by local path in what it compiles, and nothing inherited from the workspace in
-     its `Cargo.toml`;
+   - `tests/deps.rs` reads `cargo metadata` in your workspace: nothing of Harnix, nothing of Agix,
+     no HTTP client and no crate by local path in what it compiles, nothing inherited from the
+     workspace in its `Cargo.toml`, and no process started by tokio under the default features;
    - `tests/surface.rs` parses the source and checks the public surface against its tables. When
      you change the library it says which change breaks hosts and which addition to write down.
 3. Harnix's `scripts/check-flow-copy.sh` does exactly this: it copies the directory into a
@@ -438,233 +735,179 @@ The promise:
 
 One section per `FLOW_API_VERSION`, newest first.
 
-### The Conix fork (on `FLOW_API_VERSION = 1`)
+### `FLOW_API_VERSION = 3`
 
-Conix forked the library at Harnix 0.4.7 to work out the governance of stations — gates, confirmations,
-deliveries — before proposing it back (Conix `docs/design/flows.md`). The version number is left as it
-is so as not to collide with Harnix's own next one; what changes for a host is listed here.
+One library for every host: what Harnix 0.4.8 had (API 2) and the governance of stations worked
+out in a fork of it — gates in three kinds, confirmations that count votes and outside approvals,
+deliveries checked, bundles with their commands, settings and archives, routes and switches,
+child runs in worktrees of their own, one way processes start — merged. `DEFINITION_FORMAT` and
+`RUN_FORMAT` stay 1: definitions and records written before read as they did.
 
-- **Gates in three kinds** (`GateKind::Check`, `Command`, `Script`; `Tool` and `Host` still read):
-  `check` gates are declared and judged by the runner itself (`CheckKind`: `files`, `schema`, `text`,
-  `output`, `sealed`; `ReadAs`); `script` gates run a script part (`PartKind::Script`,
-  `scripts/<name>.js`, pinned with the run in `Pinned::scripts`) in an embedded QuickJS (feature
-  `script`, on by default), or with `function` name the host's code (`Gates`, which now receives that
-  name — `GateDef::host_function`). New `GateDef` fields: `check`, `paths`, `non_empty`,
-  `not_containing`, `file`, `as`, `schema`, `matches`, `not_matches`, `value`, `script`, `function`,
-  `params`, `env`, `result`, `fail_on`.
-- **`GateResult` is `{verdict, summary, findings, evidence, metrics}`** (breaking: built with
-  `GateResult::passed` / `failed` / `errored`); the old `{pass, detail}` still deserializes.
-  `GateVerdict`, `Finding`, `Severity`, `Evidence` (new, at the root). `CheckRec` keeps `findings`,
-  `evidence` and `metrics`, and `CheckRec::explain` says what is wrong in one piece;
-  `CheckStatus::Error` is a gate that did not conclude: the station is unmet but not reworked
-  automatically. **`Engine::rerun_gates`** (`Op::RerunGates`) runs a station's gates that did not pass
-  again; `flow_retry` without `task` calls it.
-- **Write allow-lists** (`Station::writes`, a list of globs; new field `WorkItem::Task::writes:
-  Option<WriteScope>`): with `writes` set, a Write/Edit/MultiEdit/NotebookEdit to a project path
-  matching none is refused with a reason the model reads. The run's own directory is always writable
-  (but for `_run/`), `deny` still wins, paths outside the project are judged by `guard` as before; an
-  entry that is exactly an array reference (`${item.paths}`) expands per task. Bash cannot be
-  path-checked and is not covered. A host that judges calls itself calls
-  `narrow_writes(&scope, verdict, &call, station)` after `judge_under`; a reference that cannot be
-  expanded sets `WriteScope::error` and the runner fails the task. New exports: `WriteScope`,
-  `resolve_writes`, `narrow_writes`, `WRITE_TOOLS`.
-- **Command gates**: `env` names the variables passed (none by default), `RunnerConfig::env_deny`
-  the ones never passed; `result: json` reads the result the command prints. A command that could
-  not start or ran out of time is an `error`.
-- **`StationRec::reworked`** (`ReworkRec`, new at the root): why a round started over, and — from
-  `on_unmet` — the checks not met; the task's protocol tells the session.
+**What breaks, and what a host does** (against API 2):
 
-- **Confirmations** (`ExitCond::Confirm` gains `via`, `mcp`, `timeout`): `timeout` (`duration_ms`:
-  `90m`, `8h`, `3d`) makes no decision by then a failure — `next_expiry` and `tick` count it;
-  `via: mcp` (`ConfirmVia`, `McpApproval`, `McpCall`, `DecisionMap`) asks an outside approval system:
-  `WorkItem::Approval` is handed out, the runner calls the host's **`Approvals`** trait
-  (`RunnerConfig::approvals`) to open the request once and poll it, and reports through
-  `Engine::approval_requested`, `approval_polled`, `approval_decided` and `approval_failed`.
-  `ConfirmRec` gains `via` and `ref`; `StationRec::approvals` (`ApprovalRec`) keeps the open request,
-  so a restart polls it rather than opening another.
+- **Processes go through the host's `Exec`.** The trait `Commands`, `CommandRun`, `CommandResult`
+  and `RunnerConfig.commands` are gone. Give `RunnerConfig.exec` an `Exec` (`run(ExecRequest) ->
+  Result<ExecOutcome, ExecError>`, §2) instead: it starts command gates (`sh -c <command>` in the
+  gate's `cwd`, profile `Read`, the network off unless declared), a plan's runs and `flow.exec`.
+  Without one every command gate is an `error` and `flow.exec` throws, `command_gates` or not. To
+  keep running commands on this machine unconfined, turn on the feature `plain-exec` and give
+  `PlainExec`; to confine them, wrap the request and start it with `run_plain`, or start it in your
+  own sandbox and say what was held (`Enforcement`). A command gate is read-only and offline unless
+  it declares `writable` (directories git ignores, relative to where the run works) and `network`
+  (or the bundle's `exec.network`); a gate's `timeout_seconds` is 600 by default and at most 3600.
+  The environment is what the gate's `env` names, never what `RunnerConfig.env_deny` names.
+- **`GateResult` is `{verdict, summary, findings, evidence, metrics, facts}`**, not `{pass,
+  detail}`: build one with `GateResult::passed(summary)`, `failed`, `errored`, read it with
+  `is_pass()` (the old shape still deserializes). A host's `Gates` answers in it; `CheckStatus::Error`
+  is a gate that came to no conclusion — the station is unmet but not reworked by itself, and
+  `Engine::rerun_gates` (`Op::RerunGates`) runs its gates that did not pass again.
+- **`SessionHost::agent_task(parent, tag) -> Option<AgentTask>` is `agent_tasks(parent, tag) ->
+  Option<Vec<AgentTask>>`**, oldest first, the newest counting, and it answers for the main Agent's
+  own sub-agents too (tagged by the `Agent` call's description) — a host that starts sub-agents
+  answers `Some`. `ScriptedHost::agent_tasks()` (what it started) is `agents_now()`;
+  `ScriptedHost::agent_task(tag, task)` and `tells_agent_tasks()` script what it saw.
+- **`FlowTools::call_in(session, turn, tool, input)` is `call_in(session, tool, input, CallAt {
+  turn, project })`.**
+- **Plugin packs are `PluginPack { name, dir, governed }`**: `Packs::set_plugins`,
+  `DirPacks::set_plugins` take a `Vec<PluginPack>` (was `Vec<(String, PathBuf)>`) and
+  `DirPacks::plugin_list` answers one; `PluginPack::new(name, dir)` for one that governs nothing.
+- **Confirming, forcing and releasing are a person's** (§2): `Engine::confirm`, `force` and
+  `release` refuse a `by` whose kind is not in `PERSON_KINDS` (`person`, `device`). The authoring
+  tools `flow_confirm`, `flow_force`, `flow_release` and their constants `TOOL_CONFIRM`,
+  `TOOL_FORCE`, `TOOL_RELEASE` are gone; `RUN_TOOLS` is the six that remain (it gains
+  `flow_switch`). A host gives its people their own way of deciding, recorded as `Actor::device` or
+  `Actor::person` — not the conversation's actor. A host that recorded people under another kind
+  (`user`, say) records them as `Actor::person`.
+- **A `confirm` exit `via: mcp` is its approval system's alone**: a person's vote no longer counts
+  for it, one decision decides it (`min` above 1 there is a validation problem), and
+  `Engine::confirm` on a station confirmed only that way is refused.
+- **Definitions' structs grew**: `ExitCond::Output`, `Gate`, `Confirm` and `Children` gain `when`
+  (and `Gate` `rework_to`, `Confirm` `via`, `mcp`, `timeout`, `min`, `distinct`, `reject`, `not`,
+  `separate`, `binds`, `Children` `require`); `Executor::Subflow` gains `workspace`;
+  `Station::foreach` and `Work::Foreach::items` are a `Foreach` (was a `String`); `PartKind::ALL`
+  has `Script`. A host that builds them as struct literals adds the fields (`None`, or
+  `OrSetting::Value` for `min` and `reject`); one that matches `PartKind` exhaustively adds the arm.
+- **`WorkItem` has new variants** (`TaskGate`, `Items`, `Approval`, `Fork`, `Join`) and
+  `WorkItem::Task` a `writes` field: a host that carries work items out itself handles them, or
+  leaves them to the runner.
+- **`ask_rules(&patterns)`** answers the rule list as a JSON `Value`, not `Vec<String>`.
+- **`Usage` is no longer `Copy`** (it carries `by_model`): clone it where it was copied.
+- **`ProjectLayout` has the fields `artifacts` and `commit_word`**: a host that builds it as a struct
+  literal adds them (the documented way is `new` and the `with_*` methods).
+- **Webhooks are not the library's**: there is no feature `webhooks`, no `Webhooks` and no
+  `reqwest`; hooks go out through `RunnerConfig.hook_transport` only (as in API 2).
 
-- **Governed flows** (`DirPacks::with_governed(plugin, flows)`, `Packs::governed`,
-  `Packs::governed_part`, `Withheld::Governed`): a plugin's flows it governs, and all its parts, are
-  the plugin's in every project — a project's own of those names is withheld and cannot be saved;
-  `RunRecord::governed` marks a run of one, and `Engine::force` refuses it.
+**What a host does to keep behaving as before**: nothing more for a host that leaves the new
+traits out — no `Approvals` (a `via: mcp` exit is then an `error`), no artifacts directory (a
+bundle's run works in its output directory as any run), no bundles in its packs.
 
-- **Deliveries**: every task records how its output came in, `TaskRec::delivery` (`DeliveryRec`: who, when,
-  which kind of executor). For a sub-agent station (`kind: agent`) the main session's `flow_submit` is taken only
-  once the host's **`SessionHost::agent_tasks(session, agent_tag(..))`** (`AgentTask`, `AgentTaskStatus`; default
-  `None`: the host cannot tell, and the submission is taken) shows a sub-agent that answered; one still running is
-  waited for. `Engine::submit_from_agent` keeps it in `DeliveryRec::agent` (`AgentDelivery`: task, side-chain
-  session, usage). `ScriptedHost::agent_task` and `tells_agent_tasks` are for tests.
-- **A subflow's result** (`FlowDef::result`, `FlowResult{from, schema}`): when written, a child run hands its parent
-  task `from` with its references resolved, checked against `schema` (short of it, the parent task fails); without
-  it, `{run, stations}` as before. **A `children` exit's `require`** (`Require`, `RequireWord`: `all` by default,
-  `any`, or at least a number): short of `all`, a failed child is not by itself the station's failure; `children`
-  counts the deliveries.
+**Added** (each in the tables of `tests/surface.rs`):
 
-- **Trying a gate** (`TOOL_GATE_TRY`, `flow_gate_try`): an authoring conversation judges a gate (saved, or `text`
-  and `script` not saved yet) once on a sample (`files`) or a directory of the project, and gets the whole result
-  and log; nothing is recorded. The same code as in a run; `sealed` is judged only in a run, and a command gate
-  runs only in a trusted project.
+- `ToolReply::end_turn` (§4): end the calling turn when it is set.
+- `Actor::person`, `Actor::is_person`, `PERSON_KIND`, `PERSON_KINDS`.
+- `Exec`, `ExecRequest`, `ExecOutcome`, `ExecProfile`, `ExecError`, `Enforcement`, `OutputKeep`;
+  `RunnerConfig.exec`, `RunnerConfig.env_deny`, `Runner::exec`; `PlainExec`, `run_plain`
+  (`plain-exec`); `runner::exec_record`; `Engine::note_exec`.
+- `Approvals`, `RunnerConfig.approvals`; `ConfirmVia`, `McpApproval`, `McpCall`, `DecisionMap`,
+  `ApprovalRec`; `Engine::approval_requested`, `approval_polled`, `approval_decided`,
+  `approval_failed`; `WorkItem::Approval`.
+- Gates: `GateKind::Check`, `Script` (with `Command`; `Tool`, `Host` still read), the `GateDef`
+  fields of each (`check`, `paths`, `schema`, `matches`, `script`, `function`, `params`, `env`,
+  `writable`, `network`, `plan`, `result`, `fail_on`…), `GateVerdict`, `Finding`, `Severity`,
+  `Evidence`, `facts_problem`; `Gates::run_for_task`; `PartKind::Script`, `Pinned::scripts`;
+  `Engine::rerun_gates`, `Op::RerunGates`; `StationRec::reworked` (`ReworkRec`).
+- Confirmations that count and bind: `Binds`, `BindsWord`, `BINDS_DELIVERABLES`, `RejectRule`,
+  `OrSetting`, `Votes`, `RunView::votes`, `ConfirmRec::{via, ref, cond, binds}`; exits required in
+  some cases: `ExitWhen`, `WhenAnswer`, `WhenRec`, `NotRequiredRec`, `GateResult::facts`;
+  `duration_ms`.
+- Deliveries: `TaskRec::delivery` (`DeliveryRec`, `AgentDelivery`), `FlowDef::result`
+  (`FlowResult`), `Require`, `RequireWord`.
+- Write allow-lists: `Station::writes`, `WriteScope`, `resolve_writes`, `narrow_writes`,
+  `WRITE_TOOLS`; `AgentSpec::writes`, `AgentSpec::deny_read`, `OpenSpec::deny_read`.
+- Items and steps: `Foreach`, `ForeachScript`, `Executor::Command`, `Station::task_exit`
+  (`TaskExitRec`), `WorkItem::{TaskGate, Items}`, `Engine::foreach_items`, `task_gate_result`,
+  event `task.checked`; `Mocks::items`, `Mocks::facts`.
+- Child runs in worktrees: `WorkItem::{Fork, Join}`, `Engine::subflow_forked`, `subflow_joined`,
+  `ForkPoint`, `ForkRec`, `RunRecord::base_commit`.
+- Bundles: module `bundle` (`BundleMeta`, `BundleRequires`, `Commands`, `CommandDecl`, `StartDef`,
+  `SettingsDecl`, `ExecDecl`, `JobDecl`…, `TEMPLATE_MARK`), `Packs::bundle_file`,
+  `RunRecord::data_dir`, `ProjectLayout::{artifacts, with_artifacts_dir, artifacts_dir, run_dir,
+  bundle_data_dir}`, `Runner::run_command`, `Runner::is_read_only` (`CommandCall`, `CommandBy`,
+  `ByKind`, `CommandReply`), `TOOL_COMMAND`, `command_tool_spec`, `CallAt`; settings
+  (`Prepared::settings`, `Pinned::settings`); archives (module `archive`, `ArchiveRef`,
+  `RunRecord::archive`, `Engine::note_archive`); the doctor (`doctor`, `doctor_with`, `DoctorExec`,
+  `DoctorReport`, `DoctorFinding`, `DoctorLevel`, `DOCTOR_TIMEOUT`); `ProjectLayout::commit_word`,
+  `with_commit_word`, `DEFAULT_COMMIT_WORD`; `Engine::repin`.
+- Routes, switches, pace, proposals: module `kernel::route` (`Route`, `RouteCandidate`),
+  `Engine::route`, `resolve_start`, `switch` (`Op::Switch`, `TOOL_SWITCH`, `SwitchRec`, event
+  `run.switched`), `RoutedRec`, `RoutedBy`, `Pace`, `RunRecord::{routed, switched, pace}`,
+  `Station::rework_points`; `Engine::propose`, `dismiss_proposal` (`Op::Propose`,
+  `Op::DismissProposal`, `ProposalRec`, `ProposalKind`, `ProposalStatus`, `RunRecord::proposals`,
+  `RunView::proposals`, events `proposal.opened`, `proposal.accepted`, `proposal.dismissed`).
+- Governed flows: `PluginPack`, `Governed`, `Packs::governed`, `Packs::governed_part`,
+  `DirPacks::with_governed`, `Withheld::Governed`, `RunRecord::governed`.
+- Usage: `Usage::by_model` (`Tokens`).
+- The authoring tools: `flow_gate_try` (`TOOL_GATE_TRY`), `flow_switch`, `flow_guide {topic}`
+  (`GUIDE_TOPICS`, `guide_topic`), `AuthorHost::guide_notes`; `Sandbox::start_in`.
+- `ScriptedHost`: `Turn::Delegates`, `agent_task`, `tells_agent_tasks`, `agents_now`,
+  `interrupted_turns_spend`. The conformance suite: `Subject::delegating_turn`, `reading_turn`, the
+  checks `the_main_agents_sub_agent_is_found_by_its_description` and
+  `a_denied_directory_is_not_read`.
+- `DEFAULT_RETRIES` is 10 (was 5), a transaction pausing a little before each try.
 
-- **The guide in chapters** (`GUIDE_TOPICS`, `guide_topic`): `flow_guide {topic}` gives the whole of `gates`,
-  `confirm` or `deliver`, the overview keeping the gist and pointing there; **`AuthorHost::guide_notes`** lets the
-  host add how its own application does things (who confirms, where flows are saved, what is turned on).
+### `FLOW_API_VERSION = 2`
 
-- **A dry run over the conversation's packs**: `Sandbox::start_in(input, by, packs)`; `flow_dry_run` uses the
-  packs the conversation reads (a project's flows and parts), not only the application's — a project's flow was
-  not found by a dry run before.
+The library runs no command of a flow's and sends nothing over the network: a command gate's
+command and a hook's delivery are the host's.
 
-- **Flow bundles** (module `bundle`; Conix's `docs/design/layout.md`): a subdirectory of a pack directory with a
-  `bundle.yaml` is a bundle — one or more flows and every part they use, offered as `<bundle>/<flow>` (`flow.yaml` as the
-  bundle's name) and `<bundle>/<name>`; read, every name a flow says is made the bundle's (`bundle::qualify`), nothing is
-  looked up elsewhere. `DirPacks` and `ProjectPacks` read bundles: a project's bundle with a `bundle.yaml` stands whole for
-  one of that name below, a directory without one only adds `local.md` to skills. `Packs::bundle_file` (default `None`)
-  reads a bundle's files (`templates/`, `commands/`); `Packs::gate`/`policy`/`hook` take a bundle part's own short name.
-  A run's id is its flow's name with `/` made `.` (`engine::id_base`).
-- **Artifacts and archive**: with `ProjectLayout::with_artifacts_dir` (`artifacts_dir`, `run_dir`, `bundle_data_dir`) a
-  run's directory is `<artifacts>/runs/<run>/`, its process projection in `_run/` there; a bundle's flow has it as
-  `${output_dir}`, and `${data_dir}` (`RunRecord::data_dir`, a new reference root) as its bundle's data directory; the
-  `.gitignore` line (`runs/`) goes in the artifacts directory. A bundle's run that finished is archived to
-  `<data_dir>/archive/<name>/` with a `record.json` (`FlowDef::archive`: `ArchiveDef`, `ArchiveWhen`,
-  `DEFAULT_ARCHIVE_NAME`; `FlowDef::bundle` is set when read).
-- **Deliverables**: `Station::deliverables` (`Deliverable{path, template, description}`) are told to sessions; one with a
-  `template` is put in the run's directory before the task is sent (`bundle::TEMPLATE_MARK`); read from a bundle, each such
-  station gets a `deliverables` gate (`<bundle>/deliverables@<flow>.<station>`).
-- **A bundle's commands** (`TOOL_COMMAND`, `flow_command {command, args}`): the `commands/<name>.js` its `bundle.yaml`
-  lists, pinned in `Pinned::commands`; run in the library's QuickJS with `write`, `append`, `remove` and `print` besides a
-  gate script's `flow`, writing only the run's directory (not `_run/`) and `${data_dir}`. Not a read-only tool.
-- **Commands as an entry of their own** (in Conix): `bundle.yaml`'s `commands` is a list of names (every subcommand
-  writes) or a map `{name: {read_only: [first args…], description}}` (`bundle::Commands`, `CommandDecl`, pinned in
-  `Pinned::command_decls`); `bundle::is_read_only`, `bundle::command_help` (the file's leading `//` block; `help` or no
-  arguments answers it without running), `bundle::namespace_problems` and `validate::bundle_problems` (a bundle's flow
-  names, command names and station ids are one namespace; `help` and `status` reserved). `Runner::run_command(CommandCall
-  {bundle, command, args, run?, by: CommandBy{kind: person|model|station, id}, project_root?, …})` runs one with or
-  without a run (without: the current packs, `output_dir` null, writes only the bundle's data directory; a call whose
-  first argument is declared read-only gets a writer that throws; a **model** outside a run may make only those),
-  `Runner::is_read_only`. The command's `input` gains `by`, `run`. `FlowTools::call_in(session, tool, input, project)`
-  answers `flow_command {command: "bundle:name" | "name", args, run?}` for a session that serves no task too;
-  `command_tool_spec()` is its spec alone. Writes to one bundle's data directory (commands that may write, archiving) are
-  serialized across runs. API note: `BundleMeta::commands` is now `Commands` (was `Vec<String>`; `.names()`).
-- **Confirmations that count** (`ExitCond::Confirm` gains `min`, `distinct`, `reject` — `RejectRule` —, `not` and `binds` —
-  `Binds`, `BindsWord`, `BINDS_DELIVERABLES`): each decision is a vote of the round (a rework starts a new count); one per
-  actor id unless `distinct: false`; `reject: any` (default) is not met on one rejection, `majority` on `min` of them.
-  `not: [author]` makes `Engine::confirm` refuse (`Denied`) an actor that handed in a task of the run, worked one, or started
-  the run; an outside approval decided by one is an `error`. When the exit passes, what it `binds` (default: the
-  deliverables of the station and those it needs) is hashed by the runner and kept on the vote, `ConfirmRec::binds`
-  (`ConfirmRec::cond`: the exit an outside vote is for); every later station, before it passes, has an implicit
-  `confirm-stale` check that they are unchanged. Both go out as `WorkItem::Gate` under reserved names
-  (`confirm-binds@<exit>`, `confirm-stale@`) and come back through `gate_result`; a host that runs gates itself hands those
-  to the runner or answers them as it would any gate. `RunView::votes` (`Votes{cond, approvals, rejections, min}`) says
-  where each `confirm` exit stands.
-- **A bundle's settings, pinned per run** (`bundle.yaml`'s `settings: {file, defaults}`, `bundle::SettingsDecl`,
-  `BundleMeta::settings`, `bundle::read_settings`, `bundle::default_settings`, `bundle::merge`): the runner's `start_run` reads the
-  project's file (relative to its root), merges it over the defaults (mappings key by key) and hands it over in
-  **`Prepared::settings`**; the kernel pins it in **`Pinned::settings`** (the defaults when none is given; a child run of the
-  same bundle takes its parent's, a switch keeps the run's). A file that does not read refuses the start. `ExitCond::Confirm`'s
-  `min` and `reject` are now **`OrSetting<T>`** (`Value(T)` or `Setting("${settings.<path>}")`), `not` items may be such a
-  reference, and the new `separate: OrSetting<bool>` is `not: [author]` when true; what they refer to is checked against the
-  pinned settings when the run starts (`invalid` otherwise). A host that builds `ExitCond::Confirm` by hand wraps `min` and
-  `reject` in `OrSetting::Value`.
+What broke, and what a host did:
 
-- **Starting by a bundle, triage, switching** (module `kernel::route`): `bundle.yaml` gains `flows` (their order),
-  `start: {route, triage}` (`bundle::StartDef`) and `pace`; what they name is checked with every flow of the bundle. A start
-  naming a bundle with no flow of its own name is routed — the first flow of `start.route` whose inputs accept the start's —
-  by `Engine::create` itself, `Engine::resolve_start` (for a host that makes something for the flow first; the runner's
-  `start_run` does) and `Engine::route(name, inputs, project_root)` (`Route::Flow{flow, by, reason}` or
-  `Route::Triage{bundle, skill, candidates}`, `RouteCandidate`). `CreateIn::routed` says how the starter chose (`RoutedRec`,
-  `RoutedBy`: `named`, `route`, `triage`); `RunRecord::routed` keeps it. `flow_start` answers a triage with the skill's text
-  and the candidates, nothing started. **`Engine::switch(run, to, reason, inputs, by)`** (`Op::Switch`, `flow_switch`,
-  `TOOL_SWITCH`): to another flow of the run's bundle while its first station is the one open, re-pinned, the station entered
-  again; `RunRecord::switched` (`SwitchRec`), event `run.switched`. `RUN_TOOLS` is nine long.
-- **Pace** (`Pace`: `auto`, `step`): `FlowDef::pace`, the bundle's, `CreateIn::pace`; `RunRecord::pace`. `step` holds every
-  station on entry as `hold: true` holds one.
-- **Rework points**: `ExitCond::Gate` gains `rework_to` — where `on_unmet` goes when that gate fails (the earliest of the
-  failing checks' points); `Station::rework_points` lists a station's (`rework_to`, `on_unmet.rework_to`, its gates').
-- **Proposals on the run**: `Engine::propose(run, station, task, token, kind, to, reason, by)` (`Op::Propose`;
-  `flow_propose` calls it, then sends its note as before) checks `to` against the station's rework points and records a
-  `ProposalRec` (`ProposalKind`, `ProposalStatus`) in `RunRecord::proposals`; a rework there accepts it, the station moving on
-  dismisses it, `Engine::dismiss_proposal` (`Op::DismissProposal`) too. `RunView::proposals` lists the open ones; events
-  `proposal.opened`, `proposal.accepted`, `proposal.dismissed`.
-- **Command steps, scripted items, item order, task-level exits** (Conix's M3, M9):
-  `Executor::Command{command, args}` (`kind: command`) runs a bundle's declared command as a station's task, no model;
-  it returns the output (a non-object as `{result}`). `Station::foreach` is a `Foreach` (`Ref` or
-  `Script(ForeachScript)`); a script's items are asked for with **`WorkItem::Items`** and reported through
-  **`Engine::foreach_items`**. An item's `after: [<id>]` holds its task back until those items' tasks are done.
-  `Station::task_exit` (gates only) judges each hand-in before it is taken: **`WorkItem::TaskGate`**, reported through
-  **`Engine::task_gate_result`**; `TaskRec::task_exit` (`TaskExitRec`) keeps the hand-in and its checks, event
-  `task.checked`. `Gates::run_for_task` (default: `Gates::run`) is a host gate on one task. `Work::Foreach::items`
-  is now a `Foreach` (was a `String`); `Mocks::items` mocks a script's items in a dry run.
-- **Archives that can be checked later** (Conix): `record.json` carries `format` and `files: [{path, sha256, size}]`
-  (every other file of the archive), and the ledger records the archive — **`RunRecord::archive`** (`ArchiveRef`:
-  `dir`, `record_sha256`), written through **`Engine::note_archive`** (history op `archived`, no event) by the runner.
-  The `archive` module reads it back: `verify(dir, ledger) -> ArchiveReport`, `ledger_record(engine, dir)`,
-  `list_files`, `hash_file`. Records without `archive` still load.
-- **Children in worktrees of their own**: `Executor::Subflow` gains `workspace` (only `worktree`). With the parent in a
-  worktree, dispatching such a task hands out **`WorkItem::Fork`**: the runner makes the fork commit in the parent's
-  worktree (once a round, `StationRec::fork`, `ForkPoint`), makes `<worktrees_root>/<child>` from it and reports through
-  **`Engine::subflow_forked`**, which starts the child there; `WorktreeRec::fork` (`ForkRec`) keeps the parent's worktree,
-  branch and mapped output directory (`${parent.output_dir}`). The child's end hands out **`WorkItem::Join`** instead of
-  handing the parent's task its result: merged back into the parent's branch, its worktree removed, reported through
-  **`Engine::subflow_joined`**; a conflict fails the parent's task with the files. **`OpenSpec::deny_read`**: directories
-  a child's session must not read (its parent's and its siblings' worktrees); the host denies them, its sandbox too.
-  A round's fork commit also takes the id of the child of every task that forks that round (`ForkPoint::children`), and a
-  child's siblings' worktrees are fixed as it forks (`ForkRec::siblings`, the ones not made yet included): a child forked
-  first is kept from the sibling forked after it, and a session is opened with the same list every time.
-- **A bundle's doctor**: `bundle.yaml` gains `doctor: <script>` (`BundleMeta::doctor`; a script of the bundle, checked
-  with every flow of it). **`doctor(packs, layout, bundle, project)`** (feature `script`) runs it for a project outside any
-  run, read-only as a script gate (`DOCTOR_TIMEOUT`, 30 s): input `{bundle, project, data_dir, params: {}}`, `flow.settings`
-  the project's file now, `flow.git.*` in the project with no base, no `flow.runs`. It returns a **`DoctorReport`**
-  (`bundle`, `script`, `findings: Vec<DoctorFinding>`, `log`; `count`, `worst`): each `{level: DoctorLevel (info | warn |
-  error), message, path?, fix?}` as the script gave it; a script that throws or answers in another shape is one `error`
-  naming it. `Err` only for a bundle that is not there or whose `bundle.yaml` does not read. Nothing is fixed: `fix` is
-  words for a person.
-- **Exits required only in some cases** (Conix `docs/design/flows.md` §4.2): each of the four `ExitCond` kinds gains
-  **`when: Option<ExitWhen>`** (a host that builds an `ExitCond` field by field adds `when: None`); `ExitWhen` is `{gate, fact}`
-  or `{step, path}`, with `equals` / `in` (`ExitCond::when()`, `ExitWhen::answer` → `WhenAnswer`). **`GateResult::facts`**
-  (a map of scalars or lists of scalars, checked by `facts_problem`; one that is not fails to deserialize): a host's `Gates`
-  fills it for an exit to read. `CheckRec` gains `facts` and `when: Option<WhenRec>` (required or not, why, the value read);
-  `StationRec::not_required: Vec<NotRequiredRec>` keeps the exits left out; `RunView::votes` lists none of them. No
-  definite answer (no result, an error, nothing there, another kind of value) means required. `Mocks::facts` gives a dry
-  run's gates their facts. Old records read as before; the history of a gate with no facts is unchanged.
+- **Command gates ran where the host ran them.** The trait `Commands` (`runner::host`) with
+  `CommandRun` and `CommandResult`, given as `RunnerConfig.commands` (in API 3: `Exec`).
+- **Hooks go out through the host's transport only.** The feature `webhooks`, the type `Webhooks`
+  and the dependency `reqwest` are gone; `RunnerConfig.hook_transport` is the only way hooks are
+  delivered (with none, none is). To keep what the library did, write a `HookTransport` over your
+  HTTP client: one `POST` with the headers and body given, `HOOK_TIMEOUT` for a try, the status
+  code of a success, an error without the URL (it may carry a token), no proxy for this machine.
+  A host that named the feature in its `Cargo.toml` drops it.
+- The runner asks tokio for no processes (tokio's `process` and `io-util` are no longer turned on
+  by the feature `runner`).
 
-- **One way processes start** (Conix `docs/design/flows.md` §7.14): trait **`Exec`** (`run(ExecRequest) ->
-  Result<ExecOutcome, ExecError>`), with **`ExecRequest`** (`argv`, `cwd`, `profile: ExecProfile`, `network`, `env`,
-  `inherit_env`, `timeout`, `stdin`, `keep: OutputKeep` — `Head(n)` / `Tail(n)`), **`ExecOutcome`** (`code`, `signal`,
-  `stdout`, `stderr`, `timed_out`, `truncated`, `ms`, `enforced: Enforcement`), **`ExecProfile`** (`Read`,
-  `Workspace {writable}`, `Host`), **`Enforcement`** (`backend`, `filesystem`, `network`: what was actually held),
-  **`ExecError`** (`Refused`, `NotStarted`, `Lost`). **`RunnerConfig::exec`** (default `runner::PlainExec`) and
-  **`Runner::exec`**; `runner::run_plain(req, enforced)` starts a request as a plain child process (its own process
-  group, killed whole on time-out). Command gates and a plan's runs go through it (`sh -c <command>` / the plan's `argv`,
-  profile `Read`), unchanged otherwise. Every process is recorded: in a run a history line `exec` through
-  **`Engine::note_exec`** (`for`, `argv`, `cwd`, `profile`, `network`, `code`, `signal?`, `timed_out?`, `truncated?`, `ms`,
-  `enforced`, or `error`; never the output), outside one a `tracing` line (target `flow::exec`). An env name starting
-  with `*` is now a suffix (`*_API_KEY` used to match nothing).
-- **`flow.exec` and a bundle's `exec`**: `bundle.yaml` gains `exec: {network, env}` (**`BundleMeta::exec`**,
-  **`bundle::ExecDecl`** with `problems`, `bundle::exec_decl`), validated with the bundle and pinned with a run
-  (**`Pinned::exec`**). Bundle JS gets `flow.exec` (below); its profile is fixed by the caller, it runs only where
-  `RunnerConfig::command_gates` is on and the project is trusted. **`doctor_with(packs, layout, bundle, project,
-  Option<&DoctorExec>)`** offers it to a doctor (**`DoctorExec`**: `exec`, `refused`, `env_deny`; profile `Read`, recorded
-  in the log); `doctor` is `doctor_with(…, None)`, where `flow.exec` throws. **`runner::exec_record(what, &req, &got)`**
-  is the record's shape, for a host that records processes of its own.
-- **A bundle's suggested jobs**: `bundle.yaml` gains `jobs: [{id, name, cron, kind, catch_up?, guard?}]`
-  (**`BundleMeta::jobs`**, **`bundle::JobDecl`**, **`JobKindDecl`** — `Simple(SimpleJobDecl)` / `Flow(FlowJobDecl)`, written
-  `{simple: …}` / `{flow: …}` — and `JOB_GUARD_KEYS`). The library does not run them; it checks their shape
-  (**`BundleMeta::jobs_problems`**, part of `start_problems`: ids, five cron fields, a flow job names only this bundle's
-  flows), and **`JobDecl::flow_of`** gives a flow job's full flow name. Parsing the cron and adding them to a project is
-  the host's.
-- **The word a run's commits start with**: **`ProjectLayout::with_commit_word`** (field `commit_word`, by default
-  `kernel::layout::DEFAULT_COMMIT_WORD`, the old `Harnix task`). Fork, delivery and merge commits land in the user's
-  history, so the host names itself (Conix: `Conix run`).
-- **Repinning, for development**: **`Engine::repin(run, by)`** pins a run that has not ended to its flow as the packs hold
-  it now (definition and parts), keeping its settings and every station's record; a station it has been through that the
-  new definition lacks refuses it. For developing a bundle only: the host decides when (Conix: `CONIX_DEV_REPIN=1` at an
-  instance's start) and offers it to no person or model.
-- **Usage by model**: **`Usage::by_model`** (model → **`Tokens`**: input, output, cache read, cache write) is what each
-  model the calls actually went to spent; `Usage` is no longer `Copy`. A host fills it in a turn's `TurnSettled.usage`
-  from the engine's per-call `served` model (the session's own calls and its sub-agents'); what no call names (side calls)
-  is left out, so the parts can sum to less than the whole. Closing a session whose run is over now waits (up to 30s) for
-  its turn to settle and be counted: the last task hands in mid-turn and the turn's tokens come with its settlement. A
-  task's own session interrupted after it is over has that turn counted too. **`ScriptedHost::interrupted_turns_spend(u)`**
-  makes interrupted turns settle late with `u` spent, as an engine's do.
+Added: `HOOK_TIMEOUT` (`runner`), how long a try of a delivery may take. Also in this version,
+added while the number was still 1 (after Harnix 0.4.7):
+
+- **The plugin layer can change while running**: `DirPacks::set_plugins(list)` replaces it whole,
+  and `DirPacks::plugin_list()` reads back what is mounted; `Packs::set_plugins` (a no-op by
+  default) lets a `CatalogPacks` wrapping it pass it on. `with_plugin` is as it was.
+- **Runs that are over can be deleted**: `RunStore::delete` (the default refuses; `MemStore`,
+  `FileStore` and `Hooked` delete), `RunRecord::deleting` with `DeleteRec { by, at }` (new, at the
+  root), `RunSummary::deleting`, `RunQuery::ended_before` and `RunQuery::deleting`,
+  `Engine::mark_deleted` and `Engine::forget`, `Op::DeleteRun`, the event `run.deleted`. In the
+  runner: `Runner::delete_run`, `Deleted`, `DeletedRun` and `Item` (`#[non_exhaustive]`),
+  `SessionHost::run_deleted` (default: nothing), `ScriptedHost::deleted`.
+- **The host may start a sub-agent task's sub-agent itself**: `Engine::with_host_agents` and
+  `Engine::host_agents`, `Executor::turn_of_main`; `SessionHost::starts_agents`, `start_agent`,
+  `agent_task` and `stop_agent` (defaults: none started), with `AgentSpec` and `AgentTask`
+  (`#[non_exhaustive]`, `AgentSpec::new`, `AgentTask::new`), `AgentStarted`, `AgentError`,
+  `AgentStatus`; the frames `Frame::AgentTask` and `Frame::AgentAsked`;
+  `Runner::set_agents_per_run`, `Runner::agents_per_run` and `AGENTS_PER_RUN`; `ScriptedHost::agent`,
+  `starting_agents`, `agents_started`, `agents_running`, `agent_stops`, `finish_agent`,
+  `spend_agent`, `forget_agent` and `AgentScript`; `Usage::budgeted` (input, cache written and
+  output: what a token budget counts); `Subject::agent_prompt` and the conformance check
+  `a_sub_agent_is_started_and_hands_in`.
+- **Token budgets**: `token_budget` on `FlowDef` and `Station` (at most `MAX_TOKEN_BUDGET`, new at the
+  root), held by `Engine::account` — a task in hand over its station's fails for good, a run over
+  its flow's is paused once (`PauseRec { by: flow:budget }`, `run.paused` with `{reason: "budget",
+  used, budget}`), `RunRecord::budget_paused_at`; `OpenSpec::token_budget`, and
+  `AgentSpec::token_budget` set to what the task has left. A turn the engine stopped at the
+  session's budget is an error of kind `TurnEnd::BUDGET_EXCEEDED`, which fails the task for good
+  (`Engine::fail_for_good_from`); `Turn::Spent` plays one in a `ScriptedHost`.
+- **The history names what an entry came from**: `History::turn`, `History::agent_task` and
+  `History::agent_session`, all optional and left out when unknown (`RUN_FORMAT` unchanged), with
+  `Correlation` (new, at the root) and `Engine::submit_from`, `fail_from`, `attach_session_from`
+  and `account_from`, which write it down; the plain methods write none. The runner fills them
+  from a turn's frames and from the sub-agents it starts.
+- **A run's summary lists its sessions**: `RunSummary::sessions` (and `RunRecord::sessions`).
 
 ### `FLOW_API_VERSION = 1`
 
@@ -719,31 +962,3 @@ Migration: a host that used the kernel from `harnix-ext-flow` keeps `harnix_ext_
 re-exports the whole library); one that depends on the library directly writes `harnix_flow::X`.
 Run state written before these changes is not read: `show_in_space` and the bare session ids are
 gone, and a store directory without `FORMAT` is refused — clear it, or migrate it by hand.
-
-## Bundle JavaScript: imports and `flow.*` (in Conix)
-
-- Scripts (`scripts/*.js`) and commands (`commands/*.js`) of a bundle may `import` other files of the same bundle by
-  relative path (`../lib/specs.js`); `lib/` is the intended place. Module names are bundle-relative paths. A bare
-  specifier (`fs`), a path leaving the bundle, or any import in a flow outside a bundle is an error. The files a run's
-  scripts and commands import (followed to the end) are pinned with it (`Pinned::libs`); the loader reads only those.
-  Gate trials resolve imports from the packs.
-- `flow.*` shares names with Agix's `agix.*`: `flow.yaml.{parse,stringify,parseFrontmatter,stringifyFrontmatter}`,
-  `flow.glob.{test,filter}` (pure, as `agix.glob`; `flow.glob(pattern)` still lists files; no `{a,b}` or `[abc]`),
-  `flow.path.*` (as `path.posix`), `flow.sha256` / `flow.hash.sha256` (strings only), `flow.json.validate(schema, value)`.
-  `flow.schema.validate(value, schema)` is the older form.
-- `flow.git.base()` (the run's `RunRecord::base_commit`, also `${base_commit}`), `flow.git.head()`,
-  `flow.git.changed({since?})` (committed since, staged, unstaged and untracked; sorted; without the artifacts
-  directory and the data directory); `flow.runs.list({bundle?, active?})` and `flow.runs.get(id)` (a snapshot of the
-  project's runs: `{id, flow, bundle, subject, status, inputs, output_dir, data_dir, stations: {id: status}}`).
-- `flow.settings`: the bundle's settings the run pinned (`Pinned::settings`; `{}` for a bundle that declares none); for a
-  command outside a run, and in a gate trial, the project's (or the tried directory's) file now over the defaults. A file
-  that does not read throws when `flow.settings` is read.
-- `Prepared` gained `base_commit` and `settings` (build it with `..Default::default()`).
-- `flow.exec({argv, cwd?, timeout_seconds?, stdin?})` → `{code, signal, stdout, stderr, timed_out, truncated, ms,
-  enforced}`: argv only (no shell), `cwd` inside the script's directory (the run's workspace; the project outside a run),
-  each stream at most 4 MiB (head; `truncated`), the timeout at most what the script has left. Profile by caller: gate,
-  plan, `foreach` and doctor scripts, read-only subcommands, any command outside a run → `Read`; writing subcommands in a
-  run and command steps → `Workspace` (the run's directory, the bundle's data directory, the static prefix of each of
-  the station's `writes`). Network and environment as `bundle.yaml`'s `exec` declares, less the host's deny list. A
-  non-zero exit, a signal or a time-out is an answer; a refusal, a process that cannot start or a wrong call throws
-  (`code: "exec"`).

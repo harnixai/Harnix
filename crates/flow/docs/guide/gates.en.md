@@ -22,8 +22,8 @@ judge. What it cannot judge ("is it well written") belongs to a review station o
 | a check the application brings | `kind: script` + `function:` | a plugin's function |
 
 Use `check` whenever it can be declared: no code, the steadiest result. `script` next: read-only, sandboxed, its
-evidence kept by the runtime. `command` last: it runs anything on the machine, and runs only where the application
-turned command gates on and the project is trusted.
+evidence kept by the runtime. `command` last: it runs a program, only where the application turned command gates on
+and starts processes, and the project is trusted — read-only and offline unless the gate says otherwise.
 
 ## Fields every gate has
 
@@ -169,10 +169,21 @@ name: unit-tests
 kind: command
 command: cargo test --quiet
 cwd: "."                       # optional: relative to the working directory
-timeout_seconds: 600           # default 600; past it the whole process group is killed, an error
+timeout_seconds: 600           # default 600, at most 3600; past it the process is killed, an error
 env: [CARGO_HOME, RUSTUP_HOME] # optional: variables passed through; none by default (PATH, HOME, the locale are always there)
+writable: [target]             # optional: directories it may write, git-ignored ones where the run works; none by default
+network: false                 # optional: whether it may reach the network; the bundle's exec.network when absent
 result: json                   # optional: judged by the result the command prints, see below
 ```
+
+- The command runs where the application starts processes, in its sandbox when it has one: **read-only and offline by
+  default**. A gate judges the work and may not change what it judges; a build that must write its output names the
+  directories in `writable` (each relative to where the run works and ignored by git there — a `target/`, a cache), and
+  one that must download says `network: true`. Both may be `"${settings.<path>}"`. An application that starts no
+  processes makes every command gate an `error`.
+- `plan: <script>` instead of `command`: a script of the pack decides what to run — it returns a gate result, or
+  `{runs: [{name, argv, cwd?, timeout_seconds?}], summary?}`, each run then started by its `argv` with no shell. The script
+  picks from what people declared; what a model wrote never reaches a command line.
 
 - Exit status 0 is `pass`, any other `fail`; the end of the output is the `summary`, all of it in the station's
   `gate-<gate>.log`.
