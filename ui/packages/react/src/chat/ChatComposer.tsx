@@ -361,6 +361,17 @@ export function ChatComposer(props: ChatComposerProps) {
     );
   };
 
+  // The commands arrive after a keystroke that wanted them (a contribution asks its backend): a `/`
+  // still being typed at the caret gets its menu then, or a menu open follows the new list.
+  const commands = props.commands;
+  useEffect(() => {
+    const node = input.current;
+    // An `@` menu is the mentions', not these; with no `/` at the caret this leaves the menu shut.
+    if (!node || document.activeElement !== node || menu?.kind === "@") return;
+    refreshMenu(node.value, node.selectionStart ?? node.value.length);
+    // Only a new list re-asks: the menu itself follows each keystroke.
+  }, [commands]);
+
   const choose = (item: MenuItem | undefined) => {
     if (!menu || !item) return;
     const { from, to } = menu.trigger;
