@@ -175,6 +175,22 @@ describe("the helpers", () => {
     expect(bundleInputs(BUNDLE, defs)).toEqual({ type: "object", properties: { size: { type: "integer" }, risk: { type: "string" } } });
   });
 
+  it("a bundle's inputs are its route's: a flow only another starts adds none; a choice offers every flow's", () => {
+    const d = (name: string, properties: Record<string, unknown>): DefSummary => ({ name, title: "", digest: "", origin: "builtin", valid: true, inputs: { type: "object", properties } });
+    const bundle: BundleRow = { ...BUNDLE, flows: [...BUNDLE.flows, { name: "xforge/line-build" }] };
+    const defs = [
+      d("xforge/quick", { title: { type: "string" }, risk: { enum: ["low"], description: "only low" } }),
+      d("xforge/solid", { title: { type: "string" }, risk: { enum: ["low", "medium"], description: "low or medium" } }),
+      d("xforge/line-build", { review: { type: "object" }, spec_side: { type: "object" } }),
+    ];
+    expect(bundleInputs(bundle, defs)).toEqual({
+      type: "object",
+      properties: { title: { type: "string" }, risk: { enum: ["low", "medium"], description: "low or medium" } },
+    });
+    // No route: every flow of the bundle.
+    expect(Object.keys((bundleInputs({ ...bundle, start: null }, defs) as any).properties)).toEqual(["title", "risk", "review", "spec_side"]);
+  });
+
   it("a command line split, quotes kept whole; what only reads", () => {
     expect(splitArgs(`set 3 "two words" ''`)).toEqual(["set", "3", "two words", ""]);
     expect(splitArgs("  ")).toEqual([]);

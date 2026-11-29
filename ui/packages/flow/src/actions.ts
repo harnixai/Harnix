@@ -140,14 +140,28 @@ export function bundleOf(bundles: BundleRow[] | null | undefined, flow: string):
 }
 
 /**
- * What a start naming a bundle may be given: every input any of its flows takes, none required —
- * its route takes the first flow whose inputs accept what was given.
+ * What a start naming a bundle may be given: every input a flow its start can pick takes (its
+ * route's, else all of its flows), none required — the route takes the first flow whose inputs
+ * accept what was given. A flow only another flow starts (xforge's `line-build`) is not one, and
+ * an input of it, offered here, would make every flow of the route refuse the start. An input
+ * several flows take as a choice offers every flow's choices: quick takes `risk: low`, solid also
+ * `medium`, and the bundle all three; its description is the one of the flow that offers most.
  */
 export function bundleInputs(bundle: BundleRow, defs: DefSummary[]): Record<string, unknown> {
-  const properties: Record<string, unknown> = {};
-  for (const f of bundle.flows) {
-    const schema = defs.find((d) => d.name === f.name)?.inputs as { properties?: Record<string, unknown> } | undefined;
-    for (const [k, v] of Object.entries(schema?.properties ?? {})) if (!(k in properties)) properties[k] = v;
+  const route = bundle.start?.route ?? [];
+  const flows = route.length ? route.map((stem) => `${bundle.name}/${stem}`) : bundle.flows.map((f) => f.name);
+  const properties: Record<string, Record<string, unknown>> = {};
+  for (const name of flows) {
+    const schema = defs.find((d) => d.name === name)?.inputs as { properties?: Record<string, Record<string, unknown>> } | undefined;
+    for (const [k, v] of Object.entries(schema?.properties ?? {})) {
+      const had = properties[k];
+      if (!had) {
+        properties[k] = v;
+      } else if (Array.isArray(had.enum) && Array.isArray(v.enum)) {
+        const choices = [...had.enum, ...v.enum.filter((c) => !(had.enum as unknown[]).includes(c))];
+        properties[k] = { ...(v.enum.length > had.enum.length ? v : had), enum: choices };
+      }
+    }
   }
   return { type: "object", properties };
 }
