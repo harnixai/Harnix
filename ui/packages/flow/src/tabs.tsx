@@ -28,10 +28,11 @@ import { useLocale, useHost, useT, type HostSessionRef as SessionRef } from "@ha
 import { FlowFramework, type FrameworkPick } from "./FlowFramework";
 import { FlowGraph } from "./FlowGraph";
 import { FlowReference } from "./FlowReference";
-import { errorText, useDefs, useDryRuns, useMethod, useRunView, useTopic } from "./hooks";
+import { errorText, useDefs, useDryRuns, useMethod, useRunHistory, useRunView, useTopic } from "./hooks";
 import {
   MAIN_SESSION_KEY,
   PHASE_STATES,
+  confirmRules,
   defOf,
   formatDuration,
   gateTitle,
@@ -62,7 +63,7 @@ import {
 import { FlowParts, PermissionList, RuleChips } from "./parts";
 import { StartActions } from "./points";
 import { StartForm } from "./RunList";
-import { DryControls, PhaseBadge, RunHead, RunSessionsList, useNow } from "./RunPanel";
+import { DryControls, PhaseBadge, RunExecs, RunHead, RunSessionsList, useNow } from "./RunPanel";
 import type { FlowSelection, FlowSpaceState } from "./state";
 import { executorText, StationPanel, stationPermissions } from "./StationPanel";
 import type { DefInfo, DefSummary, FlowDef, Guide, Phase, Station } from "./types";
@@ -313,9 +314,17 @@ function StationSummary({ def, s, info, picked, onPick }: { def: FlowDef; s: Sta
         <dt>{t("flowui.def.exit")}</dt>
         <dd>
           {(s.exit ?? []).map((c, i) => (
-            <span key={i} className="hx-flow-chip" data-kind={c.kind}>
+            <span
+              key={i}
+              className="hx-flow-chip"
+              data-kind={c.kind}
+              data-when={c.when ? "true" : undefined}
+              title={c.kind === "confirm" ? confirmRules(c).map((r) => t("flowui.confirm.rule." + r.key, r.vars)).join("\n") : undefined}
+            >
               {t("flowui.exit." + c.kind)}
               {c.kind === "gate" ? ` ${c.gate}${gateTitle(c.gate, info) ? ` · ${gateTitle(c.gate, info)}` : ""}` : c.kind === "confirm" && c.who ? ` · ${c.who}` : ""}
+              {c.kind === "confirm" && c.via === "mcp" ? ` · ${t("flowui.confirm.viaMcp")}` : ""}
+              {c.when ? ` · ${t("flowui.def.conditional")}` : ""}
             </span>
           ))}
         </dd>
@@ -605,6 +614,7 @@ export function RunsTab({ state, onPick }: ListProps) {
 export function RunDetail({ state, run, station }: { state: FlowSpaceState; run: string; station: string | null }) {
   const t = useT();
   const view = useRunView(state.module, run);
+  const history = useRunHistory(state.module, run, view?.record.rev);
   // A run just started has its main session a moment later: the middle goes to it then.
   const main = view?.record.session_keys?.[MAIN_SESSION_KEY]?.id ?? null;
   useEffect(() => {
@@ -616,9 +626,10 @@ export function RunDetail({ state, run, station }: { state: FlowSpaceState; run:
     <section className="hx-flow-section" data-testid="flow-run-detail" data-run={view.record.id}>
       <RunHead view={view} module={state.module} />
       {isDryRun(run) ? <DryControls module={state.module} run={run} status={view.record.status} /> : null}
-      {def ? <FlowGraph def={def} view={view} selected={station} onSelect={(s) => state.pick(station === s ? null : s)} /> : null}
+      {def ? <FlowGraph def={def} view={view} selected={station} onSelect={(s) => state.pick(station === s ? null : s)} history={history} /> : null}
       {def && station ? <StationPanel key={`${run}/${station}`} station={station} def={def} view={view} module={state.module} initialTab="run" /> : null}
       {isDryRun(run) ? null : <RunSessionsList module={state.module} run={run} rev={view.record.rev} />}
+      <RunExecs history={history} />
     </section>
   );
 }

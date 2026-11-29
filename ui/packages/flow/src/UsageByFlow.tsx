@@ -14,6 +14,7 @@ import { FigureTable, useHost, useT, type FigureColumn, type HostApi } from "@ha
 
 import { useDefs, useMethod } from "./hooks";
 import {
+  byModelLine,
   formatDuration,
   formatTokens,
   ledgerSessions,
@@ -104,6 +105,16 @@ export function UsageByFlow({ module, since, days = 30 }: { module: string; sinc
     tokens("total", tr("usageAll.col.total"), (r) => tokensOf(r.usage)),
     { id: "elapsed", label: tr("flowui.usage.elapsed"), numeric: true, value: (r) => r.elapsedMs, render: (r) => formatDuration(r.elapsedMs) || "—" },
   ];
+  // What each model the calls went to spent, as the run records counted it (`Usage.by_model`): shown once a record says.
+  if (rows.some((r) => byModelLine(r.recorded))) {
+    columns.splice(columns.length - 1, 0, {
+      id: "models",
+      label: tr("flowui.usage.models"),
+      value: (r) => byModelLine(r.recorded),
+      render: (r) => byModelLine(r.recorded) || "—",
+      title: () => tr("flowui.usage.modelsTip"),
+    });
+  }
   return (
     <>
       <FigureTable
