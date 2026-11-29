@@ -709,8 +709,12 @@ Agent 循环内部的参数不做表单。
 | `settings.extensions.installer` | `id`、`accepts`（带点的小写后缀）、`hint?()`、`render(file)` | 一种安装：`plugins` 收 `.zip` |
 
 节顶上一个「安装…」按钮：人选一个文件，按后缀交给 `accepts` 里有它的那个安装流程，`render(file)` 的组件接着跑它自己的上传、披露与同意；
-没有流程认这个后缀就在通知里说收哪些。构建里没带某个包，它的组或安装就不出现。目前 `.hxext` 没有安装流程挂上来：
-`packages.installFile` 要的是宿主上的路径，扩展包后端还没有上传通道，所以扩展包仍从商店装。
+没有流程认这个后缀就在通知里说收哪些。构建里没带某个包，它的组或安装就不出现。
+
+| 后缀 | 谁 | 怎么装 |
+|---|---|---|
+| `.hxext` | `packages` | 经大文件通道上传（`harnix.bulk.upload`，过了 hello 的 `max_upload_bytes` 就在本页拒），再 `packages.installFile {path, ask: true}`：答的是和商店一样的披露与 digest，什么都不装；披露在商店安装用的同一个对话框里，点「安装」才带 `consent: <digest>` 再调一次去装（文件在这之间变了就重新披露）。按钮下写着上传中 / 等你同意 / 已安装 / 没有安装 / 装不上（带后端的原话，比如未签名而没开开发模式） |
+| `.zip` | `plugins` | 经 `plugins.upload` 上传，引擎装好后处于停用，读过披露再启用 |
 
 ## 8. 它是怎么用框架做的
 

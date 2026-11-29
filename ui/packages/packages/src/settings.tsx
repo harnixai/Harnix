@@ -13,11 +13,15 @@
  * and only "Install" / "Update" in it sends the digest back. Nothing is installed by a click
  * anywhere else. An update that asks for nothing more is done without asking. Clearing and
  * uninstalling are confirmed in the shell's dialog too.
+ *
+ * From a file (`FileInstaller`, the Extensions section's installer of `.hxext`): the file is sent up
+ * the bulk channel, and `packages.installFile {path, ask}` discloses it the same way, in the same
+ * dialog; only its "Install" sends the digest back.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type CapabilityLine, type Inline, type PackageRow, type PackagesList } from "@harnix/core";
-import { DialogBody, DialogFoot, SettingsRow, SettingsSection, SettingsValue, fileSize, t, useSettingsReload, useT, type HostApi, explainError } from "@harnix/react";
+import { DialogBody, DialogFoot, SettingsRow, SettingsSection, SettingsValue, fileSize, t, useHello, useSettingsReload, useT, type HostApi, explainError } from "@harnix/react";
 
 import { SandboxAlert } from "./sandbox.tsx";
 
@@ -54,9 +58,11 @@ interface Asked {
 
 /** What a person is asked to agree to, and how to go ahead. */
 interface Pending {
-  method: "packages.install" | "packages.update";
+  method: "packages.install" | "packages.update" | "packages.installFile";
   asked: Asked;
   version?: string;
+  /** From a file: where it was uploaded to, on the host. */
+  path?: string;
   /** Back to an older version, which the person chose by name: asked and consented to as such. */
   downgrade?: boolean;
 }
@@ -145,7 +151,7 @@ export function PackagesSettings({ host }: { host: HostApi }) {
 
   const fail = (e: unknown) => host.shell.notice(explainError(e), "error");
   /** Ask; a disclosure waits for the person, anything else is done. */
-  const ask = async (method: Pending["method"], id: string, version?: string, downgrade?: boolean) => {
+  const ask = async (method: "packages.install" | "packages.update", id: string, version?: string, downgrade?: boolean) => {
     setBusy(true);
     let asked: Asked;
     try {
@@ -162,7 +168,7 @@ export function PackagesSettings({ host }: { host: HostApi }) {
       return;
     }
     const pending = { method, asked, version, downgrade };
-    const done = await host.dialogs.open<true>((close) => <Disclosure host={host} first={pending} close={close} />, { title: disclosureTitle(pending) });
+    const done = await host.dialogs.open<Asked>((close) => <Disclosure host={host} first={pending} close={close} />, { title: disclosureTitle(pending) });
     if (done) reload();
   };
   const act = (method: string, params: unknown) =>
@@ -337,24 +343,30 @@ function disclosureTitle({ method, asked }: Pending): string {
  * What the package would be granted, in the shell's dialog: only "Install" / "Update" here sends
  * the digest back. Asked again when what would be installed changed since it was shown.
  */
-function Disclosure({ host, first, close }: { host: HostApi; first: Pending; close: (done: true | null) => void }) {
+function Disclosure({ host, first, close, onError }: { host: HostApi; first: Pending; close: (done: Asked | null) => void; onError?: (e: unknown) => void }) {
   const t = useT();
   const [pending, setPending] = useState(first);
   const [busy, setBusy] = useState(false);
   const consent = async () => {
     setBusy(true);
     try {
-      const done = await host.call<Asked>(pending.method, {
-        id: pending.asked.id,
-        version: pending.version,
-        consent: pending.asked.digest,
-        ...(pending.downgrade ? { allow_downgrade: true } : {}),
-      });
+      const done = await host.call<Asked>(
+        pending.method,
+        pending.method === "packages.installFile"
+          ? { path: pending.path, consent: pending.asked.digest }
+          : {
+              id: pending.asked.id,
+              version: pending.version,
+              consent: pending.asked.digest,
+              ...(pending.downgrade ? { allow_downgrade: true } : {}),
+            },
+      );
       // Something changed since it was shown: show what it is now.
       if (done.consent === "required") setPending({ ...pending, asked: done });
-      else close(true);
+      else close(done);
     } catch (e) {
-      host.shell.notice(explainError(e), "error");
+      if (onError) onError(e);
+      else host.shell.notice(explainError(e), "error");
       close(null);
     } finally {
       setBusy(false);
@@ -400,5 +412,86 @@ function Disclosure({ host, first, close }: { host: HostApi; first: Pending; clo
         </button>
       </DialogFoot>
     </>
+  );
+}
+
+/** What `packages.installFile` answers once it installed. */
+interface InstalledFile {
+  id: string;
+  version: string;
+  title?: string | null;
+  trust?: string;
+}
+
+/** Send a file up the bulk channel (`harnix.bulk.upload`): where it landed on the host. Over the hello's limit, refused here. */
+export async function uploadFile(host: HostApi, file: File, limit: number | undefined): Promise<string> {
+  if (limit && file.size > limit) throw new Error(t("composer.uploadTooLarge", { name: file.name, limit: (limit / 1048576).toFixed(0) }));
+  const grant = await host.call<{ url: string; path: string }>("harnix.bulk.upload", { name: file.name, bytes: file.size });
+  const response = await fetch(grant.url, { method: "POST", body: file });
+  if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+  const answer = (await response.json().catch(() => ({}))) as { path?: string };
+  return answer.path ?? grant.path;
+}
+
+type FileStatus =
+  | { step: "uploading" | "reading" | "asking" }
+  | { step: "installed"; name: string; version: string; trust?: string }
+  | { step: "declined" }
+  | { step: "failed"; error: string };
+
+/**
+ * A `.hxext` picked in the Extensions section: uploaded, disclosed (`packages.installFile {path,
+ * ask}`), and installed only on "Install" in the disclosure's dialog; how it went is said under
+ * the button. Mounted fresh for each file.
+ */
+export function FileInstaller({ host, file }: { host: HostApi; file: File }) {
+  const t = useT();
+  const reload = useSettingsReload();
+  const hello = useHello();
+  const limit = hello?.limits?.max_upload_bytes;
+  const [status, setStatus] = useState<FileStatus>({ step: "uploading" });
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void (async () => {
+      try {
+        const path = await uploadFile(host, file, limit);
+        setStatus({ step: "reading" });
+        const asked = await host.call<Asked & Partial<InstalledFile>>("packages.installFile", { path, ask: true });
+        let done = asked.consent === "required" ? null : (asked as InstalledFile);
+        if (!done) {
+          setStatus({ step: "asking" });
+          const pending: Pending = { method: "packages.installFile", asked, path };
+          const failure: { error?: unknown } = {};
+          const consented = await host.dialogs.open<Asked>((close) => <Disclosure host={host} first={pending} close={close} onError={(e) => (failure.error = e)} />, {
+            title: disclosureTitle(pending),
+          });
+          if ("error" in failure) throw failure.error;
+          if (!consented) return setStatus({ step: "declined" });
+          done = consented as unknown as InstalledFile;
+        }
+        setStatus({ step: "installed", name: done.title || done.id, version: done.version, trust: done.trust });
+        reload();
+      } catch (e) {
+        setStatus({ step: "failed", error: explainError(e) });
+      }
+    })();
+  }, []);
+  const text = (() => {
+    switch (status.step) {
+      case "installed":
+        return t("packages.file.installed", { name: status.name, version: status.version });
+      case "failed":
+        return t("packages.file.failed", { name: file.name, error: status.error });
+      default:
+        return t(`packages.file.${status.step}`, { name: file.name });
+    }
+  })();
+  return (
+    <div className={`hint${status.step === "failed" ? " err" : ""}`} data-testid="package-file-status" data-step={status.step} role={status.step === "failed" ? "alert" : undefined}>
+      {text}
+      {status.step === "installed" && status.trust ? ` · ${trustText(status.trust)}` : null}
+    </div>
   );
 }

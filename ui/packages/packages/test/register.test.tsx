@@ -32,15 +32,18 @@ function fakeHost() {
 }
 
 describe("@harnix/packages", () => {
-  it("registers its group of the Extensions section and its diagnostics block, owned by the extension, and nothing else", async () => {
+  it("registers its group and installer of the Extensions section and its diagnostics block, owned by the extension, and nothing else", async () => {
     const { host, calls } = fakeHost();
     const r = new Registry();
     r.activate(extension, () => register(r, host));
     expect(extension).toBe("packages");
     const sections = r.at("settings.section");
     expect(sections.map((s) => [s.id, s.owner, s.within])).toEqual([["packages.runtime", "packages", "diagnostics"]]);
-    // The group waits for the point the settings package defines, and is kept once it does.
-    r.activate("settings", () => r.definePoint("settings.extensions.group", { kind: "render" }));
+    // The group and the installer wait for the points the settings package defines, and are kept once it does.
+    r.activate("settings", () => {
+      r.definePoint("settings.extensions.group", { kind: "render" });
+      r.definePoint("settings.extensions.installer", { kind: "register" });
+    });
     r.settle();
     expect(r.refusals()).toEqual([]);
     const groups = r.list<{ render(): React.ReactNode }>("settings.extensions.group");
