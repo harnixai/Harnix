@@ -928,7 +928,7 @@ test('关注组列表 @feature:watchlist @layer:api', async ({ api }) => {
 | 名字 | 现在 | 在哪 | 什么时候升 |
 |---|---|---|---|
 | Harnix 版本 | `0.4.8-2026112501` | 各 crate 的 `Cargo.toml`；`harnix::HARNIX_VERSION` | 每次发布（`scripts/set-version.sh` 连这一格一起改，`tests/crate-metadata.mjs` 查它和 crate 一致） |
-| 扩展 API | `2` | `harnix::ext::EXT_API_VERSION` | 写进文档、`--version` 打印的数，不做编译期检查：兼容靠 crate 的版本，两次升号之间扩展接口只做加法（公开的结构与枚举都是 `non_exhaustive` 或只有私有字段，一个 feature 只加函数与模块）；破坏性的变化升它，并写进那一版的迁移说明；crate 的版本照发布走，不随它升 `x.y`。2：跟着 Agix 0.4 改的——`SessionSpec::permission_rules` 换成 `ask(..)`/`deny(..)`，`EngineProfile` 的 `max_tokens`、`session_cap`、`session_idle_timeout_secs`、`permission_prompt_timeout_secs` 改成 `Option`（不给就照引擎的设置），`CallDetailInput`/`Envelope` 的 `thinking_mode` 改叫 `thinking`，`first_party::PACKAGES_GRANTS` 多两项；同一版里加的：`TurnRef` 与 `CallMeta::turn()`、`ToolCx::turn_id()/turn()/root_session_id()`、`ExtensionContext::turns()` 与能力 `sessions.observe`、`SessionSpec::token_budget`、`PromptText::with_source`/`SceneLayer::prompts_from`、`EngineContribution::agent_package`、`MethodBuilder::consequential`。`harnix::ext::http::axum` 与 `harnix::axum`（feature `axum`）、`harnix::testing`（feature `testing`）不在承诺内 |
+| 扩展 API | `2` | `harnix::ext::EXT_API_VERSION` | 写进文档、`--version` 打印的数，不做编译期检查：兼容靠 crate 的版本，两次升号之间扩展接口只做加法（公开的结构与枚举都是 `non_exhaustive` 或只有私有字段，一个 feature 只加函数与模块）；破坏性的变化升它，并写进那一版的迁移说明；crate 的版本照发布走，不随它升 `x.y`。2：跟着 Agix 0.4 改的——`SessionSpec::permission_rules` 换成 `ask(..)`/`deny(..)`，`EngineProfile` 的 `max_tokens`、`session_cap`、`session_idle_timeout_secs`、`permission_prompt_timeout_secs` 改成 `Option`（不给就照引擎的设置），`CallDetailInput`/`Envelope` 的 `thinking_mode` 改叫 `thinking`，`first_party::PACKAGES_GRANTS` 多两项；同一版里加的：`TurnRef` 与 `CallMeta::turn()`、`ToolCx::turn_id()/turn()/root_session_id()`、`ExtensionContext::turns()` 与能力 `sessions.observe`、`SessionSpec::token_budget`、`PromptText::with_source`/`SceneLayer::prompts_from`、`EngineContribution::agent_package`、`MethodBuilder::consequential`；之后加的：`ToolOutput::ending_turn`、`SessionSpec::without_memory_extraction`、能力 `engine.exec` 与 `engine.mcp.call`。`harnix::ext::http::axum` 与 `harnix::axum`（feature `axum`）、`harnix::testing`（feature `testing`）不在承诺内 |
 | 贡献点 API | `5` | `harnix::CONTRIB_API_VERSION`；`harnix.hello` 里也有 | 贡献点的契约变了。2：运行期包的界面模块是预编译的 ES 模块，从页面的 import map 拿 React；**React 的大版本是它的一部分**。3：宿主 API `HostApi`/`useHost()`、第九个内核点 `session.action`、扩展自己定义的点（`definePoint`）、`space` 分组、按 `hello.extensions` 激活。4：第十个内核点 `sidebar.tab`（右栏的页签类型）、宿主 API `host.sidebar`（导航控制器）、页签域 `useTabInfo()`；第十一个内核点 `shortcut`（有快捷键的命令，§22.8）；仍是 4、同一版里加的：第十二个内核点 `conversation.view`（中区里对话之外的视图，§22.10）、宿主 API `host.conversation`、`session.open(ref, { view })`；5：第十三个内核点 `conversation.follower`（跟着打开的会话跑的代码，§22.3）；只做加法，照 3 写的模块照常 |
 | 协议 | `5` | `harnix_contract::PROTOCOL_VERSION` | 握手比对，不一致拒绝（`HANDSHAKE_REFUSED`）。5：名字规整（内核 `harnix.<区域>.<动词>`、引擎直通 `engine.*`、扩展在自己的 id 下），默认实例叫 `main`，新增错误码 `CANCELLED`、`DEADLINE_EXCEEDED`、`EXTENSION_UNAVAILABLE`。`harnix.event` 帧里的事件负载与 `engine.*` 的答是 Agix 的形状，不在加法承诺里，由 `hello.engine_protocol` 标明 |
 | 扩展包接口 | `3` | `harnix-ext.toml` 的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 扩展包的契约（WIT world 与清单）有破坏性变化。3：清单的 `[app]` 节改叫 `[extension]`，方法的 `subject` 值 `module` 改叫 `extension`，WIT 包的大版本等于 `harnix_api`（`harnix:ext@3.0.0`）。见 [扩展包](harnix-ext-package.md) |
@@ -1348,6 +1348,7 @@ quote_api_key = { credential = "helm/quote-api" }
 | `HARNIX_CREDENTIAL_<名字>` | 默认的 `Credentials` 读这里；名字是引用转大写、非字母数字转 `_` |
 | `HARNIX_UI_MODULES`、`HARNIX_UI_FIRST_PARTY`、`HARNIX_UI_OUT` | 界面构建：应用的界面入口（逗号分隔绝对路径）、编进来的第一方 UI 包（不设是全部，空串是一个也不要）、输出目录（§22.5） |
 | `HARNIX_UI_DIST` | `cargo build` 时嵌进二进制的界面目录 |
+| `HARNIX_DEV_REPIN` | 设成 `1`：流程扩展启动时把没结束的运行换钉成流程包里现在的定义（开发包用，§23） |
 
 ---
 
@@ -1363,11 +1364,13 @@ quote_api_key = { credential = "helm/quote-api" }
 | 　`run/` | spawn 的 daemon 的私有套接字目录（0700） |
 | 　`uploads/<pid>/` | 本进程的上传 |
 | 　`ext/<id>/data/` | 原生扩展 `<id>` 的 `data_dir()`（例如 `ext/harnix-app/data/state.json`：工作区、归档、偏好） |
+| 　`ext/flow/data/bundles/`、`ext/flow/data/packs/` | Harnix 二进制的流程包：每次启动写出的内置包（xforge、xreport）、存下的流程（可写层） |
 | 　`ext/flow/data/worktrees/<运行>/` | 流程 worktree 任务的 worktree（分支 `harnix/flow/<运行>`），在项目之外，与引擎自己的 worktree（仓库根的 `.wkts/`）分开（§23） |
 | 　`ext/<id>/install.json`、`ext/<id>/<version>/` | 扩展包的安装记录与**同意记录**（扩展进程看不见它）、解开并验过签的包（`packages` 拥有，见 [扩展包](harnix-ext-package.md)） |
 | 　`ext/<id>/run/{data,kv,engine,work,home,tmp}` | 扩展包的数据、kv、（模式 3）它自己 Agix 的根、它的会话的项目目录、`HOME`、`TMPDIR`（载体拥有） |
 | `~/Documents/` | 只放项目：选项目从这里开始，新建项目建在这里（`projects_dir`，`--data-dir` 能改）。Documents 里不放隐藏目录 |
 | `<项目>/.harnix/`（带品牌的应用：`.<product_id>/`） | 项目数据目录：项目自己的数据与配置**一律**放这里（引擎的项目层也在这），不另开（§5.4） |
+| `<项目>/harnix/`（带品牌的应用：`<product_id>/`；`FlowBuilder::artifacts_dir` 可改、可不要） | 流程包的制品目录：包的数据、基线与归档（`<包>/`，进版本库与否由项目定）、每个项目任务自己的目录（`runs/<运行>/`，过程投影在其中的 `_run/`，包的运行在里面干活；被 ignore）（§23） |
 
 扩展的数据（`cx.data_dir()`）随产品 id 走；同一台机器上装 Helm 和 IPDrun 不会抢令牌和账本。
 
@@ -1911,7 +1914,9 @@ r.register("conversation.view", {
 ## 23. 流程：`harnix-flow`、`harnix-ext-flow`、`@harnix/flow`
 
 可选的第一方扩展：产品自己列进去才有（`harnix::first_party::standard_with_flow(Flow::builder()….build())`，授予 `FLOW_GRANTS`：`engine.control`、`engine.inspect`、`engine.functions`、`engine.exec`、`engine.mcp.call`）；
-Harnix 自己的二进制注册了它（`crates/cli/src/main.rs`）。
+Harnix 自己的二进制注册了它（`crates/cli/src/main.rs`），打开命令（`.command_gates(true)`），并开箱带流程库随带的两个包 xforge、xreport
+（feature `harnix/flow-bundles`，即 `harnix-ext-flow/bundles`；`harnix_flow::builtin::write`）：每次启动写到扩展数据目录的 `bundles/`，
+作为最底下的一层，可写层、插件、项目里同名的包盖过它们（[Harnix app](harnix-app.md) §11）。应用要同样带上，开这个 feature，在 `packs_with` 里照做。
 对象与写法（站、执行者、出口条件、规则、策略与权限、门禁、钩子……）见流程指南 `crates/flow/docs/guide.zh-CN.md`
 （流程 space 右栏的「参考」就是它，`flow.guide {lang}` 也给它）。
 
@@ -1926,17 +1931,18 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 |---|---|
 | `.packs(impl Packs)` / `.packs_arc(Arc<dyn Packs>)` / `.packs_with(\|data_dir\| …)` | 流程包：`MemPacks`（代码里给）、`DirPacks`（目录分层，`with_builtin` + `with_writable`）；`packs_with` 在启动时从扩展的数据目录建。项目自带的流程包（`<项目>/.harnix/flows/`，`ProjectPacks`）由扩展自己叠在上面，只给这个项目的任务，项目受信才读，应用不用配 |
 | `.store(impl RunStore)` / `.store_with(…)` | 运行存在哪；缺省扩展数据目录下 `runs/` 的 `FileStore` |
-| `.scene(SceneBase)` | 给流程用的 scene 底，包装成 `flow-<id>`（带 `flow_submit`、`flow_state`、`flow_propose`）。一个都不给时用内置的 `harnix`、`code`、`mini`（`flow-harnix`、`flow-code`、`flow-mini`） |
+| `.scene(SceneBase)` / `.project_scene(SceneBase)` | 给流程用的 scene 底，包装成 `flow-<id>`（带 `flow_submit`、`flow_state`、`flow_propose`、`flow_command`：交付、读自己的状态、建议回退或取消、跑包的命令）；`project_scene` 的会话要项目，没有项目的运行给它建工作目录。一个都不给时用内置的 `harnix`、`code`、`mini`（`flow-harnix`、`flow-code`、`flow-mini`） |
 | `.author_scene(SceneBase)` | 流程的对话（`flow-author`）包装的 scene，加上库的编写工具（`harnix_flow::author`）；缺省 `harnix` |
 | `.main_scene(id)` | 运行主会话缺省的 scene（缺省第一个；不给 scene 时是 `harnix`）。流程定义里 `main: {scene: flow-code}`、站点的 `scene:` 可各自另选 |
 | `.template(InstanceTemplate)` | 站可以放上去的模板（`flow.<id>`） |
 | `.ensure_ms(ms)` | 站的模板实例等它 ready 的上限，缺省 60000，至少 1000 |
-| `.programs(impl Programs)` / `.tools(impl Tools)` / `.gates(impl Gates)` | 应用的程序（`kind: program`）、只读工具（`tool` 门禁）、检查（`host` 门禁，名字也要进目录） |
+| `.programs(impl Programs)` / `.tools(impl Tools)` / `.gates(impl Gates)` | 应用的程序（`kind: program`）、只读工具（`tool` 门禁）、检查（`host` 门禁与脚本门禁的 `function:`，名字也要进目录）。目录没列、只有插件带来的（`[x-harnix-flows.gates]`、`.steps`，见下）经插件的函数；目录列了的总是应用的 |
+| `.approvals(Arc<dyn Approvals>)` | `via: mcp` 的确认怎么到外部审批系统（建单、查单）；缺省经引擎的 `mcp.callTool`（`engine.mcp.callTool`，能力 `engine.mcp.call`），用引擎配好的 MCP 服务器，算宿主的调用、不在哪一轮里，走运行主会话那一对项目与场景的工具管线。扩展自己不连 MCP 服务器 |
 | `.lease_ms(ms)` / `.tick_ms(ms)` | 扩展自己执行工作项时持的租约（干活时续），缺省 600000、至少 1000；多久找一次过期的租约，缺省 1000、至少 50 |
-| `.command_gates(bool)` | 让项目与包定义的进程跑（缺省关）：`command` 门禁、`plan` 的 run、包脚本的 `flow.exec`。每个都经引擎的 `exec.run`（`engine.exec.run`，`HarnixExec`）在引擎的沙箱里跑：不经模型、不问权限、不进会话；档位由库定（缺省只读、断网，门禁声明了 `writable`、`network` 才放开），环境是引擎的最小环境加请求点名的变量，至多 30 分钟 |
+| `.command_gates(bool)` | 让项目与包定义的进程跑（缺省关）：`command` 门禁、`plan` 的 run、包脚本的 `flow.exec`。每个都经引擎的 `exec.run`（`engine.exec.run`，`HarnixExec`）在引擎的沙箱里跑：不经模型、不问权限、不进会话；档位由库定（缺省只读、断网，门禁声明了 `writable`、`network` 才放开），环境是引擎的最小环境加请求点名的变量，至多 30 分钟（门禁的 `timeout_seconds` 库许到 3600，经引擎的截到 1800）。项目没受信时一个都不跑 |
 | `.exec(Arc<dyn Exec>)` / `.exec_unconfined(bool)` | 换掉起进程的地方（应用自己的隔离、测试）；沙箱在这台机器上兜不住时（Linux 没有 `bwrap`）照样在沙箱外跑，缺省拒绝 |
 | `.env_deny(…)` | 不论门禁、包点名什么，都不给进程的变量；缺省 `ENV_DENY`（`*_API_KEY`、`*_AUTH_TOKEN`、`ANTHROPIC_*`、`CLAUDE_*`、`HARNIX_CREDENTIAL_*` 等）。`*` 结尾是前缀，`*` 开头是后缀 |
-| `.artifacts_dir(Option<…>)` | 项目里的制品目录：包的运行（`<目录>/runs/<run>/`）与包的数据（`<目录>/<包>/`）放这里；缺省产品 id（`harnix/`），`None` 不要。运行的提交以 `<产品名> run` 开头 |
+| `.artifacts_dir(Option<…>)` | 项目里的制品目录：每个运行自己的目录（`<目录>/runs/<run>/`，过程在其中的 `_run/`；包的运行在里面干活）与包的数据（`<目录>/<包>/`）放这里；缺省产品 id（`harnix/`），`None` 不要（过程回到 `<项目>/.harnix/runs/`，包的运行像别的运行一样在输出目录里干活）。运行的提交以 `<产品名> run` 开头 |
 | `.hook_transport(Arc<dyn HookTransport>)` | 钩子的 webhook 怎么发出：缺省 `HarnixWebhooks`；应用自己的出网策略（只许哪些主机、代理、自己的队列，或者干脆不发）就是这里给的一个 transport |
 | `.guarded_tools(…)` | 受限工具：没有权限说话时由流程的执行语义 `guard` 定（`auto`，缺省：在项目里放行；`strict`：拒绝），缺省引擎的 shell、文件编辑、notebook、解释器 |
 | `.authorizer(impl Authorizer)` | 谁能做什么（确认、认领、交付、编辑流程……，以及 `flow-author` 的工具读流程、读运行、试运行），`who` 交给它解释。缺省 `HarnixAuthorizer`：确认、强制放行、放行只许人做，全是 `via: mcp` 的站只由审批系统定，`who` 不核对 |
@@ -1955,7 +1961,19 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 [x-harnix-flows]
 dir = "flows"        # 相对插件根目录；下面是通常的流程包布局（flows/、skills/、rules/、policies/ …，同 DirPacks 读的）
 governed = true      # 或流程名的列表；缺省 false：受管的流程项目里同名的盖不住、不能另存覆盖、运行不能强制放行
+
+[x-harnix-flows.gates]   # 检查：名字 → 插件自己的函数（调用名），门禁的 function: 与 host 门禁按名字找到它
+lint  = "acme.lint"
+tests = { function = "acme.tests", runs_commands = true, timeout = "8m" }
+[x-harnix-flows.steps]   # 程序步骤（kind: program）
+publish = { function = "acme.publish", timeout = "5m" }
 ```
+
+`gates`、`steps` 可以不带 `dir`（只给检查、不给流程）。每次判一道门、做一步都是引擎的 `plugin.call`（`engine.plugin.call`，能力 `engine.functions`），
+不带会话，在运行干活的目录里，算宿主的调用：会话要问的视同允许，deny 规则照拦，会去问人的调用直接失败并说为什么。门禁只读地调（`writes: false`：
+经文件工具的写与改动东西的命令都失败），写了 `runs_commands = true` 的（要跑测试的）除外；步骤可写（只写函数声明的）。`timeout` 写 `90s`、`5m`、`1h`，
+光写数是分钟，缺省 2 分钟、至多 10 分钟（引擎给宿主调用的上限）。名字先找应用的：应用的目录（`Catalog`）列了它就是应用的 `Gates` / `Programs`；
+只有插件列了的是插件的（两个插件都列了，取插件名排在前的，另一个记一行日志）；都没有的交给应用给的那个。流程按两边合起来的目录校验。
 
 流程扩展启动时问引擎 `engine.plugin.list`（不需要另外的授权），对每个启用的插件从它的 `root` 读这一段，用
 `DirPacks::with_plugin(插件名, root/dir)` 挂上；扩展自己的 Agix 插件（`source: "host"`）在同一个列表里，一并覆盖。
@@ -1964,16 +1982,33 @@ governed = true      # 或流程名的列表；缺省 false：受管的流程项
 （已在跑的运行照库的规则钉着定义继续）。这些流程的来源是 `Origin::Plugin`，流程空间里显示「插件：<名>」。
 
 运行在哪干活（引用 `${workspace}`）：带 `project_root` 的运行是项目任务，在项目里干活，`workspace: worktree` 的在项目之外的 worktree（扩展数据目录下 `worktrees/<运行>`，分支 `harnix/flow/<运行>`；扩展把这些作为 `ProjectLayout` 交给库，见库的[嵌入指南](../crates/flow/docs/embed.zh-CN.md) §2）；
-交付物在它的输出目录（`${output_dir}`），过程在 `<项目>/.harnix/runs/<运行>/`（流程指南「执行与运行」一节）。不带项目的运行，主会话的 scene 需要项目时，
+交付物在它的输出目录（`${output_dir}`）。项目里有制品目录（`.artifacts_dir`，缺省产品 id，即 `<项目>/harnix/`）时，每个运行在其中有自己的目录
+`runs/<运行>/`，过程投影在里面的 `_run/`，`runs/` 由制品目录自己的 `.gitignore` 挡在版本库外；包的运行就在这个目录里干活（它的 `${output_dir}`），
+包的数据与归档在 `<项目>/harnix/<包>/`。不要制品目录（`.artifacts_dir(None)`）时过程在 `<项目>/.harnix/runs/<运行>/`（流程指南「执行与运行」一节）。
+运行的提交以 `<产品名> run` 开头（`Harnix run`，带品牌的应用是它的名字）。不带项目的运行，主会话的 scene 需要项目时，
 扩展给它建工作目录（扩展数据目录下 `workspaces/<run>`），不往里写任何东西。`start` 的 `shown_in` 让扩展把主会话展示到那个 space（`cx.sessions().expose`，可对话，§17.6）：项目 space 的「新任务」传它列会话的 space，
 任务就在项目 space 里打开；扩展不认识任何 space 的名字，展示失败只记日志，运行照跑。记录与 `flow.runs` 的行带 `shown_in`；记录的 `session_keys` 是会话键 → `{id, opened_with}`（会话、开它时用的场景、模型、推理强度、放哪），按键共享的工作项开得不一样就不进那个会话。
 会话站和流程的 `main` 可以写 `effort`，扩展照它开会话（`SessionSpec::effort`）。任务的工具碰项目的 `.harnix/` 算碰项目之外（只有 `paths` 指到它里面的 `allow` 放开），其中引擎沙箱让会话写的 `state/scratchpad/`、`state/memory/` 除外（`ProjectLayout::agent_dirs`）；编写会话的 `flow_create` 是扩展自己的工具，不受这条限制。
 `start` 的 `from_session {instance?, session_id, space}` 是发起它的对话（`/flow`，[Harnix app](harnix-app.md) §3.2）：扩展声称那个 space、往对话里写一条条目
 `task_started {run, flow, flow_title, title, subject, project_root}`，界面把它画成链到任务的卡；对话本身不变成任务，写不进去只记日志，运行照跑。子 Agent 站的子 Agent 由扩展自己在运行的主会话下起（`engine.session.startAgent`，要 `engine.control`；库这边是 `SessionHost::start_agent`、`Engine::with_host_agents`）：不占主会话的一轮，同一站的几个并排跑，用 `StructuredOutput` 照站的契约交付，按 `tag` 找回（[Harnix app](harnix-app.md) §11）。没写 `agent_type` 的子 Agent 站用引擎不带类型的子 Agent：跑在主会话的 scene 上、用它的工具。流程与站的 `token_budget` 由内核软执行，站的预算另交给引擎：任务会话的 `SessionSpec::token_budget`，子 Agent 站的是 `session.startAgent` 的 `token_budget`（任务还剩多少）。钩子是流程包里的文件（`hooks/`），没有 `Hooks` trait；库不带 HTTP 客户端，投递经宿主的 transport：扩展缺省用自己的 `HarnixWebhooks`（本进程发 HTTP，走环境的代理，本机地址不走），应用用 `.hook_transport(…)` 换掉它。
+流程的会话（主会话、任务自己的）开时带 `SessionSpec::without_memory_extraction()`：用完就关，不为提取记忆多调模型；按固定键接回的会话开法变了（`options_differ`）就另开。
+被收下的 `flow_submit` 以 `ToolOutput::ending_turn` 结束这一轮（`ended_by_tool`），拒收的不结束。运行的 `deny_read`（子运行读不到兄弟运行的 worktree）
+成为会话与子 Agent 的读 deny 规则。
+
+**谁来决定。** 确认、驳回、强制放行、放行搁置的站只能由人做：库拒绝不是人的 actor，缺省的 `HarnixAuthorizer` 用 Harnix 的话说清（对话被告知请用户在流程 space 里做），
+`via: mcp` 的站只由审批系统定。人经设备调方法做的决定一律记成 `Actor::person("user")`（`harnix_ext_flow::person()`、`USER`）：一个进程服务一个人
+（[概念与架构](concept_and_architecture.md) §6.3），不记本机账户也不记设备，是哪台设备调的在审计里。缺省一人审批（`.one_approver(true)`），`flow.def` 与运行视图带 `one_approver`。
+
+**`flow-author` 的工具**（`AUTHOR_TOOLS`，21 个）：读、校验、写流程与件、试运行、`flow_gate_try`、启动与操作运行（`flow_cancel`、`pause`、`resume`、`retry`、`rework`、`flow_switch`）、
+`flow_guide {topic?}`（库的指南加 Harnix 的说明）。没有确认、强制放行、放行的工具。Harnix 另加两条限制：在一个运行里干活的会话（它的主会话、任务的会话）
+只能看——它用 `flow_submit` 交活，不改任何流程与运行，包括它自己的；有没结束的运行的流程不能改、不能删，等它们结束。
+
+**开发用的换钉**：环境变量 `HARNIX_DEV_REPIN=1`（`DEV_REPIN`）时，扩展启动时把每个没结束的运行换钉成它的流程在流程包里现在的样子（`Engine::repin`），
+留着设置与各站的记录；换不了的（走过的站没了）照旧跑。只写日志，没有方法、没有给模型的工具。给对着一条长运行改包的开发者用。
 
 方法 `flow.*`（设备调用）：读——`defs {project?}`、`def`、`list {project?}`（一个项目的任务）、`get`、`history`、`catalog`、`schema`、`validate`、
-`parts {kind}`、`part`、`hooks`、`guide`、`sessions {run}`（`list` 另收 `ended_before`、`deleting`）；写流程与件——`save`、`delete`、`part.save`、`part.delete`；
-运行——`start {flow, subject, inputs?, title?, project_root?, workspace?, output_dir?, trigger?, shown_in?, from_session?}`、`cancel`、`pause`、`resume`、`confirm`、`force`、`rework`、`retry`、`release`、`proposal`、`runOf {instance?, session_id}`（哪个运行的主会话，答 `{run}`，不是就 `null`）、`run.delete {run}`（删一个已结束的运行和它留下的，交付物不删，[Harnix app](harnix-app.md) §11）；项目与 worktree——`workspace_info {project_root}`（能不能在 worktree 里跑，答 `{git, reason?, branch?}`）、`worktree.merge` / `keep` / `discard {run}`（运行结束后它的分支怎么处理）；外部工作项——`claim`、
+`parts {kind}`、`part`、`hooks`、`guide {lang?, topic?}`、`sessions {run}`（`list` 另收 `ended_before`、`deleting`）；写流程与件——`save`、`delete`、`part.save`、`part.delete`；
+运行——`start {flow, subject, inputs?, title?, project_root?, workspace?, output_dir?, trigger?, shown_in?, from_session?, pace?, reason?}`（`flow` 可以是包名：取包的 `start` 选中的流程，答里的 `routed` 说是哪条、为什么；输入定不了时什么都不起，答 `{run: null, triage}`——分诊 skill 与候选流程，之后带判过的输入和 `reason` 再起；`pace: step` 每站进站都搁置）、`cancel`、`pause`、`resume`、`confirm`（答这一轮每个确认出口的 `votes` 与 `voters`）、`force`、`rework`、`retry`（不带 `task` 是重跑这一站没过的门禁）、`release`、`proposal`、`proposal.accept` / `proposal.dismiss {run, id}`、`switch {run, to, reason, inputs?}`（第一站还没过时换到同一个包的另一条流程）、`goto {run, station, reason?}`（按站的现状放行、重试、重跑门禁或退回，答 `did` 与 `text`）、`rerun {run}`（照原样再跑一个已结束的运行）、`gate_try`（像运行那样判一道门禁一次，不留记录）、`runOf {instance?, session_id}`（哪个运行的主会话，答 `{run}`，不是就 `null`）、`run.delete {run}`（删一个已结束的运行和它留下的，交付物不删，[Harnix app](harnix-app.md) §11）；包——`bundles {project?}`（包与它的流程、命令、起法、步调、设置、进程的网络与环境、要求与本应用不满足的、来源、受管）、`command {command, bundle?, args?, run?, project_root?}`（以用户的名义跑包的命令）、`doctor {project_root, bundle?}`（项目为包准备得怎样，只读）、`archive.list {project_root?, flow?}`、`archive.verify {dir}`（对着记录与运行的账本核对归档，不改）；项目与 worktree——`workspace_info {project_root}`（能不能在 worktree 里跑，答 `{git, reason?, branch?}`）、`worktree.merge` / `keep` / `discard {run}`（运行结束后它的分支怎么处理）；外部工作项——`claim`、
 `heartbeat`、`submit`、`fail`；对话——`session {flow?}`、`focus`；试运行——`dry_run.start` / `step` / `run` / `list`。
 错误码按类：没有这个运行、站、工作项或流程答 `NOT_FOUND`；不合运行的状态或契约答 `INVALID_PARAMS`；租约不是你的、
 版本已经往前走答 `CONFLICT`；`data.flow` 是内核自己的类别。`heartbeat` 只续租约：不进运行的历史，也不重发 `flow.runs`。
