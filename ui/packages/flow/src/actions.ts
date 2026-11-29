@@ -1,13 +1,14 @@
 /**
  * Pure helpers for what a person does to runs and bundles beyond a station's own hands: switching
  * a run to another flow of its bundle, whether its definition is still the one it ran, where its
- * archive is, the flows grouped by bundle, a bundle's command line, the words a triage conversation
+ * archive is, what deleting a run takes away and keeps, the flows grouped by bundle, a bundle's command line, the words a triage conversation
  * is started with. No React, no DOM.
  */
 
 import { t } from "@harnix/react";
 
-import type { BundleCommand, BundleRow, DefInfo, DefSummary, DoctorAnswer, RunSummary, RunView, Triage } from "./types";
+import { childRunsOf } from "./model";
+import type { BundleCommand, BundleRow, DefInfo, DefSummary, DeleteAnswer, DoctorAnswer, RunSummary, RunView, Triage } from "./types";
 
 /* ── a run's bundle ──────────────────────────────────────────────────── */
 
@@ -61,6 +62,42 @@ export function archivePath(view: RunView | null | undefined): string | null {
 export function canRerun(view: RunView | null | undefined, dry: boolean): boolean {
   if (!view || dry) return false;
   return view.record.status !== "active" && !view.record.parent;
+}
+
+/* ── deleting a run ──────────────────────────────────────────────────── */
+
+/** Whether `flow.run.delete` takes a run: one that is over (a child run too: it goes with what is under it), not a dry run. */
+export function canDelete(view: RunView | null | undefined, dry: boolean): boolean {
+  if (!view || dry) return false;
+  return view.record.status !== "active";
+}
+
+/**
+ * What the question before a deletion names, as the record tells it: how many child runs go with
+ * it, the worktree's branch (kept when it holds work not merged), where the deliverables and the
+ * archive are (both kept).
+ */
+export function deletePlan(view: RunView): { children: number; branch: string | null; outputDir: string | null; archive: string | null } {
+  const run = view.record;
+  const worktree = (run as { worktree?: { branch?: unknown } | null }).worktree;
+  const output = (run as { output_dir?: unknown }).output_dir;
+  return {
+    children: childRunsOf(run).length,
+    // A child run holds its parent's: not its to take away.
+    branch: !run.parent && worktree && typeof worktree.branch === "string" ? worktree.branch : null,
+    outputDir: typeof output === "string" && output ? output : null,
+    archive: archivePath(view),
+  };
+}
+
+/** Over a deletion's answer: how many runs are gone, how many stay marked (something in `failed`), and whether `run` itself is gone. */
+export function deleteTotals(answer: DeleteAnswer | null | undefined, run: string): { deleted: number; left: number; gone: boolean } {
+  const runs = answer?.runs ?? [];
+  return {
+    deleted: runs.filter((r) => r.deleted).length,
+    left: runs.filter((r) => !r.deleted).length,
+    gone: runs.some((r) => r.run === run && r.deleted),
+  };
 }
 
 /* ── flows and their bundles ─────────────────────────────────────────── */

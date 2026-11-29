@@ -981,6 +981,7 @@ findings 表（严重度、rule、`path:line`、内容，超过 10 条折叠）�
 | 站面板 | 确认 / 驳回之后，按模块的回答列出这一轮谁投了什么（计票时还有每个确认出口的票数），运行记录随后跟上 | `flow.confirm` 的 `{votes, voters}` |
 | `RunHead` | 「换流程…」：运行属于某个包、还在跑、第一站没通过时才有；从包的其余流程里选，理由必填 | `flow.switch {run, to, reason}` |
 | `RunHead` | 「再跑一次」：已结束、不是子运行、不是试运行；新运行在流程 space 里选中，别处在横幅里报它的 id | `flow.rerun {run}` |
+| `RunHead` | 「删除运行…」：已结束、不是试运行（子运行也可以，连同它下面的）；先问一句，写明删掉什么（记录与历史、会话、过程目录、它自己的目录，子运行几条，worktree 与分支除非有没提交或没合进的工作）、留下什么（交付物与归档，带路径）；删完在标题下按运行列出删掉的、留下的（带理由）、没删掉的（带理由）。整条删掉了就不再有操作，列表经主题不再列它；有没删掉的，按钮成了「再删一次…」 | `flow.run.delete {run}` |
 | `RunHead` | 已结束的运行写出定义摘要和现在的定义比是「就是现在的 / 之后改过 / 已不在了」（按它项目的 `flow.defs` 比 digest） | — |
 | `RunHead` | 归档目录旁「核对归档」：先在 `flow.archive.list` 里找这条运行的绝对路径（找不到就用项目根加记录里的 `dir`），列出缺的、多的、改过的、没登记的文件和记录与账本对不对得上 | `flow.archive.verify {dir}` |
 | 建议（`RunHead` 下与会话里的卡片） | 「采纳」照建议打回或取消，「忽略」记进运行记录（每个页面都看得到）；会话里的卡片按记录里的 `id` 读它的状态。没有 `id` 的旧卡片照旧经 `rework` / `cancel` 带 `proposal` 接受，忽略只在本页 | `flow.proposal.accept {run, id}`、`flow.proposal.dismiss {run, id}` |
@@ -1042,7 +1043,7 @@ setting lines.build.model」），改设置文件或在设置页配上那个模�
 删的是记录与历史、它的会话（主会话、任务会话、按键共用的，`harnix.session.delete`；子 Agent 的侧链会话随主会话一起删）、过程目录、它在制品目录里自己的目录（包的运行的，归档过才删）、没有项目的运行自己的目录、worktree 与分支；
 worktree 有没提交的改动、分支上有没合进项目 `HEAD` 的提交就留下，输出目录（交付物）从来不删。答 `{runs: [{run, deleted, removed, kept, failed}]}`，
 每项 `{what, path?, branch?, why?}`；`failed` 里有东西的运行保持「删除中」（`flow.list` 不列，`{deleting: true}` 只列它们），再删一次接着做。
-`flow.list {ended_before}` 列结束早于某个时刻（毫秒）的运行。界面上还没有删除的入口。
+`flow.list {ended_before}` 列结束早于某个时刻（毫秒）的运行。界面上的入口是 `RunHead` 的「删除运行…」（上面的操作表）。
 
 ## 12. 诊断（在设置里）
 

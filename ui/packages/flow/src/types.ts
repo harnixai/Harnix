@@ -452,6 +452,7 @@ export type FlowMethod =
   | "proposal.accept"
   | "proposal.dismiss"
   | "rerun"
+  | "run.delete"
   | "gate_try"
   | "bundles"
   | "command"
@@ -612,6 +613,31 @@ export interface ArchiveReport {
   record?: "matches" | "differs" | "no_ledger" | string | null;
   problems?: string[] | null;
   checked?: number | null;
+}
+
+/**
+ * One thing a run left, in `flow.run.delete`'s answer. `what`: `record`, `history`, `sessions`,
+ * `process_dir`, `run_dir`, `workspace`, `worktree`, `branch`, `output_dir`, `archive`, `data_dir`.
+ */
+export interface DeleteItem {
+  what: string;
+  path?: string | null;
+  branch?: string | null;
+  why?: string | null;
+}
+
+/** What deleting one run did: `deleted` false leaves it marked, something in `failed`; deleting it again goes on. */
+export interface DeletedRun {
+  run: string;
+  deleted: boolean;
+  removed: DeleteItem[];
+  kept: DeleteItem[];
+  failed: DeleteItem[];
+}
+
+/** `flow.run.delete {run}`: each run deleted, children first. */
+export interface DeleteAnswer {
+  runs: DeletedRun[];
 }
 
 /** `flow.gate_try`: a gate judged once, nothing recorded — or why it could not be tried. */

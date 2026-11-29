@@ -14,8 +14,11 @@ import {
   archivePath,
   bundleGroups,
   bundleInputs,
+  canDelete,
   canRerun,
   commandGates,
+  deletePlan,
+  deleteTotals,
   defState,
   doctorCounts,
   joinPath,
@@ -335,6 +338,121 @@ describe("the run head's other hands", () => {
     );
     await act(async () => fireEvent.click(screen.getByTestId("flow-rerun")));
     expect(alone.notices.at(-1)).toContain("r3");
+  });
+});
+
+describe("deleting a run that is over", () => {
+  it("the helpers: which runs, what the question names, what the answer comes to", () => {
+    expect(canDelete(view({}, { status: "finished" }), false)).toBe(true);
+    expect(canDelete(view({}, { status: "cancelled", parent: { run: "p", station: "s", task: "t" } }), false)).toBe(true);
+    expect(canDelete(view({}, { status: "active" }), false)).toBe(false);
+    expect(canDelete(view({}, { status: "cancelled" }), true)).toBe(false);
+    const over = view(
+      { lint: st("passed", { tasks: [{ id: "t1", status: "done", child: "c1" } as never] }) },
+      { status: "finished", output_dir: "/work/alpha/out", archive: { dir: "flows/q/archive", record_sha256: "x" }, worktree: { branch: "harnix/r1", path: "/w/r1" } as never },
+    );
+    expect(deletePlan(over)).toEqual({ children: 1, branch: "harnix/r1", outputDir: "/work/alpha/out", archive: "/work/alpha/flows/q/archive" });
+    // A child run holds its parent's worktree: not named as its to take away.
+    expect(deletePlan(view({}, { status: "finished", parent: { run: "p", station: "s", task: "t" }, worktree: { branch: "harnix/p", path: "/w/p" } as never })).branch).toBe(null);
+    const answer = { runs: [{ run: "c1", deleted: true, removed: [], kept: [], failed: [] }, { run: "r1", deleted: false, removed: [], kept: [], failed: [{ what: "sessions", why: "x" }] }] };
+    expect(deleteTotals(answer, "r1")).toEqual({ deleted: 1, left: 1, gone: false });
+    expect(deleteTotals(answer, "c1").gone).toBe(true);
+    expect(deleteTotals(null, "r1")).toEqual({ deleted: 0, left: 0, gone: false });
+  });
+
+  it("asks first, saying what goes and what stays, then lists what was taken away and kept", async () => {
+    const fake = fakeHost({
+      "flow.run.delete": {
+        runs: [
+          {
+            run: "r1",
+            deleted: true,
+            removed: [{ what: "sessions" }, { what: "process_dir", path: "/work/alpha/.harnix/runs/r1" }, { what: "record" }, { what: "history" }],
+            kept: [
+              { what: "branch", branch: "harnix/r1", why: "it holds commits not merged into the project's HEAD" },
+              { what: "output_dir", path: "/work/alpha/out", why: "deliverables are kept" },
+            ],
+            failed: [],
+          },
+        ],
+      },
+    });
+    render(
+      <HostProvider host={fake.host}>
+        <RunHead view={view({}, { status: "finished", output_dir: "/work/alpha/out", worktree: { branch: "harnix/r1", path: "/w/r1" } as never })} module="flow" />
+      </HostProvider>,
+    );
+    await settle();
+    await act(async () => fireEvent.click(screen.getByTestId("flow-delete-run")));
+    expect(fake.confirms).toHaveLength(1);
+    expect(fake.confirms[0]).toContain("r1");
+    expect(fake.confirms[0]).toContain("harnix/r1");
+    expect(fake.confirms[0]).toContain("/work/alpha/out");
+    expect(of(fake.calls, "flow.run.delete")).toEqual([{ run: "r1" }]);
+    const report = screen.getByTestId("flow-delete-run-report");
+    expect(report.dataset.deleted).toBe("true");
+    expect(screen.getByTestId("flow-delete-removed").textContent).toContain("/work/alpha/.harnix/runs/r1");
+    expect(screen.getByTestId("flow-delete-kept").textContent).toContain("not merged");
+    expect(screen.getByTestId("flow-delete-kept").textContent).toContain("/work/alpha/out");
+    // Gone: nothing more to do with it.
+    expect(screen.queryByTestId("flow-delete-run")).toBeNull();
+    expect(screen.queryByTestId("flow-rerun")).toBeNull();
+  });
+
+  it("does nothing when the question is declined; says a refusal; offers to go on with one left marked", async () => {
+    const declined = fakeHost({}, false);
+    render(
+      <HostProvider host={declined.host}>
+        <RunHead view={view({}, { status: "finished" })} module="flow" />
+      </HostProvider>,
+    );
+    await act(async () => fireEvent.click(screen.getByTestId("flow-delete-run")));
+    expect(of(declined.calls, "flow.run.delete")).toEqual([]);
+    cleanup();
+
+    const refused = fakeHost({
+      "flow.run.delete": () => {
+        throw new Error("run c1 (under run r1) is active (phase: running): a run is deleted once it is over");
+      },
+    });
+    render(
+      <HostProvider host={refused.host}>
+        <RunHead view={view({}, { status: "finished" })} module="flow" />
+      </HostProvider>,
+    );
+    await act(async () => fireEvent.click(screen.getByTestId("flow-delete-run")));
+    expect(screen.getByRole("alert").textContent).toContain("is active");
+    cleanup();
+
+    const left = fakeHost({
+      "flow.run.delete": { runs: [{ run: "r1", deleted: false, removed: [{ what: "process_dir", path: "/p" }], kept: [], failed: [{ what: "sessions", why: "engine gone" }] }] },
+    });
+    render(
+      <HostProvider host={left.host}>
+        <RunHead view={view({}, { status: "cancelled" })} module="flow" />
+      </HostProvider>,
+    );
+    await act(async () => fireEvent.click(screen.getByTestId("flow-delete-run")));
+    expect(screen.getByTestId("flow-delete-run-report").dataset.deleted).toBe("false");
+    expect(screen.getByTestId("flow-delete-failed").textContent).toContain("engine gone");
+    expect(screen.getByTestId("flow-delete-run").textContent).toBe("Delete again…");
+  });
+
+  it("is not offered while the run goes, nor for a dry run", () => {
+    const fake = fakeHost();
+    render(
+      <HostProvider host={fake.host}>
+        <RunHead view={view({ plan: st("working") })} module="flow" />
+      </HostProvider>,
+    );
+    expect(screen.queryByTestId("flow-delete-run")).toBeNull();
+    cleanup();
+    render(
+      <HostProvider host={fake.host}>
+        <RunHead view={view({}, { id: "dry-1", status: "finished" })} module="flow" />
+      </HostProvider>,
+    );
+    expect(screen.queryByTestId("flow-delete-run")).toBeNull();
   });
 });
 

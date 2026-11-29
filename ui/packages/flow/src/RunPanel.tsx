@@ -5,8 +5,9 @@
  *
  *   PhaseBadge       a run's state as a pill
  *   RunHead          title, id, state, its pace; pause / resume, cancel with a reason, a switch to
- *                    another flow of its bundle (before its first station passed), 再跑一次 once it
- *                    is over; under it whether its definition is still current, how its flow was
+ *                    another flow of its bundle (before its first station passed), 再跑一次 and
+ *                    删除运行 once it is over (what goes and what stays asked first, then what was
+ *                    taken away, kept or could not be taken away listed); under it whether its definition is still current, how its flow was
  *                    chosen and switched, its definition's digest, its archive (verified on
  *                    request), its child runs, the warnings its gates found and what its sessions
  *                    proposed (accepted or dismissed on the record)
@@ -28,7 +29,7 @@ import { useEffect, useState } from "react";
 import { t, useHost, useT, type HostSessionRef as SessionRef } from "@harnix/react";
 
 import { FlowGraph } from "./FlowGraph";
-import { archivePath, canRerun, defState, runBundle, switchTargets } from "./actions";
+import { archivePath, canDelete, canRerun, defState, deletePlan, deleteTotals, runBundle, switchTargets } from "./actions";
 import { BundleCommands } from "./bundles";
 import { FindingCounts } from "./checks";
 import { errorText, useDefs, useMethod, useRunHistory, useRunView } from "./hooks";
@@ -64,7 +65,7 @@ import {
   tokensOf,
 } from "./model";
 import { StationPanel } from "./StationPanel";
-import type { ArchiveReport, ArchiveRow, BundleRow, CheckRec, DryProgress, History, Phase, ProposalRec, RunSessions, RunStatus, RunView, SessionWire, StationRec, WorkspaceInfo, WorktreeRec } from "./types";
+import type { ArchiveReport, ArchiveRow, BundleRow, CheckRec, DeleteAnswer, DeleteItem, DryProgress, History, Phase, ProposalRec, RunSessions, RunStatus, RunView, SessionWire, StationRec, WorkspaceInfo, WorktreeRec } from "./types";
 import type { RunWarning } from "./model";
 
 /** Now, again every second while `live`: elapsed times of what is still going. */
@@ -148,6 +149,11 @@ export function RunHead({ view, module, onRun }: RunHeadProps) {
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Kept with the run it is of: the head may be given another run.
+  const [deletion, setDeletion] = useState<{ run: string; answer: DeleteAnswer } | null>(null);
+  const deleted = deletion?.run === run.id ? deletion.answer : null;
+  // Gone: nothing more is done with it; what the deletion did stays shown.
+  const gone = deleteTotals(deleted, run.id).gone;
   // The run's bundle, for the flows it may switch to: asked only while a switch may still be made.
   const bundle = runBundle(view);
   const first = defOf(view)?.stations[0]?.id;
@@ -167,6 +173,30 @@ export function RunHead({ view, module, onRun }: RunHeadProps) {
         if (onRun) onRun(answer.run, run.flow);
         else notice(nest, t("flowui.rerun.started", { run: answer.run }));
       }
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    const plan = deletePlan(view);
+    const text = [
+      t("flowui.delete.ask", { run: run.id }),
+      plan.children ? t("flowui.delete.children", { n: plan.children }) : "",
+      t("flowui.delete.goes"),
+      plan.branch ? t("flowui.delete.branch", { branch: plan.branch }) : "",
+      plan.outputDir ? t("flowui.delete.staysOutput", { dir: plan.outputDir }) : "",
+      plan.archive ? t("flowui.delete.staysArchive", { dir: plan.archive }) : "",
+      t("flowui.delete.stays"),
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (!(await nest.dialogs.confirm(text, { title: t("flowui.delete.title"), confirm: t("flowui.delete.title"), danger: true }))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setDeletion({ run: run.id, answer: await nest.call<DeleteAnswer>(methodName(module, "run.delete"), { run: run.id }) });
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -212,9 +242,14 @@ export function RunHead({ view, module, onRun }: RunHeadProps) {
             {t("flowui.switch.open")}
           </button>
         ) : null}
-        {canRerun(view, isDryRun(run.id)) ? (
+        {!gone && canRerun(view, isDryRun(run.id)) ? (
           <button type="button" className="btn sm outline" data-testid="flow-rerun" disabled={busy} title={t("flowui.rerun.hint")} onClick={() => void call("rerun")}>
             {t("flowui.rerun")}
+          </button>
+        ) : null}
+        {!gone && canDelete(view, isDryRun(run.id)) ? (
+          <button type="button" className="btn sm outline" data-testid="flow-delete-run" disabled={busy} title={t("flowui.delete.hint")} onClick={() => void remove()}>
+            {run.deleting || (deleted && !gone) ? t("flowui.delete.again") : t("flowui.delete")}
           </button>
         ) : null}
         <button type="button" className="btn sm outline" data-testid="flow-cancel-run" disabled={!active} onClick={() => open("cancel")}>
@@ -277,12 +312,60 @@ export function RunHead({ view, module, onRun }: RunHeadProps) {
           </div>
         </div>
       ) : null}
+      {deleted ? <RunDeleteReport answer={deleted} /> : null}
       {error ? (
         <div className="hx-flow-error" role="alert">
           {error}
         </div>
       ) : null}
     </>
+  );
+}
+
+/** One thing a run left, as the deletion's answer names it: what it is, where, and why it stayed. */
+function DeleteItemLine({ item }: { item: DeleteItem }) {
+  const t = useT();
+  const where = item.path ?? item.branch ?? null;
+  return (
+    <li data-what={item.what}>
+      {t("flowui.delete.what." + item.what)}
+      {where ? (
+        <>
+          {" "}
+          <code className="hx-flow-id">{where}</code>
+        </>
+      ) : null}
+      {item.why ? ` — ${item.why}` : ""}
+    </li>
+  );
+}
+
+/**
+ * What `run.delete` did, a block per run (children first): deleted or left marked, then what was
+ * taken away, what was kept and why, what could not be taken away and why.
+ */
+export function RunDeleteReport({ answer }: { answer: DeleteAnswer }) {
+  const t = useT();
+  return (
+    <div className="hx-flow-run-notes" data-testid="flow-delete-report">
+      {answer.runs.map((r) => (
+        <div key={r.run} data-testid="flow-delete-run-report" data-run={r.run} data-deleted={r.deleted ? "true" : "false"}>
+          <div className={r.deleted ? "" : "hx-flow-tone-warn"}>{t(r.deleted ? "flowui.delete.done" : "flowui.delete.left", { run: r.run })}</div>
+          {(["removed", "kept", "failed"] as const).map((k) =>
+            r[k]?.length ? (
+              <div key={k} className="hx-flow-faint" data-testid={`flow-delete-${k}`}>
+                {t("flowui.delete." + k)}
+                <ul>
+                  {r[k].map((item, i) => (
+                    <DeleteItemLine key={i} item={item} />
+                  ))}
+                </ul>
+              </div>
+            ) : null,
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
