@@ -170,12 +170,10 @@ describe("confirmations", () => {
     expect(votesFor(null, "sign", 0)).toBeNull();
   });
 
-  it("a station whose confirms are all outside takes none here; a governed run forces nothing; a device the module says may not vote cannot", () => {
+  it("a station whose confirms are all outside takes none here; a governed run forces nothing", () => {
     const outsideOnly: Station = { id: "ext", exit: [sign.exit![1]!] };
     expect(stationActions("active", outsideOnly, st("working")).confirm).toBe(false);
     expect(stationActions("active", sign, st("working")).confirm).toBe(true);
-    expect(stationActions("active", sign, st("working"), { may: { confirm: false, why: "the author" } }).confirm).toBe(false);
-    expect(stationActions("active", sign, st("working"), { may: { confirm: true } }).confirm).toBe(true);
     expect(stationActions("active", sign, st("unmet"), { governed: true }).force).toBe(false);
     expect(stationActions("active", sign, st("unmet"), { governed: false }).force).toBe(true);
   });

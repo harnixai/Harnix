@@ -25,7 +25,7 @@ import {
   switchTargets,
   triagePrompt,
 } from "../src/actions";
-import { BundleCommands, BundleDetail, BundleDoctor } from "../src/bundles";
+import { BundleCommands, BundleDetail, BundleDoctor, BundleJobs } from "../src/bundles";
 import { stationActions, toolTarget } from "../src/model";
 import { GateTry } from "../src/parts";
 import { ProposalCard } from "../src/ProposalCard";
@@ -217,10 +217,13 @@ describe("the helpers", () => {
 });
 
 describe("the station's other hands", () => {
-  it("runs the gates again without a task, moves a station on with the module's words, and shows the votes a vote answered", async () => {
+  it("runs the gates again without a task, moves a station on with the module's words — saying first what it would do — and shows the votes a vote answered", async () => {
     const v = view({ plan: st("passed"), lint: st("unmet", { checks: [{ kind: "gate", label: "lint", status: "error", round: 1, at: 0 }] }), sign: st("working") }, {}, { unmet: { lint: [{ kind: "gate", label: "lint", status: "error", round: 1, at: 0 }] } });
     const fake = fakeHost({
-      "flow.goto": { run: "r1", station: "lint", did: "rerun_gates", text: "ran the gates of station lint that did not pass again" },
+      "flow.goto": (p: unknown) =>
+        (p as { dry?: boolean }).dry
+          ? { run: "r1", station: "lint", did: "rerun_gates", text: "would run the gates of station lint that did not pass again", dry: true }
+          : { run: "r1", station: "lint", did: "rerun_gates", text: "ran the gates of station lint that did not pass again" },
       "flow.confirm": { run: "r1", station: "working", votes: [{ cond: 0, approvals: 1, rejections: 0, min: 2 }], voters: [{ by: { kind: "person", id: "ann" }, pass: true, at: 0 }] },
     });
     render(
@@ -230,10 +233,14 @@ describe("the station's other hands", () => {
     );
     await act(async () => fireEvent.click(screen.getByTestId("flow-rerun-gates")));
     expect(of(fake.calls, "flow.retry")).toEqual([{ run: "r1", station: "lint" }]);
-    fireEvent.click(screen.getByTestId("flow-goto"));
+    await act(async () => fireEvent.click(screen.getByTestId("flow-goto")));
+    // The preview first, and nothing done by it.
+    expect(of(fake.calls, "flow.goto")).toEqual([{ run: "r1", station: "lint", dry: true }]);
+    expect(screen.getByTestId("flow-goto-preview").textContent).toBe("would run the gates of station lint that did not pass again");
+    expect(screen.queryByTestId("flow-goto-said")).toBeNull();
     fireEvent.change(screen.getByTestId("flow-reason"), { target: { value: "fixed by hand" } });
     await act(async () => fireEvent.click(screen.getByTestId("flow-action-submit")));
-    expect(of(fake.calls, "flow.goto")).toEqual([{ run: "r1", station: "lint", reason: "fixed by hand" }]);
+    expect(of(fake.calls, "flow.goto")).toEqual([{ run: "r1", station: "lint", dry: true }, { run: "r1", station: "lint", reason: "fixed by hand" }]);
     expect(screen.getByTestId("flow-goto-said").dataset.did).toBe("rerun_gates");
     expect(screen.getByTestId("flow-goto-said").textContent).toContain("did not pass again");
     cleanup();
@@ -379,6 +386,36 @@ describe("bundles", () => {
     expect(screen.getByTestId("flow-bundle-start").textContent).toContain("xforge/triage");
     expect(screen.getByTestId("flow-bundle-settings").textContent).toContain(".harnix/governance/xforge.yaml");
     expect(screen.getByTestId("flow-command-readonly-status").textContent).toContain("list, get");
+  });
+
+  it("lists the jobs a bundle suggests and adds one as a schedule switched off, where there are schedules", async () => {
+    const schedule = { title: "Weekly", timing: { kind: "cron", expr: "0 9 * * 1" }, target: { kind: "task", flow: "xreport", subject: "Weekly", project_root: "/work/alpha" }, missed: "skip", enabled: false };
+    const jobs = [
+      { id: "weekly", name: "Weekly", cron: "0 9 * * 1", flow: "xreport", schedule },
+      { id: "look", name: "Look", cron: "0 8 * * *" },
+    ];
+    const fake = fakeHost({ "schedule.create": { id: "s1" } });
+    (fake.host as { extensions: unknown }).extensions = { list: () => [{ id: "schedule", enabled: true }], onChange: () => () => {} };
+    render(
+      <HostProvider host={fake.host}>
+        <BundleJobs jobs={jobs} project="/work/alpha" />
+      </HostProvider>,
+    );
+    expect(screen.getByTestId("flow-bundle-job-look").textContent).toContain("Not a run of one of the bundle's flows");
+    await act(async () => fireEvent.click(screen.getByTestId("flow-bundle-job-add")));
+    expect(of(fake.calls, "schedule.create")).toEqual([schedule]);
+    expect(screen.getByTestId("flow-bundle-job-added")).toBeTruthy();
+    cleanup();
+
+    const none = fakeHost();
+    (none.host as { extensions: unknown }).extensions = { list: () => [], onChange: () => () => {} };
+    render(
+      <HostProvider host={none.host}>
+        <BundleJobs jobs={jobs} project="/work/alpha" />
+      </HostProvider>,
+    );
+    expect(screen.queryByTestId("flow-bundle-job-add")).toBeNull();
+    expect(screen.getByTestId("flow-bundle-job-weekly").textContent).toContain("no schedules");
   });
 
   it("runs a command with its arguments: one that only reads at once, one that may write after asking", async () => {

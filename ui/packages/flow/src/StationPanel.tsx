@@ -11,7 +11,8 @@
  * (claimant, who handed in and how, `task_exit` checks, output, error, a link to the session),
  * condition results, confirmations, the forced record, its history — and the hands to act:
  * confirm, reject, force, rework, release, retry, run the gates that did not pass again,
- * 推进这一站 (`goto`: the module decides what that is and says what it did), and after a vote the
+ * 推进这一站 (`goto`: the module decides what that is, says first what it would do — a `dry` call
+ * when the form opens — and then what it did), and after a vote the
  * votes and voters the module answered,
  * and for an external task, claim and hand in its output. A button that does not apply to the
  * station's status is disabled. A dry run's session task also shows the message its session would
@@ -271,9 +272,8 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
   const nest = useHost();
   const run = view.record;
   const rec = run.stations[s.id];
-  const may = view.may?.[s.id] ?? null;
   const unmet = view.unmet?.[s.id] ?? [];
-  const actions = stationActions(run.status, s, rec, { governed: run.governed, may, unmet });
+  const actions = stationActions(run.status, s, rec, { governed: run.governed, unmet });
   const confirms = confirmExits(s);
   // Every `confirm` exit decided outside (`via: mcp`): nobody here confirms, so no such hands.
   const outsideOnly = confirms.length > 0 && !confirms.some((c) => isPersonConfirm(c.exit));
@@ -287,6 +287,8 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
   // What the module answered the last vote (its votes and this round's voters) or 推进这一站 (what it did, in its words).
   const [voted, setVoted] = useState<ConfirmAnswer | null>(null);
   const [went, setWent] = useState<GotoAnswer | null>(null);
+  // What `goto` would do at this station, asked when its form opens.
+  const [preview, setPreview] = useState<GotoAnswer | null>(null);
   const [history, setHistory] = useState<History[] | null>(null);
   // External tasks this panel claimed and has not handed in: their tokens, by task id.
   const [held, setHeld] = useState<Record<string, Claim>>({});
@@ -342,8 +344,17 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
     setError(null);
     setReason("");
     setTasks([]);
+    setPreview(null);
     if (kind === "rework") setTarget(actions.rework[0] ?? "");
-    setForm(form?.kind === kind ? null : { kind });
+    const opening = form?.kind !== kind;
+    setForm(opening ? { kind } : null);
+    // What moving it on would do, asked before anything is done: the form says it.
+    if (opening && kind === "goto") {
+      nest
+        .call<GotoAnswer>(methodName(module, "goto"), { run: run.id, station: s.id, dry: true })
+        .then((a) => setPreview(a ?? null))
+        .catch((e) => setError(errorText(e)));
+    }
   };
 
   const submit = () => {
@@ -361,10 +372,10 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
       <div className="hx-flow-actions" data-testid="flow-actions">
         {outsideOnly ? null : (
           <>
-            <button type="button" className="btn sm primary" data-testid="flow-confirm" disabled={busy || !actions.confirm} title={may?.confirm === false ? (may.why ?? undefined) : undefined} onClick={() => void act("confirm", { station: s.id, pass: true })}>
+            <button type="button" className="btn sm primary" data-testid="flow-confirm" disabled={busy || !actions.confirm} onClick={() => void act("confirm", { station: s.id, pass: true })}>
               {t("flowui.act.confirm")}
             </button>
-            <button type="button" className="btn sm outline" data-testid="flow-reject" disabled={busy || !actions.confirm} title={may?.confirm === false ? (may.why ?? undefined) : undefined} onClick={() => open("reject")}>
+            <button type="button" className="btn sm outline" data-testid="flow-reject" disabled={busy || !actions.confirm} onClick={() => open("reject")}>
               {t("flowui.act.reject")}
             </button>
           </>
@@ -395,11 +406,6 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
         </div>
       ) : null}
       {voted ? <VoteAnswer answer={voted} station={s} oneApprover={!!view.one_approver} /> : null}
-      {may?.confirm === false && entered && confirms.some((c) => isPersonConfirm(c.exit)) ? (
-        <div className="hx-flow-faint" data-testid="flow-may-not-confirm">
-          {may.why ? t("flowui.act.mayNotConfirmWhy", { why: may.why }) : t("flowui.act.mayNotConfirm")}
-        </div>
-      ) : null}
       {outsideOnly && entered ? (
         <div className="hx-flow-faint" data-testid="flow-outside-only">
           {t("flowui.approval.outsideOnly")}
@@ -412,6 +418,11 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
       ) : null}
       {form ? (
         <div className="hx-flow-form" data-testid="flow-action-form" data-kind={form.kind}>
+          {form.kind === "goto" ? (
+            <div className="hx-flow-faint" data-testid="flow-goto-preview" data-did={preview?.did ?? ""}>
+              {preview ? preview.text : t("flowui.act.gotoAsking")}
+            </div>
+          ) : null}
           {form.kind === "rework" ? (
             <>
               <label className="hx-flow-label" htmlFor="hx-flow-rework-target">
@@ -454,7 +465,7 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
             onChange={(e) => setReason(e.target.value)}
           />
           <div className="hx-flow-actions">
-            <button type="button" className="btn sm primary" data-testid="flow-action-submit" disabled={busy || (needsReason && !reason.trim()) || (form.kind === "rework" && !target)} onClick={submit}>
+            <button type="button" className="btn sm primary" data-testid="flow-action-submit" disabled={busy || (needsReason && !reason.trim()) || (form.kind === "rework" && !target) || (form.kind === "goto" && preview?.did === "nothing")} onClick={submit}>
               {t("flowui.act.submit." + form.kind)}
             </button>
             <button type="button" className="btn sm ghost" onClick={() => setForm(null)}>

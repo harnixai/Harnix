@@ -7,11 +7,13 @@
  *                   start naming it picks a flow, its pace and processes, its commands, its doctor
  *   BundleCommands  the commands, each with what only reads; a command line typed and run, as the
  *                   bundle offers it now or as a run pinned it; what it said and the files it wrote
+ *   BundleJobs      the jobs it suggests; with the schedule extension and a project, one added as a
+ *                   schedule there, switched off, for the person to look at and switch on
  *   BundleDoctor    a project picked (one the runs know of, or typed), its bundles checked: each
  *                   finding's level, message, where and how to fix it, and what the script logged
  *   DoctorSection   the doctor in 设置 → 诊断
  *
- * Nothing here installs, updates or removes a bundle.
+ * Nothing here installs, updates or removes a bundle, nor switches a schedule on.
  */
 
 import { useState } from "react";
@@ -20,7 +22,7 @@ import { useHost, useT } from "@harnix/react";
 import { doctorCounts, projectRoots, readsOnly, splitArgs } from "./actions";
 import { errorText, useMethod, useTopic } from "./hooks";
 import { methodName, originLabel, pretty, runsOf, runsTopic } from "./model";
-import type { BundleCommand, BundleRow, CommandAnswer, DoctorAnswer } from "./types";
+import type { BundleCommand, BundleJob, BundleRow, CommandAnswer, DoctorAnswer } from "./types";
 
 /** A bundle's row among those on offer (for a project, as its tasks see them): undefined while read. */
 export function useBundle(module: string, name: string | null, project?: string | null): { row: BundleRow | null | undefined; error: string | null } {
@@ -107,10 +109,68 @@ export function BundleDetail({ module, row, project }: { module: string; row: Bu
         ) : null}
       </dl>
       <BundleCommands module={module} bundle={row.name} row={row} project={project ?? null} />
+      {row.jobs?.length ? <BundleJobs jobs={row.jobs} project={project ?? null} /> : null}
       <details className="hx-flow-details" data-testid="flow-bundle-doctor">
         <summary>{row.doctor ? t("flowui.doctor.withScript", { script: row.doctor }) : t("flowui.doctor.title")}</summary>
         <BundleDoctor module={module} bundle={row.name} project={project ?? null} />
       </details>
+    </section>
+  );
+}
+
+/* ── the jobs it suggests ─────────────────────────────────────────────── */
+
+/** The schedule extension's id: its methods are `schedule.*`. */
+const SCHEDULE = "schedule";
+
+/** The jobs a bundle suggests; each added as a schedule, off, where that can be done. */
+export function BundleJobs({ jobs, project }: { jobs: BundleJob[]; project: string | null }) {
+  const t = useT();
+  const host = useHost();
+  const scheduler = host.extensions.list().some((e) => e.id === SCHEDULE);
+  const [added, setAdded] = useState<Record<string, true>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const add = async (job: BundleJob) => {
+    if (!job.schedule) return;
+    setBusy(job.id);
+    setError(null);
+    try {
+      await host.call(`${SCHEDULE}.create`, job.schedule);
+      setAdded((a) => ({ ...a, [job.id]: true }));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section className="hx-flow-section" data-testid="flow-bundle-jobs">
+      <div className="hx-flow-label">{t("flowui.jobs.title")}</div>
+      {jobs.map((job) => (
+        <div key={job.id} className="hx-flow-job" data-testid={`flow-bundle-job-${job.id}`}>
+          <span>{job.name}</span> <code className="hx-flow-chip">{job.cron}</code>
+          {job.flow ? <code className="hx-flow-chip">{job.flow}</code> : null}{" "}
+          {added[job.id] ? (
+            <span className="hx-flow-faint hx-flow-tone-ok" data-testid="flow-bundle-job-added">
+              {t("flowui.jobs.added")}
+            </span>
+          ) : scheduler && job.schedule ? (
+            <button type="button" className="btn sm outline" data-testid="flow-bundle-job-add" disabled={busy !== null} title={t("flowui.jobs.addHint")} onClick={() => void add(job)}>
+              {t("flowui.jobs.add")}
+            </button>
+          ) : (
+            <span className="hx-flow-faint" data-testid="flow-bundle-job-why">
+              {t(!scheduler ? "flowui.jobs.noScheduler" : project ? "flowui.jobs.notAFlow" : "flowui.jobs.pickProject")}
+            </span>
+          )}
+        </div>
+      ))}
+      {error ? (
+        <div className="hx-flow-error" role="alert">
+          {error}
+        </div>
+      ) : null}
     </section>
   );
 }

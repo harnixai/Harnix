@@ -175,13 +175,6 @@ describe("votes and approvals", () => {
     expect([...screen.getByTestId("flow-confirm-rules-0").querySelectorAll("[data-rule]")].map((x) => (x as HTMLElement).dataset.rule)).toEqual(["oneApprover", "bindsDeliverables"]);
   });
 
-  it("a device the module says may not vote: the vote disabled, and why", () => {
-    panel(view({ sign: st("working") }, {}, { may: { sign: { confirm: false, why: "you handed work in" } } }), "sign");
-    expect((screen.getByTestId("flow-confirm") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("flow-reject") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("flow-may-not-confirm").textContent).toBe("This device may not vote here: you handed work in");
-  });
-
   it("an outside approval: when it was asked and checked, its link — and no confirm here", () => {
     const v = view({ legal: st("working", { approvals: [{ cond: 0, round: 1, requested_at: 0, polled_at: 1000, request: { id: 7 }, link: "https://approvals.example/7" }] }) });
     panel(v, "legal");

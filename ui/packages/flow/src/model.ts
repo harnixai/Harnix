@@ -15,7 +15,6 @@ import type {
   Finding,
   History,
   ProposalRec,
-  StationMay,
   Tokens,
   Votes,
   WhenRec,
@@ -466,13 +465,9 @@ export interface StationActions {
 
 const NONE: StationActions = { confirm: false, force: false, rework: [], release: false, retry: [], rerunGates: false, goto: false };
 
-/**
- * What the run says beyond the station: a governed run cannot be forced past a station; `may`,
- * when the module gives it, says this device may not vote here.
- */
+/** What the run says beyond the station: a governed run cannot be forced past a station. */
 export interface ActionContext {
   governed?: boolean | null;
-  may?: StationMay | null;
   /** The station's conditions not met (`RunView.unmet[station]`); absent: its checks this round. */
   unmet?: CheckRec[] | null;
 }
@@ -486,7 +481,7 @@ export function stationActions(runStatus: RunStatus | undefined, def: Station | 
   // An outside approval (`via: mcp`) is decided there: a station whose confirms are all such takes none here.
   const confirmable = confirmExits(def).some((c) => isPersonConfirm(c.exit));
   return {
-    confirm: open && confirmable && context.may?.confirm !== false,
+    confirm: open && confirmable,
     force: entered && !context.governed,
     rework: entered ? reworkTargets(def) : [],
     release: rec.status === "held",

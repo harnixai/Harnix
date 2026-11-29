@@ -188,21 +188,9 @@ export interface TaskPreview {
   session_key?: string | null;
 }
 
-/**
- * What this device may do at one station, when the module says (`RunView.may`): whether it may
- * vote on the station's `confirm` exits, and why not — the author kept from voting, a role it
- * does not have. Absent, the interface offers the vote and the module's authorizer answers.
- */
-export interface StationMay {
-  confirm?: boolean | null;
-  why?: string | null;
-}
-
-/** A run as a reader sees it (`run {run}`, `flow.get`), with what the module may add for this device. */
-export type RunView = RunViewRecord & {
-  /** Station id → what this device may do there. */
-  may?: Record<string, StationMay> | null;
-};
+/** A run as a reader sees it (`run {run}`, `flow.get`). The person is the one who decides: the
+ * interface offers the vote, and the module's authorizer answers. */
+export type RunView = RunViewRecord;
 
 /**
  * A history entry with `op: "exec"`: one process the run started — a command gate, a plan's run,
@@ -513,6 +501,23 @@ export interface BundleRow {
   origin?: Origin | null;
   source?: string | null;
   governed?: boolean | null;
+  /** The jobs it suggests a scheduler run (`bundle.yaml` `jobs`). */
+  jobs?: BundleJob[] | null;
+}
+
+/**
+ * A job a bundle suggests: as it wrote it, `flow` the full name of a flow job's flow, and — listed
+ * for a project — `schedule`, what `schedule.create` takes to add it there switched off.
+ */
+export interface BundleJob {
+  id: string;
+  name: string;
+  cron: string;
+  kind?: unknown;
+  catch_up?: boolean | null;
+  guard?: unknown;
+  flow?: string | null;
+  schedule?: Record<string, unknown> | null;
 }
 
 /** A flow a bundle's triage offers, with what it takes. */
@@ -557,6 +562,8 @@ export interface GotoAnswer {
   did: "release" | "retry" | "rerun_gates" | "rework" | "nothing";
   tasks?: string[] | null;
   text: string;
+  /** Asked with `dry`: what it would do, nothing done. */
+  dry?: boolean | null;
 }
 
 /** `flow.command`: what it said, and the files it wrote (relative to where it works). */

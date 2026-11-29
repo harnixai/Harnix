@@ -427,6 +427,16 @@
   padding-top: 2px;
 }
 
+/* A bundle's suggested job: its name, when it runs, and what can be done with it, on one line. */
+.hx-flow-job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
 .hx-flow-row {
   display: flex;
   flex-direction: column;
