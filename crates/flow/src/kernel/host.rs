@@ -138,6 +138,85 @@ pub enum Origin {
     Plugin,
 }
 
+/// A plugin's pack as the host mounts it ([`Packs::set_plugins`], `DirPacks::set_plugins`): its
+/// name, its directory, and which of its flows it governs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginPack {
+    pub name: String,
+    pub dir: std::path::PathBuf,
+    pub governed: Governed,
+}
+
+impl PluginPack {
+    /// A plugin's pack that governs none of its flows.
+    pub fn new(name: impl Into<String>, dir: impl Into<std::path::PathBuf>) -> Self {
+        Self { name: name.into(), dir: dir.into(), governed: Governed::No }
+    }
+
+    pub fn governed(mut self, governed: Governed) -> Self {
+        self.governed = governed;
+        self
+    }
+}
+
+/// Which of a plugin's flows are governed ([`Packs::governed`]): a project's own of the same name
+/// does not hide one, none can be saved over it, a run of it cannot be forced, and the plugin's
+/// parts are then not the project's to replace. As a host's manifest may write it: `false`,
+/// `true`, or a list of flow names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "GovernedText", into = "GovernedText")]
+pub enum Governed {
+    #[default]
+    No,
+    /// Every flow of the plugin's.
+    All,
+    /// The flows named.
+    Only(BTreeSet<String>),
+}
+
+impl Governed {
+    /// Whether the flow of that name is governed.
+    pub fn flow(&self, name: &str) -> bool {
+        match self {
+            Governed::No => false,
+            Governed::All => true,
+            Governed::Only(names) => names.contains(name),
+        }
+    }
+
+    /// Whether the plugin governs anything (its parts are then governed too).
+    pub fn any(&self) -> bool {
+        !matches!(self, Governed::No)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum GovernedText {
+    Whole(bool),
+    Only(BTreeSet<String>),
+}
+
+impl From<GovernedText> for Governed {
+    fn from(t: GovernedText) -> Self {
+        match t {
+            GovernedText::Whole(true) => Governed::All,
+            GovernedText::Whole(false) => Governed::No,
+            GovernedText::Only(names) => Governed::Only(names),
+        }
+    }
+}
+
+impl From<Governed> for GovernedText {
+    fn from(g: Governed) -> Self {
+        match g {
+            Governed::No => GovernedText::Whole(false),
+            Governed::All => GovernedText::Whole(true),
+            Governed::Only(names) => GovernedText::Only(names),
+        }
+    }
+}
+
 /// Where flows and the other parts of a pack (skills, rules, policies, gates, hooks) come from.
 pub trait Packs: Send + Sync {
     /// Names of the flows on offer.
@@ -267,6 +346,9 @@ pub trait Packs: Send + Sync {
     fn project(&self, _root: &str) -> Option<std::sync::Arc<dyn Packs>> {
         None
     }
+    /// The plugins' packs as the host knows them now, replacing what was mounted (governed
+    /// flows with them). Packs that have no plugin layer ignore it.
+    fn set_plugins(&self, _plugins: Vec<PluginPack>) {}
     /// The flows these packs have but do not offer, and why: a project's own while it is not
     /// trusted (named by their files alone, unread), or one whose file is not a definition of
     /// that name — each hides a flow of the same name below it; or a plugin's that another

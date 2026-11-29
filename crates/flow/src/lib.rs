@@ -75,8 +75,8 @@ pub use kernel::engine::{
 };
 pub use kernel::host::{
     digest, facts_problem, AllowAll, Approvals, Authorizer, Catalog, ChangeSet, Clock, Delivery, Enforcement, Event, Exec,
-    ExecError, ExecOutcome, ExecProfile, ExecRequest, FixedClock, GateResult, Gates, ManualClock, NoTools, Op, Origin,
-    Outcome, OutputKeep, Packs, Placement,
+    ExecError, ExecOutcome, ExecProfile, ExecRequest, FixedClock, GateResult, Gates, Governed, ManualClock, NoTools, Op, Origin,
+    Outcome, OutputKeep, Packs, Placement, PluginPack,
     Programs, RunStore, StoreError, SystemClock, Tools, Withheld, WorkItem, EVENT_KINDS,
 };
 pub use kernel::layout::ProjectLayout;

@@ -520,6 +520,9 @@ impl CatalogPacks {
 }
 
 impl Packs for CatalogPacks {
+    fn set_plugins(&self, plugins: Vec<crate::PluginPack>) {
+        self.inner().set_plugins(plugins);
+    }
     fn bundle_file(&self, bundle: &str, rel: &str) -> Option<String> {
         self.inner().bundle_file(bundle, rel)
     }

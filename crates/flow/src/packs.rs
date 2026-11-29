@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use crate::kernel::def::FlowDef;
-use crate::kernel::host::{digest, Catalog, Origin, Packs, Withheld};
+use crate::kernel::host::{digest, Catalog, Governed, Origin, Packs, PluginPack, Withheld};
 use crate::kernel::layout::ProjectLayout;
 use crate::kernel::parts::PartKind;
 use crate::kernel::validate::is_part_name;
@@ -391,10 +391,9 @@ fn yaml_name(yaml: &str) -> String {
 pub struct DirPacks {
     dirs: Vec<PathBuf>,
     builtin: Option<MemPacks>,
-    /// By name, sorted: the first that has a name offers it.
-    plugins: Vec<(String, PathBuf)>,
-    /// The plugins that govern flows: all of theirs (`None`), or the ones named.
-    governed: BTreeMap<String, Option<BTreeSet<String>>>,
+    /// By name, sorted: the first that has a name offers it. Replaced whole while the packs are
+    /// in use ([`DirPacks::set_plugins`]).
+    plugins: RwLock<Vec<PluginPack>>,
     top: Option<PathBuf>,
     catalog: Catalog,
 }
@@ -416,8 +415,7 @@ impl DirPacks {
         Self {
             dirs: dirs.into_iter().map(Into::into).collect(),
             builtin: None,
-            plugins: vec![],
-            governed: BTreeMap::new(),
+            plugins: Default::default(),
             top: None,
             catalog: Catalog::default(),
         }
@@ -453,19 +451,69 @@ impl DirPacks {
     /// flows and parts off offer: runs already started keep the definition, policies and gates
     /// they pinned, and run on (a skill or rule is read when a task is sent: one the plugin took
     /// with it is missing from that task's message).
-    pub fn with_plugin(mut self, name: impl Into<String>, dir: impl Into<PathBuf>) -> Self {
+    /// What it governs stays as it was ([`DirPacks::with_governed`]).
+    pub fn with_plugin(self, name: impl Into<String>, dir: impl Into<PathBuf>) -> Self {
         let name = name.into();
-        self.plugins.retain(|(n, _)| *n != name);
-        self.plugins.push((name, dir.into()));
-        self.plugins.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut list = self.plugin_list();
+        let governed = list.iter().find(|p| p.name == name).map(|p| p.governed.clone()).unwrap_or_default();
+        list.retain(|p| p.name != name);
+        list.push(PluginPack::new(name, dir).governed(governed));
+        self.set_plugins(list);
         self
     }
 
     /// A plugin's flows governed: all of them (`flows: None`), or those named. Its parts are then
-    /// governed too: a project cannot put its own in their place.
-    pub fn with_governed(mut self, plugin: impl Into<String>, flows: Option<Vec<String>>) -> Self {
-        self.governed.insert(plugin.into(), flows.map(|f| f.into_iter().collect()));
+    /// governed too: a project cannot put its own in their place. For a plugin mounted before
+    /// ([`DirPacks::with_plugin`]); one not mounted is not governed.
+    pub fn with_governed(self, plugin: impl Into<String>, flows: Option<Vec<String>>) -> Self {
+        let plugin = plugin.into();
+        let governed = match flows {
+            None => Governed::All,
+            Some(f) => Governed::Only(f.into_iter().collect()),
+        };
+        if let Some(p) = self.plugins.write().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|p| p.name == plugin) {
+            p.governed = governed;
+        }
         self
+    }
+
+    /// Every plugin's pack at once, replacing what was mounted, what they govern with them: for a
+    /// host whose plugins come and go while the packs stay in use. Names and directories as in
+    /// [`DirPacks::with_plugin`]; a name given twice keeps the last.
+    pub fn set_plugins(&self, plugins: Vec<PluginPack>) {
+        let mut list: Vec<PluginPack> = vec![];
+        for p in plugins {
+            list.retain(|q| q.name != p.name);
+            list.push(p);
+        }
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        *self.plugins.write().unwrap_or_else(|e| e.into_inner()) = list;
+    }
+
+    /// The plugins mounted now, by name.
+    pub fn plugin_list(&self) -> Vec<PluginPack> {
+        self.plugins.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The mounted plugins' (name, directory), by name.
+    fn plugin_dirs(&self) -> Vec<(String, PathBuf)> {
+        self.plugins
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|p| (p.name.clone(), p.dir.clone()))
+            .collect()
+    }
+
+    /// What the plugin of that name governs.
+    fn governs(&self, plugin: &str) -> Governed {
+        self.plugins
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|p| p.name == plugin)
+            .map(|p| p.governed.clone())
+            .unwrap_or_default()
     }
 
     /// The names the application registered (directories cannot say).
@@ -477,11 +525,12 @@ impl DirPacks {
     /// What one plugin has that another plugin's of the same name hides: flows (`kind: None`),
     /// then parts kind by kind, each in name order.
     pub fn shadowed(&self) -> Vec<Shadowing> {
+        let plugins = self.plugin_dirs();
         let mut out = vec![];
         let mut each = |kind: Option<PartKind>, names_in: &dyn Fn(&Path) -> BTreeSet<String>| {
             let mut first: BTreeMap<String, &str> = BTreeMap::new();
             let mut found = vec![];
-            for (plugin, dir) in &self.plugins {
+            for (plugin, dir) in &plugins {
                 for name in names_in(dir) {
                     match first.get(&name) {
                         Some(by) => found.push(Shadowing { kind, name, plugin: plugin.clone(), by: by.to_string() }),
@@ -507,43 +556,45 @@ impl DirPacks {
     }
 
     /// Every directory, in no order that matters: for listing names.
-    fn all_dirs(&self) -> impl Iterator<Item = &Path> {
+    fn all_dirs(&self) -> Vec<PathBuf> {
         self.dirs
             .iter()
-            .chain(self.plugins.iter().map(|(_, d)| d))
-            .chain(self.top.iter())
-            .map(PathBuf::as_path)
+            .cloned()
+            .chain(self.plugin_dirs().into_iter().map(|(_, d)| d))
+            .chain(self.top.iter().cloned())
+            .collect()
     }
 
     /// The read-only directories in the order a name is looked up in: the plugins by name, then
     /// the directories, last given first.
-    fn lookup_dirs(&self) -> impl Iterator<Item = &Path> {
-        self.plugins
-            .iter()
-            .map(|(_, d)| d.as_path())
-            .chain(self.dirs.iter().rev().map(PathBuf::as_path))
+    fn lookup_dirs(&self) -> Vec<PathBuf> {
+        self.plugin_dirs()
+            .into_iter()
+            .map(|(_, d)| d)
+            .chain(self.dirs.iter().rev().cloned())
+            .collect()
     }
 
     /// The plugin that offers the flow `name` below the writable layer.
-    fn flow_plugin(&self, name: &str) -> Option<&str> {
+    fn flow_plugin(&self, name: &str) -> Option<String> {
         if !safe(name) {
             return None;
         }
-        self.plugins
-            .iter()
+        self.plugin_dirs()
+            .into_iter()
             .find(|(_, d)| Self::text_in(d, name).is_some())
-            .map(|(n, _)| n.as_str())
+            .map(|(n, _)| n)
     }
 
     /// The plugin that offers a part below the writable layer.
-    fn part_plugin(&self, kind: PartKind, name: &str) -> Option<&str> {
+    fn part_plugin(&self, kind: PartKind, name: &str) -> Option<String> {
         if !safe(name) {
             return None;
         }
-        self.plugins
-            .iter()
+        self.plugin_dirs()
+            .into_iter()
             .find(|(_, d)| Self::part_in(d, kind, name).is_some())
-            .map(|(n, _)| n.as_str())
+            .map(|(n, _)| n)
     }
 
     fn text_in(dir: &Path, name: &str) -> Option<String> {
@@ -554,7 +605,7 @@ impl DirPacks {
 
     /// Whether a layer below the writable one offers `name`.
     fn shipped(&self, name: &str) -> bool {
-        self.lookup_dirs().any(|d| Self::text_in(d, name).is_some())
+        self.lookup_dirs().iter().any(|d| Self::text_in(d, name).is_some())
             || self
                 .builtin
                 .as_ref()
@@ -566,10 +617,11 @@ impl DirPacks {
         if !safe(name) {
             return None;
         }
+        let lower = self.lookup_dirs();
         self.top
             .as_deref()
             .into_iter()
-            .chain(self.lookup_dirs())
+            .chain(lower.iter().map(PathBuf::as_path))
             .find_map(|d| Self::text_in(d, name))
             .or_else(|| self.builtin.as_ref().and_then(|b| b.flow_text(name)))
     }
@@ -584,10 +636,10 @@ impl DirPacks {
 
     /// The bundle of that name below the writable layer, as a name is looked up (plugins by name,
     /// then the directories, last given first), with the plugin that offers it.
-    fn bundle(&self, name: &str) -> Option<(PathBuf, Option<&str>)> {
-        self.plugins
-            .iter()
-            .find_map(|(p, d)| bundle::bundle_in(d, name).map(|b| (b, Some(p.as_str()))))
+    fn bundle(&self, name: &str) -> Option<(PathBuf, Option<String>)> {
+        self.plugin_dirs()
+            .into_iter()
+            .find_map(|(p, d)| bundle::bundle_in(&d, name).map(|b| (b, Some(p))))
             .or_else(|| self.dirs.iter().rev().find_map(|d| bundle::bundle_in(d, name).map(|b| (b, None))))
     }
 
@@ -595,7 +647,7 @@ impl DirPacks {
     fn bundles(&self) -> Vec<(String, PathBuf)> {
         let mut seen = BTreeSet::new();
         let mut out = vec![];
-        for d in self.lookup_dirs() {
+        for d in &self.lookup_dirs() {
             for (n, b) in bundle::bundles_in(d) {
                 if seen.insert(n.clone()) {
                     out.push((n, b));
@@ -607,7 +659,7 @@ impl DirPacks {
 
     /// A bundle's flow by its full name: the definition, its text, and the plugin offering it. A
     /// flow of the old layout of the same name comes first.
-    fn bundle_flow(&self, name: &str) -> Option<(FlowDef, String, Option<&str>)> {
+    fn bundle_flow(&self, name: &str) -> Option<(FlowDef, String, Option<String>)> {
         if safe(name) && self.flow_text(name).is_some() {
             return None;
         }
@@ -675,7 +727,7 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 impl Packs for DirPacks {
     fn flows(&self) -> Vec<String> {
         let mut names = BTreeSet::new();
-        for d in self.all_dirs() {
+        for d in &self.all_dirs() {
             names.extend(flow_names(d));
         }
         if let Some(b) = &self.builtin {
@@ -712,11 +764,12 @@ impl Packs for DirPacks {
         if !safe(name) {
             return None;
         }
+        let lower = self.lookup_dirs();
         let body = self
             .top
             .as_deref()
             .into_iter()
-            .chain(self.lookup_dirs())
+            .chain(lower.iter().map(PathBuf::as_path))
             .find_map(|d| Self::part_in(d, kind, name))
             .or_else(|| {
                 self.builtin
@@ -754,7 +807,7 @@ impl Packs for DirPacks {
 
     fn parts(&self, kind: PartKind) -> Vec<String> {
         let mut names = BTreeSet::new();
-        for d in self.all_dirs() {
+        for d in &self.all_dirs() {
             names.extend(part_names(d, kind));
         }
         if let Some(b) = &self.builtin {
@@ -778,7 +831,7 @@ impl Packs for DirPacks {
                 .top
                 .as_ref()
                 .is_some_and(|t| Self::part_in(t, kind, name).is_some());
-        let shipped = self.lookup_dirs().any(|d| Self::part_in(d, kind, name).is_some())
+        let shipped = self.lookup_dirs().iter().any(|d| Self::part_in(d, kind, name).is_some())
             || self
                 .builtin
                 .as_ref()
@@ -793,13 +846,17 @@ impl Packs for DirPacks {
 
     fn part_source(&self, kind: PartKind, name: &str) -> Option<String> {
         if let Some((b, _)) = bundle::split(name) {
-            return self.bundle(b).and_then(|(_, p)| p.map(String::from));
+            return self.bundle(b).and_then(|(_, p)| p);
         }
-        self.part_plugin(kind, name).map(String::from)
+        self.part_plugin(kind, name)
     }
 
     fn writable(&self) -> bool {
         self.top.is_some()
+    }
+
+    fn set_plugins(&self, plugins: Vec<PluginPack>) {
+        DirPacks::set_plugins(self, plugins);
     }
 
     fn origin(&self, flow: &str) -> Origin {
@@ -821,9 +878,9 @@ impl Packs for DirPacks {
 
     fn source(&self, flow: &str) -> Option<String> {
         if let Some((_, _, plugin)) = self.bundle_flow(flow) {
-            return plugin.map(String::from);
+            return plugin;
         }
-        self.flow_plugin(flow).map(String::from)
+        self.flow_plugin(flow)
     }
 
     fn governed(&self, flow: &str) -> bool {
@@ -831,11 +888,7 @@ impl Packs for DirPacks {
             Some((_, _, p)) => p,
             None => self.flow_plugin(flow),
         };
-        plugin.is_some_and(|p| match self.governed.get(p) {
-            Some(None) => true,
-            Some(Some(names)) => names.contains(flow),
-            None => false,
-        })
+        plugin.is_some_and(|p| self.governs(&p).flow(flow))
     }
 
     fn governed_part(&self, kind: PartKind, name: &str) -> bool {
@@ -843,7 +896,7 @@ impl Packs for DirPacks {
             Some((b, _)) => self.bundle(b).and_then(|(_, p)| p),
             None => self.part_plugin(kind, name),
         };
-        plugin.is_some_and(|p| self.governed.contains_key(p))
+        plugin.is_some_and(|p| self.governs(&p).any())
     }
 
     /// A plugin's flow another plugin's of the same name is offered over, once a name.
@@ -1150,6 +1203,10 @@ impl ProjectPacks {
 }
 
 impl Packs for ProjectPacks {
+    fn set_plugins(&self, plugins: Vec<PluginPack>) {
+        self.base.set_plugins(plugins);
+    }
+
     fn flows(&self) -> Vec<String> {
         let own: BTreeSet<String> = self.own_names().into_iter().filter(|n| self.may_own(n)).collect();
         let bundles: BTreeSet<String> = self.own_bundles().into_iter().map(|(n, _)| n).collect();
@@ -1752,6 +1809,57 @@ mod plugin_tests {
         assert!(!p.governed("beta-own"));
         assert_eq!(p.flow("beta-own").unwrap().0.title, "The project's");
     }
+    /// The plugin layer is replaced whole while the packs are in use, what each plugin governs
+    /// with it: a project over them sees the change at once.
+    #[test]
+    fn the_plugin_layer_is_replaced_while_in_use_governed_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = Arc::new(layered(tmp.path()));
+        let base: Arc<dyn Packs> = dir.clone();
+        let root = tmp.path().join("project");
+        let layout = ProjectLayout::new(".harnix", "/state/worktrees", "harnix/flow");
+        let own = project_pack_dir(&root, &layout);
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("shared.yaml"), flow("shared", "The project's")).unwrap();
+        let p = ProjectPacks::new(base.clone(), &root, &layout, true);
+        assert_eq!(p.flow("shared").unwrap().0.title, "The project's");
+        let names = |d: &DirPacks| d.plugin_list().into_iter().map(|p| p.name).collect::<Vec<_>>();
+        assert_eq!(names(&dir), ["alpha", "beta"]);
+
+        // beta again, now governing `shared`; alpha gone: through the trait, as a host calls it.
+        let governed: Governed = serde_json::from_value(serde_json::json!(["shared"])).unwrap();
+        p.set_plugins(vec![PluginPack::new("beta", tmp.path().join("beta")).governed(governed)]);
+        assert_eq!(names(&dir), ["beta"]);
+        assert!(p.governed("shared") && !p.governed("beta-own"));
+        assert_eq!(p.flow("shared").unwrap().0.title, "Beta's");
+        assert!(p.withheld_flows().contains(&("shared".to_string(), Withheld::Governed)));
+        assert!(dir.shadowed().is_empty());
+        assert_eq!(p.flow("both").unwrap().0.title, "Beta's");
+
+        // A name given twice keeps the last; none at all takes every plugin's off offer.
+        base.set_plugins(vec![
+            PluginPack::new("beta", tmp.path().join("beta")).governed(Governed::All),
+            PluginPack::new("beta", tmp.path().join("beta")),
+        ]);
+        assert!(!p.governed("shared"));
+        assert_eq!(p.flow("shared").unwrap().0.title, "The project's");
+        base.set_plugins(vec![]);
+        assert!(dir.plugin_list().is_empty());
+        assert!(p.flow("beta-own").is_none());
+        assert_eq!((p.origin("base"), p.source("base")), (Origin::Builtin, None));
+    }
+
+    /// A host's manifest writes what is governed as `false`, `true` or a list of flow names.
+    #[test]
+    fn governed_reads_as_a_manifest_writes_it() {
+        let read = |v: serde_json::Value| serde_json::from_value::<Governed>(v).unwrap();
+        assert_eq!(read(serde_json::json!(false)), Governed::No);
+        assert_eq!(read(serde_json::json!(true)), Governed::All);
+        assert_eq!(read(serde_json::json!(["a", "b"])), Governed::Only(["a".to_string(), "b".to_string()].into()));
+        assert!(serde_json::from_value::<Governed>(serde_json::json!("all")).is_err());
+        assert_eq!(serde_json::to_value(Governed::All).unwrap(), serde_json::json!(true));
+    }
+
     /// A run of a governed flow is marked so, and no station of it is forced.
     #[tokio::test]
     async fn a_run_of_a_governed_flow_cannot_be_forced() {

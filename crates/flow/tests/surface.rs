@@ -47,6 +47,7 @@ const TRAITS: &[(&str, &str)] = &[
     ("Packs::save_part", "fnsave_part(&self,_kind:PartKind,_name:&str,_text:&str)->Result<String,String> = default"),
     ("Packs::delete_part", "fndelete_part(&self,_kind:PartKind,_name:&str)->Result<(),String> = default"),
     ("Packs::project", "fnproject(&self,_root:&str)->Option<std::sync::Arc<dynPacks>> = default"),
+    ("Packs::set_plugins", "fnset_plugins(&self,_plugins:Vec<PluginPack>) = default"),
     ("Packs::withheld_flows", "fnwithheld_flows(&self)->Vec<(String,Withheld)> = default"),
     ("Packs::governed", "fngoverned(&self,_flow:&str)->bool = default"),
     ("Packs::governed_part", "fngoverned_part(&self,_kind:PartKind,_name:&str)->bool = default"),
@@ -137,6 +138,12 @@ const TYPES: &[(&str, &str)] = &[
     ("Withheld::Unreadable", ""),
     ("Withheld::Shadowed", ""),
     ("Withheld::Governed", ""),
+    ("PluginPack.name", "String"),
+    ("PluginPack.dir", "std::path::PathBuf"),
+    ("PluginPack.governed", "Governed"),
+    ("Governed::No", ""),
+    ("Governed::All", ""),
+    ("Governed::Only", "(BTreeSet<String>)"),
 ];
 
 /// What `lib.rs` offers at the root: each re-exported name with the module it comes from, the
@@ -217,6 +224,7 @@ const EXPORTS: &[(&str, &str)] = &[
     ("GateResult", "kernel::host"),
     ("Approvals", "kernel::host"),
     ("Gates", "kernel::host"),
+    ("Governed", "kernel::host"),
     ("ManualClock", "kernel::host"),
     ("NoTools", "kernel::host"),
     ("Op", "kernel::host"),
@@ -224,6 +232,7 @@ const EXPORTS: &[(&str, &str)] = &[
     ("Outcome", "kernel::host"),
     ("Packs", "kernel::host"),
     ("Placement", "kernel::host"),
+    ("PluginPack", "kernel::host"),
     ("Programs", "kernel::host"),
     ("Enforcement", "kernel::host"),
     ("Exec", "kernel::host"),
@@ -389,8 +398,10 @@ const BUILDERS: &[(&str, &str)] = &[
     ("DirPacks::writable", "fnwritable(dir:implInto<PathBuf>)->Self"),
     ("DirPacks::with_writable", "fnwith_writable(mutself,dir:implInto<PathBuf>)->Self"),
     ("DirPacks::with_builtin", "fnwith_builtin(mutself,packs:MemPacks)->Self"),
-    ("DirPacks::with_plugin", "fnwith_plugin(mutself,name:implInto<String>,dir:implInto<PathBuf>)->Self"),
-    ("DirPacks::with_governed", "fnwith_governed(mutself,plugin:implInto<String>,flows:Option<Vec<String>>)->Self"),
+    ("DirPacks::with_plugin", "fnwith_plugin(self,name:implInto<String>,dir:implInto<PathBuf>)->Self"),
+    ("DirPacks::with_governed", "fnwith_governed(self,plugin:implInto<String>,flows:Option<Vec<String>>)->Self"),
+    ("DirPacks::set_plugins", "fnset_plugins(&self,plugins:Vec<PluginPack>)"),
+    ("DirPacks::plugin_list", "fnplugin_list(&self)->Vec<PluginPack>"),
     ("DirPacks::with_catalog", "fnwith_catalog(mutself,catalog:Catalog)->Self"),
     ("DirPacks::shadowed", "fnshadowed(&self)->Vec<Shadowing>"),
     ("DirPacks::writable_dir", "fnwritable_dir(&self)->Option<&Path>"),
@@ -758,7 +769,7 @@ fn fields(fields: &syn::Fields) -> String {
 }
 
 fn types() -> Vec<(String, String)> {
-    types_in(HOST, &["StoreError", "ChangeSet", "Event", "WorkItem", "Outcome", "Op", "Origin", "Withheld"])
+    types_in(HOST, &["StoreError", "ChangeSet", "Event", "WorkItem", "Outcome", "Op", "Origin", "Withheld", "PluginPack", "Governed"])
 }
 
 /// The public fields and variants of the named structs and enums in `file`; a struct marked

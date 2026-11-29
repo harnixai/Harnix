@@ -412,6 +412,12 @@ async fn a_run_of_a_plugins_flow_outlives_the_plugin() {
     };
     reviewed(1).await;
 
+    // The host replaces the plugin layer while the packs are in use, through the catalog's packs.
+    engine.packs().set_plugins(vec![]);
+    assert!(!engine.packs().flows().contains(&"plugged".to_string()));
+    engine.packs().set_plugins(vec![PluginPack::new("acme", &plugin)]);
+    assert_eq!(engine.packs().source("plugged").as_deref(), Some("acme"));
+
     // The plugin goes.
     std::fs::remove_dir_all(&plugin).unwrap();
     assert!(!engine.packs().flows().contains(&"plugged".to_string()));
