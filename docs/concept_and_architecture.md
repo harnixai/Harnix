@@ -750,12 +750,12 @@ fn main() -> anyhow::Result<()> {
 | `engine.control` | 改任何会话的内部：后台任务、在它下面起子 Agent（`startAgent`）、消息、压缩、清空、模型、名字、目标；读、改项目的信任 | ✔ | | flow（给它开的会话改名、起子 Agent 站的子 Agent）、schedule（删模型建的定时）、harnix-app（项目信任，可选）、observability（替人停后台任务、改写或去掉人说的话，可选） |
 | `engine.config.read` / `engine.config.write` | 读 / 写引擎设置与 provider；后者含重读设置、交给继承 provider 的实例 | ✔ | | settings · settings |
 | `engine.plugins` | Agix 插件的装、卸、启停、重读 | ✔ | | plugins、packages |
-| `engine.functions` | 调 Agix 插件的 `[[function]]`（`engine.plugin.call`）：在一个会话的环境里、走它整条工具管线，算宿主的调用；每次都进时间线 | ✔ | | packages（包调自己 A 部分的函数）、flow（命令门禁）、devtools |
-| `engine.exec` | 在引擎的沙箱里跑宿主自己的命令（`engine.exec.run`）：不经模型、不问权限、不进会话，可写的目录与联网由调用方声明；每次都进时间线。只有产品在进程内起的引擎有（自述里有 `host_exec`） | ✔ | | —（标准装配里谁都没有） |
+| `engine.functions` | 调 Agix 插件的 `[[function]]`（`engine.plugin.call`）：在一个会话的环境里、走它整条工具管线，算宿主的调用；每次都进时间线 | ✔ | | packages（包调自己 A 部分的函数）、flow、devtools |
+| `engine.exec` | 在引擎的沙箱里跑宿主自己的命令（`engine.exec.run`）：不经模型、不问权限、不进会话，可写的目录与联网由调用方声明；每次都进时间线。只有产品在进程内起的引擎有（自述里有 `host_exec`） | ✔ | | flow（命令门禁、plan、`flow.exec`） |
 | `sessions.observe` | 收到中枢对每个会话每一轮、每件任务的记录：名字、次数、用量、耗时，**不含说了什么**（§5.5） | ✔ | | metrics、packages（告诉包自己 space 的一轮怎么结束）、devtools |
 | `engine.export` | 导出、导入会话 | ✔ | | harnix-app |
 | `engine.mcp` | 在引擎的任一层加、改、删、停用 MCP 服务器，重连它，登录远端的 | ✔ | | settings（可选） |
-| `engine.mcp.call` | 以宿主的名义调引擎 MCP 服务器的工具（`engine.mcp.callTool`）：不在任何一轮里，走会话或项目与场景的工具管线，会话要问的视同允许；每次都进时间线 | ✔ | | —（标准装配里谁都没有） |
+| `engine.mcp.call` | 以宿主的名义调引擎 MCP 服务器的工具（`engine.mcp.callTool`）：不在任何一轮里，走会话或项目与场景的工具管线，会话要问的视同允许；每次都进时间线 | ✔ | | flow（`via: mcp` 的确认） |
 | `recordings.read` · `transcripts.read` | 录像与用量的读者 · 转录的读者；都经引擎的协议读（`session.calls`、`call`、`callBlob`、`search`），每台实例各有一套，实例连不上读者返回 `Unavailable` | ✔ | | observability · harnix-app |
 | `recordings.rerun` | 录像里的一次调用改了系统块或删了消息后重发给真实 provider，看新旧回答的差异（`engine.session.rerunCall`）；不写录像、不改会话 | ✔ | | devtools（只在开发用的 profile 里） |
 | `process.observe` | 版本、运行时长、内存、线程、已连接的客户端；各扩展的日志 | ✔ | | observability（可选） |
@@ -979,10 +979,9 @@ Harnix 自己的二进制 `harnix` 链了它。它被授予 `engine.inspect`、`
 
 **分层**：流程的内核不建会话、不碰磁盘、不知道谁是用户——存储、授权、应用的程序与检查都由应用以 trait 交进来，
 所以同一个内核也跑在试运行的沙箱里（外面的一切模拟）。派工器把内核交出的工作项做掉，它认识的会话只有 trait `SessionHost`
-（开、看帧、发消息、打断、答权限，以及在主会话下起、停子 Agent：`start_agent`）；库自己不跑流程的命令、不出网：命令门禁的命令由宿主的 `Commands` 跑，钩子由宿主的
-`HookTransport` 投。Harnix 把命令交给引擎——扩展的 Agent 部分是一个 Agix 插件 `harnix-flow`，只有一个给宿主调的函数
-`harnix-flow.command`，经 `engine.plugin.call` 在引擎的沙箱里、按引擎与项目的权限跑 Bash；引擎一次调用至多 600 秒，门禁的时限至多也是 600 秒，
-所以每个命令门禁都经引擎跑。内核、派工器连同存储、流程包、试运行是一个单独的库 `harnix-flow`（`crates/flow`），
+（开、看帧、发消息、打断、答权限，以及在主会话下起、停子 Agent：`start_agent`）；库自己不起进程、不出网：命令门禁、`plan` 的 run、包脚本的 `flow.exec` 都经宿主的 `Exec` 起，钩子由宿主的
+`HookTransport` 投。Harnix 的 `Exec` 是引擎的 `exec.run`：宿主自己的命令在引擎的沙箱里跑，不经模型、不问权限、不进会话，档位
+（只读，或可写的目录）与网络由库按门禁与包的声明定，环境不继承，应用的密钥不给。内核、派工器连同存储、流程包、试运行是一个单独的库 `harnix-flow`（`crates/flow`），
 不链 Harnix 也不链 Agix，别的宿主可以整个拷走，拿按脚本答话的 `ScriptedHost` 与一致性测试 `harnix_flow::conformance` 单独验证
 （[嵌入指南](../crates/flow/docs/embed.zh-CN.md)）。库写在项目里的东西放哪由宿主以 `ProjectLayout` 交进来，库里不写死目录名。
 扩展那一层是 Harnix 的宿主：用中枢实现 `SessionHost`、原生工具（`flow_submit`、

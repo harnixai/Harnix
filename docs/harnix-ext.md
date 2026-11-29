@@ -979,7 +979,7 @@ harnix::{App, AppBuilder, ExtensionSlot, ExtensionStatus, HARNIX_VERSION, SHUTDO
 | `.run()` | 跑起来，`anyhow::Result<()>` |
 
 `harnix::first_party` 里还有每个第一方扩展的类型（`HarnixApp`、`Settings`、`Plugins`、`Observability`、`Devices`、`Metrics`，以及按 feature 的 `Flow`（连同整个 `flow` 模块）、`Packages`、`Schedules`、`Devtools`）
-与它们的授予常量（`PACKAGES_GRANTS`：`extensions.manage`、`engine.plugins`、`engine.functions`、`sessions.observe`；`FLOW_GRANTS`：`engine.control`、`engine.inspect`、`engine.functions`；`SCHEDULE_GRANTS`；`DEVTOOLS_GRANTS`：`engine.inspect`、`engine.functions`、`sessions.observe`）：产品要自己挑几个、或调整配置时，各用它的类型。
+与它们的授予常量（`PACKAGES_GRANTS`：`extensions.manage`、`engine.plugins`、`engine.functions`、`sessions.observe`；`FLOW_GRANTS`：`engine.control`、`engine.inspect`、`engine.functions`、`engine.exec`、`engine.mcp.call`；`SCHEDULE_GRANTS`；`DEVTOOLS_GRANTS`：`engine.inspect`、`engine.functions`、`sessions.observe`）：产品要自己挑几个、或调整配置时，各用它的类型。
 
 ### 17.2 `trait Extension`
 
@@ -1078,12 +1078,12 @@ pub trait Extension: Send + Sync + 'static {
 | `engine.control` | 改任何会话的内部：`stopTask`、`messageTask`、`startAgent`（在一个会话下由宿主起一个子 Agent，花它的账、在它的权限下干活，每次都记进时间线）、`dropMessages`、`editMessage`、`compact`、`clear`、`setModel`、`setPermissionMode`、`rename`、`setGoal`、`updateGoal`；读、改项目的信任：`engine.project.status`、`engine.project.trust`；删引擎里模型建的定时 `engine.schedule.delete` | ✔ | | flow、harnix-app（项目信任，可选）、schedule（可选）、observability（替人停后台任务、改写或去掉人说的话：`stopTask`、`editMessage`、`dropMessages`，可选） |
 | `engine.config.read` / `engine.config.write` | 读 / 写引擎设置与 provider；后者含 `engine.config.reload`、`harnix.instances.inheritProviders`、宿主服务 `ProviderKeyStore` 与 `SettingsTiers`（§17.8） | ✔ | | settings、packages（写，可选） |
 | `engine.plugins` | Agix 插件的装、卸、启停、重读；往实例里放 skill | ✔ | | plugins、packages |
-| `engine.functions` | 调 Agix 插件的函数（`engine.plugin.call` / `cancel`）：在一个会话的环境里跑、走它整条工具管线，算宿主的调用（会话要问的视同允许，deny 与 plan 照拦）；每次调用都记进时间线。列出函数（`engine.plugin.functions`）不要它 | ✔ | | packages、flow（命令门禁）、devtools |
-| `engine.exec` | 在引擎的沙箱里跑宿主自己的命令（`engine.exec.run` / `cancel`）：不经模型、不问权限、不进会话，与 `Bash` 同一套沙箱（缺省只读、断网、最小环境；可写的目录、联网、追加的拒读由调用方声明），时限至多 30 分钟；每次运行都记进时间线。只有产品自己在进程内起的引擎有它（引擎的自述 `capabilities` 里有 `host_exec`）；派生或连上的 daemon、扩展进程自己的引擎答没有这个方法 | ✔ | | —（标准装配里谁都没有） |
+| `engine.functions` | 调 Agix 插件的函数（`engine.plugin.call` / `cancel`）：在一个会话的环境里跑、走它整条工具管线，算宿主的调用（会话要问的视同允许，deny 与 plan 照拦）；每次调用都记进时间线。列出函数（`engine.plugin.functions`）不要它 | ✔ | | packages、flow、devtools |
+| `engine.exec` | 在引擎的沙箱里跑宿主自己的命令（`engine.exec.run` / `cancel`）：不经模型、不问权限、不进会话，与 `Bash` 同一套沙箱（缺省只读、断网、最小环境；可写的目录、联网、追加的拒读由调用方声明），时限至多 30 分钟；每次运行都记进时间线。只有产品自己在进程内起的引擎有它（引擎的自述 `capabilities` 里有 `host_exec`）；派生或连上的 daemon、扩展进程自己的引擎答没有这个方法 | ✔ | | flow（命令门禁、plan、`flow.exec`） |
 | `sessions.observe` | 收到每个会话每一轮结束、每件任务完成时中枢的记录（`ExtensionContext::turns()`，§17.5）：工具名、次数、用量、耗时、模型与 provider、项目路径，**不含说了什么** | ✔ | | metrics、packages（告诉包自己 space 的一轮怎么结束）、devtools |
 | `engine.export` | `engine.session.export`、`harnix.session.import` | ✔ | | harnix-app |
 | `engine.mcp` | 引擎的 MCP 服务器与登录：`engine.mcp.addServer`、`updateServer`、`removeServer`、`setEnabled`（写 `tier` 指的那一层）、`reconnect`、`auth.start / complete / cancel / logout` | ✔ | | settings（可选） |
-| `engine.mcp.call` | 以宿主的名义列出、调用引擎 MCP 服务器的工具（`engine.mcp.tools`、`callTool`、`cancel`）：不在任何一轮里、不进对话，走一个会话（给 `session_id`）或一对项目与场景的整条工具管线，会话要问的视同允许，deny 规则与 plan 模式照拦；每次调用都记进时间线。只在编进 MCP 模块的引擎上有（自述 `capabilities` 里有 `mcp_call`） | ✔ | | —（标准装配里谁都没有） |
+| `engine.mcp.call` | 以宿主的名义列出、调用引擎 MCP 服务器的工具（`engine.mcp.tools`、`callTool`、`cancel`）：不在任何一轮里、不进对话，走一个会话（给 `session_id`）或一对项目与场景的整条工具管线，会话要问的视同允许，deny 规则与 plan 模式照拦；每次调用都记进时间线。只在编进 MCP 模块的引擎上有（自述 `capabilities` 里有 `mcp_call`） | ✔ | | flow（`via: mcp` 的确认） |
 | `recordings.read` · `transcripts.read` | 录像与用量的读者 · 转录的读者；都经引擎的协议读（`session.calls`、`call`、`callBlob`、`search`），每台实例各有一套，实例连不上读者返回 `Unavailable` | ✔ | | observability · harnix-app |
 | `recordings.rerun` | `engine.session.rerunCall`：录像里的一次调用换掉或去掉系统块、删掉消息后重发给真实 provider，答新应答与差异；不写录像、不改会话、不计入会话的花费，花 provider 的钱，整段系统提示词都发出去。回放照旧是进程的决定，不因它放开 | ✔ | | devtools（只在 `[dev] devtools = true` 时有） |
 | `process.observe` | 版本、运行时长、内存、线程、已连接的客户端；各扩展的日志 | ✔ | | observability（可选） |
@@ -1910,7 +1910,7 @@ r.register("conversation.view", {
 
 ## 23. 流程：`harnix-flow`、`harnix-ext-flow`、`@harnix/flow`
 
-可选的第一方扩展：产品自己列进去才有（`harnix::first_party::standard_with_flow(Flow::builder()….build())`，授予 `FLOW_GRANTS`：`engine.control`、`engine.inspect`、`engine.functions`）；
+可选的第一方扩展：产品自己列进去才有（`harnix::first_party::standard_with_flow(Flow::builder()….build())`，授予 `FLOW_GRANTS`：`engine.control`、`engine.inspect`、`engine.functions`、`engine.exec`、`engine.mcp.call`）；
 Harnix 自己的二进制注册了它（`crates/cli/src/main.rs`）。
 对象与写法（站、执行者、出口条件、规则、策略与权限、门禁、钩子……）见流程指南 `crates/flow/docs/guide.zh-CN.md`
 （流程 space 右栏的「参考」就是它，`flow.guide {lang}` 也给它）。
@@ -1933,29 +1933,27 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | `.ensure_ms(ms)` | 站的模板实例等它 ready 的上限，缺省 60000，至少 1000 |
 | `.programs(impl Programs)` / `.tools(impl Tools)` / `.gates(impl Gates)` | 应用的程序（`kind: program`）、只读工具（`tool` 门禁）、检查（`host` 门禁，名字也要进目录） |
 | `.lease_ms(ms)` / `.tick_ms(ms)` | 扩展自己执行工作项时持的租约（干活时续），缺省 600000、至少 1000；多久找一次过期的租约，缺省 1000、至少 50 |
-| `.command_gates(bool)` | 让 `command` 门禁跑命令（缺省关）：经引擎，在它的沙箱里、按它与项目的权限（扩展的 Agix 插件 `harnix-flow` 的函数 `harnix-flow.command`，`engine.plugin.call`）；引擎一次调用至多 600 秒（`ENGINE_CALL_LIMIT`），门禁的时限至多也是 600 秒，所以都经引擎 |
+| `.command_gates(bool)` | 让项目与包定义的进程跑（缺省关）：`command` 门禁、`plan` 的 run、包脚本的 `flow.exec`。每个都经引擎的 `exec.run`（`engine.exec.run`，`HarnixExec`）在引擎的沙箱里跑：不经模型、不问权限、不进会话；档位由库定（缺省只读、断网，门禁声明了 `writable`、`network` 才放开），环境是引擎的最小环境加请求点名的变量，至多 30 分钟 |
+| `.exec(Arc<dyn Exec>)` / `.exec_unconfined(bool)` | 换掉起进程的地方（应用自己的隔离、测试）；沙箱在这台机器上兜不住时（Linux 没有 `bwrap`）照样在沙箱外跑，缺省拒绝 |
+| `.env_deny(…)` | 不论门禁、包点名什么，都不给进程的变量；缺省 `ENV_DENY`（`*_API_KEY`、`*_AUTH_TOKEN`、`ANTHROPIC_*`、`CLAUDE_*`、`HARNIX_CREDENTIAL_*` 等）。`*` 结尾是前缀，`*` 开头是后缀 |
+| `.artifacts_dir(Option<…>)` | 项目里的制品目录：包的运行（`<目录>/runs/<run>/`）与包的数据（`<目录>/<包>/`）放这里；缺省产品 id（`harnix/`），`None` 不要。运行的提交以 `<产品名> run` 开头 |
 | `.hook_transport(Arc<dyn HookTransport>)` | 钩子的 webhook 怎么发出：缺省 `HarnixWebhooks`；应用自己的出网策略（只许哪些主机、代理、自己的队列，或者干脆不发）就是这里给的一个 transport |
 | `.guarded_tools(…)` | 受限工具：没有权限说话时由流程的执行语义 `guard` 定（`auto`，缺省：在项目里放行；`strict`：拒绝），缺省引擎的 shell、文件编辑、notebook、解释器 |
 | `.authorizer(impl Authorizer)` | 谁能做什么（确认、认领、交付、编辑流程……，以及 `flow-author` 的工具读流程、读运行、试运行），`who` 交给它解释 |
 | `.space(id)` | 流程会话所在的 space，缺省 `flow` |
 | `.recording(…)` / `.main_recording(…)` / `.conversation_recording(…)` | 回放时工作项的会话、主会话、流程会话用哪份录像（只在 `--replay-dir` 下有意义） |
 
-**flow 的 Agent 部分。** `harnix-ext-flow` 也是三个部分的扩展：B 是上面的一切，C 是 `@harnix/flow` 的界面，A 是它用
-`r.engine().agent_package(…)` 带上的 Agix 插件 `harnix-flow`（`harnix_ext_flow::module::agent_package`），装在 `main` 上，只有一个
-`[[function]]`：`harnix-flow.command`。命令门禁由 B 经 `engine.plugin.call` 调它（不带会话，用 `cwd` 指门禁的目录；`writes: true`；
-这次调用的 `permission_rules` 只放行 Bash），函数用 `tools.Bash` 跑扩展拼好的命令行——命令在子 shell 里经 `env -i … sh -c` 跑，只带运行的变量与
-`PATH`、`HOME` 这几个基本的环境变量（引擎的 Bash 继承应用的环境，应用的密钥不给门禁），最后打印它的退出码——所以命令在引擎的沙箱里、按引擎与项目的规则跑：deny 照拦，要问人的直接失败（宿主的调用没人替它答）。
-所以清单要 `engine.functions`。A 里只有这一样，因为别的都不该进去：函数不进模型的工具表，所以「A 作用于实例的每个会话」对它无碍；
+**flow 没有 Agent 部分。** `harnix-ext-flow` 是 B 与 C（`@harnix/flow` 的界面）两个部分：进程经引擎的 `exec.run` 跑，不要插件；
 `/flow` 要回调 `flow.start`，是 Agix 调 Harnix，留在前端；规则与协议层是按运行钉住的动态文本，留在协议层；子 Agent 站用用户写的
-`agent_type`，不另加；写流程的指南已有 `flow_guide` 工具，做成 skill 会进实例的每个会话。引擎一次调用至多 600 秒
-（`ENGINE_CALL_LIMIT`，`plugin_call_long`），门禁的时限缺省 600 秒、至多 600 秒（流程校验拦更长的），所以每个命令门禁都经引擎跑，
-没有在扩展进程里另跑的分支。
+`agent_type`，不另加；写流程的指南已有 `flow_guide` 工具，做成 skill 会进实例的每个会话。清单要 `engine.control`、`engine.inspect`、
+`engine.functions`、`engine.exec`（进程）与 `engine.mcp.call`（`via: mcp` 的确认调审批系统的 MCP 工具）。
 
 **Agix 插件带的流程包。** 插件在自己的 `plugin.toml` 里写引擎不读的 `x-` 段：
 
 ```toml
 [x-harnix-flows]
 dir = "flows"        # 相对插件根目录；下面是通常的流程包布局（flows/、skills/、rules/、policies/ …，同 DirPacks 读的）
+governed = true      # 或流程名的列表；缺省 false：受管的流程项目里同名的盖不住、不能另存覆盖、运行不能强制放行
 ```
 
 流程扩展启动时问引擎 `engine.plugin.list`（不需要另外的授权），对每个启用的插件从它的 `root` 读这一段，用
