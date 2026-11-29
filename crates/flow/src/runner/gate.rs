@@ -255,8 +255,36 @@ pub(crate) fn granted(mut req: crate::ExecRequest, (dirs, network): (Vec<std::pa
     req
 }
 
+/// The seconds a gate asks for as this host runs them: no longer than its execution service lets
+/// one process run ([`Exec::max_timeout`](crate::Exec::max_timeout)); and, when that cut them, the
+/// warning the gate's result carries, so that a definition asking for more is not cut silently.
+pub(crate) fn host_seconds(rn: &Runner, asked: u64) -> (u64, Option<crate::Finding>) {
+    match rn.exec().and_then(|e| e.max_timeout()).map(|d| d.as_secs().max(1)) {
+        Some(max) if asked > max => {
+            let mut f = crate::Finding::new(
+                "timeout_seconds",
+                format!("timeout_seconds is {asked}, more than this application lets one process run: it had {max}s"),
+            );
+            f.severity = crate::kernel::run::Severity::Warn;
+            (max, Some(f))
+        }
+        _ => (asked, None),
+    }
+}
+
+/// `r` with the warning [`host_seconds`] gave, if it gave one.
+pub(crate) fn noting(mut r: GateResult, capped: Option<crate::Finding>) -> GateResult {
+    r.findings.extend(capped);
+    r
+}
+
 /// [`command_gate`] at a site, command gates allowed.
 pub(crate) async fn command_at(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, audit: &super::exec::Audit) -> GateResult {
+    let (seconds, capped) = host_seconds(rn, g.timeout_seconds());
+    noting(command_for(rn, g, site, audit, seconds).await, capped)
+}
+
+async fn command_for(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, audit: &super::exec::Audit, seconds: u64) -> GateResult {
     let fail = GateResult::errored;
     let Some(exec) = rn.exec() else { return fail(format!("gate {}: {}", g.name, super::NO_EXEC)) };
     let Some(command) = g.command.clone().filter(|c| !c.trim().is_empty()) else {
@@ -289,9 +317,9 @@ pub(crate) async fn command_at(rn: &Runner, g: &crate::GateDef, site: &GateSite<
         Ok(a) => a,
         Err(e) => return fail(format!("gate {}: {e}", g.name)),
     };
-    let req = granted(gate_request(rn, vec!["sh".into(), "-c".into(), command.clone()], cwd, g, site, &context_file, &context, g.timeout_seconds()), access);
+    let req = granted(gate_request(rn, vec!["sh".into(), "-c".into(), command.clone()], cwd, g, site, &context_file, &context, seconds), access);
     let (o, e, code) = match super::exec::run_audited(exec.as_ref(), req, audit).await {
-        Ok(o) if o.timed_out => return fail(format!("`{command}` ran longer than {}s", g.timeout_seconds())),
+        Ok(o) if o.timed_out => return fail(format!("`{command}` ran longer than {seconds}s")),
         Ok(o) => (o.stdout, o.stderr, o.code),
         Err(crate::ExecError::Lost(e)) => return fail(format!("`{command}` was lost: {e}")),
         Err(crate::ExecError::NotStarted(e)) => return fail(format!("`{command}` did not start: {e}")),
@@ -856,6 +884,45 @@ mod tests {
         let (_, check, detail) = g.judged().await;
         assert_eq!(check, CheckStatus::Error);
         assert!(detail.contains("ran longer than 1s"), "{detail}");
+    }
+
+    /// A host whose execution service runs a process for at most so long: a gate asking for longer
+    /// runs that long, and its result says the time was cut, passing or not.
+    #[tokio::test]
+    async fn a_gate_asking_longer_than_the_host_runs_a_process_is_cut_and_says_so() {
+        struct Capped;
+        #[async_trait::async_trait]
+        impl crate::Exec for Capped {
+            async fn run(&self, req: crate::ExecRequest) -> Result<crate::ExecOutcome, crate::ExecError> {
+                assert_eq!(req.timeout, Duration::from_secs(1), "cut to the host's limit");
+                crate::PlainExec.run(req).await
+            }
+            fn max_timeout(&self) -> Option<Duration> {
+                Some(Duration::from_secs(1))
+            }
+        }
+        let capped = |cfg: &mut RunnerConfig| {
+            cfg.command_gates = true;
+            cfg.exec = Some(Arc::new(Capped));
+        };
+        let g = Gated::new("{name: build, kind: command, command: 'true', timeout_seconds: 5}", Arc::new(MemStore::new()), capped).await;
+        g.run_it().await;
+        let rec = g.engine.record(&g.run).await.unwrap();
+        let c = rec.stations["a"].checks.iter().find(|c| c.kind == "gate").unwrap();
+        assert_eq!(c.status, CheckStatus::Pass, "{c:?}");
+        assert_eq!(c.findings.len(), 1, "{c:?}");
+        assert_eq!(c.findings[0].severity, crate::kernel::run::Severity::Warn);
+        assert!(c.findings[0].message.contains("timeout_seconds is 5") && c.findings[0].message.contains("1s"), "{c:?}");
+        let g = Gated::new("{name: build, kind: command, command: 'sleep 30', timeout_seconds: 5}", Arc::new(MemStore::new()), capped).await;
+        g.run_it().await;
+        let (_, check, detail) = g.judged().await;
+        assert_eq!(check, CheckStatus::Error);
+        assert!(detail.contains("ran longer than 1s"), "{detail}");
+        // Within the limit: nothing to say.
+        let g = Gated::new("{name: build, kind: command, command: 'true', timeout_seconds: 1}", Arc::new(MemStore::new()), capped).await;
+        g.run_it().await;
+        let rec = g.engine.record(&g.run).await.unwrap();
+        assert!(rec.stations["a"].checks.iter().find(|c| c.kind == "gate").unwrap().findings.is_empty());
     }
 
     /// Only the variables the gate names, and never one the application denies.

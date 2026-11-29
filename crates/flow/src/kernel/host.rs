@@ -906,6 +906,13 @@ impl std::fmt::Display for ExecError {
 #[async_trait]
 pub trait Exec: Send + Sync {
     async fn run(&self, req: ExecRequest) -> Result<ExecOutcome, ExecError>;
+
+    /// The longest this backend lets one process run, when it has a limit of its own (an engine's
+    /// sandbox, say). A gate asking for longer runs this long, and its result carries a warning
+    /// that says so. `None`, the default: as long as is asked.
+    fn max_timeout(&self) -> Option<std::time::Duration> {
+        None
+    }
 }
 
 // ── time ─────────────────────────────────────────────────────────────────────

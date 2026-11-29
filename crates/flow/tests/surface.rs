@@ -65,6 +65,7 @@ const TRAITS: &[(&str, &str)] = &[
     ("Programs::run", "asyncfnrun(&self,step:&str,run:&RunRecord,item:Option<&Value>)->Result<Value,String>"),
     ("Exec", "#[async_trait]pubtraitExec:Send+Sync"),
     ("Exec::run", "asyncfnrun(&self,req:ExecRequest)->Result<ExecOutcome,ExecError>"),
+    ("Exec::max_timeout", "fnmax_timeout(&self)->Option<std::time::Duration> = default"),
     ("Clock", "pubtraitClock:Send+Sync"),
     ("Clock::now_ms", "fnnow_ms(&self)->u64"),
 ];

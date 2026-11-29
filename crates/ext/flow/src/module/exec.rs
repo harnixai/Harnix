@@ -151,6 +151,12 @@ impl Exec for HarnixExec {
             Err(e) => Err(exec_error(e)),
         }
     }
+
+    /// The engine's: a gate asking for longer (the library takes up to an hour) runs half an hour,
+    /// and its result says so.
+    fn max_timeout(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_millis(MAX_TIMEOUT_MS as u64))
+    }
 }
 
 /// Why the engine did not answer with an outcome: refused (its sandbox cannot hold the command, a
@@ -340,6 +346,7 @@ mod tests {
         assert_eq!(p["deny_read"], json!(["/other/side"]));
         assert_eq!(p["env"], json!({"PATH": "/usr/bin", "FLOW_RUN": "r-1"}));
         assert_eq!((p["timeout_ms"].as_u64(), p["allow_unconfined"].as_bool()), (Some(1_800_000), Some(false)));
+        assert_eq!(exec.max_timeout(), Some(Duration::from_secs(1800)), "what a gate is told it was cut to");
         assert_eq!(p["max_output_bytes"], json!(MAX_OUTPUT));
         assert!(p["run_id"].as_str().unwrap().starts_with("flow.exec-"), "the extension's own on a shared connection");
         assert!(p.get("stdin").is_none());

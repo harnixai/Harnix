@@ -217,7 +217,12 @@ pub(crate) fn inside(root: &Path, rel: &str, what: &str) -> Result<PathBuf, Stri
 /// still run; one that cannot start or runs out of time ends the plan with an `error`, as it
 /// ends a command gate. The gate's `timeout_seconds` is the time for all of them.
 async fn run_all(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, plan: Plan, log: &mut String, audit: &Audit) -> GateResult {
-    let budget = g.timeout_seconds();
+    let (budget, capped) = super::gate::host_seconds(rn, g.timeout_seconds());
+    super::gate::noting(runs_within(rn, g, site, plan, log, audit, budget).await, capped)
+}
+
+/// [`run_all`] in `budget` seconds: the gate's, as this host runs them.
+async fn runs_within(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, plan: Plan, log: &mut String, audit: &Audit, budget: u64) -> GateResult {
     let runs = match check(&plan, site.ws, budget) {
         Ok(r) => r,
         Err(e) => return GateResult::errored(format!("gate {}: the plan: {e}", g.name)),
