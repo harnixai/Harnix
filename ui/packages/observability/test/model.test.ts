@@ -37,7 +37,7 @@ describe("turns", () => {
       c(2, { turn_id: null, turn: 0, purpose: "title" }),
       c(3, { turn_id: "t2", turn: 1 }),
       c(4, { turn_id: "t9", turn: 7 }),
-      c(5, { turn_id: null, turn: 1, purpose: "compaction" }),
+      c(5, { turn_id: null, turn: 1, purpose: "compact" }),
       c(6, { turn_id: null, turn: 5, purpose: "memory" }),
     ];
     const groups = groupTurns(outline, calls);

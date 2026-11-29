@@ -469,7 +469,7 @@ export function turnTimeline(group: TurnGroup): TurnTimeline | null {
   let prevLoop: CallSummary | null = null;
   for (const point of points) {
     const { call } = point;
-    if (call.purpose === "compact" || call.purpose === "compaction") markers.push({ kind: "compact", x: point.x, call });
+    if (call.purpose === "compact") markers.push({ kind: "compact", x: point.x, call });
     if (point.kind === "agent") continue;
     if (prevOwn && prevOwn.provider !== call.provider) markers.push({ kind: "switch", x: point.x, call, from: prevOwn.provider });
     prevOwn = call;
