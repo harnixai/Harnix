@@ -225,13 +225,14 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
                 ` · ${c.who}`
               ) : null}
               {c.kind === "confirm" ? (
-                <ul className="hx-flow-list hx-flow-faint hx-flow-rules" data-testid={`flow-confirm-rules-${i}`}>
+                <div className="hx-flow-faint hx-flow-rules" data-testid={`flow-confirm-rules-${i}`}>
+                  {/* Lines, not a list: the exits are the list's items. */}
                   {confirmRules(c).map((r) => (
-                    <li key={r.key} data-rule={r.key}>
+                    <div key={r.key} data-rule={r.key}>
                       {t("flowui.confirm.rule." + r.key, r.vars)}
-                    </li>
+                    </div>
                   ))}
-                </ul>
+                </div>
               ) : null}
               {c.when ? (
                 <div className="hx-flow-faint" data-testid={`flow-exit-when-${i}`}>

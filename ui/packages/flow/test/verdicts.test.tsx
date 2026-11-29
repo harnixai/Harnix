@@ -194,8 +194,10 @@ describe("votes and approvals", () => {
 
   it("the definition page writes a confirm's rules and an exit's when", () => {
     panel(view({}), "sign", "definition");
-    expect([...screen.getByTestId("flow-confirm-rules-0").querySelectorAll("li")].map((li) => li.dataset.rule)).toEqual(["min", "not", "bindsDeliverables"]);
+    expect([...screen.getByTestId("flow-confirm-rules-0").querySelectorAll("[data-rule]")].map((x) => (x as HTMLElement).dataset.rule)).toEqual(["min", "not", "bindsDeliverables"]);
     expect(screen.getByTestId("flow-confirm-rules-0").textContent).toContain("At least 2 approvals");
+    // The exits stay the list's only items.
+    expect(screen.getByTestId("flow-exit").querySelectorAll("li")).toHaveLength(1);
     cleanup();
     panel(view({}), "lint", "definition");
     expect(screen.getByTestId("flow-exit-when-1").textContent).toBe("Only when lint: breaking");
