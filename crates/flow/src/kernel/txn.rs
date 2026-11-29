@@ -16,7 +16,7 @@ use super::def::{Executor, FlowDef, TaskSpec, Work};
 use super::engine::{Engine, MAX_FOREACH_ITEMS, MAX_LEASE_MS, MAX_SUBFLOW_DEPTH};
 use super::host::{ChangeSet, Event, Outcome, WorkItem};
 use super::parts::{GateKind, Pinned};
-use super::refs::{asserts_fail, context_in, resolve, station_output};
+use super::refs::{asserts_fail, resolve, station_output};
 use super::run::{
     Actor, CheckRec, CheckStatus, Correlation, History, Lease, ParentRef, RunRecord, RunStatus, StationRec,
     StationStatus, TaskRec, TaskStatus, Trigger, Workspace,
@@ -551,8 +551,7 @@ impl<'a> M<'a> {
 
     /// The run's reference context, its workspace included.
     fn ctx(&self, item: Option<&Value>, task: Option<&str>) -> Value {
-        let ws = self.eng.workspace_for(self.rec);
-        context_in(self.rec, item, task, ws.as_ref().and_then(|p| p.to_str()))
+        self.eng.context_for(self.rec, item, task)
     }
 
     fn now(&self) -> u64 {

@@ -510,13 +510,19 @@ impl BundleMeta {
     }
 }
 
+/// What a settings file's path may start from: the project's data directory, by the name the host
+/// lays it out under (`.harnix`), so that one bundle reads `.harnix/…` in one application and
+/// `.codix/…` in another.
+pub const PROJECT_DIR_REF: &str = "${project_dir}";
+
 /// A bundle's `settings`: a file of the project, read when a
 /// run starts and merged over `defaults`; the result is pinned with the run. A confirm exit refers
 /// to it as `${settings.<path>}`, its JS reads it as `flow.settings`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsDecl {
-    /// Relative to the project's root, inside it (`.harnix/governance/xforge.yaml`).
+    /// Relative to the project's root, inside it; it may start from the project's data directory
+    /// ([`PROJECT_DIR_REF`]: `${project_dir}/governance/xforge.yaml`).
     pub file: String,
     /// A mapping: what holds where the file says nothing, or where there is no file.
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -526,7 +532,10 @@ pub struct SettingsDecl {
 impl SettingsDecl {
     pub fn problems(&self) -> Vec<String> {
         let mut out = vec![];
-        if let Some(m) = settings_path_problem(&self.file) {
+        let plain = self.file.replace(PROJECT_DIR_REF, "project");
+        if plain.contains("${") {
+            out.push(format!("file {:?}: the only reference a settings file's path may hold is {PROJECT_DIR_REF}", self.file));
+        } else if let Some(m) = settings_path_problem(&plain) {
             out.push(format!("file {:?}: {m}", self.file));
         }
         if !(self.defaults.is_null() || self.defaults.is_object()) {
@@ -559,14 +568,33 @@ impl SettingsDecl {
         Ok(out)
     }
 
-    /// The settings of the project at `root` now (`None`: a run of no project, which has the
-    /// defaults). A file that is not there is no error; one that cannot be read is.
-    pub fn read(&self, root: Option<&Path>) -> Result<Value, String> {
-        let Some(root) = root else { return self.with_file(None) };
-        if let Some(m) = settings_path_problem(&self.file) {
-            return Err(format!("{}: {m}", self.file));
+    /// The file's path in the project, [`PROJECT_DIR_REF`] put in: `project_dir` is the project's
+    /// data directory by name ([`crate::ProjectLayout::dir`]). A path that refers to it where the
+    /// host lays out no project names no file.
+    pub fn path(&self, project_dir: Option<&str>) -> Result<String, String> {
+        let path = match project_dir {
+            Some(d) => self.file.replace(PROJECT_DIR_REF, d),
+            None if self.file.contains(PROJECT_DIR_REF) => {
+                return Err(format!("{}: this host lays out no project directory for {PROJECT_DIR_REF}", self.file));
+            }
+            None => self.file.clone(),
+        };
+        if path.contains("${") {
+            return Err(format!("{}: the only reference a settings file's path may hold is {PROJECT_DIR_REF}", self.file));
         }
-        match std::fs::read_to_string(root.join(&self.file)) {
+        match settings_path_problem(&path) {
+            Some(m) => Err(format!("{}: {m}", self.file)),
+            None => Ok(path),
+        }
+    }
+
+    /// The settings of the project at `root` now (`None`: a run of no project, which has the
+    /// defaults), its file found by [`SettingsDecl::path`]. A file that is not there is no error;
+    /// one that cannot be read is.
+    pub fn read(&self, root: Option<&Path>, project_dir: Option<&str>) -> Result<Value, String> {
+        let Some(root) = root else { return self.with_file(None) };
+        let path = self.path(project_dir)?;
+        match std::fs::read_to_string(root.join(&path)) {
             Ok(t) => self.with_file(Some(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.with_file(None),
             Err(e) => Err(format!("{}: {e}", self.file)),
@@ -614,11 +642,12 @@ pub fn default_settings(packs: &dyn crate::Packs, bundle: &str) -> Option<Value>
 }
 
 /// A bundle's settings in the project at `root` now: what a start pins, and what `flow.settings`
-/// is outside a run. `Ok(None)` when the bundle declares none.
-pub fn read_settings(packs: &dyn crate::Packs, bundle: &str, root: Option<&Path>) -> Result<Option<Value>, String> {
+/// is outside a run. `project_dir`: the project's data directory by name, for a file under
+/// `${project_dir}`. `Ok(None)` when the bundle declares none.
+pub fn read_settings(packs: &dyn crate::Packs, bundle: &str, root: Option<&Path>, project_dir: Option<&str>) -> Result<Option<Value>, String> {
     match meta_of(packs, bundle).and_then(|m| m.settings) {
         None => Ok(None),
-        Some(s) => s.read(root).map(Some).map_err(|e| format!("the settings of bundle {bundle}: {e}")),
+        Some(s) => s.read(root, project_dir).map(Some).map_err(|e| format!("the settings of bundle {bundle}: {e}")),
     }
 }
 

@@ -307,6 +307,19 @@ impl Engine {
         }
     }
 
+    /// The project's data directory by name, as the host lays it out (`.harnix`): `${project_dir}`,
+    /// `FLOW_PROJECT_DIR`, `flow.project.dir`. `None` when it lays out no project.
+    pub fn project_dir(&self) -> Option<&str> {
+        self.layout.as_ref().map(|l| l.dir.as_str())
+    }
+
+    /// A run's reference context ([`super::refs::context_at`]) with its workspace and the
+    /// project's data directory.
+    pub fn context_for(&self, rec: &RunRecord, item: Option<&serde_json::Value>, task: Option<&str>) -> serde_json::Value {
+        let ws = self.workspace_for(rec);
+        super::refs::context_at(rec, item, task, ws.as_ref().and_then(|p| p.to_str()), self.project_dir())
+    }
+
     /// The scenes whose sessions hand their output in with the native tool `flow_submit` (the
     /// module's wrapped `flow-*` scenes). Every other session task hands in by structured
     /// output: its station's contract is the session's `output_schema`.

@@ -1,0 +1,8 @@
+name: unclaimed
+title: 改动都在工作包的范围里
+description: >-
+  基线提交以来的每个改动（含没提交的；制品目录与项目目录不算）都落在某个工作包的路径里。
+kind: script
+script: unclaimed
+params:
+  plan: "${output_dir}/work-packages.yaml"

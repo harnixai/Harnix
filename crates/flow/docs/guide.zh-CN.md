@@ -121,7 +121,7 @@ skill 写这一站怎么做好：读什么、按什么思路做，交付物的�
 
 - `script` 门禁协议里只说"有个脚本读运行的文件"：要让会话事先知道的规矩写进门禁的 `description`（协议会带上），
   或者在 skill 里指向规矩的出处（"读 `governance/policy.yaml`"）。
-- skill 里只有 `${output_dir}` 会被换掉；别的引用照原样留着。前一站的结果靠工作项、或读它写下的文件。
+- skill 里只换目录：`${output_dir}`、包的 `${data_dir}`、子运行的 `${parent.output_dir}` 与 `${project_dir}`；别的引用照原样留着。前一站的结果靠工作项、或读它写下的文件。
 
 ### 流程包、制品与包的命令
 
@@ -138,6 +138,9 @@ skill 写这一站怎么做好：读什么、按什么思路做，交付物的�
 
 - 包的流程不写 `output_dir`：运行在应用给的目录里（`${output_dir}`），流程的长期数据在包的数据目录（`${data_dir}`）。正常结束后
   留下的制品连同 `record.json` 归档进 `${data_dir}/archive/<名>/`（`archive: {name, keep, when}`）。
+- 项目给包定的规矩（设置文件、项目自己写的脚本）放在项目目录下，目录名是应用的（这里是 `.harnix`，别的应用另有名字）：写成
+  `${project_dir}`（`settings: {file: ${project_dir}/governance/<包>.yaml}`、门禁的 `params`、skill 正文），命令门禁里是
+  `$FLOW_PROJECT_DIR`，JS 里是 `flow.project.dir`，同一个包在哪个应用里都跑得起来。
 - 站用 `deliverables: [{path, template, description}]` 声明它交的文件：协议列给会话，有骨架的进站时放好，隐含一道检查
   （都在、不空、骨架里的 `<!-- flow:template -->` 已去掉）。"写没写"不用再单写门禁。
 - 结构化的数据（增量、台账、清单）交给包的命令：`commands/<名>.js` 是 `export default function (input, flow)`，`input.args` 是参数，

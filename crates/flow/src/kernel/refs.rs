@@ -2,7 +2,9 @@
 //!
 //! Both read the same thing: a JSON context built from the run —
 //! `{run, subject, inputs, stations: {<id>: {status, round, output}}, item, task, workspace,
-//! output_dir, settings}` — `settings` the bundle's settings the run pinned when it started,
+//! output_dir, data_dir, project_dir, settings}` — `project_dir` the name of the project's data
+//! directory as the host lays it out (`.harnix`; [`crate::ProjectLayout::dir`]), relative to where
+//! the run works; `settings` the bundle's settings the run pinned when it started,
 //! so a station's `when` or a model may read the project's governance file, and an edit to
 //! that file mid-run changes neither.
 //! A reference names a path into it (`${stations.collect.output.modules}`); an
@@ -18,7 +20,7 @@ use super::def::{Assert, FlowDef, Work};
 use super::run::{RunRecord, TaskStatus};
 
 /// The roots a reference may start with.
-pub const ROOTS: &[&str] = &["run", "subject", "inputs", "stations", "item", "task", "workspace", "output_dir", "data_dir", "base_commit", "parent", "settings"];
+pub const ROOTS: &[&str] = &["run", "subject", "inputs", "stations", "item", "task", "workspace", "output_dir", "data_dir", "project_dir", "base_commit", "parent", "settings"];
 
 /// The directory a run works in under the application's workspaces (`<root>/<run>`, the run's id
 /// made safe as a name): `${workspace}`.
@@ -58,6 +60,12 @@ pub fn context(run: &RunRecord, item: Option<&Value>, task: Option<&str>) -> Val
 
 /// [`context`] with the run's workspace (`null` when the application keeps none).
 pub fn context_in(run: &RunRecord, item: Option<&Value>, task: Option<&str>, workspace: Option<&str>) -> Value {
+    context_at(run, item, task, workspace, None)
+}
+
+/// [`context_in`] with the project's data directory by name (`${project_dir}`; `null` when the
+/// host lays out no project).
+pub fn context_at(run: &RunRecord, item: Option<&Value>, task: Option<&str>, workspace: Option<&str>, project_dir: Option<&str>) -> Value {
     let stations: Map<String, Value> = run
         .stations
         .iter()
@@ -82,6 +90,7 @@ pub fn context_in(run: &RunRecord, item: Option<&Value>, task: Option<&str>, wor
         "workspace": workspace.map_or(Value::Null, |w| Value::String(w.into())),
         "output_dir": run.output_dir.as_deref().map_or(Value::Null, |d| Value::String(d.into())),
         "data_dir": run.data_dir.as_deref().map_or(Value::Null, |d| Value::String(d.into())),
+        "project_dir": project_dir.map_or(Value::Null, |d| Value::String(d.into())),
         "base_commit": run.base_commit.as_deref().map_or(Value::Null, |d| Value::String(d.into())),
         "parent": parent_of(run),
         "settings": run.parts.settings.clone().unwrap_or(Value::Null),

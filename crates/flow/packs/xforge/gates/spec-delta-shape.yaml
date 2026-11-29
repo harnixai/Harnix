@@ -1,0 +1,9 @@
+name: spec-delta-shape
+title: 规格增量的格式
+description: >-
+  spec-delta.yaml 的形状：added 要 id、title、text，modified 要 id、text，removed 是编号，三者至少一个非空。
+  关着规格基线（governance.spec=false）的项目不欠。
+kind: script
+script: spec-delta-shape
+params:
+  file: "${output_dir}/spec-delta.yaml"

@@ -612,7 +612,7 @@ impl Cx<'_> {
                 // A bundle's name: which of its flows, or the triage the model does here, in the
                 // conversation, before anything starts.
                 let routed = match engine.route(&name, &inputs, project.as_deref()).map_err(|e| format!("not started: {e}"))? {
-                    Route::Triage { bundle, skill, candidates } => return Ok(triage_answer(packs, &bundle, &skill, &candidates)),
+                    Route::Triage { bundle, skill, candidates } => return Ok(triage_answer(packs, &bundle, &skill, &candidates, engine.project_dir())),
                     Route::Flow { by, .. } => by,
                 };
                 // The reason a model gives with a bundle's name is the judgement it made by triage.
@@ -929,9 +929,13 @@ impl Cx<'_> {
 }
 
 /// What `flow_start` answers when a bundle's route needs the inputs judged: the skill to judge
-/// them by, the flows and what each takes, and what to do next. Nothing has started.
-fn triage_answer(packs: &dyn Packs, bundle: &str, skill: &str, candidates: &[RouteCandidate]) -> Value {
-    let text = packs.skill(skill).map(|(t, _)| crate::kernel::protocol::skill_body(&t)).unwrap_or_default();
+/// them by (`${project_dir}` in it put in), the flows and what each takes, and what to do next.
+/// Nothing has started.
+fn triage_answer(packs: &dyn Packs, bundle: &str, skill: &str, candidates: &[RouteCandidate], project_dir: Option<&str>) -> Value {
+    let mut text = packs.skill(skill).map(|(t, _)| crate::kernel::protocol::skill_body(&t)).unwrap_or_default();
+    if let Some(d) = project_dir {
+        text = text.replace("${project_dir}", d);
+    }
     json!({
         "started": false,
         "triage": {"bundle": bundle, "skill": skill, "text": text},
