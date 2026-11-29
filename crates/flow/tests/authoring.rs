@@ -460,3 +460,29 @@ async fn a_dry_run_takes_an_unsaved_text_and_the_sandbox_keeps_the_last_ones() {
     assert_eq!(sb.get(&run).await.unwrap_err().code(), "not_found");
     assert!(!dryrun::is_dry("draft-1") && dryrun::is_dry(&strict));
 }
+
+const ASKS: &str = r#"
+name: asks
+inputs:
+  title: {schema: {type: string, minLength: 1}}
+  risk: {schema: {enum: [low, medium]}}
+  size: {schema: {type: integer}, default: 3}
+stations:
+  - id: approve
+    exit: [{kind: confirm}]
+"#;
+
+#[tokio::test]
+async fn a_dry_run_of_a_flow_with_required_inputs_starts_on_samples_of_those_not_given() {
+    let sb = sandbox(packs().flow(ASKS));
+    // None given: each required one a sample of its schema, the default as a run has it.
+    let run = sb.start(start("asks", json!({})), me()).await.unwrap();
+    let v = sb.get(&run).await.unwrap();
+    assert_eq!(v["record"]["inputs"], json!({"title": "x", "risk": "low", "size": 3}));
+    // Those given are kept, and checked as a real run checks them.
+    let given: StartIn = serde_json::from_value(json!({"flow": "asks", "inputs": {"risk": "medium"}})).unwrap();
+    let run = sb.start(given, me()).await.unwrap();
+    assert_eq!(sb.get(&run).await.unwrap()["record"]["inputs"]["risk"], "medium");
+    let wrong: StartIn = serde_json::from_value(json!({"flow": "asks", "inputs": {"risk": "high"}})).unwrap();
+    assert!(sb.start(wrong, me()).await.is_err(), "an input given is checked");
+}

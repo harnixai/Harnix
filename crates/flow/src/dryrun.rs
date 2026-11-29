@@ -13,6 +13,7 @@
 //! | a gate | passes, unless `mocks.gates.<gate>` is `false`; gives the facts `mocks.facts.<gate>`, none when not given (an exit whose `when` reads one is then required) |
 //! | a `tool` exit | answers `mocks.tools.<tool>`, `{}` when not given |
 //! | a confirmation, an external task | waits for a person, through the same methods as a real run |
+//! | an input the start does not give | a sample of its schema ([`minimal`]): a required one too, so any flow can be tried without filling a form first |
 //! | a subflow | a child run in the sandbox |
 //!
 //! A definition that names programs, gates, tools or actions the application does not have
@@ -52,6 +53,25 @@ pub const MAX_STEPS: usize = 2000;
 /// run the sandbox has goes there.
 pub fn is_dry(run: &str) -> bool {
     run.starts_with(PREFIX)
+}
+
+/// The inputs a dry run starts with: those given, and for each input of `def` not given that has
+/// no default, a sample of its schema ([`minimal`]). A dry run tries the flow's structure with
+/// everything outside it mocked; what a run is about is one more thing to mock, not a form to fill
+/// before anything can be tried. Inputs that are given are checked as a real run checks them.
+fn sample_inputs(def: Option<FlowDef>, given: Value) -> Value {
+    let Some(def) = def else { return given };
+    let mut out = match given {
+        Value::Object(m) => m,
+        Value::Null => Map::new(),
+        other => return other,
+    };
+    for (k, d) in &def.inputs {
+        if d.default.is_none() && !out.contains_key(k) {
+            out.insert(k.clone(), minimal(&d.schema));
+        }
+    }
+    Value::Object(out)
 }
 
 /// What a dry run's outside answers.
@@ -358,6 +378,7 @@ impl Sandbox {
             base,
             extra,
         });
+        let inputs = sample_inputs(packs.flow(&flow).map(|(def, _)| def), input.inputs.clone());
         let seq = self.seq.clone();
         let store = Arc::new(Hooked::new(MemStore::new()).ids(move |flow| {
             let n = seq.fetch_add(1, Ordering::SeqCst) + 1;
@@ -376,7 +397,7 @@ impl Sandbox {
                 CreateIn {
                     flow: flow.clone(),
                     subject: input.subject.clone().unwrap_or_else(|| "dry run".into()),
-                    inputs: input.inputs.clone(),
+                    inputs,
                     title: input.title.clone(),
                     parent: None,
                     ..Default::default()
