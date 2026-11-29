@@ -1083,6 +1083,7 @@ pub trait Extension: Send + Sync + 'static {
 | `sessions.observe` | 收到每个会话每一轮结束、每件任务完成时中枢的记录（`ExtensionContext::turns()`，§17.5）：工具名、次数、用量、耗时、模型与 provider、项目路径，**不含说了什么** | ✔ | | metrics、packages（告诉包自己 space 的一轮怎么结束）、devtools |
 | `engine.export` | `engine.session.export`、`harnix.session.import` | ✔ | | harnix-app |
 | `engine.mcp` | 引擎的 MCP 服务器与登录：`engine.mcp.addServer`、`updateServer`、`removeServer`、`setEnabled`（写 `tier` 指的那一层）、`reconnect`、`auth.start / complete / cancel / logout` | ✔ | | settings（可选） |
+| `engine.mcp.call` | 以宿主的名义列出、调用引擎 MCP 服务器的工具（`engine.mcp.tools`、`callTool`、`cancel`）：不在任何一轮里、不进对话，走一个会话（给 `session_id`）或一对项目与场景的整条工具管线，会话要问的视同允许，deny 规则与 plan 模式照拦；每次调用都记进时间线。只在编进 MCP 模块的引擎上有（自述 `capabilities` 里有 `mcp_call`） | ✔ | | —（标准装配里谁都没有） |
 | `recordings.read` · `transcripts.read` | 录像与用量的读者 · 转录的读者；都经引擎的协议读（`session.calls`、`call`、`callBlob`、`search`），每台实例各有一套，实例连不上读者返回 `Unavailable` | ✔ | | observability · harnix-app |
 | `recordings.rerun` | `engine.session.rerunCall`：录像里的一次调用换掉或去掉系统块、删掉消息后重发给真实 provider，答新应答与差异；不写录像、不改会话、不计入会话的花费，花 provider 的钱，整段系统提示词都发出去。回放照旧是进程的决定，不因它放开 | ✔ | | devtools（只在 `[dev] devtools = true` 时有） |
 | `process.observe` | 版本、运行时长、内存、线程、已连接的客户端；各扩展的日志 | ✔ | | observability（可选） |
@@ -1425,6 +1426,7 @@ cookie。一帧最大 16 MiB（`MAX_FRAME_BYTES`），一次上传最大 32 MiB�
 | 　 | `engine.session.stopTask / messageTask / startAgent / dropMessages / editMessage / compact / clear / setModel / setPermissionMode / rename / setGoal / updateGoal` | `engine.control` |
 | 　 | `engine.session.rerunCall {session_id, index, generation?, edits?, provider?, model?}`（录像里的一次调用改了重发，答 `{…, response, diff}`；Agix 的 `session.rerunCall`） | `recordings.rerun`（设备永远不能） |
 | 　 | `engine.plugin.functions`（引擎里各插件的 `[[function]]`） · `engine.plugin.call / cancel`（调一个，§6.3） | 设备、扩展 · `engine.functions`（设备永远不能） |
+| 　 | `engine.mcp.tools {instance?, server?, scene?, project_root? \| session_id?}`（能调的 MCP 工具，按 server 列） · `engine.mcp.callTool {instance?, server, tool, arguments?, scene?, project_root? \| session_id?, timeout_ms?, run_id?}`（答 `{ok, is_error, content, text, structured?}` 或 `{ok: false, reached_server, error: {code, message}}`；`reached_server` 为真时不要盲目重调） · `engine.mcp.cancel {instance?, run_id}`；Agix 的同名方法，`run_id` 与 `engine.plugin.call` 的同一张表 | `engine.mcp.call`（设备永远不能） |
 | 　 | `engine.exec.run {instance?, argv, cwd, profile?, writable?, network?, env?, deny_read?, stdin?, timeout_ms?, max_output_bytes?, allow_unconfined?, run_id?}`（宿主的命令在引擎的沙箱里跑，答 `{code, signal, stdout, stderr, truncated, timed_out, cancelled, ms, enforcement, unmet}`；Agix 的 `exec.run`，引擎的自述没有 `host_exec` 时答 -32601） · `engine.exec.cancel {instance?, run_id}` | `engine.exec`（设备永远不能） |
 | 　 | `engine.project.status / trust`（项目信任；信任记在引擎的全局设置里，所以扩展的引擎上同它的设置一样拒绝） | `engine.control` |
 | 　 | `engine.schedule.list` · `engine.schedule.delete`（引擎自己的定时：模型建的，按会话、按 UTC；经这里只能读、删，建不了） | `engine.inspect` · `engine.control` |

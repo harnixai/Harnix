@@ -66,6 +66,7 @@ fn what_is_kept_in_the_timeline_is_what_changes_the_process_or_reads_a_sessions_
         "engine.project.trust",
         "engine.plugin.call",
         "engine.exec.run",
+        "engine.mcp.callTool",
         "engine.session.startAgent",
         "metrics.configure", "metrics.clear",
     ]

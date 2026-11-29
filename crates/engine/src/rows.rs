@@ -107,6 +107,15 @@ pub const PASSTHROUGH: &[PassthroughRow] = &[
     // there is no such method.
     PassthroughRow::new("engine.exec.run", Cap(caps::ENGINE_EXEC, RowScope::Open)).audited(),
     PassthroughRow::new("engine.exec.cancel", Cap(caps::ENGINE_EXEC, RowScope::Open)),
+    // An MCP server's tool called by the host, outside any turn, through the tool pipeline of a
+    // session or of a pair (project, scene) — an approval raised with a service, say. A
+    // session's asks count as answered, deny rules and plan mode still refuse, so it takes the
+    // capability; every call is kept in the timeline. Listing what can be called connects the
+    // pair's servers the way its first session would. `mcp.cancel` and `plugin.cancel` stop the
+    // same calls: a call's `run_id` is the connection's, one name space for both.
+    PassthroughRow::new("engine.mcp.tools", Cap(caps::ENGINE_MCP_CALL, RowScope::Open)),
+    PassthroughRow::new("engine.mcp.callTool", Cap(caps::ENGINE_MCP_CALL, RowScope::Open)).audited(),
+    PassthroughRow::new("engine.mcp.cancel", Cap(caps::ENGINE_MCP_CALL, RowScope::Open)),
     // A project's trust: whether its own hooks, MCP servers, looser settings, agent types and
     // skills are in force (`docs/harnix-app.md` §3). Read and written by an extension holding
     // `engine.control` — a device decides through the projects space's own methods, which say what
@@ -234,8 +243,8 @@ mod tests {
     }
 
     /// The rows an allow of is put in the timeline: the engine's settings and plugins written, a
-    /// project trusted, a sub-agent started, a function called and a command run by the host —
-    /// never a read.
+    /// project trusted, a sub-agent started, a function, a command or an MCP tool run by the host
+    /// — never a read.
     #[test]
     fn only_what_changes_settings_plugins_or_trust_is_audited() {
         let audited: BTreeSet<_> = PASSTHROUGH.iter().filter(|r| r.audited).map(|r| r.name).collect();
@@ -251,12 +260,40 @@ mod tests {
             "engine.plugin.reload",
             "engine.plugin.call",
             "engine.exec.run",
+            "engine.mcp.callTool",
             "engine.project.trust",
             "engine.session.startAgent",
         ]
         .into_iter()
         .collect();
         assert_eq!(audited, expected);
+    }
+
+    /// What runs a command, calls a function or calls an MCP tool as the host is never a
+    /// device's: each takes its capability, and nothing else asks for those.
+    #[test]
+    fn the_hosts_own_calls_are_never_a_devices() {
+        let held: Vec<_> = PASSTHROUGH
+            .iter()
+            .filter_map(|r| match &r.access {
+                Cap(cap, _) if [caps::ENGINE_EXEC, caps::ENGINE_MCP_CALL, caps::ENGINE_FUNCTIONS].contains(cap) => Some((r.name, cap.as_str())),
+                Device(_) => (r.name.starts_with("engine.exec.") || ["engine.mcp.tools", "engine.mcp.callTool", "engine.mcp.cancel", "engine.plugin.call"].contains(&r.name))
+                    .then_some((r.name, "device")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            held,
+            [
+                ("engine.plugin.call", "engine.functions"),
+                ("engine.plugin.cancel", "engine.functions"),
+                ("engine.exec.run", "engine.exec"),
+                ("engine.exec.cancel", "engine.exec"),
+                ("engine.mcp.tools", "engine.mcp.call"),
+                ("engine.mcp.callTool", "engine.mcp.call"),
+                ("engine.mcp.cancel", "engine.mcp.call"),
+            ]
+        );
     }
 
     /// A recording reaches a provider by one row alone, behind the developer's capability and for

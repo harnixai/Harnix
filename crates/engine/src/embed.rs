@@ -492,6 +492,29 @@ mod tests {
         here.shutdown().await;
     }
 
+    /// An engine built with its MCP module lets the host list and call its servers' tools: with
+    /// none configured, a pair has nothing to list, and a call to a server it has not is refused
+    /// before anything is called.
+    #[tokio::test]
+    async fn the_host_lists_and_calls_mcp_tools_where_the_build_has_mcp() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = started(dir.path()).await;
+        let identity = here.identity();
+        let has = identity.capabilities.as_array().cloned().unwrap_or_default();
+        if !crate::translate::has_mcp(&identity.modules) {
+            assert!(!has.contains(&json!(crate::MCP_CALL)), "{has:?}");
+            return here.shutdown().await;
+        }
+        assert!(has.contains(&json!(crate::MCP_CALL)), "{has:?}");
+        let ops = here.link().ops();
+        let listed = ops.passthrough(crate::translate::MCP_TOOLS, json!({"project_root": dir.path()})).await.unwrap();
+        assert_eq!(listed, json!({"servers": []}));
+        let call = json!({"server": "nobody", "tool": "t", "project_root": dir.path()});
+        let refused = ops.passthrough(crate::translate::MCP_CALL_TOOL, call).await.unwrap_err();
+        assert_eq!(refused.code, agix::rpc::codes::INVALID_PARAMS, "{refused:?}");
+        here.shutdown().await;
+    }
+
     /// An extension's agent package is written out under the data root and loaded as the host's
     /// own plugin; a start after it is gone leaves nothing of it behind.
     #[tokio::test]

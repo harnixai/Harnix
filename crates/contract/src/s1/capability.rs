@@ -117,6 +117,10 @@ pub mod caps {
     /// Export a session, and import a bundle as new sessions.
     pub const ENGINE_EXPORT: Capability = Capability::new("engine.export");
     pub const ENGINE_MCP: Capability = Capability::new("engine.mcp");
+    /// List and call the tools of the engine's MCP servers as the host (`engine.mcp.callTool`),
+    /// outside any turn: through the tool pipeline of a session, or of a pair (project, scene),
+    /// what a session would ask counting as answered.
+    pub const ENGINE_MCP_CALL: Capability = Capability::new("engine.mcp.call");
     pub const RECORDINGS_READ: Capability = Capability::new("recordings.read");
     /// Send a recorded call again to a real provider, its system blocks or messages edited, and be
     /// told how the answer differs: nothing is written, the session is not changed. A developer's,
@@ -151,6 +155,7 @@ pub mod caps {
             .native_only(),
         CapabilitySpec::new("engine.export", "导出、导入会话"),
         CapabilitySpec::new("engine.mcp", "给引擎加、改 MCP 服务器，登录远端的"),
+        CapabilitySpec::new("engine.mcp.call", "以宿主的名义列出、调用引擎 MCP 服务器的工具：不在任何一轮里，走会话（或项目与场景）的工具管线，会话要问的视同允许"),
         CapabilitySpec::new("recordings.read", "读模型调用录像与用量"),
         CapabilitySpec::new("recordings.rerun", "把录像里的一次调用改过系统块或删过消息后重发给真实 provider，看新旧回答的差异：花 provider 的钱，不写录像、不改会话")
             .native_only(),
@@ -188,6 +193,7 @@ mod tests {
             caps::ENGINE_EXEC,
             caps::ENGINE_EXPORT,
             caps::ENGINE_MCP,
+            caps::ENGINE_MCP_CALL,
             caps::RECORDINGS_READ,
             caps::RECORDINGS_RERUN,
             caps::TRANSCRIPTS_READ,

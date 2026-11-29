@@ -755,6 +755,7 @@ fn main() -> anyhow::Result<()> {
 | `sessions.observe` | 收到中枢对每个会话每一轮、每件任务的记录：名字、次数、用量、耗时，**不含说了什么**（§5.5） | ✔ | | metrics、packages（告诉包自己 space 的一轮怎么结束）、devtools |
 | `engine.export` | 导出、导入会话 | ✔ | | harnix-app |
 | `engine.mcp` | 在引擎的任一层加、改、删、停用 MCP 服务器，重连它，登录远端的 | ✔ | | settings（可选） |
+| `engine.mcp.call` | 以宿主的名义调引擎 MCP 服务器的工具（`engine.mcp.callTool`）：不在任何一轮里，走会话或项目与场景的工具管线，会话要问的视同允许；每次都进时间线 | ✔ | | —（标准装配里谁都没有） |
 | `recordings.read` · `transcripts.read` | 录像与用量的读者 · 转录的读者；都经引擎的协议读（`session.calls`、`call`、`callBlob`、`search`），每台实例各有一套，实例连不上读者返回 `Unavailable` | ✔ | | observability · harnix-app |
 | `recordings.rerun` | 录像里的一次调用改了系统块或删了消息后重发给真实 provider，看新旧回答的差异（`engine.session.rerunCall`）；不写录像、不改会话 | ✔ | | devtools（只在开发用的 profile 里） |
 | `process.observe` | 版本、运行时长、内存、线程、已连接的客户端；各扩展的日志 | ✔ | | observability（可选） |
