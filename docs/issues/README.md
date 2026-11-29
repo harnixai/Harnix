@@ -1,7 +1,7 @@
 # 下游项目提的需求
 
 在 Harnix 上做应用的项目（IPDrun、Helm、Grabix、XOps……）提的需求——缺陷、要加的能力、文档该补的地方——都在
-[GitHub issue](https://github.com/harnixai/Harnix/issues) 里记，每个项目一个标签（`ipdrun`、`helm`、`grabix`、`xops`），每条带原文与落地提交。
+[GitHub issue](https://github.com/harnixai/Harnix/issues) 里记，每个项目一个标签（`ipdrun`、`helm`、`grabix`、`codix`、`xops`），每条带原文与落地提交。
 新需求直接在 GitHub 提，用 `<项目>-NN：标题` 作标题、打上项目标签，正文的结构照已有的：类型与优先级；现象或需求（带代码位置）；
 建议（接口草图）；兼容性；验收；依赖；来源。用词照 [glossary](../glossary.md)。落地时，提交说明里写上编号（如 `ipdrun-05`）。
 
@@ -85,7 +85,24 @@
 
 | 编号 | GitHub | 标题 |
 |---|---|---|
+| codix-01 | [#66](https://github.com/harnixai/Harnix/issues/66) | 流程拆成可复用的基础库（`crates/flow`），`ext/flow` 只留 Harnix 扩展胶水 |
+| codix-02 | [#67](https://github.com/harnixai/Harnix/issues/67) | 编写与运行操作工具（flow_list … flow_release）下沉到库里，目标可显式给出 |
+| codix-03 | [#68](https://github.com/harnixai/Harnix/issues/68) | 流程包来源加一种「插件」（Origin::Plugin，只读层） |
+| codix-04 | [#69](https://github.com/harnixai/Harnix/issues/69) | 过程目录的位置由宿主指定（如 state/codix/runs），.gitignore 不跟随符号链接，worktree 可以放在项目里 |
 | codix-05 | [#70](https://github.com/harnixai/Harnix/issues/70) | 已结束的运行可以删除或归档（记录、过程目录、worktree 与分支） |
+| codix-06 | [#71](https://github.com/harnixai/Harnix/issues/71) | 门禁分 check / command / script 三类，结果统一（证据、事实，"出错"与"不过"分开），命令门禁可控地跑 |
+| codix-07 | [#72](https://github.com/harnixai/Harnix/issues/72) | 确认只能由人或外部审批完成：超时、外部审批、计票、绑定修订，受管流程不能强制放行 |
+| codix-08 | [#73](https://github.com/harnixai/Harnix/issues/73) | 交付可核实：交付记录、子 Agent 的交付先核实、子流程的 result、children 的 require，交付被接受即结束这一轮 |
+| codix-09 | [#74](https://github.com/harnixai/Harnix/issues/74) | 出口可以有条件（when）：读门禁的事实或命令步骤的输出，说不清就要，不要的也留记录 |
+| codix-10 | [#75](https://github.com/harnixai/Harnix/issues/75) | 流程包：自洽的包目录、制品与归档、制品声明、包的命令、版本要求、按运行钉住的设置、自检与建议的作业 |
+| codix-11 | [#76](https://github.com/harnixai/Harnix/issues/76) | 按包启动、选路与换路、步进、会话的建议记进运行、门禁级的回退点 |
+| codix-12 | [#77](https://github.com/harnixai/Harnix/issues/77) | 工作项：命令步骤、脚本算出的 foreach、after 先后、任务级出口 task_exit |
+| codix-13 | [#78](https://github.com/harnixai/Harnix/issues/78) | 子运行各在自己的 worktree 里：从父运行的提交分出、合回父运行的分支、互相读不到 |
+| codix-14 | [#79](https://github.com/harnixai/Harnix/issues/79) | 起进程只有一条路：经宿主的执行服务、档位按上下文定、每个进程一条记录 |
+| codix-15 | [#80](https://github.com/harnixai/Harnix/issues/80) | 库调 git 时不跑仓库配置里的程序（pager、fsmonitor、外部 diff、textconv） |
+| codix-16 | [#81](https://github.com/harnixai/Harnix/issues/81) | 运行的提交署名由宿主给；worktree 运行的归档路径按 worktree 根记 |
+| codix-17 | [#82](https://github.com/harnixai/Harnix/issues/82) | 用量按实际去的模型拆，最后一轮与被打断的一轮也算进去 |
+| codix-18 | [#83](https://github.com/harnixai/Harnix/issues/83) | 开发用的换钉：把在跑的运行换成包现在的定义，留设置与各站记录 |
 
 ## XOps
 
