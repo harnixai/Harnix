@@ -157,6 +157,7 @@ const EXPORTS: &[(&str, &str)] = &[
     ("archive", "mod"),
     ("author", "mod"),
     ("bundle", "mod"),
+    ("builtin", "mod"),
     ("conformance", "mod"),
     ("dryrun", "mod"),
     ("kernel", "mod"),

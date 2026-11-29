@@ -1,0 +1,17 @@
+name: unit-tests
+title: 项目的验证都通过
+description: >-
+  跑项目的验证脚本（项目目录下的 governance/verify.sh，项目自己写：单测、lint 这些），退出码 0 才过。项目还没写这个脚本时
+  照过并说明没有可跑的验证：新项目装上就能用，验证由人在验收时把关；写了脚本，从下一次判起就照它判。
+kind: command
+command: |
+  f="$FLOW_WORKSPACE/$FLOW_PROJECT_DIR/governance/verify.sh"
+  if [ ! -f "$f" ]; then
+    echo "项目还没有验证脚本 $FLOW_PROJECT_DIR/governance/verify.sh：没有可跑的验证，照过。写一份（跑单测、lint，退出码 0 算过），之后就照它判"
+    exit 0
+  fi
+  sh "$f"
+timeout_seconds: 600
+# 项目的验证要写构建、缓存目录（cargo 的 target/）、要联网的，在治理文件的 checks 里声明（人写、进 git）；能写的只给被 git 忽略的。
+writable: "${settings.checks.writable}"
+network: "${settings.checks.network}"

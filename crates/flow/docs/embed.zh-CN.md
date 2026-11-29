@@ -20,6 +20,7 @@ crates/flow/
   src/store.rs         MemStore、FileStore、Hooked
   src/packs.rs         MemPacks、DirPacks、ProjectPacks
   src/bundle.rs        包：bundle.yaml、包的命令、设置、作业、要求
+  src/builtin.rs       随库带的包（feature `bundles`），由 build.rs 编进来
   src/archive.rs       结束的运行的归档，读回来核对
   src/dryrun.rs        试运行：内核放在沙箱里，外面的一切都是假的
   src/wire.rs          库自己的行（DefRow、defs_list）
@@ -34,11 +35,14 @@ crates/flow/
   src/conformance.rs   每个 SessionHost 都要做到的事，对着真宿主查
   packs/examples/      一个示例流程包（example-review）：拷走库的宿主用 `MemPacks::examples()` 加载、校验、跑它
                        （内容由库自己 `include_str!`）；Harnix 把它编进应用
+  packs/xforge/        一个包：规格驱动的变更，按风险三条路径（quick、solid、major）、三条线的模型、工作包、基线；说明在它的 README.md
+  packs/xreport/       一个包：项目 git 历史的报告；说明在它的 README.md
   docs/guide.*.md      流程指南（GUIDE_EN、GUIDE_ZH 就是它）
   docs/guide/          指南的各章，`flow_guide {topic}` 整章给出（GUIDE_TOPICS）
   docs/embed.*.md      本文
   tests/               内核的测试；runner.rs（派工器对着 ScriptedHost 从头跑到尾）；conformance.rs；surface.rs、deps.rs
-                       两个守卫；golden.rs 和它在 tests/golden/ 下的金样运行
+                       两个守卫；golden.rs 和它在 tests/golden/ 下的金样运行；xforge*.rs、xreport.rs 跑 tests/fixtures/ 下的
+                       样例项目（xforge-textkit、demo）
   examples/flowctl.rs  命令行里的库：validate、schema、dry-run、run、show
   examples/demo_seed.rs  用真内核把几个演示流程跑到几种状态，写进一个 FileStore
 ```
@@ -50,7 +54,14 @@ Feature：
 | `runner` | 开 | 派工器、`ScriptedHost`、一致性套件、编写工具（`tokio-util`、`futures`；tokio 的 `macros`） |
 | `script` | 开 | 脚本门禁、`foreach` 脚本、包的命令与自检，跑在内嵌的 QuickJS 里（`rquickjs`）；隐含 `runner` |
 | `plain-exec` | 关 | `PlainExec` 与 `run_plain`：把进程当作本进程的普通子进程起，什么都不隔离（tokio 的 `process`、`io-util`）——给在本机跑流程的工具（`flowctl`）用，不给应用的会话用 |
+| `bundles` | 关 | `builtin`：`packs/` 下带 `bundle.yaml` 的包（`xforge`、`xreport`）编进来，给宿主在每个项目里提供（见下）。不多链任何东西；关着时 `build.rs` 什么都不读 |
 | `ts` | 关 | 给定义、运行记录这些类型派生 TypeScript 声明（`ts-rs`），宿主自己生成 |
+
+**挂上内置的包。** 开了 `bundles`，`builtin::write(dir)` 把每个包写进 `<dir>/<名>/`（整个目录替换：新的二进制就是新版本的包）。
+宿主建 `DirPacks` 时把 `dir` 放在最前面、最底层（`DirPacks::new([dir, …])`，在它自己的流程包目录之前）：插件或项目里同名的包
+就顶替它，项目要给某一站补几句写 `<项目>/<dir>/flows/<包>/skills/<名>/local.md`。只挂一部分、或要列出带了什么的宿主用
+`builtin::names()`、`files(name)`、`version(name)`、`write_bundle(dir, name)`。两个包在什么都没备的项目里都能跑：各自要项目备什么、
+不备时怎样，写在它的 `README.md`。它们要 `script`、给命令门禁的宿主 `Exec`、一个布局（`${project_dir}`，放数据的制品目录）。
 
 `default-features = false` 时这个 crate 只剩内核。带着缺省 feature，它也不经网络发任何东西、不起任何进程：钩子的投递是宿主的
 `HookTransport`，每个进程（命令门禁的、`plan` 的 run、`flow.exec`）是宿主的 `Exec`（§2）。`tests/deps.rs` 守着缺省构建做到这一点。
@@ -608,6 +619,8 @@ cargo run -p harnix-flow --features plain-exec --example flowctl -- show <state-
   `WorkItem::{TaskGate, Items}`、`Engine::foreach_items`、`task_gate_result`、事件 `task.checked`；`Mocks::items`、`Mocks::facts`。
 - 在 worktree 里的子运行：`WorkItem::{Fork, Join}`、`Engine::subflow_forked`、`subflow_joined`、`ForkPoint`、`ForkRec`、
   `RunRecord::base_commit`。
+- 随库带的包（feature `bundles`）：模块 `builtin`（`names`、`files`、`version`、`write`、`write_bundle`）、`packs/xforge`、
+  `packs/xreport`。
 - 包：模块 `bundle`（`BundleMeta`、`BundleRequires`、`Commands`、`CommandDecl`、`StartDef`、`SettingsDecl`、`ExecDecl`、
   `JobDecl`……、`TEMPLATE_MARK`）、`Packs::bundle_file`、`RunRecord::data_dir`、`ProjectLayout::{artifacts,
   with_artifacts_dir, artifacts_dir, run_dir, bundle_data_dir}`；包里的项目目录名 `${project_dir}`（`refs::context_at`、

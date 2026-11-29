@@ -1,0 +1,37 @@
+name: xforge
+title: XForge 开发流程
+description: >-
+  规格驱动的变更：提案与规格、接口增量，设计与工作包，按工作包实施，验证，归档并进基线。按风险选路，每条路径几条线：
+  quick 是低风险的小改动，只有开发线；solid 是常规变更，三条线：规格定了分两路，一路实现、一路只照规格写黑盒测试，合起来用测试跑实现，
+  检视线（与开发线不同的模型）只检视两路的设计；major 是高风险或跨系统的变更，先澄清，检视线检视规格侧与两路的设计、可以开到整条链，
+  检视、打回、修复、确认。
+version: 0.5.0
+# 包的设置、命令门禁的 plan、子运行在自己的 worktree 里、模型与站的开关读设置、项目目录 ${project_dir}：流程库的接口 3 起才有。
+requires: {flow_api: 3}
+flows: [quick, solid, major, line-build, line-tests]
+# 只按风险选这三条；line-build、line-tests 是 solid、major 的两路，只由它们的 fork 站起。
+start:
+  route: [quick, solid, major]
+  triage: triage
+pace: auto
+commands:
+  xspec: {read_only: [list, get, delta, check, pending, seal, help]}
+  xarch: {read_only: [modules, list, get, delta, check, pending, help]}
+  xledger: {read_only: [list, help]}
+  xpkg: {read_only: [list, verify-menu, help]}
+# 项目的治理文件（README.md §1），在项目目录（宿主给的，Harnix 是 .harnix）的 governance/ 下：启动时读、合并缺省、钉进运行，门禁与命令经 flow.settings 读，
+# 确认出口经 ${settings.review.separate}、检视站的开关经 when、每条线的模型经 ${settings.lines.<线>.model} 读。
+settings:
+  file: ${project_dir}/governance/xforge.yaml
+  defaults:
+    governance: {spec: true, interface: false}
+    review:
+      separate: false
+      # 检视点：每条路径一份，哪几处由检视线检视。solid 只有设计环节的两个、缺省开；major 缺省开设计阶段的三个；quick 没有检视线。
+      solid: {design: true, tests-design: true}
+      major: {spec: true, design: true, tests-design: true, code: false, tests: false, verify: false}
+    # 三条线的模型：build 开发线、tests 测试线、review 检视线（该与开发线不同，相同只告警）。没写的线用实例的缺省模型。
+    lines: {}
+    checks: {writable: [], network: false}
+# 自检（README.md §7）：宿主在运行之外为项目跑 scripts/doctor.js（包的自检），只读、不修。
+doctor: doctor
