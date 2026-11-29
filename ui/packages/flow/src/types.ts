@@ -152,7 +152,7 @@ export type ExitKind = ExitCond["kind"];
 /** Milliseconds since the epoch (the kernel's `Clock::now_ms`). */
 export type Millis = number;
 
-/** What a run is doing now (xops-03 §3). */
+/** What a run is doing now. */
 export type PhaseState = Phase["state"];
 
 /** The session a `session` task runs in. */
@@ -169,7 +169,7 @@ export type TaskSessionRef = string;
 
 /** A task as a run view carries it: a dry run's session task also has its `preview`. */
 export type TaskRec = TaskRecord & {
-  /** A dry run's session task: what its session would have been sent (xops-02 §5). */
+  /** A dry run's session task: what its session would have been sent. */
   preview?: TaskPreview | null;
 };
 
@@ -343,7 +343,7 @@ export interface SessionTask {
   flow?: { station: string; task: string } | null;
 }
 
-/** A sub-agent of a run's main session, as the session's events showed it (xops-03 §2). */
+/** A sub-agent of a run's main session, as the session's events showed it. */
 export interface RunAgent {
   agent_session_id: string;
   instance: string;

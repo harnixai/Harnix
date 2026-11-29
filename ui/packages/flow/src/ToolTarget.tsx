@@ -5,7 +5,7 @@
  * registers — is where the person sees what it acted on, read from the call's input: the flow
  * named in `flow` (the tool refuses if that is no longer the conversation's current flow), the name
  * and title of a flow being created, the part (skill, rule, policy, gate, hook) being written, the run (and station) a run tool acts
- * on (xops-03 §5), the flow a run is switched to, the gate tried, a bundle's command and its arguments.
+ * on, the flow a run is switched to, the gate tried, a bundle's command and its arguments.
  */
 
 import { BuiltinToolRow, useT, type ToolRowContribution } from "@harnix/react";

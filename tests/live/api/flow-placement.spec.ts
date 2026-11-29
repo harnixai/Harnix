@@ -1,6 +1,6 @@
 /**
- * Where a flow station's session runs, on which model, how it hands in and what it may do
- * (xops-02 §1–2, xops-04 §3), in `harnix-testapp`.
+ * Where a flow station's session runs, on which model, how it hands in and what it may do, in
+ * `harnix-testapp`.
  *
  * The flow module there has two templates of its own: `flow.local` (in process) and
  * `flow.remote` (a spawned daemon); both engines run Agix's harnix scene, where a session with an

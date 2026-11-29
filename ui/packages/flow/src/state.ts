@@ -1,5 +1,5 @@
 /**
- * What the flow space shows, shared by its parts, and the conversation in the middle (xops-03 §6):
+ * What the flow space shows, shared by its parts, and the conversation in the middle:
  * **what is selected is what the middle talks to.**
  *
  * - The flows tab with a flow selected: that flow's own conversation (`session {flow}`, made by
@@ -18,7 +18,7 @@
  *   a flow it becomes that flow's, and with nothing selected the flow is selected; a flow deleted
  *   under its own conversation clears the selection.
  *
- * What is selected is shown beside the conversation, in the shell's second side panel (xops-04 §7):
+ * What is selected is shown beside the conversation, in the shell's second side panel:
  * the flows tab's flow, or the runs tab's run (`detail()`); with the reference in front, what it last
  * showed. Closing that panel keeps the selection
  * (the left column still says what the context is) and leaves the middle as it is, until the next

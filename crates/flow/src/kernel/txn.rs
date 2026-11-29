@@ -651,7 +651,7 @@ impl<'a> M<'a> {
             let mut moved = false;
             for sid in &ids {
                 match self.status(sid) {
-                    // Paused: nothing new is entered (xops-03 §3).
+                    // Paused: nothing new is entered.
                     StationStatus::Pending | StationStatus::Stale if self.rec.paused.is_none() => {
                         if self
                             .def

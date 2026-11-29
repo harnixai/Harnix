@@ -117,7 +117,7 @@ pub struct Catalog {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub submit_scenes: BTreeSet<String>,
     /// The scene a run's main session is opened on when the flow's `main` names none
-    /// (xops-03 §1). Absent: a flow with tasks in the main session must name one.
+    /// Absent: a flow with tasks in the main session must name one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_scene: Option<String>,
 }
@@ -463,7 +463,7 @@ pub enum Op {
         station: String,
     },
     Cancel,
-    /// Pausing a run, or resuming it (xops-03 §3).
+    /// Pausing a run, or resuming it.
     Pause,
     Resume,
     AttachSession {

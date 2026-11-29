@@ -51,7 +51,7 @@ pub struct FlowDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 1_000_000_000))]
     pub token_budget: Option<u64>,
-    /// The run's main session — the flow's main Agent (xops-03 §1): where it goes and which
+    /// The run's main session — the flow's main Agent: where it goes and which
     /// model it talks to. Absent: the module's main scene in the module's space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main: Option<MainSession>,
@@ -251,7 +251,7 @@ impl Guard {
 }
 
 /// The run's main session: what session tasks bound to `main` and sub-agent tasks work in.
-/// The fields are a session station's placement (xops-02 §1).
+/// The fields are a session station's placement.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -411,7 +411,7 @@ impl TaskSpec {
 pub enum Executor {
     /// A session task, fed the protocol layer and the skill. Without a `scene` (and `session`
     /// absent or `main`): a turn of the run's main session, which the flow's `main` places — the
-    /// placement fields are not written then (xops-03 §1). With one: a session of its own (`new`,
+    /// placement fields are not written then. With one: a session of its own (`new`,
     /// the default then), or its key's; where it runs and on which model are optional — absent,
     /// the module's space and that space's instance, and the instance's model.
     Session {
@@ -443,7 +443,7 @@ pub enum Executor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
     },
-    /// A sub-agent of the run's main session (xops-03 §2). With a host that starts sub-agents
+    /// A sub-agent of the run's main session. With a host that starts sub-agents
     /// (`Engine::with_host_agents`) the runner starts it under the main session and it hands in
     /// by structured output, the station's contract held by the engine; otherwise the main Agent
     /// hands the task to an Agix sub-agent (its `Agent` tool) and hands the result in with
@@ -553,7 +553,7 @@ impl Executor {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SessionBinding {
-    /// The run's main session (xops-03 §1).
+    /// The run's main session.
     Main,
     /// A new session per task.
     New,

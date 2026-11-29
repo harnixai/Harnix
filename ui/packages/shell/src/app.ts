@@ -56,7 +56,7 @@ const NOTICE_QUEUE = 5;
 export type ThemeChoice = "auto" | "light" | "dark";
 
 /** The side columns' widths, as the reader dragged them: the left one, the right one, and a
- *  space's second side panel (xops-04 §7). */
+ *  space's second side panel. */
 export interface Widths {
   side: number;
   details: number;
@@ -129,7 +129,7 @@ export interface ShellState {
   detailsBySpace: Record<string, boolean>;
   /** The right column takes the centre's place too (it closes back to its own width). */
   detailsMax: boolean;
-  /** A space's second side panel takes the whole centre, per space; remembered (xops-04 §7). */
+  /** A space's second side panel takes the whole centre, per space; remembered. */
   secondaryMaxBySpace: Record<string, boolean>;
   /** The sidebar as the person left it in a wide window (⌘\ there, the toggle). */
   sidebar: "expanded" | "collapsed";

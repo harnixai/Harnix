@@ -1,5 +1,5 @@
 /**
- * The flow space's right column (xops-03 §6): it shows, it does not edit a definition — that is
+ * The flow space's right column: it shows, it does not edit a definition — that is
  * done in the conversation, by the Agent's tools. What is selected here is what the middle talks to
  * (`FlowSpaceState`).
  *
@@ -11,8 +11,8 @@
  *                     guide's five groups; the guide below it, in those groups (an element clicked
  *                     goes to its row); then this application's catalog and the fields
  *
- * What is selected opens in the shell's second side panel, beside the conversation (xops-04 §7,
- * `FlowSecondary`): a flow — its diagram (a station picked there opens below it), its definition
+ * What is selected opens in the shell's second side panel, beside the conversation
+ * (`FlowSecondary`): a flow — its diagram (a station picked there opens below it), its definition
  * station by station, its 配套 (skills, rules, policies, gates — each tried once on request — the
  * hooks over it), its bundle (`bundles.tsx`: what it is, its commands, a project's checkup), its
  * YAML, what its command gates need, and a dry run or a run of it started from there; a run — its graph with each station's time and tokens,

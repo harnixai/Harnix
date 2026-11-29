@@ -51,7 +51,7 @@ pub(crate) fn task_work(
         .as_ref()
         .and_then(|k| rec.session_keys.get(k).map(|b| b.id.clone()));
     let st = rec.def.station(sid);
-    // What the task works under, fixed now (xops-04 §3).
+    // What the task works under, fixed now.
     let permissions: Vec<super::parts::Granted> = match (&spec.executor, st) {
         (Executor::Session { .. } | Executor::Agent { .. }, Some(st)) => {
             super::parts::permissions_of(&rec.def, st, &rec.parts.policies)

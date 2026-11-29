@@ -1,5 +1,5 @@
 /**
- * Writing flows and trying them out (xops-02 §3–5), in `harnix-testapp`, whose flow packs have a
+ * Writing flows and trying them out, in `harnix-testapp`, whose flow packs have a
  * writable layer in the module's data directory over the demonstration flows.
  *
  * - In conversation: a session of the flow space runs `flow-author`, whose tools create, change

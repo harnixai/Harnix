@@ -303,7 +303,7 @@ fn the_flow_library_links_nothing_of_harnix_or_agix() {
     }
 }
 
-/// The Harnix app adds the flow extension (xops-02 §6), and an application that depends on the
+/// The Harnix app adds the flow extension, and an application that depends on the
 /// `harnix` library is not made to compile it: the library has it only behind its `flow` feature,
 /// off unless asked for, and the `harnix` binary is its own crate (`crates/cli`), which asks.
 #[test]

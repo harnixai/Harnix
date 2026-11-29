@@ -5,7 +5,7 @@
 //! a session (`per_run`, or the same `{key}` expression) must therefore agree on all of them;
 //! validation says so, and the module refuses to put a task into a shared session opened
 //! otherwise. What a task may do is not kept by the session: the module judges each call against
-//! the permissions of the task the turn works on (xops-04 §3). Tool patterns are names or `ns__*`
+//! the permissions of the task the turn works on. Tool patterns are names or `ns__*`
 //! groups ([`guard_problem`], [`rule_tool`]).
 //!
 //! It is generated from the station's definition — what to hand in, how, what

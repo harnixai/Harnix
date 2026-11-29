@@ -29,7 +29,7 @@ rework_limit?: number | null,
  */
 token_budget?: number | null, 
 /**
- * The run's main session — the flow's main Agent (xops-03 §1): where it goes and which
+ * The run's main session — the flow's main Agent: where it goes and which
  * model it talks to. Absent: the module's main scene in the module's space.
  */
 main?: MainSession | null, 
@@ -93,7 +93,7 @@ export type Guard = "auto" | "strict";
 
 /**
  * The run's main session: what session tasks bound to `main` and sub-agent tasks work in.
- * The fields are a session station's placement (xops-02 §1).
+ * The fields are a session station's placement.
  */
 export type MainSession = { 
 /**
@@ -818,7 +818,7 @@ export type Lease = { by: Actor, token?: string,
 until: number, };
 
 /**
- * A call held for a person (xops-04 §3).
+ * A call held for a person.
  */
 export type AskRec = { tool: string, reason?: string, since: number, };
 
@@ -872,12 +872,11 @@ started_at?: number | null,
  */
 ended_at?: number | null, 
 /**
- * The tokens of the turns that worked on it, over every attempt (xops-03 §4).
+ * The tokens of the turns that worked on it, over every attempt.
  */
 usage?: Usage, 
 /**
- * Set while its session waits for a person to answer a call an `ask` permission holds
- * (xops-04 §3).
+ * Set while its session waits for a person to answer a call an `ask` permission holds.
  */
 asking?: AskRec | null, 
 /**
@@ -890,7 +889,7 @@ delivery?: DeliveryRec | null,
 task_exit?: TaskExitRec | null, };
 
 /**
- * A pause: who asked and when (xops-03 §3).
+ * A pause: who asked and when.
  */
 export type PauseRec = { by: Actor, at: number, };
 
@@ -965,7 +964,7 @@ auto_reworks: number,
  */
 skill_digest?: { [key in string]: string }, 
 /**
- * Rule name → content digest, pinned on entry (xops-04 §2).
+ * Rule name → content digest, pinned on entry.
  */
 rule_digest?: { [key in string]: string }, tasks?: Array<TaskRec>, checks?: Array<CheckRec>, 
 /**
@@ -1112,7 +1111,7 @@ seq: number, created_at: number, created_by: Actor, finished_at?: number | null,
  */
 session_keys?: { [key in string]: BoundSession }, 
 /**
- * Set while the run is paused (xops-03 §3): nothing new is entered or dispatched.
+ * Set while the run is paused: nothing new is entered or dispatched.
  */
 paused?: PauseRec | null, 
 /**
@@ -1197,7 +1196,7 @@ deleting?: DeleteRec | null,
 budget_paused_at?: number | null, };
 
 /**
- * What a run is doing now, for people (xops-03 §3): `running` (work in hand), `waiting` (on a
+ * What a run is doing now, for people: `running` (work in hand), `waiting` (on a
  * person or the outside: `reason` says on what — `approval` (a call held for a person, xops-04),
  * `confirm`, `held`, `unmet`, `failed`, `external`, `children`, `work`), `pausing` (paused, work still in hand), `paused`,
  * `finished`, `cancelled`.
@@ -1465,7 +1464,7 @@ next_expiry?: number | null,
  */
 phase?: Phase | null, usage?: Usage, 
 /**
- * A dry run (xops-02 §5), when a list mixes them in.
+ * A dry run, when a list mixes them in.
  */
 dry?: boolean, 
 /**
@@ -1526,7 +1525,7 @@ export type RunView = { record: RunRecord,
  */
 unmet: { [key in string]: Array<CheckRec> }, 
 /**
- * What the run is doing (`RunRecord::phase`, xops-03 §3).
+ * What the run is doing (`RunRecord::phase`).
  */
 phase?: Phase | null, 
 /**
@@ -1664,7 +1663,7 @@ instance?: string, session_id: string, space: string, };
  */
 export type DryRunSummary = { id: string, flow: string, status: RunStatus, created_at: number, finished_at?: number | null, 
 /**
- * What it is doing (xops-03 §3): a dry run's work is mocked, so it is never `running`
+ * What it is doing: a dry run's work is mocked, so it is never `running`
  * for long — it waits for the next step.
  */
 phase?: Phase | null, };

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the demo's recordings from its conversation script (xops-04 §8).
+"""Make the demo's recordings from its conversation script.
 
     scripts/demo/recordings.py <conversations.json> <template recording> <workspaces dir> <out dir>
 

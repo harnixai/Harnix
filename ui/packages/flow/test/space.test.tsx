@@ -1,5 +1,5 @@
 /**
- * The flow space of xops-03 §6 against a fake host: what is selected on the right is the
+ * The flow space against a fake host: what is selected on the right is the
  * conversation in the middle (a flow's own, a run's main session, the general one), the line over
  * the composer, the right column's tabs with their first rows, a run's state, time, tokens and
  * sub-agents, the guide, a dry run's controls, and the message a dry run's session task would have
@@ -925,7 +925,7 @@ describe("a changing tool call names what it acts on", () => {
     );
     expect(screen.getByTestId("flow-tool-target").textContent).toBe("Writes the policy read-only");
     expect(screen.getByTestId("flow-tool-target").dataset.kind).toBe("policy");
-    // A run tool names the run (xops-03 §5).
+    // A run tool names the run.
     expect(r.claim("tool.row", block("flow_pause", { run: "r-1" }))?.id).toBe("flow.author-tool");
     cleanup();
     render(

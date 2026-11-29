@@ -178,8 +178,10 @@ else ok(`${words} dictionary entries, none in a word the glossary retired (${BAN
 // The 0.4.2 design record, its roadmap and its review rounds left the repository (CLAUDE.md), and
 // so do the reports of a review; a comment that cites `design §7.3`, `review #4` or a review's
 // finding (`review G2`) sends the reader nowhere. A comment says its reason, or names a document
-// that is here: `concept §3.2`, `harnix-ext.md §17.6`. And the words the glossary retired do not
-// come back in the code by another door.
+// that is here: `concept §3.2`, `harnix-ext.md §17.6`. A downstream project's issue is named by its
+// number (`codix-05`, `xops-03`: docs/issues/README.md maps it to the GitHub issue), not by a section
+// of its text (`xops-03 §6`), which the issue may not keep. And the words the glossary retired do
+// not come back in the code by another door.
 const tracked = execFileSync("git", ["ls-files", "-z", "--", "crates", "examples", "templates", "ui/packages", "tests", "scripts"], {
   cwd: root,
   encoding: "utf8",
@@ -190,6 +192,7 @@ const CITATIONS = [
   [new RegExp("[Dd]esign " + "§"), "the design record (design §x)"],
   [new RegExp("review " + "#\\d"), "a review round (review #N)"],
   [new RegExp("\\breview " + "[A-Z]+\\d"), "a review finding (review G2)"],
+  [new RegExp("\\b[a-z]+-\\d{2} ?" + "§"), "a section of an issue's text (xops-03 §6) — name the issue, or say the reason"],
 ];
 const RETIRED = [
   [new RegExp("roadmap " + "M"), "the roadmap (roadmap Mx-y)"],

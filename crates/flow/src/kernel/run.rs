@@ -176,11 +176,10 @@ pub struct TaskRec {
     /// When it was handed in or failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<u64>,
-    /// The tokens of the turns that worked on it, over every attempt (xops-03 §4).
+    /// The tokens of the turns that worked on it, over every attempt.
     #[serde(default, skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
-    /// Set while its session waits for a person to answer a call an `ask` permission holds
-    /// (xops-04 §3).
+    /// Set while its session waits for a person to answer a call an `ask` permission holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asking: Option<AskRec>,
     /// Who handed the output in, and as what (guide `deliver`).
@@ -252,7 +251,7 @@ pub struct AgentDelivery {
     pub session: Option<String>,
 }
 
-/// A call held for a person (xops-04 §3).
+/// A call held for a person.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AskRec {
@@ -397,7 +396,7 @@ impl Usage {
     }
 }
 
-/// A pause: who asked and when (xops-03 §3).
+/// A pause: who asked and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PauseRec {
@@ -666,7 +665,7 @@ pub struct StationRec {
     /// Skill name → content digest, pinned on entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skill_digest: BTreeMap<String, String>,
-    /// Rule name → content digest, pinned on entry (xops-04 §2).
+    /// Rule name → content digest, pinned on entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rule_digest: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -853,7 +852,7 @@ pub struct RunRecord {
     /// session) → the session bound to it, and what it was opened with.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub session_keys: BTreeMap<String, BoundSession>,
-    /// Set while the run is paused (xops-03 §3): nothing new is entered or dispatched.
+    /// Set while the run is paused: nothing new is entered or dispatched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<PauseRec>,
     /// Turns of the main session that worked on no task (a person talking to it).
@@ -1226,7 +1225,7 @@ impl RunRecord {
         self.is_active() && self.paused.is_some()
     }
 
-    /// The run's main session (xops-03 §1), once opened.
+    /// The run's main session, once opened.
     pub fn main_session(&self) -> Option<&str> {
         self.session_keys
             .get(super::def::MAIN_SESSION_KEY)
@@ -1242,7 +1241,7 @@ impl RunRecord {
         u
     }
 
-    /// What it is doing now (xops-03 §3).
+    /// What it is doing now.
     pub fn phase(&self) -> Phase {
         let state = |s: &str| s.to_string();
         match self.status {
@@ -1251,7 +1250,7 @@ impl RunRecord {
             RunStatus::Active => {}
         }
         let mut busy: Vec<String> = vec![];
-        // Held for a person's answer: in hand, but waiting (xops-04 §3).
+        // Held for a person's answer: in hand, but waiting.
         let mut asking: Vec<String> = vec![];
         for s in &self.def.stations {
             let Some(r) = self.stations.get(&s.id) else {
@@ -1416,7 +1415,7 @@ impl RunRecord {
     }
 }
 
-/// What a run is doing now, for people (xops-03 §3): `running` (work in hand), `waiting` (on a
+/// What a run is doing now, for people: `running` (work in hand), `waiting` (on a
 /// person or the outside: `reason` says on what — `approval` (a call held for a person, xops-04),
 /// `confirm`, `held`, `unmet`, `failed`, `external`, `children`, `work`), `pausing` (paused, work still in hand), `paused`,
 /// `finished`, `cancelled`.
@@ -1538,7 +1537,7 @@ pub struct RunSummary {
     pub phase: Option<Phase>,
     #[serde(default, skip_serializing_if = "Usage::is_empty")]
     pub usage: Usage,
-    /// A dry run (xops-02 §5), when a list mixes them in.
+    /// A dry run, when a list mixes them in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry: bool,
     /// The project it works in (`RunRecord::project_root`).
@@ -1644,7 +1643,7 @@ pub struct RunView {
     pub record: RunRecord,
     /// Station id → its exit conditions not passed (failed or waiting).
     pub unmet: BTreeMap<String, Vec<CheckRec>>,
-    /// What the run is doing (`RunRecord::phase`, xops-03 §3).
+    /// What the run is doing (`RunRecord::phase`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<Phase>,
     /// Station id → how each of its `confirm` exits stands this round ("1 of 2 approvals").

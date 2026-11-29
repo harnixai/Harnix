@@ -153,7 +153,7 @@ export interface ToolTarget {
   part?: string;
   kind?: PartKind;
   subject?: string;
-  /** A run tool's run, and the station (`to` for a rework) it acts on (xops-03 §5). */
+  /** A run tool's run, and the station (`to` for a rework) it acts on. */
   run?: string;
   station?: string;
 }
@@ -915,7 +915,7 @@ export function execHeld(e: ExecRow): "ok" | "partial" | "none" | null {
   return !fs && !net ? "none" : "partial";
 }
 
-/* ── what a run is doing, and what it spent (xops-03 §3, §4) ─────────── */
+/* ── what a run is doing, and what it spent ─────────────────────────── */
 
 /** The session key of a run's main session. */
 export const MAIN_SESSION_KEY = "@main";
@@ -1158,7 +1158,7 @@ export function formatTokens(n: number | null | undefined): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
-/* ── the guide (xops-03 §6) ──────────────────────────────────────────── */
+/* ── the guide ───────────────────────────────────────────────────────── */
 
 /** One block of the guide's markdown, as the reference tab draws it. */
 export type GuideBlock =

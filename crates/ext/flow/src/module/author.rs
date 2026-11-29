@@ -1,4 +1,4 @@
-//! Writing flows in conversation (xops-02 §4): the `flow-author` scene, with the library's
+//! Writing flows in conversation: the `flow-author` scene, with the library's
 //! authoring tools (`harnix_flow::author`) and a system prompt block on how to write flows.
 //!
 //! The flow space's default scene. It wraps a scene the application gives (Agix's harnix by
@@ -198,7 +198,7 @@ impl AuthorHost for HarnixAuthorHost {
         let (instance, id) = (s.instance.as_str(), s.session_id.as_str());
         let note = match self.sh.flow_of_session(instance, id) {
             // The general conversation becomes the new flow's own; the next one asked for is a new
-            // general conversation (xops-03 §5).
+            // general conversation.
             Some(own) if own.is_empty() => {
                 self.sh.set_flow_session("", None);
                 self.sh.set_flow_session(flow, Some(session.clone()));

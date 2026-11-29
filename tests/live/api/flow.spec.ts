@@ -66,7 +66,7 @@ test("the module says what it offers: flows, a definition with its parts, the ca
     "demo-agent", "demo-asked", "demo-bypassed", "demo-guarded", "demo-linear", "demo-main", "demo-misplaced", "demo-outside",
     "demo-outside-strict", "demo-placed", "demo-propose", "demo-reserved", "demo-review", "demo-shared", "demo-task",
   ]);
-  // Where each comes from and whether it is valid (xops-02 §3): all built in here.
+  // Where each comes from and whether it is valid: all built in here.
   expect(defs.every((d: any) => d.origin === "builtin" && d.valid === true)).toBe(true);
   const info = await api.call("flow.def", { name: "demo-review" });
   expect(info).toMatchObject({ origin: "builtin", valid: true, problems: [], writable: true });
@@ -82,7 +82,7 @@ test("the module says what it offers: flows, a definition with its parts, the ca
 
   const catalog = await api.call("flow.catalog");
   // The wrapped scenes (flow_submit) and the application's own, for its templates' sessions
-  // (structured output, xops-02 §2).
+  // (structured output).
   expect(catalog.scenes).toEqual(["flow-code", "flow-harnix", "flow-mini", "harnix"]);
   // `guard: auto` (the default): no approvals inside the project, nothing outside it.
   expect(info.protocol.analyze).toContain("work freely inside the project");

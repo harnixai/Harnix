@@ -1,5 +1,5 @@
 /**
- * A session's proposal (xops-01 §6): `flow_propose` records it on the run (`RunRecord.proposals`)
+ * A session's proposal: `flow_propose` records it on the run (`RunRecord.proposals`)
  * and writes an entry under `<module>` with `event: "proposal"` into the conversation; nothing
  * happens until a person takes it.
  *

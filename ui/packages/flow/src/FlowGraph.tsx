@@ -5,7 +5,7 @@
  * for `foreach`), its skill, its exit-condition kinds, and a marker when it names policies or
  * permissions of its own (xops-04). Run mode (a
  * `RunView`): the same graph coloured by each station's status, with its round, its task progress,
- * how long it took and its tokens (xops-03 §4), what its gates found, and a mark when it was forced
+ * how long it took and its tokens, what its gates found, and a mark when it was forced
  * through. `needs` edges are solid, rework edges dashed arcs — in run mode each with how many times
  * work went back along it.
  *

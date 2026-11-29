@@ -4,7 +4,7 @@
 //! (`{kind: "person", id: <owner>}`, `authorize.rs`) so that one person's devices are one vote —
 //! and the application's authorizer has the last word on each change.
 //!
-//! A run whose id starts `dry-` is a dry run's (xops-02 §5): `get`, `history` and every action on
+//! A run whose id starts `dry-` is a dry run's: `get`, `history` and every action on
 //! a run reach the sandbox for it, and what the action produced is queued there, not carried
 //! out. Writing flows (`save`, `delete`, `part.save`, `part.delete`) needs writable packs.
 
@@ -720,7 +720,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         |sh, _, _, p: YamlIn| async move { to_value(engine(&sh)?.validate(&p.yaml).await) },
     );
 
-    // ── writing flows (xops-02 §3) ───────────────────────────────────────────
+    // ── writing flows ────────────────────────────────────────────────────────
     method(
         m,
         sh,
@@ -875,7 +875,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "session",
-        "a flow's conversation, made when it has none (xops-03 §5): {flow?} → {instance, session_id, flow}; no flow: the general one (new flows, help)",
+        "a flow's conversation, made when it has none: {flow?} → {instance, session_id, flow}; no flow: the general one (new flows, help)",
         |sh, packs, _, p: FlowSessionIn| async move {
             let flow = p.flow.filter(|f| !f.is_empty()).unwrap_or_default();
             if !flow.is_empty() && packs.flow(&flow).is_none() {
@@ -890,7 +890,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "sessions",
-        "a run's sessions (xops-03 §2): {run} → {main, own: [{station, task, session}], agents: [the main session's sub-agents as its events showed them: {agent_session_id, instance, agent_type, tool_use_id, description, flow: {station, task}?, status}], tasks: [the engine's tasks of the main session], tasks_active: whether the engine had the main session in memory to list them (when not, only its scheduled tasks are there), sidechains: [its sub-agents' sessions on disk]}",
+        "a run's sessions: {run} → {main, own: [{station, task, session}], agents: [the main session's sub-agents as its events showed them: {agent_session_id, instance, agent_type, tool_use_id, description, flow: {station, task}?, status}], tasks: [the engine's tasks of the main session], tasks_active: whether the engine had the main session in memory to list them (when not, only its scheduled tasks are there), sidechains: [its sub-agents' sessions on disk]}",
         |sh, _, cx, p: RunIn| async move {
             if in_sandbox(&sh, &p.run).await {
                 return Ok(json!({"main": null, "own": [], "tasks": [], "tasks_active": false, "sidechains": []}));
@@ -915,7 +915,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "guide",
-        "the guide to flows (xops-03 §6), markdown: {lang?: en | zh-CN, topic?: gates | confirm | deliver} → {text, lang, topic?}; topic: one chapter whole; Harnix's own notes follow it",
+        "the guide to flows, markdown: {lang?: en | zh-CN, topic?: gates | confirm | deliver} → {text, lang, topic?}; topic: one chapter whole; Harnix's own notes follow it",
         |sh, _, _, p: GuideIn| async move {
             let zh = p.lang.as_deref().is_some_and(|l| l.starts_with("zh"));
             let topic = p.topic.as_deref().filter(|t| !t.trim().is_empty());
@@ -938,7 +938,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "pause",
-        "pause a run: what is in hand finishes, nothing new starts (xops-03 §3): {run}",
+        "pause a run: what is in hand finishes, nothing new starts: {run}",
         |sh, _, cx, p: RunIn| async move {
             let r = engine_of(&sh, &p.run)
                 .await?
@@ -962,7 +962,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         },
     );
 
-    // ── dry runs (xops-02 §5) ────────────────────────────────────────────────
+    // ── dry runs ─────────────────────────────────────────────────────────────
     method(
         m,
         sh,

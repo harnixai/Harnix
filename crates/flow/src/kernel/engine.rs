@@ -846,7 +846,7 @@ impl Engine {
         Ok(Outcome { value: json!({"run": run}), events: vec![event], ..Default::default() })
     }
 
-    /// Pause a run (xops-03 §3): what is in hand runs to its end and is recorded, and its
+    /// Pause a run: what is in hand runs to its end and is recorded, and its
     /// station is judged as ever; nothing new is entered or dispatched until [`Engine::resume`].
     pub async fn pause(&self, run: &str, by: Actor) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
@@ -902,7 +902,7 @@ impl Engine {
         })
     }
 
-    /// Count a turn's tokens (xops-03 §4): on the task it worked on, or — no task — on the
+    /// Count a turn's tokens: on the task it worked on, or — no task — on the
     /// run's other turns. No history: it is bookkeeping, not a step of the run. A task of
     /// another round or gone counts as the run's.
     ///
@@ -976,7 +976,7 @@ impl Engine {
     }
 
     /// A call of a task's turn held for a person (`ask`: the tool and why), or no longer held
-    /// (`None`) — xops-04 §3. While held the run waits for `approval`; holding emits
+    /// (`None`). While held the run waits for `approval`; holding emits
     /// `task.asking`. Only under the claim `token`: a task claimed again is left alone.
     pub async fn asking(
         &self,
@@ -1044,7 +1044,7 @@ impl Engine {
         })
     }
 
-    /// Record the run's main session (xops-03 §1), opened before any task needed it, with what
+    /// Record the run's main session, opened before any task needed it, with what
     /// the host opened it with (`BoundSession::opened_with`).
     pub async fn attach_main(&self, run: &str, session: &str, opened_with: Value) -> Result<Outcome> {
         transact!(self, Actor::flow("dispatch"), |t| {

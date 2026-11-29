@@ -2,7 +2,7 @@
  * The frame: banner, three columns and the modal host. A space is the three columns together —
  * its own left column, a centre that is the conversation unless it says otherwise, and its right
  * tabs — inside the chrome that stays: the brand and the avatar. Beside the centre a space may open
- * a second side panel (`secondary`, xops-04 §7): the details of what is selected on the right. Every
+ * a second side panel (`secondary`): the details of what is selected on the right. Every
  * side column is dragged wider or narrower, and remembers it. The right column itself is
  * `sidebar/Details.tsx`: the space's tabs and the open session's docking surface in one strip.
  *

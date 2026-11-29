@@ -1,5 +1,5 @@
 /**
- * @harnix/flow — the flow module's interface (xops-01 §7, xops-02 §7, xops-03 §6).
+ * @harnix/flow — the flow module's interface.
  *
  * Only `@harnix/react`. The components work wherever `useHost()` does; `registerFlowSpace()` puts
  * them together as one space. `register` is what the shell activates while the backend's `flow`

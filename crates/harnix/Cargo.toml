@@ -11,7 +11,7 @@ description  = "Agix, assembled into a product — the crate an application depe
 path = "src/lib.rs"
 
 # The Harnix app's binary, `harnix`, is `crates/cli` (`harnix-cli`): it registers the
-# flow module, which a library user must not be made to compile (xops-02 §6).
+# flow module, which a library user must not be made to compile.
 
 [features]
 default = ["first-party"]

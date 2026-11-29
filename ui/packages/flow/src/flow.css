@@ -529,7 +529,7 @@
   font-weight: 600;
 }
 
-/* ── the first row of a tab: add · filter, sort (xops-03 §6) ─────────── */
+/* ── the first row of a tab: add · filter, sort ───────────────────────── */
 
 .hx-flow-toolbar {
   display: flex;

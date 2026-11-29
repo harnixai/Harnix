@@ -1,4 +1,4 @@
-//! Dry runs (xops-02 §5): the kernel, for real, in a sandbox where everything outside it is
+//! Dry runs: the kernel, for real, in a sandbox where everything outside it is
 //! mocked. No session is opened, none of the application's programs, gates or tools is called,
 //! no model is paid for.
 //!
@@ -99,7 +99,7 @@ pub struct DryRunSummary {
     pub created_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<u64>,
-    /// What it is doing (xops-03 §3): a dry run's work is mocked, so it is never `running`
+    /// What it is doing: a dry run's work is mocked, so it is never `running`
     /// for long — it waits for the next step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<crate::kernel::run::Phase>,

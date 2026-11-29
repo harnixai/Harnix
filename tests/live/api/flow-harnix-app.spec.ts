@@ -1,5 +1,5 @@
 /**
- * The Harnix app, `harnix`, has the flow module (xops-02 §6): an example flow and the bundles
+ * The Harnix app, `harnix`, has the flow module: an example flow and the bundles
  * xforge and xreport built in, a writable layer in the module's data directory, the flow space whose conversations run
  * `flow-author`, and no programs, gates or tools of an application's.
  *

@@ -15,7 +15,7 @@
  * votes and voters the module answered,
  * and for an external task, claim and hand in its output. A button that does not apply to the
  * station's status is disabled. A dry run's session task also shows the message its session would
- * have been sent (`preview`, xops-02 §5).
+ * have been sent (`preview`).
  */
 
 import { useEffect, useState, type ReactNode } from "react";

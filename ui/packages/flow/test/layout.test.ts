@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { backEdgeApex, backEdgePath, countCrossings, edgePath, forwardEdges, layersOf, layoutFlow, needsOf, type LayoutStation } from "../src/layout";
 
-/** The issue's demo flow (xops-01 §3), as far as layout reads it. */
+/** The demo review flow, as far as layout reads it. */
 const DEMO: LayoutStation[] = [
   { id: "collect" },
   { id: "analyze" },
