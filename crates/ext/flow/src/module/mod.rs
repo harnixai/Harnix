@@ -5,7 +5,7 @@
 //! mod.rs       Flow, its builder, FlowHandle; the Extension impl (spaces, engine, start, stop)
 //! state.rs     what the extension's methods, scenes, topics and host share
 //! host.rs      HarnixSessionHost: the runner's sessions, through the hub
-//! commands.rs  how a command gate's command runs: in the engine, through the extension's Agix plugin
+//! exec.rs      HarnixExec: every process the library starts, in the engine's sandbox (`exec.run`)
 //! hooks.rs     HarnixWebhooks: how a flow's webhooks go out
 //! scenes.rs    the scene wrappers: flow-* (flow_state, flow_submit, flow_propose)
 //! author.rs    flow-author: the library's authoring tools in a scene, a conversation's focus
@@ -33,7 +33,7 @@
 //! ```
 
 mod author;
-mod commands;
+mod exec;
 mod hooks;
 mod host;
 mod methods;
@@ -52,7 +52,7 @@ use tokio::sync::broadcast;
 
 use crate::dryrun::{Sandbox, SandboxConfig};
 use crate::kernel::engine::{Engine, DEFAULT_LEASE_MS};
-use crate::kernel::host::{Authorizer, Event, Gates, Outcome, Packs, Programs, RunStore, Tools, WorkItem};
+use crate::kernel::host::{Authorizer, Event, Exec, Gates, Outcome, Packs, Programs, RunStore, Tools, WorkItem};
 use crate::kernel::FlowError;
 use crate::runner::{CatalogPacks, EndError, HookTransport, MainRecordingFn, RecordingFn, Runner, RunnerConfig};
 use crate::store::FileStore;
@@ -60,7 +60,7 @@ use crate::store::FileStore;
 pub use crate::kernel::protocol::matches_any;
 pub use crate::runner::DEFAULT_GUARDED;
 pub use author::{AUTHOR_PROMPT, AUTHOR_SCENE, AUTHOR_TOOLS, NO_FOCUS};
-pub use commands::{agent_package, AGENT_PLUGIN, COMMAND_FUNCTION, ENGINE_CALL_LIMIT};
+pub use exec::ENV_DENY;
 pub use hooks::HarnixWebhooks;
 pub use scenes::{TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
 pub use state::{session_name, session_ref};
@@ -87,16 +87,29 @@ pub const HOOK_HEADERS: &str = "X-Harnix";
 /// directory: the project's data directory (`.harnix/`, a branded product's `.<product_id>/`,
 /// shared with the engine), runs' worktrees in `<data>/worktrees/<run>` on `<product>/flow/<run>`
 /// ([`BRANCH_PREFIX`] in Harnix). An extension is handed only its own directory, so the worktrees
-/// are there rather than beside the engine's state.
-pub(crate) fn project_layout(names: &harnix_ext::engine::ProductNames, data_dir: &Path) -> crate::ProjectLayout {
-    crate::ProjectLayout::new(names.project_dir(), data_dir.join("worktrees"), format!("{}/flow", names.product_id()))
+/// are there rather than beside the engine's state. A run's commits begin with the product's name
+/// (`Harnix run`), as they land in the user's history. A bundle's runs and its data are in the
+/// project's directory of artifacts — `artifacts`, by default the product's id (`harnix/`); with
+/// none, a bundle's run works in its output directory as any run does.
+pub(crate) fn project_layout(
+    names: &harnix_ext::engine::ProductNames,
+    data_dir: &Path,
+    artifacts: Option<&str>,
+) -> crate::ProjectLayout {
+    let layout = crate::ProjectLayout::new(names.project_dir(), data_dir.join("worktrees"), format!("{}/flow", names.product_id()))
         .with_agent_dirs(AGENT_DIRS.iter().copied())
+        .with_commit_word(format!("{} run", names.product_name()));
+    match artifacts {
+        Some(dir) => layout.with_artifacts_dir(dir),
+        None => layout,
+    }
 }
 
-/// Harnix's own layout, with no brand: what the tests take.
+/// Harnix's own layout, with no brand and its default directory of artifacts: what the tests take.
 #[cfg(test)]
 pub(crate) fn layout(data_dir: &Path) -> crate::ProjectLayout {
-    project_layout(&Default::default(), data_dir)
+    let names = harnix_ext::engine::ProductNames::default();
+    project_layout(&names, data_dir, Some(&names.product_id()))
 }
 
 /// `spec`, with `set` applied when there is a value to set.
@@ -136,6 +149,8 @@ struct RunnerParts {
     programs: Option<Arc<dyn Programs>>,
     gates: Option<Arc<dyn Gates>>,
     command_gates: bool,
+    exec: Arc<dyn Exec>,
+    env_deny: Vec<String>,
     guarded: Vec<String>,
     recording: Option<RecordingFn>,
     main_recording: Option<MainRecordingFn>,
@@ -153,7 +168,8 @@ impl RunnerParts {
             project_profiles: sh.cfg.project_scenes.clone(),
             guarded: self.guarded.clone(),
             command_gates: self.command_gates,
-            commands: Some(Arc::new(commands::HarnixCommands::new(sh.clone()))),
+            exec: Some(self.exec.clone()),
+            env_deny: self.env_deny.clone(),
             lease_ms: self.lease_ms,
             tick_ms: self.tick_ms,
             hook_headers: HOOK_HEADERS.into(),
@@ -163,6 +179,7 @@ impl RunnerParts {
             gates: self.gates.clone(),
             hook_transport: Some(self.hook_transport.clone()),
             trust: sh.projects.clone(),
+            ..Default::default()
         }
     }
 }
@@ -179,6 +196,8 @@ pub struct Flow {
     author: SceneLayer,
     templates: Vec<InstanceTemplate>,
     runner: Mutex<Option<RunnerParts>>,
+    /// The directory of artifacts as the builder said ([`FlowBuilder::artifacts_dir`]).
+    artifacts_dir: Option<Option<String>>,
     /// Every kernel event, for [`FlowHandle::subscribe`] before and after the runner starts.
     events: broadcast::Sender<Event>,
     /// Why the extension must not start: a guarded-tool pattern no permission rule can say.
@@ -210,6 +229,11 @@ pub struct FlowBuilder {
     gates: Option<Arc<dyn Gates>>,
     tools: Option<Arc<dyn Tools>>,
     command_gates: bool,
+    exec: Option<Arc<dyn Exec>>,
+    exec_unconfined: bool,
+    env_deny: Vec<String>,
+    /// The directory of artifacts: `None` the product's id, `Some(None)` none.
+    artifacts_dir: Option<Option<String>>,
     auth: Option<Arc<dyn Authorizer>>,
     space: String,
     guarded: Vec<String>,
@@ -236,6 +260,10 @@ impl Default for FlowBuilder {
             gates: None,
             tools: None,
             command_gates: false,
+            exec: None,
+            exec_unconfined: false,
+            env_deny: ENV_DENY.iter().map(|s| s.to_string()).collect(),
+            artifacts_dir: None,
             auth: None,
             space: "flow".into(),
             guarded: DEFAULT_GUARDED.iter().map(|s| s.to_string()).collect(),
@@ -356,12 +384,46 @@ impl FlowBuilder {
         self
     }
 
-    /// Let `command` gates run: a gate of the pack then runs a command in the run's workspace by
-    /// default — through the engine, in its sandbox and under its permissions, by the extension's
-    /// Agix plugin, within the longest call the engine takes ([`ENGINE_CALL_LIMIT`]), which is as
-    /// long as a gate may be allowed. Off unless turned on.
+    /// Let the processes projects and bundles define run — `command` gates, a plan's runs, a
+    /// bundle script's `flow.exec`: each then runs in the engine's sandbox (`exec.run`), reading
+    /// what the sandbox lets it read, writing only what its profile names, off the network unless
+    /// it says otherwise, for at most half an hour. Off unless turned on.
     pub fn command_gates(mut self, on: bool) -> Self {
         self.command_gates = on;
+        self
+    }
+
+    /// Where the library's processes run, in place of the engine's sandbox: the application's own
+    /// confinement, or a test's.
+    pub fn exec(mut self, exec: Arc<dyn Exec>) -> Self {
+        self.exec = Some(exec);
+        self
+    }
+
+    /// Run a process outside the sandbox where the engine's sandbox cannot hold it on this machine
+    /// (Linux without `bwrap`), rather than refuse it. Off by default: such a process is refused.
+    pub fn exec_unconfined(mut self, allow: bool) -> Self {
+        self.exec_unconfined = allow;
+        self
+    }
+
+    /// The variables no process of a project or a bundle is given, whatever it names: by default
+    /// [`ENV_DENY`] (model providers' keys, the engine's and the application's credentials). A
+    /// name ending in `*` is a prefix, one starting with `*` a suffix.
+    pub fn env_deny<I, S>(mut self, patterns: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.env_deny = patterns.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The project's directory of artifacts, where a bundle's runs and its data go
+    /// (`<dir>/runs/<run>/`, `<dir>/<bundle>/`): by default the product's id (`harnix`); `None`
+    /// keeps none, and a bundle's run works in its output directory as any run does.
+    pub fn artifacts_dir(mut self, dir: Option<impl Into<String>>) -> Self {
+        self.artifacts_dir = Some(dir.map(Into::into));
         self
     }
 
@@ -462,12 +524,15 @@ impl FlowBuilder {
                 .filter(|(_, project)| *project == Some(true))
                 .map(|(s, _)| scenes::wrapped_id(s.id()))
                 .collect(),
+            scene_bases: self.scenes.iter().map(|(s, _)| (scenes::wrapped_id(s.id()), s.id().to_string())).collect(),
             ensure_ms: self.ensure_ms,
         }));
         let runner = RunnerParts {
             programs: self.programs.clone(),
             gates: self.gates.clone(),
             command_gates: self.command_gates,
+            exec: self.exec.clone().unwrap_or_else(|| Arc::new(exec::HarnixExec::new(sh.clone(), self.exec_unconfined))),
+            env_deny: self.env_deny.clone(),
             guarded: self.guarded.clone(),
             recording: self.recording.clone(),
             main_recording: self.main_recording.clone(),
@@ -505,6 +570,7 @@ impl FlowBuilder {
             author,
             templates: self.templates,
             runner: Mutex::new(Some(runner)),
+            artifacts_dir: self.artifacts_dir,
             events,
             config_error,
         }
@@ -561,29 +627,28 @@ impl Extension for Flow {
             .title("Flows")
             .disclosure(
                 "runs flows: headless sessions in its space (or where a station places them, on \
-                 instances of its templates), the application's programs and gates; a command gate \
-                 (only when the application turned them on) runs its command through the engine, \
-                 in the engine's sandbox and under its permissions, by the extension's own Agix \
-                 plugin `harnix-flow` — one allowed longer than the engine's 120 s runs in this \
-                 process instead; answers its sessions' permission questions from the flow's \
+                 instances of its templates), the application's programs and gates; the processes \
+                 a project or a bundle defines (command gates, a plan's runs, a bundle script's \
+                 commands — only when the application turned them on) run in the engine's sandbox \
+                 with no model and no session, on a minimal environment without the application's \
+                 credentials; answers its sessions' permission questions from the flow's \
                  permissions; posts run events to the hooks' URLs; writes run records and saved \
-                 flows where the application said; names the sessions it opens and lists a run's \
-                 sub-agents",
+                 flows where the application said, and a bundle's runs in the project's directory \
+                 of artifacts; names the sessions it opens and lists a run's sub-agents",
             )
             // Naming a run's main session and a flow's conversation; a main session's sub-agents
-            // and other tasks; a command gate's call of its own plugin's function.
-            .requires([caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS])
+            // and other tasks; a plugin's functions; a process in the engine's sandbox; an MCP
+            // server's tool called for a station's approval.
+            .requires([caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS, caps::ENGINE_EXEC, caps::ENGINE_MCP_CALL])
     }
 
     fn register(&self, r: &mut Registrar<'_, ()>) {
-        // On the main instance: the wrapped scenes, `flow-author`, and the extension's Agent part —
-        // the Agix plugin whose function runs a command gate's command.
+        // On the main instance: the wrapped scenes and `flow-author`.
         let engine = r.engine();
         for s in &self.scenes {
             engine.scene(s.clone());
         }
         engine.scene(self.author.clone());
-        engine.agent_package(agent_package());
         for template in &self.templates {
             r.template(template.clone());
         }
@@ -621,7 +686,11 @@ impl Extension for Flow {
         if let Some(make) = lock(&self.lazy_packs).take() {
             self.packs.set_inner(make(cx.data_dir()));
         }
-        let layout = project_layout(cx.product(), cx.data_dir());
+        let artifacts = match &self.artifacts_dir {
+            None => Some(cx.product().product_id()),
+            Some(dir) => dir.clone(),
+        };
+        let layout = project_layout(cx.product(), cx.data_dir(), artifacts.as_deref());
         self.packs.set_layout(layout.clone());
         let packs: Arc<dyn Packs> = self.packs.clone();
         let mut engine = Engine::new(store, packs.clone())
@@ -801,6 +870,28 @@ mod tests {
         assert_eq!(lock(&default.runner).as_ref().unwrap().config(&default.sh).hook_headers, HOOK_HEADERS);
     }
 
+    /// Every process the library starts goes to the engine's sandbox unless the application gives
+    /// a backend of its own, and none is given the credentials the deny list names.
+    #[test]
+    fn processes_go_to_the_engine_and_credentials_stay_out_of_them() {
+        let config = |flow: &Flow| lock(&flow.runner).as_ref().unwrap().config(&flow.sh);
+        let default = config(&Flow::builder().build());
+        assert!(default.exec.is_some(), "a process is never refused for want of a backend");
+        assert_eq!(default.env_deny, ENV_DENY);
+        assert!(["*_API_KEY", "ANTHROPIC_*", "CLAUDE_*", "HARNIX_CREDENTIAL_*"].iter().all(|p| default.env_deny.contains(&p.to_string())));
+        struct Nowhere;
+        #[async_trait::async_trait]
+        impl Exec for Nowhere {
+            async fn run(&self, _: crate::ExecRequest) -> Result<crate::ExecOutcome, crate::ExecError> {
+                Err(crate::ExecError::Refused("not here".into()))
+            }
+        }
+        let mine: Arc<dyn Exec> = Arc::new(Nowhere);
+        let given = config(&Flow::builder().exec(mine.clone()).env_deny(["MINE_*"]).build());
+        assert!(Arc::ptr_eq(&given.exec.unwrap(), &mine));
+        assert_eq!(given.env_deny, ["MINE_*"]);
+    }
+
     #[test]
     fn with_no_scene_given_the_built_in_ones_are_offered_on_harnix() {
         let flow = Flow::builder().build();
@@ -816,6 +907,8 @@ mod tests {
     fn the_layout_is_the_projects_data_directory_shared_with_the_engine() {
         let l = layout(Path::new("/state/ext/flow/data"));
         assert_eq!(l.dir, harnix_ext::engine::PROJECT_DIR);
+        assert_eq!(l.commit_word, "Harnix run");
+        assert_eq!(l.artifacts.as_deref(), Some("harnix"));
         assert_eq!(l.worktree_dir("f-1"), Path::new("/state/ext/flow/data/worktrees/f-1"));
         assert_eq!(l.worktree_branch("f-1"), format!("{BRANCH_PREFIX}/f-1"));
         assert_eq!(l.agent_dirs_in("/p"), ["/p/.harnix/state/scratchpad", "/p/.harnix/state/memory"]);
@@ -825,8 +918,11 @@ mod tests {
     #[test]
     fn a_branded_products_layout_is_its_own() {
         let names = harnix_ext::engine::ProductNames::new(".acme", "Acme").unwrap();
-        let l = project_layout(&names, Path::new("/state/ext/flow/data"));
+        let l = project_layout(&names, Path::new("/state/ext/flow/data"), Some("acme"));
         assert_eq!(l.dir, ".acme");
+        assert_eq!(l.commit_word, "Acme run");
+        assert_eq!(l.artifacts_dir(Path::new("/p")).as_deref(), Some(Path::new("/p/acme")));
+        assert_eq!(project_layout(&names, Path::new("/d"), None).artifacts, None, "an application may keep none");
         assert_eq!(l.worktree_branch("f-1"), "acme/flow/f-1");
         assert_eq!(l.runs_dir(Path::new("/p")), Path::new("/p/.acme/runs"));
         assert_eq!(l.agent_dirs_in("/p"), ["/p/.acme/state/scratchpad", "/p/.acme/state/memory"]);

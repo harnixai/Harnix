@@ -28,6 +28,8 @@ pub(crate) struct Config {
     pub main_scene: Option<String>,
     /// The wrapped scenes whose sessions need a project.
     pub project_scenes: std::collections::BTreeSet<String>,
+    /// Each wrapped scene's base, as the engine records a session's scene.
+    pub scene_bases: HashMap<String, String>,
     /// The recording a flow's conversation replays (`""`: the general one).
     pub conversation_recording: Option<ConversationRecordingFn>,
     /// How long a station's template instance may take to be ready.
@@ -320,6 +322,7 @@ impl Shared {
             scenes: vec![],
             main_scene: None,
             project_scenes: Default::default(),
+            scene_bases: Default::default(),
             conversation_recording: None,
             ensure_ms: 60_000,
         })

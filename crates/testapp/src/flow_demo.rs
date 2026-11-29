@@ -487,9 +487,11 @@ struct DemoGates;
 #[harnix::async_trait]
 impl Gates for DemoGates {
     async fn run(&self, _run: &RunRecord, _station: &str, gate: &str) -> GateResult {
-        GateResult {
-            pass: gate == "lint",
-            detail: format!("{gate}: clean"),
+        let summary = format!("{gate}: clean");
+        if gate == "lint" {
+            GateResult::passed(summary)
+        } else {
+            GateResult::failed(summary)
         }
     }
 }

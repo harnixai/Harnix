@@ -1,7 +1,8 @@
 //! The scenes flow sessions run in: an application's scene offered as `flow-<id>` — the same
 //! prompt, budget and tools, plus the flow's three native tools (`flow_state`, `flow_submit`,
 //! `flow_propose`), one set shared by every `flow-*` scene. Each call goes to the runner's
-//! `FlowTools` under the calling session's name, which finds the task it serves.
+//! `FlowTools` under the calling session's name, which finds the task it serves. A hand-in that is
+//! taken ends the turn it was made in.
 
 use std::sync::Arc;
 
@@ -12,6 +13,9 @@ use super::state::Shared;
 use crate::runner::ToolSpec as FlowToolSpec;
 
 pub use crate::runner::{TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
+
+/// The library's session tools a `flow-*` scene offers, in its order.
+pub const SESSION_TOOLS: [&str; 3] = [TOOL_STATE, TOOL_SUBMIT, TOOL_PROPOSE];
 
 pub(crate) fn wrapped_id(base: &str) -> String {
     format!("flow-{base}")
@@ -25,8 +29,8 @@ pub(crate) struct FlowTools {
 
 impl FlowTools {
     pub(crate) fn new(sh: Arc<Shared>) -> Self {
-        let specs = crate::runner::tool_specs();
-        Self { tools: specs.into_iter().map(|spec| Arc::new(FlowTool::new(spec, sh.clone())) as Arc<dyn Tool>).collect() }
+        let specs = crate::runner::tool_specs().into_iter().filter(|spec| SESSION_TOOLS.contains(&spec.name.as_str()));
+        Self { tools: specs.map(|spec| Arc::new(FlowTool::new(spec, sh.clone())) as Arc<dyn Tool>).collect() }
     }
 }
 
@@ -94,8 +98,19 @@ impl Tool for FlowTool {
         let me = cx.session();
         let instance = if me.instance.is_empty() { self.sh.cfg.instance.as_str() } else { me.instance.as_str() };
         let session = format!("{instance}/{}", me.session_id);
-        let reply = rn.tools().call_in(&session, cx.turn_id(), &self.name, input).await;
-        Ok(if reply.is_error { ToolOutput::error(reply.text) } else { ToolOutput::text(reply.text) })
+        let at = crate::runner::CallAt { turn: cx.turn_id().map(String::from), project: Some(cx.project().to_path_buf()) };
+        let reply = rn.tools().call_in(&session, &self.name, input, at).await;
+        Ok(tool_output(reply))
+    }
+}
+
+/// The library's answer as the engine takes it: a taken hand-in ends its turn.
+pub(crate) fn tool_output(reply: crate::runner::ToolReply) -> ToolOutput {
+    let out = if reply.is_error { ToolOutput::error(reply.text) } else { ToolOutput::text(reply.text) };
+    if reply.end_turn {
+        out.ending_turn(None)
+    } else {
+        out
     }
 }
 
@@ -115,7 +130,7 @@ mod tests {
         let p = layer.parts();
         assert_eq!(p.id, "flow-{base}");
         let names: Vec<&str> = p.tools.iter().map(|t| t.spec().name()).collect();
-        assert_eq!(names, [TOOL_STATE, TOOL_SUBMIT, TOOL_PROPOSE]);
+        assert_eq!(names, SESSION_TOOLS);
         assert_eq!((p.interactive, p.auto_name), (Some(true), Some(false)));
         assert_eq!(p.requires_project, None, "the base says, unless the application does");
         let code = flow_scene(SceneBase::builtin("code"), &tools, Some(true));
@@ -133,6 +148,15 @@ mod tests {
             assert!(tool.spec().is_read_only(), "{}", tool.spec().name());
             assert_eq!(tool.permission(&json!({})), Permission::Allow);
         }
+    }
+
+    #[test]
+    fn a_taken_hand_in_ends_its_turn_and_a_refusal_does_not() {
+        let reply = |is_error, end_turn| crate::runner::ToolReply { text: "t".into(), is_error, end_turn };
+        let taken = tool_output(reply(false, true));
+        assert!(taken.ends_turn() && !taken.is_error() && taken.end_message().is_none());
+        assert!(!tool_output(reply(true, false)).ends_turn());
+        assert!(!tool_output(reply(false, false)).ends_turn());
     }
 
     #[tokio::test]

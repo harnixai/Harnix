@@ -990,6 +990,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
                 output_dir: p.output_dir,
                 trigger: Some(trigger),
                 shown_in: shown_in(p.shown_in)?,
+                ..Default::default()
             };
             let from = started_from(p.from_session)?;
             let engine = engine(&sh)?;
@@ -1354,12 +1355,16 @@ fn def_info(engine: &Engine, packs: &dyn Packs, name: &str) -> Answer {
                 item: None,
                 guarded: engine.guarded(),
                 permissions: &permissions,
+                writes: None,
                 gates: &pinned.gates,
                 delivery,
                 executor: Some(&t.executor),
                 guard: def.guard,
                 root: Some("<project>"),
                 output_dir: Some("<output_dir>"),
+                data_dir: None,
+                commands: &[],
+                reworked: None,
             });
             // What the session is told before its skill: the rules too.
             let rules: Vec<(String, String)> = crate::kernel::parts::rules_of(&def, s)
@@ -1422,6 +1427,11 @@ fn part_heading(kind: crate::PartKind, name: &str, text: &str) -> (String, Strin
                     .unwrap_or_default()
             };
             (get("title"), get("description"))
+        }
+        // A script's name, and the first line of the comment it opens with.
+        K::Script => {
+            let first = text.lines().map(str::trim).find(|l| !l.is_empty()).and_then(|l| l.strip_prefix("//"));
+            (name.to_string(), first.map(|l| l.trim().to_string()).unwrap_or_default())
         }
     }
 }

@@ -108,9 +108,11 @@ pub mod first_party {
     }
 
     /// What the flow extension is granted: naming the sessions it opens, a main session's tasks,
-    /// calling its own Agix plugin's function (a command gate's command, run by the engine).
+    /// calling a plugin's function, running a project's or a bundle's process in the engine's
+    /// sandbox (a command gate's command), calling an MCP server's tool for a station's approval.
     #[cfg(feature = "flow")]
-    pub const FLOW_GRANTS: [harnix_ext::Capability; 3] = [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS];
+    pub const FLOW_GRANTS: [harnix_ext::Capability; 5] =
+        [caps::ENGINE_CONTROL, caps::ENGINE_INSPECT, caps::ENGINE_FUNCTIONS, caps::ENGINE_EXEC, caps::ENGINE_MCP_CALL];
 
     /// [`standard`], and `flow` as the product configured it.
     #[cfg(feature = "flow")]

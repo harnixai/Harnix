@@ -9,7 +9,8 @@
 //!
 //! No tool asks the person (harnix-app.md §11): a change is checked, not approved — a
 //! definition with problems is not saved. A run tool acts only when the user asks for it, and the
-//! run's history records the conversation as who did it.
+//! run's history records the conversation as who did it. Confirming, forcing and releasing a
+//! station are a person's alone, not the conversation's: the flow space's buttons, a device's call.
 
 use std::sync::Arc;
 
@@ -23,9 +24,9 @@ use crate::kernel::run::Actor;
 use crate::runner::{SessionId, ToolSpec as FlowToolSpec};
 
 pub use crate::author::{
-    TOOL_CANCEL, TOOL_CONFIRM, TOOL_CREATE, TOOL_DELETE, TOOL_DRY_RUN, TOOL_FORCE, TOOL_GUIDE, TOOL_LIST, TOOL_PART_DELETE,
-    TOOL_PART_SET, TOOL_PAUSE, TOOL_RELEASE, TOOL_RESUME, TOOL_RETRY, TOOL_REWORK, TOOL_RUN, TOOL_RUNS, TOOL_SCHEMA,
-    TOOL_SHOW, TOOL_START, TOOL_UPDATE, TOOL_VALIDATE,
+    TOOL_CANCEL, TOOL_CREATE, TOOL_DELETE, TOOL_DRY_RUN, TOOL_GUIDE, TOOL_LIST, TOOL_PART_DELETE, TOOL_PART_SET,
+    TOOL_PAUSE, TOOL_RESUME, TOOL_RETRY, TOOL_REWORK, TOOL_RUN, TOOL_RUNS, TOOL_SCHEMA, TOOL_SHOW, TOOL_START,
+    TOOL_UPDATE, TOOL_VALIDATE,
 };
 
 /// The scene's id.
@@ -37,9 +38,9 @@ pub const NO_FOCUS: &str = "This conversation works on no flow: ask the user to 
      选择要操作的流程，会打开这个流程自己的会话). Creating a new flow with `flow_create` needs no \
      selection.";
 
-/// Every authoring tool, and whether it is read-only, in the order the model is offered them
-/// (`harnix_flow::author::tool_specs`).
-pub const AUTHOR_TOOLS: [(&str, bool); 22] = [
+/// The authoring tools the scene offers, and whether each is read-only, in the order the library
+/// lists them (`harnix_flow::author::tool_specs`). The library's others are not offered.
+pub const AUTHOR_TOOLS: [(&str, bool); 19] = [
     (TOOL_LIST, true),
     (TOOL_SHOW, true),
     (TOOL_SCHEMA, true),
@@ -57,11 +58,8 @@ pub const AUTHOR_TOOLS: [(&str, bool); 22] = [
     (TOOL_PAUSE, false),
     (TOOL_RESUME, false),
     (TOOL_CANCEL, false),
-    (TOOL_CONFIRM, false),
-    (TOOL_FORCE, false),
     (TOOL_REWORK, false),
     (TOOL_RETRY, false),
-    (TOOL_RELEASE, false),
 ];
 
 /// The system prompt block `flow-author` adds.
@@ -110,8 +108,10 @@ How to work:\n\
   files into the project's `.harnix/` yourself: that directory is the application's, and a task's \
   tools are kept out of it too (only a permission whose `paths` point into it opens it).\n\
 - The runs of the current flow: `flow_runs`, `flow_run`. When the user asks, you may pause, resume, \
-  cancel, confirm (pass or reject), force, rework, retry or release with the run tools. Never do \
-  one the user did not ask for.";
+  cancel, rework or retry with the run tools. Never do one the user did not ask for.\n\
+- Confirming a station (pass or reject), forcing it past its conditions and releasing a held \
+  one are the user's alone: no tool does them. Tell the user what waits and where to decide it \
+  (the run's station in the flow space, or the card in its session).";
 
 /// An application's scene with the authoring tools and prompt added, served as `flow-author`.
 ///
@@ -124,7 +124,7 @@ pub(crate) fn author_scene(base: SceneBase, sh: Arc<Shared>) -> SceneLayer {
         .name("Flow author")
         .description("write, check and try out flows in conversation")
         .prompt(PromptText::cached(AUTHOR_PROMPT));
-    for spec in crate::author::tool_specs() {
+    for spec in crate::author::tool_specs().into_iter().filter(|spec| AUTHOR_TOOLS.iter().any(|(name, _)| *name == spec.name)) {
         layer = layer.tool(Arc::new(AuthorTool::new(spec, sh.clone())));
     }
     layer
@@ -261,7 +261,7 @@ impl Tool for AuthorTool {
             Actor::agent(session.clone())
         };
         let reply = tools.call(&session, &self.name, input, &by).await;
-        Ok(if reply.is_error { ToolOutput::error(reply.text) } else { ToolOutput::text(reply.text) })
+        Ok(super::scenes::tool_output(reply))
     }
 }
 
@@ -277,6 +277,13 @@ mod tests {
         let p = layer.parts();
         let told: Vec<(&str, bool)> = p.tools.iter().map(|t| (t.spec().name(), t.spec().is_read_only())).collect();
         assert_eq!(told, AUTHOR_TOOLS, "the library's tools, in its order");
+        let library: Vec<String> = crate::author::tool_specs().into_iter().map(|t| t.name).collect();
+        let offered: Vec<&String> = library.iter().filter(|n| AUTHOR_TOOLS.iter().any(|(a, _)| a == n)).collect();
+        assert_eq!(offered.len(), AUTHOR_TOOLS.len(), "each one the library's");
+        // No tool decides for a person.
+        for decided in ["flow_confirm", "flow_force", "flow_release"] {
+            assert!(!told.iter().any(|(n, _)| *n == decided), "{decided}");
+        }
         assert_eq!((p.interactive, p.auto_name, p.requires_project), (Some(true), Some(false), Some(false)));
         // None of them asks the person: a change is checked as it runs, not approved.
         for tool in p.tools {
