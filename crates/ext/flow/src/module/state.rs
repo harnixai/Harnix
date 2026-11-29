@@ -71,10 +71,19 @@ pub(crate) struct Shared {
     conversation_projects: Mutex<HashMap<(String, String), String>>,
     /// The plugins whose packs are mounted, and when they were last listed.
     pub(super) plugin_seen: tokio::sync::Mutex<super::plugin_packs::Seen>,
+    /// The plugins' gates and steps, by name.
+    pub(super) plugin_map: super::plugin_gates::SharedMap,
+    /// The project a device's call through an authoring tool is made for (`flow.gate_try`), by
+    /// the name the call goes under: no conversation holds it.
+    method_projects: Mutex<HashMap<String, String>>,
 }
 
 /// How many conversations' focus is remembered.
 pub const FOCUS_KEPT: usize = 1024;
+
+/// What a device's call through an authoring tool goes under: no session is named so (a session is
+/// `<instance>/<id>`).
+const METHOD_CALL: &str = "device-call:";
 
 impl Shared {
     pub fn new(cfg: Config) -> Self {
@@ -97,7 +106,14 @@ impl Shared {
             projects: Arc::default(),
             conversation_projects: Mutex::new(HashMap::new()),
             plugin_seen: Default::default(),
+            plugin_map: Default::default(),
+            method_projects: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The project a device's call is made for, if `session` names one.
+    pub fn method_project(&self, session: &str) -> Option<Option<String>> {
+        session.starts_with(METHOD_CALL).then(|| lock(&self.method_projects).get(session).cloned())
     }
 
     fn not_started() -> RpcError {

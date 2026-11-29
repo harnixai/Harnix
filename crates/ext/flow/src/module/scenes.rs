@@ -1,8 +1,10 @@
 //! The scenes flow sessions run in: an application's scene offered as `flow-<id>` — the same
-//! prompt, budget and tools, plus the flow's three native tools (`flow_state`, `flow_submit`,
-//! `flow_propose`), one set shared by every `flow-*` scene. Each call goes to the runner's
-//! `FlowTools` under the calling session's name, which finds the task it serves. A hand-in that is
-//! taken ends the turn it was made in.
+//! prompt, budget and tools, plus the flow's four native tools (`flow_state`, `flow_submit`,
+//! `flow_propose`, `flow_command`), one set shared by every `flow-*` scene. Each call goes to the
+//! runner's `FlowTools` under the calling session's name, which finds the task it serves. A hand-in
+//! that is taken ends the turn it was made in. `flow_command` runs a bundle's command: the run's
+//! bundle's in a run's session, `bundle:command` in the project the session works in otherwise
+//! (where a model runs only the read-only subcommands).
 
 use std::sync::Arc;
 
@@ -12,16 +14,16 @@ use serde_json::Value;
 use super::state::Shared;
 use crate::runner::ToolSpec as FlowToolSpec;
 
-pub use crate::runner::{TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
+pub use crate::runner::{TOOL_COMMAND, TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
 
 /// The library's session tools a `flow-*` scene offers, in its order.
-pub const SESSION_TOOLS: [&str; 3] = [TOOL_STATE, TOOL_SUBMIT, TOOL_PROPOSE];
+pub const SESSION_TOOLS: [&str; 4] = [TOOL_STATE, TOOL_SUBMIT, TOOL_PROPOSE, TOOL_COMMAND];
 
 pub(crate) fn wrapped_id(base: &str) -> String {
     format!("flow-{base}")
 }
 
-/// The flow's three tools, made once: a tool by one name is one object in every scene that has it.
+/// The flow's tools, made once: a tool by one name is one object in every scene that has it.
 #[derive(Clone)]
 pub(crate) struct FlowTools {
     tools: Vec<Arc<dyn Tool>>,
@@ -47,7 +49,7 @@ impl FlowTools {
 pub(crate) fn flow_scene(base: SceneBase, tools: &FlowTools, requires_project: Option<bool>) -> SceneLayer {
     let mut layer = SceneLayer::new("flow-{base}", base)
         .name("{base} (flow)")
-        .description("{base} — working on a flow task, with flow_state, flow_submit and flow_propose");
+        .description("{base} — working on a flow task, with flow_state, flow_submit, flow_propose and flow_command");
     for t in &tools.tools {
         layer = layer.tool(t.clone());
     }
@@ -84,8 +86,9 @@ impl Tool for FlowTool {
     fn spec(&self) -> &ToolSpec {
         &self.spec
     }
-    /// It writes nothing outside the flow's own record, and a headless session has nobody to ask
-    /// for permission.
+    /// It writes nothing outside the flow's own record — a command only its run's directory and its
+    /// bundle's data, as the runner allows —, and a headless session has nobody to ask for
+    /// permission.
     fn permission(&self, _: &Value) -> Permission {
         Permission::Allow
     }
@@ -141,11 +144,13 @@ mod tests {
         }
     }
 
+    /// None asks; all but a bundle's command touch nothing but the run's record.
     #[test]
-    fn its_tools_touch_nothing_and_ask_nothing() {
+    fn its_tools_ask_nothing_and_only_a_command_writes() {
         let layer = flow_scene(SceneBase::builtin("harnix"), &FlowTools::new(sh()), None);
         for tool in layer.parts().tools {
-            assert!(tool.spec().is_read_only(), "{}", tool.spec().name());
+            let name = tool.spec().name();
+            assert_eq!(tool.spec().is_read_only(), name != TOOL_COMMAND, "{name}");
             assert_eq!(tool.permission(&json!({})), Permission::Allow);
         }
     }

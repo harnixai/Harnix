@@ -97,13 +97,32 @@ impl HarnixExec {
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
 
 fn next_run_id() -> String {
-    format!("{EXTENSION_ID}.exec-{}", NEXT_RUN.fetch_add(1, Ordering::Relaxed))
+    call_id("exec")
 }
 
-/// While armed, a dropped call has the engine stop its process rather than let it run out.
-struct CancelOnDrop {
+/// A host call's `run_id` (`exec`, `gate`, `approval`…): one name space on the connection for
+/// `exec.run`, `plugin.call` and `mcp.callTool`, the extension's id first.
+pub(crate) fn call_id(what: &str) -> String {
+    format!("{EXTENSION_ID}.{what}-{}", NEXT_RUN.fetch_add(1, Ordering::Relaxed))
+}
+
+/// While armed, a dropped call has the engine stop what it runs (`cancel`: the method that does,
+/// `engine.exec.cancel`, `engine.plugin.cancel`, `engine.mcp.cancel`) rather than let it run out.
+pub(crate) struct CancelOnDrop {
     engine: Option<Arc<dyn EngineCall>>,
+    cancel: &'static str,
     run_id: String,
+}
+
+impl CancelOnDrop {
+    pub(crate) fn new(engine: Arc<dyn EngineCall>, cancel: &'static str, run_id: String) -> Self {
+        Self { engine: Some(engine), cancel, run_id }
+    }
+
+    /// The call answered: nothing to stop.
+    pub(crate) fn disarm(&mut self) {
+        self.engine = None;
+    }
 }
 
 impl Drop for CancelOnDrop {
@@ -112,8 +131,9 @@ impl Drop for CancelOnDrop {
             return;
         };
         let params = json!({"instance": FLOW_INSTANCE, "run_id": std::mem::take(&mut self.run_id)});
+        let cancel = self.cancel;
         rt.spawn(async move {
-            let _ = engine.call("engine.exec.cancel", params).await;
+            let _ = engine.call(cancel, params).await;
         });
     }
 }
@@ -123,9 +143,9 @@ impl Exec for HarnixExec {
     async fn run(&self, req: ExecRequest) -> Result<ExecOutcome, ExecError> {
         let run_id = next_run_id();
         let params = exec_params(&req, self.allow_unconfined, &run_id)?;
-        let mut armed = CancelOnDrop { engine: Some(self.engine.clone()), run_id };
+        let mut armed = CancelOnDrop::new(self.engine.clone(), "engine.exec.cancel", run_id);
         let got = self.engine.call("engine.exec.run", params).await;
-        armed.engine = None;
+        armed.disarm();
         match got {
             Ok(v) => outcome(&v, req.keep),
             Err(e) => Err(exec_error(e)),

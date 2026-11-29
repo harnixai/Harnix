@@ -6,8 +6,11 @@
 //! state.rs     what the extension's methods, scenes, topics and host share
 //! host.rs      HarnixSessionHost: the runner's sessions, through the hub
 //! exec.rs      HarnixExec: every process the library starts, in the engine's sandbox (`exec.run`)
+//! approvals.rs HarnixApprovals: a `via: mcp` confirmation's tools, through the engine (`mcp.callTool`)
+//! authorize.rs HarnixAuthorizer: who decides what a person decides; the person a device is
+//! plugin_packs.rs, plugin_gates.rs   what plugins bring: packs, gates, program steps
 //! hooks.rs     HarnixWebhooks: how a flow's webhooks go out
-//! scenes.rs    the scene wrappers: flow-* (flow_state, flow_submit, flow_propose)
+//! scenes.rs    the scene wrappers: flow-* (flow_state, flow_submit, flow_propose, flow_command)
 //! author.rs    flow-author: the library's authoring tools in a scene, a conversation's focus
 //! methods.rs   flow.* — the device methods
 //! publish.rs   the topics: `run`, `runs`, `defs`, `focus`, `dry_runs`
@@ -32,11 +35,14 @@
 //! # let _ = (flow, handle);
 //! ```
 
+mod approvals;
 mod author;
+mod authorize;
 mod exec;
 mod hooks;
 mod host;
 mod methods;
+mod plugin_gates;
 mod plugin_packs;
 mod publish;
 mod scenes;
@@ -52,7 +58,7 @@ use tokio::sync::broadcast;
 
 use crate::dryrun::{Sandbox, SandboxConfig};
 use crate::kernel::engine::{Engine, DEFAULT_LEASE_MS};
-use crate::kernel::host::{Authorizer, Event, Exec, Gates, Outcome, Packs, Programs, RunStore, Tools, WorkItem};
+use crate::kernel::host::{Approvals, Authorizer, Event, Exec, Gates, Outcome, Packs, Programs, RunStore, Tools, WorkItem};
 use crate::kernel::FlowError;
 use crate::runner::{CatalogPacks, EndError, HookTransport, MainRecordingFn, RecordingFn, Runner, RunnerConfig};
 use crate::store::FileStore;
@@ -60,9 +66,10 @@ use crate::store::FileStore;
 pub use crate::kernel::protocol::matches_any;
 pub use crate::runner::DEFAULT_GUARDED;
 pub use author::{AUTHOR_PROMPT, AUTHOR_SCENE, AUTHOR_TOOLS, NO_FOCUS};
+pub use authorize::{owner, person, HarnixAuthorizer, ROLES_FILE};
 pub use exec::ENV_DENY;
 pub use hooks::HarnixWebhooks;
-pub use scenes::{TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
+pub use scenes::{SESSION_TOOLS, TOOL_COMMAND, TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
 pub use state::{session_name, session_ref};
 
 use state::{Config, ConversationRecordingFn, Shared};
@@ -73,6 +80,11 @@ pub const EXTENSION_ID: &str = "flow";
 /// What a run's worktree branch is named under in Harnix: `harnix/flow/<run>`, apart from the
 /// engine's own `harnix/worktree-*`. A branded product's is `<its lowercase name>/flow`.
 pub const BRANCH_PREFIX: &str = "harnix/flow";
+
+/// Set to `1`, every run not over is pinned afresh to its flow as the packs hold it when the
+/// extension starts (`Engine::repin`): for developing a bundle against a long run, never a method
+/// or a model's tool.
+pub const DEV_REPIN: &str = "HARNIX_DEV_REPIN";
 
 /// The directories of a project's data directory (`.harnix/`) the engine's sandbox lets a session
 /// write, in the engine's `state/`: a task's own there, where the rest of the directory is the
@@ -146,8 +158,9 @@ enum StoreSpec {
 
 /// What the runner is built with at start, kept from the builder until then.
 struct RunnerParts {
-    programs: Option<Arc<dyn Programs>>,
-    gates: Option<Arc<dyn Gates>>,
+    programs: Arc<dyn Programs>,
+    gates: Arc<dyn Gates>,
+    approvals: Arc<dyn Approvals>,
     command_gates: bool,
     exec: Arc<dyn Exec>,
     env_deny: Vec<String>,
@@ -175,11 +188,11 @@ impl RunnerParts {
             hook_headers: HOOK_HEADERS.into(),
             recording: self.recording.clone(),
             main_recording: self.main_recording.clone(),
-            programs: self.programs.clone(),
-            gates: self.gates.clone(),
+            programs: Some(self.programs.clone()),
+            gates: Some(self.gates.clone()),
+            approvals: Some(self.approvals.clone()),
             hook_transport: Some(self.hook_transport.clone()),
             trust: sh.projects.clone(),
-            ..Default::default()
         }
     }
 }
@@ -190,6 +203,8 @@ pub struct Flow {
     store: Mutex<Option<StoreSpec>>,
     packs: Arc<CatalogPacks>,
     lazy_packs: Mutex<Option<MakePacks>>,
+    /// The plugins' gates and steps, and the application's packs under them once given.
+    plugin_calls: Arc<plugin_gates::PluginCalls>,
     tools: Option<Arc<dyn Tools>>,
     auth: Option<Arc<dyn Authorizer>>,
     scenes: Vec<SceneLayer>,
@@ -227,6 +242,7 @@ pub struct FlowBuilder {
     ensure_ms: u64,
     programs: Option<Arc<dyn Programs>>,
     gates: Option<Arc<dyn Gates>>,
+    approvals: Option<Arc<dyn Approvals>>,
     tools: Option<Arc<dyn Tools>>,
     command_gates: bool,
     exec: Option<Arc<dyn Exec>>,
@@ -258,6 +274,7 @@ impl Default for FlowBuilder {
             ensure_ms: 60_000,
             programs: None,
             gates: None,
+            approvals: None,
             tools: None,
             command_gates: false,
             exec: None,
@@ -366,15 +383,26 @@ impl FlowBuilder {
         self
     }
 
+    /// The application's program steps (`kind: program`), each name also in the catalog's
+    /// `steps`. A step the catalog does not list is a plugin's, when one brings it
+    /// (`[x-harnix-flows.steps]`), before this.
     pub fn programs(mut self, p: impl Programs + 'static) -> Self {
         self.programs = Some(Arc::new(p));
         self
     }
 
-    /// The application's own checks, which `host` gates name (each name also in the catalog's
-    /// `gates`).
+    /// The application's own checks, which `host` gates and script gates' `function:` name (each
+    /// name also in the catalog's `gates`). A check the catalog does not list is a plugin's, when
+    /// one brings it (`[x-harnix-flows.gates]`), before this.
     pub fn gates(mut self, g: impl Gates + 'static) -> Self {
         self.gates = Some(Arc::new(g));
+        self
+    }
+
+    /// How a `confirm` exit `via: mcp` reaches its approval system, in place of the engine's
+    /// `mcp.callTool` with the MCP servers the engine has configured.
+    pub fn approvals(mut self, a: Arc<dyn Approvals>) -> Self {
+        self.approvals = Some(a);
         self
     }
 
@@ -427,6 +455,8 @@ impl FlowBuilder {
         self
     }
 
+    /// Who may do what, in place of [`HarnixAuthorizer`]: a person's decisions from people only,
+    /// a role from the project's `roles.yaml`, an outside approval from its system.
     pub fn authorizer(mut self, a: impl Authorizer + 'static) -> Self {
         self.auth = Some(Arc::new(a));
         self
@@ -527,9 +557,16 @@ impl FlowBuilder {
             scene_bases: self.scenes.iter().map(|(s, _)| (scenes::wrapped_id(s.id()), s.id().to_string())).collect(),
             ensure_ms: self.ensure_ms,
         }));
+        let engine_for_calls = sh.clone();
+        let plugin_calls = plugin_gates::PluginCalls::new(
+            Arc::new(exec::ByContext(sh.clone())),
+            sh.plugin_map.clone(),
+            Box::new(move || engine_for_calls.engine.get().cloned()),
+        );
         let runner = RunnerParts {
-            programs: self.programs.clone(),
-            gates: self.gates.clone(),
+            programs: Arc::new(plugin_gates::HarnixPrograms { app: self.programs.clone(), plugins: plugin_calls.clone() }),
+            gates: Arc::new(plugin_gates::HarnixGates { app: self.gates.clone(), plugins: plugin_calls.clone() }),
+            approvals: self.approvals.clone().unwrap_or_else(|| Arc::new(approvals::HarnixApprovals::new(sh.clone()))),
             command_gates: self.command_gates,
             exec: self.exec.clone().unwrap_or_else(|| Arc::new(exec::HarnixExec::new(sh.clone(), self.exec_unconfined))),
             env_deny: self.env_deny.clone(),
@@ -557,13 +594,14 @@ impl FlowBuilder {
             )
         });
         if let Some(p) = self.packs {
-            packs.set_inner(p);
+            packs.set_inner(with_plugin_names(&plugin_calls, p, &sh));
         }
         Flow {
             sh,
             store: Mutex::new(self.store),
             packs,
             lazy_packs: Mutex::new(self.lazy_packs),
+            plugin_calls,
             tools: self.tools,
             auth: self.auth,
             scenes,
@@ -631,7 +669,9 @@ impl Extension for Flow {
                  a project or a bundle defines (command gates, a plan's runs, a bundle script's \
                  commands — only when the application turned them on) run in the engine's sandbox \
                  with no model and no session, on a minimal environment without the application's \
-                 credentials; answers its sessions' permission questions from the flow's \
+                 credentials; calls the functions plugins name for the gates and program steps \
+                 they bring, and the MCP tools of a confirmation an outside system approves, \
+                 through the engine; answers its sessions' permission questions from the flow's \
                  permissions; posts run events to the hooks' URLs; writes run records and saved \
                  flows where the application said, and a bundle's runs in the project's directory \
                  of artifacts; names the sessions it opens and lists a run's sub-agents",
@@ -684,7 +724,7 @@ impl Extension for Flow {
         self.sh.load_ledger(cx.data_dir().join("instances.json"));
         self.sh.load_flow_sessions(cx.data_dir().join("sessions.json"));
         if let Some(make) = lock(&self.lazy_packs).take() {
-            self.packs.set_inner(make(cx.data_dir()));
+            self.packs.set_inner(with_plugin_names(&self.plugin_calls, make(cx.data_dir()), &self.sh));
         }
         let artifacts = match &self.artifacts_dir {
             None => Some(cx.product().product_id()),
@@ -704,9 +744,11 @@ impl Extension for Flow {
         if let Some(m) = &cfg.main_profile {
             engine = engine.with_main_scene(m.clone());
         }
-        if let Some(a) = &self.auth {
-            engine = engine.with_authorizer(a.clone());
-        }
+        let auth: Arc<dyn Authorizer> = match &self.auth {
+            Some(a) => a.clone(),
+            None => Arc::new(HarnixAuthorizer::new(cx.product().project_dir())),
+        };
+        engine = engine.with_authorizer(auth);
         if let Some(t) = &self.tools {
             engine = engine.with_tools(t.clone());
         }
@@ -756,6 +798,9 @@ impl Extension for Flow {
             }
         });
         host.stop_stale_instances().await;
+        if std::env::var(DEV_REPIN).as_deref() == Ok("1") {
+            repin_active(&self.sh).await;
+        }
         runner.start().await;
         Ok(())
     }
@@ -769,6 +814,33 @@ impl Extension for Flow {
             }
         }
     }
+}
+
+/// [`DEV_REPIN`]: each run not over pinned afresh, once, before the runner takes up their work (it
+/// carries on from the records as they are then). One that cannot be (a station it went through is
+/// gone) goes on as it was. Said in the log, never anywhere a person or a model acts.
+async fn repin_active(sh: &Arc<state::Shared>) {
+    let Ok(engine) = sh.engine() else { return };
+    let by = crate::Actor::new("system", DEV_REPIN);
+    let active = engine
+        .list(crate::RunQuery { status: Some(crate::RunStatus::Active), ..Default::default() })
+        .await
+        .unwrap_or_default();
+    for s in active {
+        match engine.repin(&s.id, by.clone()).await {
+            Ok(o) if o.value["unchanged"] == true => {}
+            Ok(o) => tracing::warn!(run = s.id, from = %o.value["from"], to = %o.value["to"], "{DEV_REPIN}: pinned afresh to its flow and its parts as they are now"),
+            Err(e) => tracing::warn!(run = s.id, error = %e, "{DEV_REPIN}: not pinned afresh"),
+        }
+    }
+}
+
+/// The application's packs with the plugins' gates and steps in their catalog; the gates and steps
+/// told which names are the application's own.
+fn with_plugin_names(calls: &Arc<plugin_gates::PluginCalls>, packs: Arc<dyn Packs>, sh: &Arc<state::Shared>) -> Arc<dyn Packs> {
+    let named = Arc::new(plugin_gates::PluginNames::new(packs, sh.plugin_map.clone()));
+    calls.set_own(named.clone());
+    named
 }
 
 /// How long stopping waits for the runner's tasks to notice.
