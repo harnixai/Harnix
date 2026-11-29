@@ -475,7 +475,9 @@ session. `opened_with` is the host's own JSON; the kernel only keeps it.
   writer that throws; a model outside a run may make only those). Writes to one bundle's data
   directory are serialized across runs.
 - **A bundle's settings**, pinned per run: `start_run` reads the project's file, merges it over the
-  defaults and pins it (`Prepared::settings`, `Pinned::settings`); a `confirm` exit's `min`,
+  defaults and pins it (`Prepared::settings`, `Pinned::settings`). The file's path may start at
+  `${project_dir}` (`bundle::PROJECT_DIR_REF`; `SettingsDecl::path`), the layout's `dir`: one bundle
+  reads `.harnix/governance/x.yaml` in Harnix and `.codix/governance/x.yaml` in Codix. A `confirm` exit's `min`,
   `reject`, `separate` and `not` may be `${settings.<path>}` (`OrSetting`), checked when the run
   starts.
 - **Artifacts and archives**: with an artifacts directory a bundle's run works in
@@ -564,6 +566,10 @@ bundle run in the library's QuickJS (feature `script`).
   active?})` and `flow.runs.get(id)` (a snapshot of the project's runs).
 - `flow.settings`: the bundle's settings the run pinned (`{}` for a bundle that declares none); for
   a command outside a run, and in a gate trial, the project's file now over the defaults.
+- `flow.project.dir`: the project's data directory by name, as the layout says (`.harnix`), relative
+  to the workspace; `null` without a layout. The same is `${project_dir}` in references (a gate's
+  `params`, a skill's text, `input.project_dir` of a gate script) and `FLOW_PROJECT_DIR` in a command
+  gate's environment.
 - `flow.exec({argv, cwd?, timeout_seconds?, stdin?})` → `{code, signal, stdout, stderr, timed_out,
   truncated, ms, enforced}`, through the host's `Exec`: argv only (no shell), `cwd` inside the
   script's directory, each stream at most 4 MiB (head; `truncated`), the timeout at most what the
@@ -832,7 +838,10 @@ bundle's run works in its output directory as any run), no bundles in its packs.
 - Bundles: module `bundle` (`BundleMeta`, `BundleRequires`, `Commands`, `CommandDecl`, `StartDef`,
   `SettingsDecl`, `ExecDecl`, `JobDecl`…, `TEMPLATE_MARK`), `Packs::bundle_file`,
   `RunRecord::data_dir`, `ProjectLayout::{artifacts, with_artifacts_dir, artifacts_dir, run_dir,
-  bundle_data_dir}`, `Runner::run_command`, `Runner::is_read_only` (`CommandCall`, `CommandBy`,
+  bundle_data_dir}`; the project's data directory by name in a bundle: `${project_dir}`
+  (`refs::context_at`, `Engine::project_dir`, `Engine::context_for`, `bundle::PROJECT_DIR_REF`,
+  `SettingsDecl::path`, `SettingsDecl::read(root, project_dir)`, `read_settings(.., project_dir)`),
+  `FLOW_PROJECT_DIR`, `flow.project.dir`; `Runner::run_command`, `Runner::is_read_only` (`CommandCall`, `CommandBy`,
   `ByKind`, `CommandReply`), `TOOL_COMMAND`, `command_tool_spec`, `CallAt`; settings
   (`Prepared::settings`, `Pinned::settings`); archives (module `archive`, `ArchiveRef`,
   `RunRecord::archive`, `Engine::note_archive`); the doctor (`doctor`, `doctor_with`, `DoctorExec`,

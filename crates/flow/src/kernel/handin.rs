@@ -20,7 +20,7 @@ use super::def::{Executor, ExitCond};
 use super::engine::{transact, Engine, MAX_LEASE_MS};
 use super::host::{GateResult, Outcome, WorkItem};
 use super::parts::GateKind;
-use super::refs::{asserts_fail, context_in, resolve};
+use super::refs::{asserts_fail, resolve};
 use super::run::{Actor, AgentDelivery, CheckRec, CheckStatus, RunRecord, StationRec, StationStatus, TaskExitRec, TaskRec, TaskStatus};
 use super::txn::{Txn, M};
 use super::{FlowError, Result};
@@ -93,8 +93,7 @@ impl M<'_> {
         let Some(t) = self.rec.stations.get(sid).and_then(|s| s.task(tid)).cloned() else { return };
         let round = self.rec.stations[sid].round;
         let seq = t.task_exit.as_ref().map_or(0, |x| x.seq) + 1;
-        let ws = self.eng.workspace_for(self.rec);
-        let ctx = context_in(self.rec, t.item.as_ref(), Some(tid), ws.as_ref().and_then(|p| p.to_str()));
+        let ctx = self.eng.context_for(self.rec, t.item.as_ref(), Some(tid));
         let mut checks = vec![];
         for (cond, gate, label) in &gates {
             let (status, detail) = match self.rec.parts.gates.get(gate).cloned() {

@@ -71,8 +71,8 @@ pub(crate) async fn judge_gate(rn: &Arc<Runner>, rec: &RunRecord, station: &str,
 }
 
 /// The reference context a gate is judged against: the run's, with the task's when it judges one.
-pub(crate) fn gate_context(rec: &RunRecord, task: Option<&ForTask<'_>>, ws: Option<&str>) -> Value {
-    crate::kernel::refs::context_in(rec, task.and_then(|t| t.item), task.map(|t| t.task), ws)
+pub(crate) fn gate_context(rec: &RunRecord, task: Option<&ForTask<'_>>, ws: Option<&str>, project_dir: Option<&str>) -> Value {
+    crate::kernel::refs::context_at(rec, task.and_then(|t| t.item), task.map(|t| t.task), ws, project_dir)
 }
 
 /// The first wait before a gate's result is offered again after a conflict; it doubles each time.
@@ -138,7 +138,8 @@ pub(crate) fn log_name(gate: &str) -> String {
 /// The command sees none of this process's environment but the basics (`PATH`, `HOME`, the
 /// locale, `TMPDIR`…): no provider key, no hook secret. The run reaches it there, never in the
 /// command line — `FLOW_RUN`, `FLOW_STATION`, `FLOW_WORKSPACE` (the project, or the run's own
-/// directory), `FLOW_CONTEXT_FILE` (the reference context as JSON, `context.json` of the station in
+/// directory), `FLOW_PROJECT_DIR` (the project's data directory by name, relative to the workspace,
+/// when the host lays one out), `FLOW_CONTEXT_FILE` (the reference context as JSON, `context.json` of the station in
 /// the run's process directory) and, when it is small, `FLOW_CONTEXT` itself. It is started through
 /// the host's [`crate::Exec`] (profile `read`, recorded in the run's history) in a process group of
 /// its own, killed whole when it runs out of time; the end of its output is the result, and what
@@ -153,9 +154,9 @@ pub(crate) async fn command_gate(rn: &Runner, rec: &RunRecord, station: &str, g:
     let (Some(ws), Some(station_dir)) = (engine.workspace_for(rec), super::project::station_dir(engine, rec, station)) else {
         return fail(format!("gate {}: the run has no workspace", g.name));
     };
-    let ctx = gate_context(rec, task, ws.to_str());
+    let ctx = gate_context(rec, task, ws.to_str(), engine.project_dir());
     let audit = super::exec::Audit::run(engine.clone(), &rec.id, Some(station), task.map(|t| t.task), format!("gate {}", g.name));
-    let site = GateSite { run: &rec.id, station, ws: &ws, station_dir: &station_dir, ctx: &ctx, network: exec_network(rec), settings: rec.parts.settings.as_ref() };
+    let site = GateSite { run: &rec.id, station, ws: &ws, station_dir: &station_dir, ctx: &ctx, network: exec_network(rec), settings: rec.parts.settings.as_ref(), project_dir: engine.project_dir() };
     command_at(rn, g, &site, &audit).await
 }
 
@@ -178,6 +179,8 @@ pub(crate) struct GateSite<'a> {
     /// The settings its `${settings.<path>}` read: what the run pinned; in a trial, the project's
     /// file now.
     pub settings: Option<&'a Value>,
+    /// The project's data directory by name (`FLOW_PROJECT_DIR`), when the host lays one out.
+    pub project_dir: Option<&'a str>,
 }
 
 pub(crate) use crate::kernel::validate::writable_rel;
@@ -340,6 +343,9 @@ pub(crate) fn gate_request(
         ("FLOW_WORKSPACE".into(), site.ws.into()),
         ("FLOW_CONTEXT_FILE".into(), context_file.into()),
     ];
+    if let Some(d) = site.project_dir {
+        env.push(("FLOW_PROJECT_DIR".into(), d.into()));
+    }
     env.extend(super::exec::passed_env(&g.env, &rn.cfg.env_deny));
     if context.len() <= GATE_CONTEXT_INLINE {
         env.push(("FLOW_CONTEXT".into(), context.into()));
@@ -377,7 +383,7 @@ async fn own_gate(rn: &Runner, rec: &RunRecord, station: &str, round: u32, g: &c
         Ok(r) => std::sync::Arc::new(r),
         Err(e) => return GateResult::errored(format!("gate {}: {e}", g.name)),
     };
-    let ctx = gate_context(rec, task, ws.to_str());
+    let ctx = gate_context(rec, task, ws.to_str(), engine.project_dir());
     if g.kind == GateKind::Check {
         return super::checks::run(g, &ctx, rec, &reader);
     }
@@ -440,6 +446,7 @@ pub(crate) fn script_input(rec: &RunRecord, station: &str, round: u32, g: &crate
         "outputs": outputs,
         "output_dir": rec.output_dir,
         "data_dir": rec.data_dir,
+        "project_dir": ctx.get("project_dir"),
         "workspace": ctx.get("workspace"),
         "params": crate::kernel::refs::resolve(&g.params, ctx),
         // A `task_exit` gate's task and item; null for a station's own gate.
@@ -509,12 +516,12 @@ async fn try_gate(rn: &Runner, t: Trial) -> Tried {
     let ctx = serde_json::json!({
         "run": "trial", "subject": "trial", "inputs": t.inputs, "stations": stations,
         "item": null, "task": null, "workspace": t.ws.to_string_lossy(), "output_dir": t.output_dir,
-        "data_dir": t.data_dir,
+        "data_dir": t.data_dir, "project_dir": rn.engine().project_dir(),
     });
     let input = serde_json::json!({
         "gate": g.name, "run": "trial", "flow": "trial", "station": t.station, "round": 1,
         "inputs": t.inputs, "outputs": t.outputs, "output_dir": t.output_dir, "data_dir": t.data_dir,
-        "workspace": t.ws.to_string_lossy(), "params": crate::kernel::refs::resolve(&g.params, &ctx),
+        "project_dir": rn.engine().project_dir(), "workspace": t.ws.to_string_lossy(), "params": crate::kernel::refs::resolve(&g.params, &ctx),
     });
     match g.kind {
         GateKind::Check if g.check == Some(crate::kernel::parts::CheckKind::Sealed) => tried(GateResult::errored(
@@ -549,7 +556,7 @@ async fn try_gate(rn: &Runner, t: Trial) -> Tried {
             let settings = t.env.settings.as_ref().ok();
             #[cfg(not(feature = "script"))]
             let settings = None;
-            let site = GateSite { run: "trial", station: &t.station, ws: &t.ws, station_dir: &dir, ctx: &ctx, network: t.network, settings };
+            let site = GateSite { run: "trial", station: &t.station, ws: &t.ws, station_dir: &dir, ctx: &ctx, network: t.network, settings, project_dir: rn.engine().project_dir() };
             // A trial is no run: what it starts goes to the log.
             let audit = super::exec::Audit::log(format!("gate {} (tried)", g.name));
             #[cfg(feature = "script")]

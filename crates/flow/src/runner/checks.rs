@@ -203,7 +203,7 @@ pub(crate) fn implicit(engine: &crate::Engine, rec: &RunRecord, station: &str, g
         Ok(r) => r,
         Err(e) => return GateResult::errored(e.0),
     };
-    let ctx = crate::kernel::refs::context_in(rec, None, None, ws.to_str());
+    let ctx = crate::kernel::refs::context_at(rec, None, None, ws.to_str(), engine.project_dir());
     match implicit(gate) {
         Some(Implicit::Binds(i)) => {
             let Some(e) = rec.def.station(station).and_then(|s| s.exit.get(i)) else {

@@ -95,11 +95,11 @@ pub(crate) async fn plan_gate(
         Ok(r) => Arc::new(r),
         Err(e) => return fail(format!("gate {}: {e}", g.name)),
     };
-    let ctx = super::gate::gate_context(rec, task, ws.to_str());
+    let ctx = super::gate::gate_context(rec, task, ws.to_str(), engine.project_dir());
     let input = super::gate::script_input(rec, station, round, g, &ctx);
     let scope = rn.run_exec_scope(rec, ws.clone(), crate::ExecProfile::Read, Some(station), task.map(|t| t.task), format!("flow.exec in gate {}", g.name));
     let env = Env::for_run(engine, rec, ws.clone(), Modules::script_path(&name), &source).await.with_exec(scope);
-    let site = GateSite { run: &rec.id, station, ws: &ws, station_dir: &station_dir, ctx: &ctx, network: super::gate::exec_network(rec), settings: rec.parts.settings.as_ref() };
+    let site = GateSite { run: &rec.id, station, ws: &ws, station_dir: &station_dir, ctx: &ctx, network: super::gate::exec_network(rec), settings: rec.parts.settings.as_ref(), project_dir: engine.project_dir() };
     let audit = Audit::run(engine.clone(), &rec.id, Some(station), task.map(|t| t.task), format!("gate {}", g.name));
     run_plan(rn, g, &site, source, input, reader, env, &audit).await
 }

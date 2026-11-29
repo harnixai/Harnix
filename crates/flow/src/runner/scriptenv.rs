@@ -185,6 +185,9 @@ pub(crate) struct Env {
     pub settings: Result<Value, String>,
     /// What `flow.exec` starts processes with; `None`: it throws, saying it is not offered here.
     pub exec: Option<ExecScope>,
+    /// `flow.project.dir`: the project's data directory by name, as the host lays it out
+    /// (`.harnix`); `null` when it lays out none.
+    pub project_dir: Option<String>,
 }
 
 /// What `flow.exec` starts its processes with: all of it fixed by
@@ -323,7 +326,7 @@ impl ExecScope {
 impl Env {
     /// A script that gets nothing extra.
     pub fn bare() -> Self {
-        Self { modules: Modules::none(), git: None, runs: Default::default(), settings: Ok(json!({})), exec: None }
+        Self { modules: Modules::none(), git: None, runs: Default::default(), settings: Ok(json!({})), exec: None, project_dir: None }
     }
 
     /// The same, `flow.exec` starting its processes in `scope`.
@@ -338,7 +341,8 @@ impl Env {
         let modules = Modules::pinned(rec, entry);
         let runs = if modules.mentions(text, "runs") { snapshot(engine, rec.project_root.as_deref()).await } else { vec![] };
         let git = Some(GitView::new(ws, rec.base_commit.clone(), engine));
-        Self { modules, git, runs: Arc::new(runs), settings: Ok(rec.parts.settings.clone().unwrap_or_else(|| json!({}))), exec: None }
+        let project_dir = engine.project_dir().map(String::from);
+        Self { modules, git, runs: Arc::new(runs), settings: Ok(rec.parts.settings.clone().unwrap_or_else(|| json!({}))), exec: None, project_dir }
     }
 }
 
@@ -355,10 +359,11 @@ impl Env {
             _ => Modules::none(),
         };
         let settings = match bundle::split(gate).or_else(|| script.and_then(bundle::split)) {
-            Some((b, _)) => live_settings(packs, b, &ws),
+            Some((b, _)) => live_settings(packs, b, &ws, engine.project_dir()),
             None => Ok(json!({})),
         };
-        Self { modules, git: Some(GitView::new(ws, None, engine)), runs: Default::default(), settings, exec: None }
+        let project_dir = engine.project_dir().map(String::from);
+        Self { modules, git: Some(GitView::new(ws, None, engine)), runs: Default::default(), settings, exec: None, project_dir }
     }
 }
 
@@ -368,8 +373,9 @@ impl Env {
     pub async fn for_bundle(engine: &Engine, packs: &dyn Packs, bundle: &str, entry: String, text: &str, root: PathBuf) -> Self {
         let modules = Modules::from_packs(packs, bundle, entry, text);
         let runs = if modules.mentions(text, "runs") { snapshot(engine, root.to_str()).await } else { vec![] };
-        let settings = live_settings(packs, bundle, &root);
-        Self { modules, git: Some(GitView::new(root, None, engine)), runs: Arc::new(runs), settings, exec: None }
+        let settings = live_settings(packs, bundle, &root, engine.project_dir());
+        let project_dir = engine.project_dir().map(String::from);
+        Self { modules, git: Some(GitView::new(root, None, engine)), runs: Arc::new(runs), settings, exec: None, project_dir }
     }
 }
 
@@ -379,14 +385,15 @@ impl Env {
     /// not depend on what is in flight, and the check must say the same twice in a row.
     pub fn for_doctor(packs: &dyn Packs, layout: Option<&ProjectLayout>, bundle: &str, entry: String, text: &str, root: PathBuf) -> Self {
         let modules = Modules::from_packs(packs, bundle, entry, text);
-        let settings = live_settings(packs, bundle, &root);
-        Self { modules, git: Some(GitView::in_layout(root, None, layout)), runs: Default::default(), settings, exec: None }
+        let project_dir = layout.map(|l| l.dir.clone());
+        let settings = live_settings(packs, bundle, &root, project_dir.as_deref());
+        Self { modules, git: Some(GitView::in_layout(root, None, layout)), runs: Default::default(), settings, exec: None, project_dir }
     }
 }
 
 /// A bundle's settings in the project at `root` now; `{}` for a bundle that declares none.
-fn live_settings(packs: &dyn Packs, bundle: &str, root: &std::path::Path) -> Result<Value, String> {
-    bundle::read_settings(packs, bundle, Some(root)).map(|s| s.unwrap_or_else(|| json!({})))
+fn live_settings(packs: &dyn Packs, bundle: &str, root: &std::path::Path, project_dir: Option<&str>) -> Result<Value, String> {
+    bundle::read_settings(packs, bundle, Some(root), project_dir).map(|s| s.unwrap_or_else(|| json!({})))
 }
 
 /// One run as `flow.runs` shows it.

@@ -30,7 +30,7 @@ pub(crate) fn task_work(
 ) -> WorkItem {
     let (guarded, submit_scenes, main_scene) = (&eng.guarded, &eng.submit_scenes, eng.main_scene.as_deref());
     let workspace = eng.workspace_for(rec);
-    let ctx = context_in(rec, item.as_ref(), Some(tid), workspace.as_ref().and_then(|p| p.to_str()));
+    let ctx = eng.context_for(rec, item.as_ref(), Some(tid));
     // A sub-agent the host starts is no turn of the main session: it takes no session's lock.
     let host_agent = eng.host_agents && matches!(spec.executor, Executor::Agent { .. });
     let session_key = match &spec.executor {

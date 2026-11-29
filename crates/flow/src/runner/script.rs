@@ -120,6 +120,8 @@ const PRELUDE: &str = r#"(() => {
     git,
     runs,
     exec,
+    // The project's data directory by name, as the host lays it out (`.harnix`); null without one.
+    project: Object.freeze({ dir: n.projectDir == null ? null : String(n.projectDir) }),
     // A getter: a settings file that does not read fails the script that asks, not one that does not.
     get settings() { return JSON.parse(n.settings()); },
     yaml,
@@ -502,6 +504,7 @@ fn install_with<'js>(
             Value::Array(env.runs_list(o.get("bundle").and_then(Value::as_str), active)).to_string()
         })?)?;
     }
+    n.set("projectDir", env.project_dir.clone())?;
     {
         let settings = env.settings.clone();
         n.set("settings", Function::new(ctx.clone(), move |ctx: Ctx<'_>| -> rquickjs::Result<String> {

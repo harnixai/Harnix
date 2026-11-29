@@ -210,8 +210,7 @@ impl M<'_> {
         }
         // A list that never resolved: worked out again, as it always was.
         let Foreach::Ref(reference) = &items else { return None };
-        let ws = self.eng.workspace_for(self.rec);
-        let ctx = super::refs::context_in(self.rec, None, None, ws.as_ref().and_then(|p| p.to_str()));
+        let ctx = self.eng.context_for(self.rec, None, None);
         list_tasks(&items, &super::refs::resolve_str(reference, &ctx))
             .err()
             .map(|detail| check(r.round, CheckStatus::Fail, detail, self.fx.now))

@@ -163,9 +163,7 @@ impl Agent<'_> {
             &self.job.rules,
             skill,
             packs.as_ref(),
-            rec.output_dir.as_deref(),
-            rec.data_dir.as_deref(),
-            parent_out.as_deref(),
+            &super::session::SkillDirs::of(rec, parent_out.as_deref(), engine.project_dir()),
         );
         let slots = rn.state.agent_slots(&key.run, rn.agents_per_run());
         let Some(_slot) = self.slot(slots).await else {

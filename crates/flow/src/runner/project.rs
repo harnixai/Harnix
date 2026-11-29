@@ -88,7 +88,7 @@ pub(crate) async fn start(rn: &Arc<Runner>, mut input: CreateIn, by: Actor) -> c
     {
         let packs = engine.packs_for(root.as_deref());
         if let Some(bundle) = packs.flow(&input.flow).and_then(|(d, _)| d.bundle) {
-            prepared.settings = crate::bundle::read_settings(packs.as_ref(), &bundle, root.as_deref().map(Path::new))
+            prepared.settings = crate::bundle::read_settings(packs.as_ref(), &bundle, root.as_deref().map(Path::new), engine.project_dir())
                 .map_err(crate::kernel::FlowError::Invalid)?;
         }
     }

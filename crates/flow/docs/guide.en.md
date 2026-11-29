@@ -126,8 +126,9 @@ deliverables, the standards no gate can judge.
 - Of a `script` gate the protocol says only that a script reads the run's files: rules the session should know
   beforehand go in the gate's `description` (the protocol carries it), or the skill points at where they are written
   ("read `governance/policy.yaml`").
-- A skill has only `${output_dir}` put in; other references stay as written. A station's earlier results come with the
-  work item, or from the files it wrote.
+- A skill has only directories put in — `${output_dir}`, a bundle's `${data_dir}`, a child run's `${parent.output_dir}` and
+  `${project_dir}`; other references stay as written. A station's earlier results come with the work item, or from the files
+  it wrote.
 
 ### Bundles, deliverables and a bundle's commands
 
@@ -144,7 +145,10 @@ else. Its flows are named `<bundle>/<flow>`, its parts `<bundle>/<name>`; saving
 ```
 
 - A bundle's flow says no `output_dir`: a run works in the directory the application gives it (`${output_dir}`), and what lasts
-  is in the bundle's data directory (`${data_dir}`). Once it finished, what it handed in is archived with a `record.json` to
+  is in the bundle's data directory (`${data_dir}`). The project's own rules for it — a settings file, a script the project
+  writes — are under the project's data directory, whose name is the application's (`.harnix` here, another in another):
+  write it `${project_dir}` (`settings: {file: ${project_dir}/governance/<bundle>.yaml}`, a gate's `params`, a skill's text),
+  `$FLOW_PROJECT_DIR` in a command gate, `flow.project.dir` in JS, and the bundle runs in any of them. Once it finished, what it handed in is archived with a `record.json` to
   `${data_dir}/archive/<name>/` (`archive: {name, keep, when}`).
 - A station declares the files it hands in, `deliverables: [{path, template, description}]`: told to its sessions, a skeleton put
   in place on entry, and one more check (each there, not empty, the skeleton's `<!-- flow:template -->` gone). No gate is needed

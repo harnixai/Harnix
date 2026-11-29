@@ -354,7 +354,9 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
   和包的数据目录。`Runner::run_command(CommandCall { bundle, command, args, run?, by: CommandBy { kind: person |
   model | station, id }, project_root?, … })` 有无运行都能跑（没有运行：用当前的包，只写数据目录；第一个参数声明为只读的调用
   拿到一个一写就抛的 writer；运行之外模型只能做这些）。同一个包数据目录的写入跨运行串行。
-- **包的设置**，按运行钉住：`start_run` 读项目里的文件，合并到缺省之上并钉住（`Prepared::settings`、`Pinned::settings`）；
+- **包的设置**，按运行钉住：`start_run` 读项目里的文件，合并到缺省之上并钉住（`Prepared::settings`、`Pinned::settings`）。
+  文件的路径可以从 `${project_dir}` 起（`bundle::PROJECT_DIR_REF`、`SettingsDecl::path`），即布局的 `dir`：同一个包在 Harnix 里读
+  `.harnix/governance/x.yaml`，在 Codix 里读 `.codix/governance/x.yaml`；
   `confirm` 出口的 `min`、`reject`、`separate` 和 `not` 可以写 `${settings.<path>}`（`OrSetting`），运行启动时核对。
 - **制品与归档**：有制品目录时，包的运行在 `<artifacts>/runs/<run>/` 里做，派任务之前按模板把交付物放进去；结束的运行归档到
   `<data_dir>/archive/<name>/`，带一个 `record.json` 列出每个文件和它的摘要，运行记下它（`RunRecord::archive`、
@@ -413,6 +415,8 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
   active?})` 与 `flow.runs.get(id)`（项目的运行的一份快照）。
 - `flow.settings`：运行钉住的包的设置（没声明设置的包是 `{}`）；运行之外的命令和门禁试跑里，是项目里的文件此刻合并在缺省之上
   的样子。
+- `flow.project.dir`：布局给的项目目录名（`.harnix`），相对工作目录；没有布局时是 `null`。引用里同样是 `${project_dir}`（门禁的
+  `params`、skill 正文、门禁脚本的 `input.project_dir`），命令门禁的环境里是 `FLOW_PROJECT_DIR`。
 - `flow.exec({argv, cwd?, timeout_seconds?, stdin?})` → `{code, signal, stdout, stderr, timed_out, truncated, ms,
   enforced}`，经宿主的 `Exec`：只收 argv（没有 shell），`cwd` 在脚本的目录里，每路输出至多 4 MiB（留开头；`truncated`），
   时限至多是脚本剩下的。档位按调用方：门禁、plan、`foreach`、自检的脚本，只读的子命令，运行之外的一切命令 → `Read`；运行里
@@ -606,7 +610,9 @@ cargo run -p harnix-flow --features plain-exec --example flowctl -- show <state-
   `RunRecord::base_commit`。
 - 包：模块 `bundle`（`BundleMeta`、`BundleRequires`、`Commands`、`CommandDecl`、`StartDef`、`SettingsDecl`、`ExecDecl`、
   `JobDecl`……、`TEMPLATE_MARK`）、`Packs::bundle_file`、`RunRecord::data_dir`、`ProjectLayout::{artifacts,
-  with_artifacts_dir, artifacts_dir, run_dir, bundle_data_dir}`、`Runner::run_command`、`Runner::is_read_only`
+  with_artifacts_dir, artifacts_dir, run_dir, bundle_data_dir}`；包里的项目目录名 `${project_dir}`（`refs::context_at`、
+  `Engine::project_dir`、`Engine::context_for`、`bundle::PROJECT_DIR_REF`、`SettingsDecl::path`、
+  `SettingsDecl::read(root, project_dir)`、`read_settings(.., project_dir)`）、`FLOW_PROJECT_DIR`、`flow.project.dir`；`Runner::run_command`、`Runner::is_read_only`
   （`CommandCall`、`CommandBy`、`ByKind`、`CommandReply`）、`TOOL_COMMAND`、`command_tool_spec`、`CallAt`；设置
   （`Prepared::settings`、`Pinned::settings`）；归档（模块 `archive`、`ArchiveRef`、`RunRecord::archive`、
   `Engine::note_archive`）；自检（`doctor`、`doctor_with`、`DoctorExec`、`DoctorReport`、`DoctorFinding`、`DoctorLevel`、

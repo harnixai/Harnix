@@ -361,7 +361,7 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
             let packs = engine.packs_for(rec.project_root.as_deref());
             super::project::place_templates(&rec, packs.as_ref(), &key.station);
             let parent_out = crate::kernel::refs::parent_output_dir(&rec);
-            task_message_of(job, packs.as_ref(), rec.output_dir.as_deref(), rec.data_dir.as_deref(), parent_out.as_deref())
+            task_message_of(job, packs.as_ref(), &SkillDirs::of(&rec, parent_out.as_deref(), engine.project_dir()))
         }),
         resumed_running: resume && running,
     };
@@ -374,17 +374,38 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
     }
 }
 
-/// The protocol layer, the rules, then the skill (`${output_dir}`, `${data_dir}` and a child's
-/// `${parent.output_dir}` in it put in), from the packs of the run's project.
-fn task_message_of(
-    job: &SessionJob,
-    packs: &dyn crate::kernel::host::Packs,
-    output_dir: Option<&str>,
-    data_dir: Option<&str>,
-    parent_output_dir: Option<&str>,
-) -> String {
+/// The directories a skill's text has put in: `${output_dir}`, `${data_dir}`, a child's
+/// `${parent.output_dir}`, and `${project_dir}` (the project's data directory by name).
+pub(crate) struct SkillDirs<'a> {
+    pub output_dir: Option<&'a str>,
+    pub data_dir: Option<&'a str>,
+    pub parent_output_dir: Option<&'a str>,
+    pub project_dir: Option<&'a str>,
+}
+
+impl<'a> SkillDirs<'a> {
+    pub fn of(rec: &'a RunRecord, parent_output_dir: Option<&'a str>, project_dir: Option<&'a str>) -> Self {
+        Self { output_dir: rec.output_dir.as_deref(), data_dir: rec.data_dir.as_deref(), parent_output_dir, project_dir }
+    }
+
+    /// A skill's text with every directory it may refer to put in; one this run has none of stays
+    /// as written.
+    fn put_in(&self, body: &str) -> String {
+        let mut body = skill_with_parent_output_dir(&skill_with_output_dir(body, self.output_dir), self.parent_output_dir);
+        for (r, dir) in [("${data_dir}", self.data_dir), ("${project_dir}", self.project_dir)] {
+            if let Some(d) = dir {
+                body = body.replace(r, d);
+            }
+        }
+        body
+    }
+}
+
+/// The protocol layer, the rules, then the skill (the directories of [`SkillDirs`] in it put in),
+/// from the packs of the run's project.
+fn task_message_of(job: &SessionJob, packs: &dyn crate::kernel::host::Packs, dirs: &SkillDirs<'_>) -> String {
     let skill = job.skill.as_ref().map(|s| (s.as_str(), job.skill_digest.as_deref()));
-    task_message_from(&job.protocol, &job.rules, skill, packs, output_dir, data_dir, parent_output_dir)
+    task_message_from(&job.protocol, &job.rules, skill, packs, dirs)
 }
 
 /// [`task_message_of`] from its parts: the protocol layer, the rules with their pinned digests,
@@ -394,9 +415,7 @@ pub(crate) fn task_message_from(
     rules_pinned: &[(String, Option<String>)],
     skill_pinned: Option<(&str, Option<&str>)>,
     packs: &dyn crate::kernel::host::Packs,
-    output_dir: Option<&str>,
-    data_dir: Option<&str>,
-    parent_output_dir: Option<&str>,
+    dirs: &SkillDirs<'_>,
 ) -> String {
     let mut rules = vec![];
     for (name, pinned) in rules_pinned {
@@ -417,11 +436,7 @@ pub(crate) fn task_message_from(
                 if pinned.is_some_and(|d| d != digest) {
                     tracing::warn!(skill = name, "the skill changed since the station was entered");
                 }
-                let body = skill_with_parent_output_dir(&skill_with_output_dir(&body, output_dir), parent_output_dir);
-                skill = Some((name.to_string(), match data_dir {
-                    Some(d) => body.replace("${data_dir}", d),
-                    None => body,
-                }));
+                skill = Some((name.to_string(), dirs.put_in(&body)));
             }
             None => tracing::warn!(skill = name, "skill not found"),
         }
