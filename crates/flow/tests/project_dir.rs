@@ -2,7 +2,7 @@
 //! (`ProjectLayout::dir`), so that one bundle finds the project's files there in any application —
 //! a settings file `${project_dir}/governance/<name>.yaml`, a gate's parameters, a command gate's
 //! `FLOW_PROJECT_DIR`, a script's `flow.project.dir`, a skill's text.
-#![cfg(feature = "runner")]
+#![cfg(feature = "script")]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
