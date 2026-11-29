@@ -36,8 +36,8 @@ verify:
     argv: [python3, -m, unittest, discover, -s, tests, -q, -p, "{file}.py"]
     params: {file: "test_[a-z0-9_]+"}
   compile:
-    description: 源码都能编译
-    argv: [python3, -m, compileall, -q, src]
+    description: 源码都能解析。只读：compileall 要写字节码（macOS 自带的 python3 写到 ~/Library 下），只读的门禁里写不了
+    argv: [python3, -c, "import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8'), str(p)) for p in pathlib.Path('src').rglob('*.py')]"]
   blackbox:
     description: 黑盒测试（tests_blackbox/）：只经 textkit 的公开接口照规格测。solid、major 两路合起来时门禁 blackbox 跑它，测试线写在这里
     argv: [python3, -m, unittest, discover, -s, tests_blackbox, -q]
