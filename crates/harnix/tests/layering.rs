@@ -296,7 +296,8 @@ fn the_flow_extension_uses_only_the_extension_interface() {
 /// same of its whole dependency closure.
 #[test]
 fn the_flow_library_links_nothing_of_harnix_or_agix() {
-    for name in dependencies("flow") {
+    // Its own tests take the library itself with its plain process backend.
+    for name in dependencies("flow").into_iter().filter(|n| n != "harnix-flow") {
         assert!(!name.starts_with("harnix"), "the flow library depends on `{name}`; it links nothing of Harnix");
         assert!(!AGIX.contains(&name.as_str()), "the flow library depends on Agix's `{name}`");
     }
@@ -537,7 +538,12 @@ fn engine_literals_are_found_in_code_and_not_in_what_a_test_says() {
 /// Extending the *agent* is Agix's: its carriers, its sandbox, its
 /// capability gate. Harnix may read a manifest, but it must never run a
 /// script a package brought — that is where a second answer to "what may an
-/// extension do" would come from — so QuickJS is named nowhere here.
+/// extension do" would come from — so QuickJS is named nowhere here, but in
+/// the flow library: a flow bundle's scripts (a `script` gate, a command
+/// step) are part of its definition, as its YAML is, and reach nothing but
+/// what the library hands them — a process only through the host's `Exec`.
+/// The library takes the QuickJS Agix links, so there is one in the binary
+/// ([`one_quickjs_is_linked`]).
 ///
 /// A package's own backend and tools are Harnix's, and they run in
 /// WebAssembly, in `harnix-pkg-vm` and nowhere else (crates/pkg-vm/src/lib.rs).
@@ -548,6 +554,7 @@ fn engine_literals_are_found_in_code_and_not_in_what_a_test_says() {
 fn harnix_constructs_no_interpreter_and_runs_wasm_only_in_harnix_pkg_vm() {
     let root = workspace_root().join("crates");
     let wasm_crate = root.join("pkg-vm");
+    let flow_crate = root.join("flow");
     let mut offenders = Vec::new();
     let mut stack = vec![root];
     while let Some(dir) = stack.pop() {
@@ -565,7 +572,10 @@ fn harnix_constructs_no_interpreter_and_runs_wasm_only_in_harnix_pkg_vm() {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap_or_default();
-            let mut forbidden = vec!["QuickJsEngine", "rquickjs"];
+            let mut forbidden = vec!["QuickJsEngine"];
+            if !path.starts_with(&flow_crate) {
+                forbidden.push("rquickjs");
+            }
             if !path.starts_with(&wasm_crate) {
                 forbidden.push("wasmtime");
             }
@@ -581,6 +591,18 @@ fn harnix_constructs_no_interpreter_and_runs_wasm_only_in_harnix_pkg_vm() {
         "QuickJS is Agix's, and wasmtime is `harnix-pkg-vm`'s alone:\n{}",
         offenders.join("\n")
     );
+}
+
+/// The flow library's QuickJS is the one Agix links: the lock file holds one `rquickjs`.
+#[test]
+fn one_quickjs_is_linked() {
+    let lock = std::fs::read_to_string(workspace_root().join("Cargo.lock")).expect("Cargo.lock");
+    let versions: Vec<&str> = lock
+        .split("[[package]]")
+        .filter(|p| p.lines().any(|l| l.trim() == "name = \"rquickjs\""))
+        .filter_map(|p| p.lines().find_map(|l| l.trim().strip_prefix("version = ")))
+        .collect();
+    assert!(versions.len() <= 1, "more than one QuickJS is linked: rquickjs {versions:?}");
 }
 
 /// `harnix-pkg-vm` is the boundary between wasmtime and Harnix, and it is a
@@ -845,7 +867,10 @@ fn every_harnix_dependency_resolves() {
                     known.contains(&dep),
                     "`{dir}` depends on unknown crate `{dep}`"
                 );
-                assert_ne!(dep, format!("harnix-{dir}"), "`{dir}` depends on itself");
+                // The flow library's tests take the library itself with a feature on.
+                if dir != "flow" {
+                    assert_ne!(dep, format!("harnix-{dir}"), "`{dir}` depends on itself");
+                }
             }
         }
     }
@@ -1807,7 +1832,11 @@ mod rules {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
-                let mut forbidden = vec!["QuickJsEngine", "rquickjs"];
+                let mut forbidden = vec!["QuickJsEngine"];
+                // A flow bundle's scripts run in the library, on Agix's QuickJS.
+                if name != FLOW {
+                    forbidden.push("rquickjs");
+                }
                 if name != PKG_VM {
                     forbidden.push("wasmtime");
                 }
