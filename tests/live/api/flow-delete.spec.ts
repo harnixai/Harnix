@@ -96,8 +96,7 @@ test("a finished run is deleted with its record, history and process directory; 
   const run = await start("demo-task");
   const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
   const out: string = done.record.output_dir;
-  // The process directory, in the run's own directory under the project's directory of artifacts.
-  const process = join(project, "harnix", "runs", run, "_run");
+  const process = join(project, ".harnix", "runs", run);
   expect(existsSync(join(process, "task.json"))).toBe(true);
   expect(existsSync(out)).toBe(true);
 
@@ -122,7 +121,7 @@ test("a worktree run discarded and then deleted leaves no worktree, no branch an
   const run = await start("demo-task", { workspace: "worktree" });
   const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
   const wt = done.record.worktree;
-  const process = join(project, "harnix", "runs", run, "_run");
+  const process = join(project, ".harnix", "runs", run);
   expect((await api.call("flow.worktree.discard", { run })).worktree.outcome.kind).toBe("discarded");
   expect(existsSync(wt.path)).toBe(false);
 
@@ -171,7 +170,7 @@ test("a run that is still going is refused, the message naming its phase; cancel
     expect(refused?.message).toMatch(new RegExp(`run ${run} is active \\(phase: waiting`));
     // Nothing was taken away.
     expect((await api.call("flow.get", { run })).record.status).toBe("active");
-    expect(existsSync(join(project, "harnix", "runs", run, "_run"))).toBe(true);
+    expect(existsSync(join(project, ".harnix", "runs", run))).toBe(true);
 
     await api.call("flow.cancel", { run, reason: "done with it" });
     const deleted: Deleted = await api.call("flow.run.delete", { run });

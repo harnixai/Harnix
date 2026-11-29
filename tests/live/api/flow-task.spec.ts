@@ -14,10 +14,10 @@
  *   `allow Write` over `${workspace}/**` — refused, saying why: the project's data directory is the
  *   application's, outside what a task works in.
  *
- * - A run's own directory is in the project's directory of artifacts, `harnix/runs/<run>/`, its
- *   process directory `_run/` there. `demo-task` in a project whose repository ignores
- *   `harnix/runs/` already: Harnix adds no line to `harnix/.gitignore`; in one whose
- *   `harnix/.gitignore` is a link: the link and what it points at are left alone.
+ * - `demo-task` in a project whose repository ignores `.harnix/runs/` already: Harnix adds no line
+ *   to `.harnix/.gitignore`; in one whose `.harnix/.gitignore` is a link: the link and what it points
+ *   at are left alone. The directory of artifacts (`harnix/`) is a bundle's: no run of demo-task
+ *   makes it.
  * - `demo-task` with `workspace: worktree`, in a project made a git repository: the same write lands
  *   in its worktree out of the project, on `harnix/flow/<run>`; merged, it is in the project;
  *   discarded, gone;
@@ -143,7 +143,7 @@ test("in a project not trusted the command gate does not run and says why; trust
   expect(station(done, "check").checks.find((c: any) => c.kind === "gate")).toMatchObject({ status: "pass", detail: expect.stringContaining("notes found") });
 });
 
-test("a task's deliverables go in flows/<flow>-<date>01, its progress in harnix/runs/<run>/_run, which git ignores", TAGS, async () => {
+test("a task's deliverables go in flows/<flow>-<date>01, its progress in .harnix/runs, which git ignores", TAGS, async () => {
   await trust();
   const run = await start("demo-task");
   const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
@@ -156,10 +156,9 @@ test("a task's deliverables go in flows/<flow>-<date>01, its progress in harnix/
   expect(next).toBe(out.replace(/01$/, "02"));
   await api.call("flow.cancel", { run: second, reason: "numbered" });
 
-  // The process directory, in the run's own directory under the project's directory of artifacts:
-  // the run as it stands, the pinned definition, each station's output, the command gate's context
-  // and log.
-  const dir = join(project, "harnix", "runs", run, "_run");
+  // The process directory: the run as it stands, the pinned definition, each station's output, the
+  // command gate's context and log.
+  const dir = join(project, ".harnix", "runs", run);
   const task = JSON.parse(readFileSync(join(dir, "task.json"), "utf8"));
   expect(task).toMatchObject({ run, flow: "demo-task", subject: "repo", status: "finished", output_dir: out, trigger: { kind: "manual" } });
   expect(task.stations.map((s: any) => [s.id, s.status])).toEqual([["write", "passed"], ["check", "passed"]]);
@@ -167,29 +166,28 @@ test("a task's deliverables go in flows/<flow>-<date>01, its progress in harnix/
   expect(JSON.parse(readFileSync(join(dir, "stations", "write", "output.json"), "utf8"))).toEqual({ written: true });
   expect(JSON.parse(readFileSync(join(dir, "stations", "check", "context.json"), "utf8")).run).toBe(run);
   expect(readFileSync(join(dir, "stations", "check", "gate-task-check.log"), "utf8")).toContain("notes found");
-  // `runs/` is Harnix's one line, in the directory of artifacts: what else is there (a bundle's
-  // data) is the project's, to commit.
-  expect(readFileSync(join(project, "harnix", ".gitignore"), "utf8").split("\n").filter(Boolean)).toEqual(["runs/"]);
-  // The data directory's `.gitignore` is the engine's: what is this machine's and this user's — its
-  // local data, all in `state/`, and one user's own configuration beside the shared settings. The
-  // project's own flows (`flows/`) are committed, and worktrees are not in the project at all.
+  // `runs/` is Harnix's one line; the engine adds its own to the same file when it writes there.
+  // The project's own flows (`flows/`) are committed, and worktrees are not in the project at all.
   const ignored = readFileSync(join(project, ".harnix", ".gitignore"), "utf8").split("\n");
+  expect(ignored).toContain("runs/");
+  // The engine's are what is this machine's and this user's: its local data, all in `state/`, and one
+  // user's own configuration beside the shared settings. Its worktrees are not here at all.
   expect(ignored).toEqual(expect.arrayContaining(["state/", "settings.local.json", "mcp.local.json"]));
-  expect(ignored).not.toContain("runs/");
   expect(ignored).not.toContain("memory/");
   expect(ignored).not.toContain("scratchpad/");
   expect(ignored).not.toContain("worktrees/");
   expect(ignored).not.toContain("flows/");
-  // Nothing else in the project: the engine's project tier is in the same `.harnix/`.
-  expect(readdirSync(project).sort()).toEqual([".harnix", "flows", "harnix", "notes.txt"]);
+  // Nothing else in the project: the engine's project tier is in the same `.harnix/`, and the
+  // directory of artifacts is only made for a bundle's run.
+  expect(readdirSync(project).sort()).toEqual([".harnix", "flows", "notes.txt"]);
 });
 
 test("a task's output directory: the start's own over the flow's, never outside the project, and an existing .gitignore is added to", TAGS, async () => {
-  mkdirSync(join(project, "harnix"));
-  writeFileSync(join(project, "harnix", ".gitignore"), "# mine");
+  mkdirSync(join(project, ".harnix"));
+  writeFileSync(join(project, ".harnix", ".gitignore"), "# mine");
   const run = await start("demo-task", { output_dir: "out/${flow}-${title}", title: "a/b" });
   expect((await api.call("flow.get", { run })).record.output_dir).toBe(join(project, "out", "demo-task-a-b"));
-  const lines = readFileSync(join(project, "harnix", ".gitignore"), "utf8").split("\n");
+  const lines = readFileSync(join(project, ".harnix", ".gitignore"), "utf8").split("\n");
   expect(lines[0]).toBe("# mine");
   expect(lines).toContain("runs/");
   await api.call("flow.cancel", { run, reason: "seen" });
@@ -200,32 +198,32 @@ test("a task's output directory: the start's own over the flow's, never outside 
   expect((await api.call("flow.list", { project })).length).toBe(1);
 });
 
-test("a project whose repository ignores the runs already gets no line of Harnix's in harnix/.gitignore", TAGS, async () => {
+test("a project whose repository ignores the runs already gets no line of Harnix's in .harnix/.gitignore", TAGS, async () => {
   gitProject();
-  writeFileSync(join(project, ".gitignore"), "harnix/runs/\n");
+  writeFileSync(join(project, ".gitignore"), ".harnix/runs/\n");
   await trust();
   const run = await start("demo-task");
   const done = await until(run, (v) => v.record.status !== "active", "the run finishes");
   expect(done.record.status).toBe("finished");
-  expect(existsSync(join(project, "harnix", "runs", run, "_run", "task.json"))).toBe(true);
-  // The repository's rule covers it: Harnix adds nothing.
-  const own = join(project, "harnix", ".gitignore");
+  expect(existsSync(join(project, ".harnix", "runs", run, "task.json"))).toBe(true);
+  // The repository's rule covers it: Harnix adds nothing (the engine keeps its own lines there).
+  const own = join(project, ".harnix", ".gitignore");
   expect(existsSync(own) ? readFileSync(own, "utf8").split("\n") : []).not.toContain("runs/");
-  expect(gitIn(project, "check-ignore", `harnix/runs/${run}/_run/task.json`)).toBe(`harnix/runs/${run}/_run/task.json`);
+  expect(gitIn(project, "check-ignore", `.harnix/runs/${run}/task.json`)).toBe(`.harnix/runs/${run}/task.json`);
 });
 
-test("a harnix/.gitignore that is a link is left alone, and what it points at", TAGS, async () => {
+test("a .harnix/.gitignore that is a link is left alone, and what it points at", TAGS, async () => {
   const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "harnix-elsewhere-")));
   try {
     writeFileSync(join(elsewhere, "theirs"), "# not the project's\n");
-    mkdirSync(join(project, "harnix"));
-    symlinkSync(join(elsewhere, "theirs"), join(project, "harnix", ".gitignore"));
+    mkdirSync(join(project, ".harnix"));
+    symlinkSync(join(elsewhere, "theirs"), join(project, ".harnix", ".gitignore"));
     await trust();
     const run = await start("demo-task");
     const done = await until(run, (v) => v.record.status !== "active", "the run finishes");
     expect(done.record.status).toBe("finished");
     expect(readFileSync(join(elsewhere, "theirs"), "utf8")).toBe("# not the project's\n");
-    expect(lstatSync(join(project, "harnix", ".gitignore")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(project, ".harnix", ".gitignore")).isSymbolicLink()).toBe(true);
   } finally {
     rmSync(elsewhere, { recursive: true, force: true });
   }
@@ -302,13 +300,12 @@ test("a worktree task writes in its worktree, not the project's tree; merged, th
   expect(readFileSync(join(wt.path, "notes.txt"), "utf8")).toContain("harnix-task-notes");
   expect(existsSync(join(project, "notes.txt"))).toBe(false);
   expect(done.record.output_dir.startsWith(`${wt.path}/flows/demo-task-`)).toBe(true);
-  // Only the run's own directory, in the directory of artifacts (its `runs/` ignored there).
-  expect(gitIn(project, "status", "--porcelain")).toBe("?? harnix/");
+  expect(gitIn(project, "status", "--porcelain")).toBe("?? .harnix/");
   // The session and the gate worked there; the progress is in the project's process directory.
   const info = await api.call("engine.session.get", ref(station(done, "write").tasks[0].session));
   expect(realpathSync(info.project_root)).toBe(wt.path);
   expect(station(done, "check").checks.find((c: any) => c.kind === "gate")).toMatchObject({ status: "pass" });
-  expect(JSON.parse(readFileSync(join(project, "harnix", "runs", run, "_run", "task.json"), "utf8")).status).toBe("finished");
+  expect(JSON.parse(readFileSync(join(project, ".harnix", "runs", run, "task.json"), "utf8")).status).toBe("finished");
   // A row of the project's tasks says the branch.
   expect((await api.call("flow.list", { project })).find((s: any) => s.id === run).worktree.branch).toBe(`harnix/flow/${run}`);
 
