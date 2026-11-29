@@ -624,7 +624,8 @@ Harnix app 的项目在项目根 `projects_dir`（`--data-dir`，缺省 `$HARNIX
 模型 provider 的密钥不在任何设置文件里：设置页「模型与凭据」把它存进产品的密钥库，引擎给一个 provider 建客户端时，它的
 `api_key_env` 指的环境变量里没有，就向密钥库要。密钥库在 macOS 上是登录钥匙串（服务名「`<产品名> model providers`」，账户是
 provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）；状态目录被 `HARNIX_STATE_DIR` 挪走时（测试、第二份副本）
-一律用那份文件，不读写这个人自己的钥匙串。页面只知道存没存（`key_saved`）与引擎有没有拿到（`credential_present`），从不读回密钥。
+一律用那份文件，不读写这个人自己的钥匙串。钥匙串经 `/usr/bin/security` 读写，每次至多等 30 s：没有登录钥匙串时它会一直等，
+过时 Harnix 停掉它，报「`security` gave no answer in 30 s — is there a login keychain, and is it unlocked?」，存不上、读不到就照这个错答。页面只知道存没存（`key_saved`）与引擎有没有拿到（`credential_present`），从不读回密钥。
 
 ### 7.3 `harnix.hello` 里的 `shell`
 
