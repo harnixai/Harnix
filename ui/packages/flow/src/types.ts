@@ -8,7 +8,7 @@
  * and Agix's shapes are declared here, loosely: fields the interface does not need may be absent.
  */
 
-import type { Actor, CheckRec, Executor, ExitCond, FlowDef, Granted, Origin, PartKind, Phase, Problem, SessionBinding, TaskRec as TaskRecord } from "./generated/flow";
+import type { Actor, CheckRec, Executor, ExitCond, FlowDef, Granted, Origin, PartKind, Phase, Problem, RunView as RunViewRecord, SessionBinding, TaskRec as TaskRecord } from "./generated/flow";
 
 export type {
   // ① The definition (YAML, parsed).
@@ -27,11 +27,32 @@ export type {
   MainSession,
   FlowDef,
   Guard,
+  ExitWhen,
+  Foreach,
+  ForeachScript,
+  Pace,
+  ConfirmVia,
+  McpApproval,
+  McpCall,
+  DecisionMap,
+  OrSetting,
+  RejectRule,
+  Binds,
+  BindsWord,
+  Require,
+  RequireWord,
+  FlowResult,
+  Deliverable,
+  ArchiveDef,
+  ArchiveWhen,
+  CommandDecl,
+  ExecDecl,
   // The parts of a pack.
   PartKind,
   PolicyDef,
   GateKind,
   GateDef,
+  CheckKind,
   HookKind,
   HookDef,
   Pinned,
@@ -41,28 +62,51 @@ export type {
   TaskStatus,
   Actor,
   Usage,
+  Tokens,
   Phase,
   Lease,
   AskRec,
   CheckStatus,
   CheckRec,
+  Finding,
+  Severity,
+  Evidence,
+  Votes,
+  WhenRec,
+  NotRequiredRec,
+  ApprovalRec,
   ConfirmRec,
   ForcedRec,
+  ReworkRec,
+  DeliveryRec,
+  AgentDelivery,
+  TaskExitRec,
+  ForkPoint,
+  ForkRec,
   StationRec,
   ParentRef,
   PauseRec,
+  DeleteRec,
+  BoundSession,
+  RoutedRec,
+  RoutedBy,
+  SwitchRec,
+  ProposalRec,
+  ProposalKind,
+  ProposalStatus,
+  ArchiveRef,
   Workspace,
   Trigger,
   WorktreeEnd,
   WorktreeOutcome,
   WorktreeRec,
   RunRecord,
-  RunView,
   RunSummary,
   RunQuery,
   History,
   // ③ The module's rows and params.
   Origin,
+  Withheld,
   Delivery,
   Problem,
   DefRow,
@@ -125,6 +169,46 @@ export interface TaskPreview {
   session_key?: string | null;
 }
 
+/**
+ * What this device may do at one station, when the module says (`RunView.may`): whether it may
+ * vote on the station's `confirm` exits, and why not — the author kept from voting, a role it
+ * does not have. Absent, the interface offers the vote and the module's authorizer answers.
+ */
+export interface StationMay {
+  confirm?: boolean | null;
+  why?: string | null;
+}
+
+/** A run as a reader sees it (`run {run}`, `flow.get`), with what the module may add for this device. */
+export type RunView = RunViewRecord & {
+  /** Station id → what this device may do there. */
+  may?: Record<string, StationMay> | null;
+};
+
+/**
+ * A history entry with `op: "exec"`: one process the run started — a command gate, a plan's run,
+ * `flow.exec` — as the library's `exec_record` writes it. What it printed is never in it.
+ */
+export interface ExecLine {
+  /** What it was for: `gate semgrep`, `flow.exec in commands/x.js`. */
+  for?: string | null;
+  argv?: string[] | null;
+  cwd?: string | null;
+  /** `{kind: "read" | "workspace" | "host", writable?}`, or the bare name. */
+  profile?: { kind: string; writable?: string[] | null } | string | null;
+  network?: boolean | null;
+  deny_read?: string[] | null;
+  code?: number | null;
+  signal?: number | string | null;
+  timed_out?: boolean | null;
+  truncated?: boolean | null;
+  ms?: number | null;
+  /** What the backend actually enforced of the profile. */
+  enforced?: { backend?: string | null; filesystem?: boolean | null; network?: boolean | null; unmet?: string[] | null } | null;
+  /** It did not run to an outcome: refused, not started, lost. */
+  error?: string | null;
+}
+
 /** An exit condition that does not hold right now (`RunView.unmet`, `ForcedRec.unmet`): a check not passed. */
 export type Unmet = CheckRec;
 
@@ -184,6 +268,7 @@ export interface UsedParts {
   rules?: Record<string, string | null> | null;
   policies?: Record<string, string | null> | null;
   gates?: Record<string, string | null> | null;
+  scripts?: Record<string, string | null> | null;
 }
 
 /** `flow.def {name}`: the parsed definition, its YAML, its digest, the parts it uses. */

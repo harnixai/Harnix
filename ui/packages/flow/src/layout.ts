@@ -243,14 +243,32 @@ export function edgePath(layout: Layout, e: LaidEdge): string {
  * that reworks itself gets a small loop.
  */
 export function backEdgePath(layout: Layout, e: BackEdge, lane = 0): string {
+  const p = backEdgePoints(layout, e, lane);
+  if (!p) return "";
+  const [p0, p1, p2, p3] = p;
+  return `M${r(p0.x)},${r(p0.y)} C${r(p1.x)},${r(p1.y)} ${r(p2.x)},${r(p2.y)} ${r(p3.x)},${r(p3.y)}`;
+}
+
+/** The top of a rework edge's arc (its curve at the middle): where a count over it is written. */
+export function backEdgeApex(layout: Layout, e: BackEdge, lane = 0): { x: number; y: number } | null {
+  const p = backEdgePoints(layout, e, lane);
+  if (!p) return null;
+  const [p0, p1, p2, p3] = p;
+  return { x: r((p0.x + 3 * p1.x + 3 * p2.x + p3.x) / 8), y: r((p0.y + 3 * p1.y + 3 * p2.y + p3.y) / 8) };
+}
+
+type Point = { x: number; y: number };
+
+/** A rework edge's cubic: its start, two control points, its end. */
+function backEdgePoints(layout: Layout, e: BackEdge, lane: number): [Point, Point, Point, Point] | null {
   const a = layout.byId[e.from];
   const b = layout.byId[e.to];
-  if (!a || !b) return "";
+  if (!a || !b) return null;
   if (a.id === b.id) {
     const x = a.x + a.width - 28;
     const y = a.y;
     const h = 18 + lane * 6;
-    return `M${r(x)},${r(y)} C${r(x)},${r(y - h)} ${r(x + 24)},${r(y - h)} ${r(x + 24)},${r(y)}`;
+    return [{ x, y }, { x, y: y - h }, { x: x + 24, y: y - h }, { x: x + 24, y }];
   }
   const x1 = a.x + a.width / 2 - 8;
   const y1 = a.y;
@@ -258,7 +276,7 @@ export function backEdgePath(layout: Layout, e: BackEdge, lane = 0): string {
   const y2 = b.y;
   const lift = Math.min(30 + Math.abs(x1 - x2) * 0.12, 120) + lane * 8;
   const top = Math.max(4, Math.min(y1, y2) - lift);
-  return `M${r(x1)},${r(y1)} C${r(x1)},${r(top)} ${r(x2)},${r(top)} ${r(x2)},${r(y2)}`;
+  return [{ x: x1, y: y1 }, { x: x1, y: top }, { x: x2, y: top }, { x: x2, y: y2 }];
 }
 
 /** Lanes for back edges, so two arcs between the same pair of columns do not overlap. */

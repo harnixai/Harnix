@@ -4,8 +4,21 @@
  */
 
 import type {
+  Actor,
   CatalogEntry,
   CheckRec,
+  CheckStatus,
+  ConfirmRec,
+  ExecLine,
+  ExitCond,
+  ExitWhen,
+  Finding,
+  History,
+  ProposalRec,
+  StationMay,
+  Tokens,
+  Votes,
+  WhenRec,
   DefSummary,
   DryRunSummary,
   Problem,
@@ -299,7 +312,7 @@ export function workLabel(s: Station): string {
 
 /* ── rules, policies, permissions, gates (xops-04) ───────────────────── */
 
-export const PART_KINDS: readonly PartKind[] = ["skill", "rule", "policy", "gate", "hook"];
+export const PART_KINDS: readonly PartKind[] = ["skill", "rule", "policy", "gate", "hook", "script"];
 
 /** A part kind's directory in a pack, the key `flow.def`'s `parts` uses. */
 export function partDir(kind: PartKind): "skills" | "rules" | "policies" | "gates" | "hooks" | "scripts" {
@@ -370,7 +383,8 @@ export function reworkTargets(s: Station): string[] {
 
 /* ── how a status is drawn ───────────────────────────────────────────── */
 
-export type Tone = "muted" | "info" | "warn" | "error" | "ok";
+/** `alert`: what reached no conclusion (a gate's `error`) — neither a failure nor a wait. */
+export type Tone = "muted" | "info" | "warn" | "error" | "ok" | "alert";
 
 export const STATION_STATUSES: readonly StationStatus[] = ["pending", "held", "working", "unmet", "passed", "skipped", "stale"];
 
@@ -432,16 +446,26 @@ export interface StationActions {
 
 const NONE: StationActions = { confirm: false, force: false, rework: [], release: false, retry: [] };
 
-export function stationActions(runStatus: RunStatus | undefined, def: Station | undefined, rec: StationRec | undefined): StationActions {
+/**
+ * What the run says beyond the station: a governed run cannot be forced past a station; `may`,
+ * when the module gives it, says this device may not vote here.
+ */
+export interface ActionContext {
+  governed?: boolean | null;
+  may?: StationMay | null;
+}
+
+export function stationActions(runStatus: RunStatus | undefined, def: Station | undefined, rec: StationRec | undefined, context: ActionContext = {}): StationActions {
   if (runStatus !== "active" || !def || !rec) return NONE;
   const open = rec.status === "working" || rec.status === "unmet";
   // As the kernel has it: an open station (held included) may be forced, and may send work
   // back to what its `rework_to` / `on_unmet` names; a passed one no longer can.
   const entered = open || rec.status === "held";
-  const confirmable = (def.exit ?? []).some((c) => c.kind === "confirm");
+  // An outside approval (`via: mcp`) is decided there: a station whose confirms are all such takes none here.
+  const confirmable = confirmExits(def).some((c) => isPersonConfirm(c.exit));
   return {
-    confirm: open && confirmable,
-    force: entered,
+    confirm: open && confirmable && context.may?.confirm !== false,
+    force: entered && !context.governed,
     rework: entered ? reworkTargets(def) : [],
     release: rec.status === "held",
     retry: open ? (rec.tasks ?? []).filter((t) => t.status === "failed").map((t) => t.id) : [],
@@ -502,6 +526,354 @@ export function proposalHandledOf(block: BlockShape, ns = "flow"): ProposalHandl
   return { entry: p.entry, action: p.action, by: p.by ?? { kind: "", id: "" } };
 }
 
+/* ── a gate's verdict in full (guide `gates`) ────────────────────────── */
+
+const CHECK_TONE: Record<CheckStatus, Tone> = { pass: "ok", fail: "error", wait: "muted", error: "alert" };
+
+/** A check result's tone: `error` — the gate reached no verdict — has its own. */
+export function checkTone(status: CheckStatus | string): Tone {
+  return CHECK_TONE[status as CheckStatus] ?? "muted";
+}
+
+/** The mark a check result is listed with. */
+export function checkMark(status: CheckStatus | string): string {
+  return status === "pass" ? "✓" : status === "wait" ? "…" : status === "error" ? "?" : "✗";
+}
+
+/** How many findings a list shows before the rest are folded. */
+export const FINDINGS_SHOWN = 10;
+
+/** A check's findings, by severity. */
+export function findingCounts(c: Pick<CheckRec, "findings"> | null | undefined): { error: number; warn: number } {
+  const out = { error: 0, warn: 0 };
+  for (const f of c?.findings ?? []) out[f.severity === "warn" ? "warn" : "error"] += 1;
+  return out;
+}
+
+/** Where a finding is: `path:line`, the path, or "" for none. */
+export function findingPlace(f: Pick<Finding, "path" | "line">): string {
+  if (!f.path) return "";
+  return typeof f.line === "number" ? `${f.path}:${f.line}` : f.path;
+}
+
+/** Whether a check has more to show than its line: findings, evidence, metrics, facts, a `when`. */
+export function hasVerdictDetails(c: CheckRec): boolean {
+  return !!(c.findings?.length || c.evidence?.length || Object.keys(c.metrics ?? {}).length || Object.keys(c.facts ?? {}).length || c.when);
+}
+
+/** A record of values as `key`, `value` pairs, by key: a value that is not a string in JSON. */
+export function keyValues(o: Record<string, unknown> | null | undefined): [string, string][] {
+  return Object.entries(o ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v) ?? String(v)]);
+}
+
+/** `512 B`, `1.2 KB`, `3.4 MB`. */
+export function formatBytes(n: number | null | undefined): string {
+  if (typeof n !== "number" || !Number.isFinite(n)) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/* ── confirmations: votes and who may cast them (guide `confirm`) ────── */
+
+export type ConfirmExit = Extract<ExitCond, { kind: "confirm" }>;
+
+/** A station's `confirm` exits, each with its index into `exit`. */
+export function confirmExits(s: Pick<Station, "exit">): { cond: number; exit: ConfirmExit }[] {
+  return (s.exit ?? []).flatMap((c, cond) => (c.kind === "confirm" ? [{ cond, exit: c }] : []));
+}
+
+/** Whether a person decides it here (`via: person`, the default), not an outside approval system. */
+export function isPersonConfirm(c: Pick<ConfirmExit, "via">): boolean {
+  return c.via !== "mcp";
+}
+
+/** How the votes of one `confirm` exit stand this round, as the run view counts them. */
+export function votesFor(view: { votes?: Record<string, Votes[]> | null } | null | undefined, station: string, cond: number): Votes | null {
+  return view?.votes?.[station]?.find((v) => v.cond === cond) ?? null;
+}
+
+/** One rule of a `confirm` exit, as a string key under `flowui.confirm.rule.` and its values. */
+export interface RuleLine {
+  key: string;
+  vars?: Record<string, string>;
+}
+
+/** A value of a counting field: itself, or the `${settings.<path>}` it is read from. */
+function settingText(v: unknown): string {
+  return typeof v === "string" ? v : String(v);
+}
+
+/** A `confirm` exit's rules in words: who decides, how many, how a rejection counts, who may not vote, what an approval binds. */
+export function confirmRules(c: ConfirmExit): RuleLine[] {
+  const out: RuleLine[] = [];
+  if (c.via === "mcp") {
+    out.push({ key: "mcp", vars: { server: c.mcp?.server ?? "" } });
+    if (c.timeout) out.push({ key: "timeout", vars: { d: c.timeout } });
+    return out;
+  }
+  if (c.min !== undefined && c.min !== null && c.min !== 1) out.push({ key: "min", vars: { n: settingText(c.min) } });
+  if (c.distinct === false) out.push({ key: "notDistinct" });
+  if (c.reject === "majority") out.push({ key: "rejectMajority" });
+  else if (typeof c.reject === "string" && c.reject !== "any") out.push({ key: "rejectSetting", vars: { v: c.reject } });
+  if (c.not?.length) out.push({ key: "not", vars: { list: c.not.join(", ") } });
+  if (c.separate === true) out.push({ key: "separate" });
+  else if (typeof c.separate === "string") out.push({ key: "separateSetting", vars: { v: c.separate } });
+  if (c.binds === undefined || c.binds === null || c.binds === "deliverables") out.push({ key: "bindsDeliverables" });
+  else if (Array.isArray(c.binds) && !c.binds.length) out.push({ key: "bindsNone" });
+  else if (Array.isArray(c.binds)) out.push({ key: "binds", vars: { list: c.binds.join(", ") } });
+  if (c.timeout) out.push({ key: "timeout", vars: { d: c.timeout } });
+  return out;
+}
+
+/** Whether a `confirm` exit keeps the author from voting: `not: [author]`, or `separate: true`. */
+export function barsAuthor(c: ConfirmExit): boolean {
+  return c.separate === true || (c.not ?? []).includes("author");
+}
+
+/**
+ * Who a `confirm` exit keeps from voting in this run, as far as the record says: with the author
+ * barred, whoever started the run and every actor that handed work in; and the other words of its
+ * `not` (a role, a `${settings.…}`), as written. Null when it bars no one.
+ */
+export function barredVoters(record: Pick<RunRecord, "created_by" | "stations">, c: ConfirmExit): { actors: { actor: Actor; why: "started" | "delivered" }[]; words: string[] } | null {
+  const words = (c.not ?? []).filter((w) => w !== "author");
+  if (typeof c.separate === "string") words.push(c.separate);
+  if (!barsAuthor(c)) return words.length ? { actors: [], words } : null;
+  const seen = new Set<string>();
+  const actors: { actor: Actor; why: "started" | "delivered" }[] = [];
+  const add = (actor: Actor | null | undefined, why: "started" | "delivered") => {
+    if (!actor) return;
+    const key = `${actor.kind}:${actor.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    actors.push({ actor, why });
+  };
+  add(record.created_by, "started");
+  for (const rec of Object.values(record.stations ?? {})) for (const task of rec.tasks ?? []) add(task.delivery?.by, "delivered");
+  return { actors, words };
+}
+
+/** Which `confirm` exit a decision counts for: its own (an outside approval's), else every person-decided one. */
+export function confirmExitOf(c: Pick<ConfirmRec, "cond">): number | null {
+  return typeof c.cond === "number" ? c.cond : null;
+}
+
+/** A link a record holds (an outside request's), as one to open: only `http(s)`; null for anything else. */
+export function externalLink(link: string | null | undefined): string | null {
+  return typeof link === "string" && /^https?:\/\/\S+$/i.test(link.trim()) ? link.trim() : null;
+}
+
+/* ── conditional exits (`when`) ──────────────────────────────────────── */
+
+export type WhenState = "required" | "not_required" | "pending";
+
+/** How an exit's `when` came out: required, not required, or not known yet; null for an exit without one. */
+export function whenState(w: WhenRec | null | undefined): WhenState | null {
+  if (!w) return null;
+  return w.required === true ? "required" : w.required === false ? "not_required" : "pending";
+}
+
+/** What a `when` reads, in a line: `interface-compat: breaking`, `build: out.kind = "lib"`. */
+export function whenSource(w: ExitWhen): string {
+  const head = w.gate ? `${w.gate}: ${w.fact ?? ""}` : w.step ? `${w.step}: ${w.path ?? ""}` : "";
+  if (w.equals !== undefined) return `${head} = ${JSON.stringify(w.equals)}`;
+  if (w.in !== undefined) return `${head} in ${JSON.stringify(w.in)}`;
+  return head;
+}
+
+/* ── what a run's sessions proposed, and the warnings in it ──────────── */
+
+/** A run's proposals: those still waiting for a person (the view's, else the record's open ones), and those decided. */
+export function proposalsOf(view: { record: Pick<RunRecord, "proposals">; proposals?: ProposalRec[] | null } | null | undefined): { open: ProposalRec[]; decided: ProposalRec[] } {
+  const all = view?.record.proposals ?? [];
+  return { open: view?.proposals ?? all.filter((p) => p.status === "open"), decided: all.filter((p) => p.status !== "open") };
+}
+
+/** One `warn` finding of a gate in a run: a gate passed with it is no less a warning. */
+export interface RunWarning {
+  /** The same warning, the same key: what a page has told of already. */
+  key: string;
+  station: string;
+  /** The task whose hand-in a `task_exit` gate judged, for one of those. */
+  task?: string;
+  check: string;
+  message: string;
+  place: string;
+}
+
+/** The `warn` findings of a run's gates — the stations' exits and the tasks' `task_exit` — station by station in the definition's order. */
+export function runWarnings(record: Pick<RunRecord, "def" | "stations">): RunWarning[] {
+  const out: RunWarning[] = [];
+  const order = [...(record.def?.stations ?? []).map((s) => s.id), ...Object.keys(record.stations ?? {})];
+  const of = (station: string, task: string | undefined, checks: CheckRec[] | undefined) => {
+    for (const c of checks ?? []) {
+      for (const f of c.findings ?? []) {
+        if (f.severity !== "warn") continue;
+        const place = findingPlace(f);
+        out.push({ key: [station, task ?? "", c.cond ?? "", c.round, c.label, place, f.message].join("\u0000"), station, task, check: c.label || c.kind, message: f.message, place });
+      }
+    }
+  };
+  for (const station of new Set(order)) {
+    const rec = record.stations?.[station];
+    if (!rec) continue;
+    of(station, undefined, rec.checks);
+    for (const task of rec.tasks ?? []) of(station, task.id, task.task_exit?.checks);
+  }
+  return out;
+}
+
+/** The warnings not among those seen before; none the first time a run is seen (what it had then is not news). */
+export function newWarnings(before: ReadonlySet<string> | undefined, now: readonly RunWarning[]): RunWarning[] {
+  if (!before) return [];
+  return now.filter((w) => !before.has(w.key));
+}
+
+/* ── runs started by other runs (guide `deliver`) ────────────────────── */
+
+/**
+ * Rows with each child under its parent: the top rows in the order given, each followed by its
+ * children (and theirs) in the order given; a child whose parent is not among the rows is a top
+ * row of its own.
+ */
+export function nestRuns<T>(rows: readonly T[], idOf: (row: T) => string, parentOf: (row: T) => string | null | undefined): { row: T; depth: number }[] {
+  const ids = new Set(rows.map(idOf));
+  const kids = new Map<string, T[]>();
+  const top: T[] = [];
+  for (const row of rows) {
+    const parent = parentOf(row);
+    if (parent && parent !== idOf(row) && ids.has(parent)) kids.set(parent, [...(kids.get(parent) ?? []), row]);
+    else top.push(row);
+  }
+  const out: { row: T; depth: number }[] = [];
+  const placed = new Set<string>();
+  const put = (row: T, depth: number) => {
+    const id = idOf(row);
+    if (placed.has(id)) return;
+    placed.add(id);
+    out.push({ row, depth });
+    for (const kid of kids.get(id) ?? []) put(kid, depth + 1);
+  };
+  for (const row of top) put(row, 0);
+  // A cycle of parents has no top row: its rows are put at the top.
+  for (const row of rows) put(row, 0);
+  return out;
+}
+
+/** A run's child runs, as its tasks name them: station, task, run, in the definition's order. */
+export function childRunsOf(record: Pick<RunRecord, "def" | "stations">): { station: string; task: string; run: string }[] {
+  const out: { station: string; task: string; run: string }[] = [];
+  for (const s of record.def?.stations ?? []) for (const task of record.stations?.[s.id]?.tasks ?? []) if (task.child) out.push({ station: s.id, task: task.id, run: task.child });
+  return out;
+}
+
+/* ── reworks on the graph ────────────────────────────────────────────── */
+
+/** The reason the kernel writes on a rework `on_unmet` did: `on_unmet of <station>`. */
+const AUTO_REWORK = /^on_unmet of (.+)$/;
+
+/**
+ * How many times work went back along each rework edge of the graph, keyed `<kind>:<from>><to>`:
+ * an `on_unmet` edge by its station's automatic reworks; a `rework_to` edge by the history's reworks
+ * asked for into its target — counted only when one edge alone leads there, as the history does
+ * not say from where a rework was asked.
+ */
+export function reworkCounts(def: Pick<FlowDef, "stations">, record: Pick<RunRecord, "stations">, history?: readonly History[] | null): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const s of def.stations) {
+    const to = s.on_unmet?.rework_to;
+    const n = record.stations?.[s.id]?.auto_reworks ?? 0;
+    if (to && n) out.set(`on_unmet:${s.id}>${to}`, n);
+  }
+  if (!history) return out;
+  const into = new Map<string, string[]>();
+  for (const s of def.stations) for (const to of s.rework_to ?? []) into.set(to, [...(into.get(to) ?? []), s.id]);
+  const asked = new Map<string, number>();
+  for (const h of history) {
+    if (h.op !== "rework" || !h.station) continue;
+    const reason = (h.detail as { reason?: unknown } | null)?.reason;
+    if (typeof reason === "string" && AUTO_REWORK.test(reason)) continue;
+    asked.set(h.station, (asked.get(h.station) ?? 0) + 1);
+  }
+  for (const [to, n] of asked) {
+    const from = into.get(to) ?? [];
+    if (from.length === 1) out.set(`rework:${from[0]}>${to}`, n);
+  }
+  return out;
+}
+
+/* ── the processes a run started ─────────────────────────────────────── */
+
+/** One process of a run, from its history's `exec` line. */
+export interface ExecRow {
+  seq: number;
+  at: number;
+  station: string | null;
+  task: string | null;
+  what: string;
+  argv: string[];
+  cwd: string;
+  /** `read`, `workspace` or `host`. */
+  profile: string;
+  writable: string[];
+  network: boolean;
+  /** What the backend made hold of the profile; null when it says nothing (it did not start). */
+  enforced: { backend: string; filesystem: boolean; network: boolean; unmet: string[] } | null;
+  code: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  error: string | null;
+  ms: number | null;
+}
+
+/** The processes a run started, oldest first: its history's lines with `op: "exec"`. */
+export function execsOf(history: readonly History[] | null | undefined): ExecRow[] {
+  return (history ?? [])
+    .filter((h) => h.op === "exec")
+    .map((h) => {
+      const d = (h.detail && typeof h.detail === "object" ? h.detail : {}) as ExecLine;
+      const profile = typeof d.profile === "string" ? d.profile : (d.profile?.kind ?? "");
+      const writable = typeof d.profile === "object" && d.profile ? (d.profile.writable ?? []) : [];
+      const e = d.enforced;
+      return {
+        seq: h.seq,
+        at: h.at,
+        station: h.station ?? null,
+        task: h.task ?? null,
+        what: d.for ?? "",
+        argv: Array.isArray(d.argv) ? d.argv.map(String) : [],
+        cwd: d.cwd ?? "",
+        profile,
+        writable,
+        network: d.network === true,
+        enforced: e ? { backend: e.backend ?? "", filesystem: e.filesystem === true, network: e.network === true, unmet: e.unmet ?? [] } : null,
+        code: typeof d.code === "number" ? d.code : null,
+        signal: d.signal === undefined || d.signal === null ? null : String(d.signal),
+        timedOut: d.timed_out === true,
+        error: d.error ?? null,
+        ms: typeof d.ms === "number" ? d.ms : null,
+      };
+    });
+}
+
+/** A command line to read: each argument as itself, quoted when the shell would split it. */
+export function argvText(argv: readonly string[]): string {
+  return argv.map((a) => (a !== "" && /^[A-Za-z0-9_@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`)).join(" ");
+}
+
+/** A process's sandbox as far as it held: `ok` all asked held, `partial` some did not, `none` nothing was enforced. */
+export function execHeld(e: ExecRow): "ok" | "partial" | "none" | null {
+  if (!e.enforced) return null;
+  // What was not asked for holds by itself: no confinement for `host`, no cut for a process given the network.
+  const fs = e.profile === "host" || e.enforced.filesystem;
+  const net = e.network || e.enforced.network;
+  if (fs && net && !e.enforced.unmet.length) return "ok";
+  return !fs && !net ? "none" : "partial";
+}
+
 /* ── what a run is doing, and what it spent (xops-03 §3, §4) ─────────── */
 
 /** The session key of a run's main session. */
@@ -560,17 +932,43 @@ export function tokensOf(u: Usage | null | undefined): number {
 }
 
 /** Usages added up. */
+/** Usages added up, what each model spent (`by_model`) model by model; no `by_model` when none said. */
 export function addUsage(...us: (Partial<Usage> | null | undefined)[]): Usage {
-  const out = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, turns: 0 };
+  const out: Usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, turns: 0 };
+  let models: Record<string, Tokens> | null = null;
   for (const u of us) {
     if (!u) continue;
     out.input_tokens += u.input_tokens ?? 0;
     out.output_tokens += u.output_tokens ?? 0;
-    out.cache_read_input_tokens += u.cache_read_input_tokens ?? 0;
-    out.cache_creation_input_tokens += u.cache_creation_input_tokens ?? 0;
+    out.cache_read_input_tokens! += u.cache_read_input_tokens ?? 0;
+    out.cache_creation_input_tokens! += u.cache_creation_input_tokens ?? 0;
     out.turns += u.turns ?? 0;
+    for (const [model, tk] of Object.entries(u.by_model ?? {})) {
+      models ??= {};
+      const m = (models[model] ??= { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+      m.input_tokens += tk.input_tokens ?? 0;
+      m.output_tokens += tk.output_tokens ?? 0;
+      m.cache_read_input_tokens! += tk.cache_read_input_tokens ?? 0;
+      m.cache_creation_input_tokens! += tk.cache_creation_input_tokens ?? 0;
+    }
   }
+  if (models) out.by_model = models;
   return out;
+}
+
+/** What each model spent of a usage, the most first; empty when the usage does not say. */
+export function byModel(u: Usage | null | undefined): { model: string; tokens: number }[] {
+  return Object.entries(u?.by_model ?? {})
+    .map(([model, tk]) => ({ model, tokens: tokensOf({ ...tk, turns: 0 }) }))
+    .filter((m) => m.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens || a.model.localeCompare(b.model));
+}
+
+/** A usage's models in one line, for a hover: `model-a 12.3k · model-b 940`; "" when it does not say. */
+export function byModelLine(u: Usage | null | undefined): string {
+  return byModel(u)
+    .map((m) => `${m.model} ${formatTokens(m.tokens)}`)
+    .join(" · ");
 }
 
 /** One flow's runs, summed: what the 用量 tab's section lists a row of. */
@@ -579,6 +977,8 @@ export interface FlowUsageRow {
   runs: number;
   finished: number;
   usage: Usage;
+  /** What the run records counted, whatever `usage` is from: what each model spent is read here (`by_model`). */
+  recorded: Usage;
   /** From start to finish, over the runs that finished: waiting on people included. */
   elapsedMs: number;
 }
@@ -592,9 +992,10 @@ export function usageByFlow(runs: readonly RunSummary[], since: number): FlowUsa
   for (const run of runs) {
     if (run.dry || isDryRun(run.id) || Number(run.created_at ?? 0) < since) continue;
     let row = by.get(run.flow);
-    if (!row) by.set(run.flow, (row = { flow: run.flow, runs: 0, finished: 0, usage: addUsage(), elapsedMs: 0 }));
+    if (!row) by.set(run.flow, (row = { flow: run.flow, runs: 0, finished: 0, usage: addUsage(), recorded: addUsage(), elapsedMs: 0 }));
     row.runs += 1;
     row.usage = addUsage(row.usage, run.usage);
+    row.recorded = row.usage;
     if (run.finished_at != null) {
       row.finished += 1;
       row.elapsedMs += Math.max(0, Number(run.finished_at) - Number(run.created_at ?? 0));
@@ -648,8 +1049,9 @@ export function usageByFlowFromLedger(runs: readonly RunSummary[], since: number
     for (const s of mine) counted.add(s);
     if (!mine.length && Number(run.created_at ?? 0) < since) continue;
     let row = by.get(run.flow);
-    if (!row) by.set(run.flow, (row = { flow: run.flow, runs: 0, finished: 0, usage: addUsage(), elapsedMs: 0 }));
+    if (!row) by.set(run.flow, (row = { flow: run.flow, runs: 0, finished: 0, usage: addUsage(), recorded: addUsage(), elapsedMs: 0 }));
     row.runs += 1;
+    row.recorded = addUsage(row.recorded, run.usage);
     for (const s of mine) {
       const u = used.get(s)!;
       row.usage = addUsage(row.usage, { ...u.usage, turns: u.turns });
