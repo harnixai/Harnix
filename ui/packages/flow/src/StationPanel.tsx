@@ -10,7 +10,9 @@
  * exit's votes stand and who may not cast them, an outside approval asked for, its tasks
  * (claimant, who handed in and how, `task_exit` checks, output, error, a link to the session),
  * condition results, confirmations, the forced record, its history — and the hands to act:
- * confirm, reject, force, rework, release, retry,
+ * confirm, reject, force, rework, release, retry, run the gates that did not pass again,
+ * 推进这一站 (`goto`: the module decides what that is and says what it did), and after a vote the
+ * votes and voters the module answered,
  * and for an external task, claim and hand in its output. A button that does not apply to the
  * station's status is disabled. A dry run's session task also shows the message its session would
  * have been sent (`preview`, xops-02 §5).
@@ -54,7 +56,7 @@ import {
   workLabel,
 } from "./model";
 import { PermissionList, RuleChips } from "./parts";
-import type { ConfirmRec, DefInfo, Executor, ExitCond, FlowDef, FlowMethod, Granted, History, RunView, Station, StationRec, TaskRec, TaskSpec } from "./types";
+import type { ConfirmAnswer, ConfirmRec, DefInfo, GotoAnswer, Executor, ExitCond, FlowDef, FlowMethod, Granted, History, RunView, Station, StationRec, TaskRec, TaskSpec } from "./types";
 
 export interface StationPanelProps {
   station: string;
@@ -68,7 +70,7 @@ export interface StationPanelProps {
   initialTab?: "definition" | "run";
 }
 
-type Form = { kind: "reject" | "force" | "rework" } | null;
+type Form = { kind: "reject" | "force" | "rework" | "goto" } | null;
 
 export function StationPanel({ station, def, view, info, module = "flow", initialTab }: StationPanelProps) {
   const t = useT();
@@ -268,8 +270,8 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
   const run = view.record;
   const rec = run.stations[s.id];
   const may = view.may?.[s.id] ?? null;
-  const actions = stationActions(run.status, s, rec, { governed: run.governed, may });
   const unmet = view.unmet?.[s.id] ?? [];
+  const actions = stationActions(run.status, s, rec, { governed: run.governed, may, unmet });
   const confirms = confirmExits(s);
   // Every `confirm` exit decided outside (`via: mcp`): nobody here confirms, so no such hands.
   const outsideOnly = confirms.length > 0 && !confirms.some((c) => isPersonConfirm(c.exit));
@@ -280,6 +282,9 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
   const [tasks, setTasks] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What the module answered the last vote (its votes and this round's voters) or 推进这一站 (what it did, in its words).
+  const [voted, setVoted] = useState<ConfirmAnswer | null>(null);
+  const [went, setWent] = useState<GotoAnswer | null>(null);
   const [history, setHistory] = useState<History[] | null>(null);
   // External tasks this panel claimed and has not handed in: their tokens, by task id.
   const [held, setHeld] = useState<Record<string, Claim>>({});
@@ -318,7 +323,9 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
     setBusy(true);
     setError(null);
     try {
-      await nest.call(methodName(module, name), { run: run.id, ...params });
+      const answer = await nest.call<unknown>(methodName(module, name), { run: run.id, ...params });
+      if (name === "confirm") setVoted((answer as ConfirmAnswer | null) ?? null);
+      if (name === "goto") setWent((answer as GotoAnswer | null) ?? null);
       setForm(null);
       setReason("");
       setTasks([]);
@@ -329,7 +336,7 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
     }
   };
 
-  const open = (kind: "reject" | "force" | "rework") => {
+  const open = (kind: "reject" | "force" | "rework" | "goto") => {
     setError(null);
     setReason("");
     setTasks([]);
@@ -342,6 +349,7 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
     if (form.kind === "reject") void act("confirm", { station: s.id, pass: false, reason: reason.trim() || undefined });
     if (form.kind === "force") void act("force", { station: s.id, reason: reason.trim() });
     if (form.kind === "rework") void act("rework", { to: target, tasks: tasks.length ? tasks : undefined, reason: reason.trim() });
+    if (form.kind === "goto") void act("goto", { station: s.id, reason: reason.trim() || undefined });
   };
   const needsReason = form?.kind === "force" || form?.kind === "rework";
   const targetTasks = form?.kind === "rework" && target ? (run.stations[target]?.tasks ?? []) : [];
@@ -368,7 +376,23 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
         <button type="button" className="btn sm outline" data-testid="flow-release" disabled={busy || !actions.release} onClick={() => void act("release", { station: s.id })}>
           {t("flowui.act.release")}
         </button>
+        {actions.rerunGates ? (
+          <button type="button" className="btn sm outline" data-testid="flow-rerun-gates" disabled={busy} title={t("flowui.act.rerunGatesHint")} onClick={() => void act("retry", { station: s.id })}>
+            {t("flowui.act.rerunGates")}
+          </button>
+        ) : null}
+        {actions.goto ? (
+          <button type="button" className="btn sm ghost" data-testid="flow-goto" disabled={busy} title={t("flowui.act.gotoHint")} onClick={() => open("goto")}>
+            {t("flowui.act.goto")}
+          </button>
+        ) : null}
       </div>
+      {went ? (
+        <div className={`hx-flow-faint${went.did === "nothing" ? "" : " hx-flow-tone-ok"}`} data-testid="flow-goto-said" data-did={went.did}>
+          {went.text}
+        </div>
+      ) : null}
+      {voted ? <VoteAnswer answer={voted} station={s} /> : null}
       {may?.confirm === false && entered && confirms.some((c) => isPersonConfirm(c.exit)) ? (
         <div className="hx-flow-faint" data-testid="flow-may-not-confirm">
           {may.why ? t("flowui.act.mayNotConfirmWhy", { why: may.why }) : t("flowui.act.mayNotConfirm")}
@@ -891,6 +915,33 @@ function Votes({ station: s, rec, view }: { station: Station; rec: StationRec; v
         })}
       </ul>
     </Field>
+  );
+}
+
+/**
+ * What the module answered a vote, right after it: each confirm exit's approvals against what it
+ * needs, and who has voted this round — the run's record follows a moment later.
+ */
+function VoteAnswer({ answer, station: s }: { answer: ConfirmAnswer; station: Station }) {
+  const t = useT();
+  const votes = answer.votes ?? [];
+  const voters = answer.voters ?? [];
+  return (
+    <div className="hx-flow-faint" data-testid="flow-vote-answer" data-voters={voters.length}>
+      {votes.map((v) => (
+        <div key={v.cond} data-testid={`flow-vote-answer-${v.cond}`}>
+          <strong>{exitName(t, s.exit?.[v.cond], v.cond)}</strong> {t("flowui.votes.count", { n: v.approvals, min: v.min })}
+          {v.rejections ? `, ${t("flowui.votes.rejections", { n: v.rejections })}` : ""}
+        </div>
+      ))}
+      {voters.length ? (
+        <div>
+          {t("flowui.votes.voters", {
+            list: voters.map((v) => `${actorLabel(v.by)} ${t(v.pass ? "flowui.votes.approved" : "flowui.votes.rejected")}${v.reason ? ` (${v.reason})` : ""}`).join(", "),
+          })}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

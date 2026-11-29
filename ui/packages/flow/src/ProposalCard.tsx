@@ -1,20 +1,26 @@
 /**
- * A session's proposal (xops-01 §6): `flow_propose` writes an entry under `<module>` with
- * `event: "proposal"` into the conversation, and nothing happens until a person takes it. Accept
- * calls `rework` or `cancel` with the session's reason and the proposal itself: the module acts
- * once and records `proposal_handled` in the session, so after a reload — or from another tab —
- * the card reads as accepted (`proposal`) and a second accept does nothing. Dismiss only hides
- * the card on this page.
+ * A session's proposal (xops-01 §6): `flow_propose` records it on the run (`RunRecord.proposals`)
+ * and writes an entry under `<module>` with `event: "proposal"` into the conversation; nothing
+ * happens until a person takes it.
+ *
+ * An entry with the proposal's `id` reads its state from the run's record, so after a reload — or
+ * from another page — it says what became of it: 接受 is `proposal.accept {run, id}` (the module
+ * does the rework or the cancel and marks it accepted), 不采纳 is `proposal.dismiss {run, id}`,
+ * recorded for every page.
+ *
+ * An older entry, written before the run kept proposals, has no id: accept calls `rework` or
+ * `cancel` with the proposal itself, the module acting once and recording `proposal_handled` in
+ * the session (read back with `proposal`); dismiss only hides it on this page.
  */
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useHost, useT } from "@harnix/react";
 
-import { errorText } from "./hooks";
+import { errorText, useRunView } from "./hooks";
 import { methodName } from "./model";
 import type { Proposal, ProposalHandled } from "./types";
 
-/** Cards dismissed on this page, by entry id: a redraw of the conversation does not bring them back. */
+/** Older cards dismissed on this page, by entry id: a redraw of the conversation does not bring them back. */
 const dismissed = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -35,8 +41,38 @@ export interface ProposalCardProps {
   module?: string;
 }
 
+type CardState = "open" | "busy" | "accepted" | "dismissed";
+
 export function ProposalCard({ id, proposal, module = "flow" }: ProposalCardProps) {
-  const t = useT();
+  return proposal.id ? <RecordedCard entry={id} pid={proposal.id} proposal={proposal} module={module} /> : <EntryCard id={id} proposal={proposal} module={module} />;
+}
+
+/** A proposal the run records: its state is the record's. */
+function RecordedCard({ entry, pid, proposal, module }: { entry: string; pid: string; proposal: Proposal; module: string }) {
+  const nest = useHost();
+  const view = useRunView(module, proposal.run);
+  const rec = view?.record.proposals?.find((p) => p.id === pid) ?? null;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const state: CardState = busy ? "busy" : rec?.status === "accepted" ? "accepted" : rec?.status === "dismissed" ? "dismissed" : "open";
+  const decide = async (how: "proposal.accept" | "proposal.dismiss") => {
+    setBusy(true);
+    setError(null);
+    try {
+      await nest.call(methodName(module, how), { run: proposal.run, id: pid });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // A run over can no longer act on it.
+  const active = !view || view.record.status === "active";
+  return <Card entry={entry} proposal={proposal} state={state} error={error} canAccept={active && (proposal.kind === "cancel" || !!proposal.to)} onAccept={() => void decide("proposal.accept")} onDismiss={() => void decide("proposal.dismiss")} />;
+}
+
+/** An older entry with no id: accepted once through the session's record, dismissed on this page. */
+function EntryCard({ id, proposal, module }: { id: string; proposal: Proposal; module: string }) {
   const nest = useHost();
   useSyncExternalStore(subscribe, () => version);
   const [state, setState] = useState<"open" | "busy" | "accepted">("open");
@@ -75,10 +111,29 @@ export function ProposalCard({ id, proposal, module = "flow" }: ProposalCardProp
       setState("open");
     }
   };
+  return <Card entry={id} proposal={proposal} state={state} error={error} canAccept={proposal.kind === "cancel" || !!proposal.to} onAccept={() => void accept()} onDismiss={() => dismiss(id)} />;
+}
 
-  const canAccept = proposal.kind === "cancel" || !!proposal.to;
+function Card({
+  entry,
+  proposal,
+  state,
+  error,
+  canAccept,
+  onAccept,
+  onDismiss,
+}: {
+  entry: string;
+  proposal: Proposal;
+  state: CardState;
+  error: string | null;
+  canAccept: boolean;
+  onAccept(): void;
+  onDismiss(): void;
+}) {
+  const t = useT();
   return (
-    <div className="hx-blk hx-flow-proposal" data-testid="flow-proposal" data-reveal={id} data-kind={proposal.kind} data-state={state}>
+    <div className="hx-blk hx-flow-proposal" data-testid="flow-proposal" data-reveal={entry} data-kind={proposal.kind} data-state={state} data-proposal={proposal.id ?? undefined}>
       <div className="hx-flow-proposal-head">
         {proposal.kind === "rework"
           ? t("flowui.proposal.rework", { station: proposal.station, to: proposal.to ?? "?", run: proposal.run })
@@ -89,12 +144,16 @@ export function ProposalCard({ id, proposal, module = "flow" }: ProposalCardProp
         <div className="hx-flow-tone-ok" data-testid="flow-proposal-accepted">
           {t("flowui.proposal.accepted")}
         </div>
+      ) : state === "dismissed" ? (
+        <div className="hx-flow-faint" data-testid="flow-proposal-dismissed">
+          {t("flowui.proposal.dismissed")}
+        </div>
       ) : (
         <div className="hx-flow-actions">
-          <button type="button" className="btn sm primary" data-testid="flow-proposal-accept" disabled={state === "busy" || !canAccept} onClick={() => void accept()}>
+          <button type="button" className="btn sm primary" data-testid="flow-proposal-accept" disabled={state === "busy" || !canAccept} onClick={onAccept}>
             {t("flowui.proposal.accept")}
           </button>
-          <button type="button" className="btn sm ghost" data-testid="flow-proposal-dismiss" disabled={state === "busy"} onClick={() => dismiss(id)}>
+          <button type="button" className="btn sm ghost" data-testid="flow-proposal-dismiss" disabled={state === "busy"} onClick={onDismiss}>
             {t("flowui.proposal.dismiss")}
           </button>
         </div>

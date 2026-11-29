@@ -8,7 +8,26 @@
  * and Agix's shapes are declared here, loosely: fields the interface does not need may be absent.
  */
 
-import type { Actor, CheckRec, Executor, ExitCond, FlowDef, Granted, Origin, PartKind, Phase, Problem, RunView as RunViewRecord, SessionBinding, TaskRec as TaskRecord } from "./generated/flow";
+import type {
+  Actor,
+  CheckRec,
+  Evidence,
+  Executor,
+  ExitCond,
+  Finding,
+  FlowDef,
+  Granted,
+  Origin,
+  Pace,
+  PartKind,
+  Phase,
+  Problem,
+  RoutedRec,
+  RunView as RunViewRecord,
+  SessionBinding,
+  TaskRec as TaskRecord,
+  Votes,
+} from "./generated/flow";
 
 export type {
   // ① The definition (YAML, parsed).
@@ -380,6 +399,8 @@ export interface Catalog {
 export interface Proposal {
   run: string;
   station: string;
+  /** Its id in the run's record (`RunRecord.proposals`): accepted or dismissed by it. Absent in an older entry. */
+  id?: string | null;
   kind: "rework" | "cancel";
   to?: string | null;
   reason: string;
@@ -435,7 +456,18 @@ export type FlowMethod =
   | "workspace_info"
   | "worktree.merge"
   | "worktree.keep"
-  | "worktree.discard";
+  | "worktree.discard"
+  | "switch"
+  | "goto"
+  | "proposal.accept"
+  | "proposal.dismiss"
+  | "rerun"
+  | "gate_try"
+  | "bundles"
+  | "command"
+  | "doctor"
+  | "archive.list"
+  | "archive.verify";
 
 /**
  * `workspace_info {project_root}`: whether a task of the project can run in a worktree — a git
@@ -444,3 +476,146 @@ export type FlowMethod =
 export type WorkspaceInfo =
   | { git: true; branch?: string | null; prefix?: string }
   | { git: false; reason: "not_a_repository" | "bare" | "no_commit" | "no_git" | string; detail?: string };
+
+/* ━━ ④ Bundles and the person's operations on a run ━━ */
+
+/** A bundle's command, as `flow.bundles` lists it. */
+export interface BundleCommand {
+  name: string;
+  description?: string | null;
+  /** The first arguments that only read (`list`, `get`): a call with one of them changes nothing. */
+  read_only?: string[] | null;
+  /** The usage its file opens with. */
+  help?: string | null;
+}
+
+/** One line of `flow.bundles {project?}`. */
+export interface BundleRow {
+  name: string;
+  title?: string | null;
+  description?: string | null;
+  version?: string | null;
+  /** Its flows, in the order the bundle offers them; `name` is the full name (`bundle/flow`). */
+  flows: { name: string; title?: string | null; description?: string | null }[];
+  commands?: BundleCommand[] | null;
+  /** How a start naming the bundle picks a flow: the stems tried in order, the skill that judges otherwise. */
+  start?: { route?: string[] | null; triage?: string | null } | null;
+  pace?: Pace | null;
+  settings?: { file: string; defaults?: unknown } | null;
+  exec?: { network?: boolean | null; env?: string[] | null } | null;
+  /** Its self-check script. */
+  doctor?: string | null;
+  requires?: { app?: string | null; flow_api?: number | null } | null;
+  /** What of `requires` this application does not meet, said for a person. */
+  unmet?: string[] | null;
+  origin?: Origin | null;
+  source?: string | null;
+  governed?: boolean | null;
+}
+
+/** A flow a bundle's triage offers, with what it takes. */
+export interface TriageCandidate {
+  flow: string;
+  title?: string | null;
+  description?: string | null;
+  inputs?: Record<string, unknown> | null;
+}
+
+/** A bundle's triage: the skill to judge the inputs by (its text), and the flows to choose from. */
+export interface Triage {
+  bundle: string;
+  skill: string;
+  text: string;
+  candidates: TriageCandidate[];
+}
+
+/** `flow.start`: the run started, or — a bundle whose inputs do not decide — its triage, nothing started. */
+export type StartAnswer = { run: string; flow?: string; routed?: RoutedRec | null; pace?: Pace } | { run: null; triage: Triage };
+
+/** One vote of this round, as `flow.confirm` answers it. */
+export interface Voter {
+  by: Actor;
+  pass: boolean;
+  at: Millis;
+  reason?: string | null;
+}
+
+/** `flow.confirm`: the station's status after the vote, each confirm exit's votes, this round's voters. */
+export interface ConfirmAnswer {
+  run: string;
+  station?: string | null;
+  votes?: Votes[] | null;
+  voters?: Voter[] | null;
+}
+
+/** What `flow.goto` did at a station, and the backend's words for it. */
+export interface GotoAnswer {
+  run: string;
+  station: string;
+  did: "release" | "retry" | "rerun_gates" | "rework" | "nothing";
+  tasks?: string[] | null;
+  text: string;
+}
+
+/** `flow.command`: what it said, and the files it wrote (relative to where it works). */
+export interface CommandAnswer {
+  text: string;
+  written?: string[] | null;
+}
+
+/** One finding of `flow.doctor`. */
+export interface DoctorFinding {
+  level: "info" | "warn" | "error";
+  message: string;
+  path?: string | null;
+  fix?: string | null;
+}
+
+/** `flow.doctor {project_root, bundle?}`. */
+export interface DoctorAnswer {
+  project_root: string;
+  bundles: { bundle: string; script?: string | null; findings: DoctorFinding[]; log?: string | null }[];
+}
+
+/** One line of `flow.archive.list`. */
+export interface ArchiveRow {
+  run: string;
+  flow: string;
+  title?: string | null;
+  status: string;
+  finished_at?: Millis | null;
+  dir: string;
+  /** Absolute. */
+  path: string;
+  record_sha256?: string | null;
+}
+
+/** `flow.archive.verify {dir}`: the archive against its record and the run's ledger. */
+export interface ArchiveReport {
+  dir: string;
+  run?: string | null;
+  ok: boolean;
+  unlisted?: string[] | null;
+  missing?: string[] | null;
+  extra?: string[] | null;
+  changed?: string[] | null;
+  evidence?: { path: string; by?: string | null; problem: string }[] | null;
+  record?: "matches" | "differs" | "no_ledger" | string | null;
+  problems?: string[] | null;
+  checked?: number | null;
+}
+
+/** `flow.gate_try`: a gate judged once, nothing recorded — or why it could not be tried. */
+export type GateTryAnswer =
+  | {
+      tried: true;
+      verdict: string;
+      summary?: string | null;
+      findings?: Finding[] | null;
+      evidence?: Evidence[] | null;
+      metrics?: Record<string, unknown> | null;
+      facts?: Record<string, unknown> | null;
+      judged?: unknown;
+      log?: string | null;
+    }
+  | { tried: false; problems: (Problem | string)[] };

@@ -141,7 +141,7 @@ describe("actions per status", () => {
 
   it("nothing on a run that is not active, or a station not entered", () => {
     for (const run of ["finished", "cancelled", undefined] as const) {
-      expect(stationActions(run, review, rec("working"))).toEqual({ confirm: false, force: false, rework: [], release: false, retry: [] });
+      expect(stationActions(run, review, rec("working"))).toEqual({ confirm: false, force: false, rework: [], release: false, retry: [], rerunGates: false, goto: false });
     }
     expect(stationActions("active", review, undefined).force).toBe(false);
   });
@@ -218,7 +218,9 @@ describe("wire helpers", () => {
   it("claims only the flow's proposal entries", () => {
     const entry = (ns: string, event: string, payload: unknown) => ({ kind: "custom", type: "entry", data: { id: "e1", ns, event, payload, at: 0 } });
     const p = { run: "r1", station: "review", kind: "rework", to: "analyze", reason: "findings are thin" };
-    expect(proposalOf(entry("flow", "proposal", p))).toEqual({ id: "e1", proposal: { ...p, session: null } });
+    expect(proposalOf(entry("flow", "proposal", p))).toEqual({ id: "e1", proposal: { ...p, id: null, session: null } });
+    // The run's own id for it, as flow_propose writes it now.
+    expect(proposalOf(entry("flow", "proposal", { ...p, id: "p1" }))?.proposal.id).toBe("p1");
     const session = { instance: "main", session_id: "s1" };
     expect(proposalOf(entry("flow", "proposal", { ...p, session }))?.proposal.session).toEqual(session);
     expect(proposalOf(entry("flow", "proposal", { ...p, kind: "cancel", to: undefined }))?.proposal.kind).toBe("cancel");

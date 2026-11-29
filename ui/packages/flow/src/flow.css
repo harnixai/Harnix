@@ -415,6 +415,18 @@
   list-style: none;
 }
 
+/* A bundle's heading over its flows in the flows tab. */
+.hx-flow-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 2px;
+}
+
+.hx-flow-group-head:first-child {
+  padding-top: 2px;
+}
+
 .hx-flow-row {
   display: flex;
   flex-direction: column;

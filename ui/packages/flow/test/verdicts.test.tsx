@@ -296,7 +296,10 @@ describe("the run head", () => {
     expect(screen.getByTestId("flow-run-proposal-p1").textContent).toContain("sign proposes sending the work back to draft");
     expect(screen.getByTestId("flow-run-proposals-decided").textContent).toContain("accepted");
     await act(async () => fireEvent.click(screen.getByTestId("flow-run-proposal-accept-p1")));
-    expect(fake.calls.at(-1)).toEqual(["flow.rework", { run: "r1", to: "draft", reason: "needs work" }]);
+    expect(fake.calls.at(-1)).toEqual(["flow.proposal.accept", { run: "r1", id: "p1" }]);
+    // 不采纳 is recorded on the run, for every page.
+    await act(async () => fireEvent.click(screen.getByTestId("flow-run-proposal-dismiss-p1")));
+    expect(fake.calls.at(-1)).toEqual(["flow.proposal.dismiss", { run: "r1", id: "p1" }]);
   });
 });
 

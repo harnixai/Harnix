@@ -141,7 +141,10 @@ export interface ToolTarget {
     | "force"
     | "rework"
     | "retry"
-    | "release";
+    | "release"
+    | "switch"
+    | "gate_try"
+    | "command";
   /** The flow it acts on (create: the new flow's name). */
   flow?: string;
   /** The title the YAML it hands in gives (create, update). */
@@ -171,10 +174,13 @@ const AUTHOR_TOOLS: Record<string, ToolTarget["tool"]> = {
   flow_rework: "rework",
   flow_retry: "retry",
   flow_release: "release",
+  flow_switch: "switch",
+  flow_gate_try: "gate_try",
+  flow_command: "command",
 };
 
 /** The tools that act on a run rather than on a flow. */
-export const RUN_TOOL_TARGETS: readonly ToolTarget["tool"][] = ["pause", "resume", "cancel", "confirm", "reject", "force", "rework", "retry", "release"];
+export const RUN_TOOL_TARGETS: readonly ToolTarget["tool"][] = ["pause", "resume", "cancel", "confirm", "reject", "force", "rework", "retry", "release", "switch"];
 
 /** A top-level `key: value` of a YAML text, unquoted; undefined when it has none. */
 function yamlField(yaml: unknown, key: string): string | undefined {
@@ -207,7 +213,17 @@ export function toolTarget(name: string | undefined, input: unknown): ToolTarget
   const out: ToolTarget = { tool };
   if (RUN_TOOL_TARGETS.includes(tool)) {
     out.run = text(a.run);
-    out.station = text(tool === "rework" ? a.to : a.station);
+    out.station = text(tool === "rework" || tool === "switch" ? a.to : a.station);
+    return out;
+  }
+  // A gate tried (by name, or its YAML not saved yet); a bundle's command, with its arguments.
+  if (tool === "gate_try") {
+    out.part = text(a.gate);
+    return out;
+  }
+  if (tool === "command") {
+    out.part = [text(a.command), ...(Array.isArray(a.args) ? a.args.filter((x): x is string => typeof x === "string") : [])].filter(Boolean).join(" ") || undefined;
+    out.run = text(a.run);
     return out;
   }
   if (tool === "create") {
@@ -442,9 +458,13 @@ export interface StationActions {
   release: boolean;
   /** Failed tasks that may be tried again. */
   retry: string[];
+  /** Its gates that did not pass may be run again (`retry` without a task): one errored — it came to no verdict — or failed. */
+  rerunGates: boolean;
+  /** 推进这一站 (`goto`): the module decides what that means for the station as it stands, and says. */
+  goto: boolean;
 }
 
-const NONE: StationActions = { confirm: false, force: false, rework: [], release: false, retry: [] };
+const NONE: StationActions = { confirm: false, force: false, rework: [], release: false, retry: [], rerunGates: false, goto: false };
 
 /**
  * What the run says beyond the station: a governed run cannot be forced past a station; `may`,
@@ -453,6 +473,8 @@ const NONE: StationActions = { confirm: false, force: false, rework: [], release
 export interface ActionContext {
   governed?: boolean | null;
   may?: StationMay | null;
+  /** The station's conditions not met (`RunView.unmet[station]`); absent: its checks this round. */
+  unmet?: CheckRec[] | null;
 }
 
 export function stationActions(runStatus: RunStatus | undefined, def: Station | undefined, rec: StationRec | undefined, context: ActionContext = {}): StationActions {
@@ -469,6 +491,8 @@ export function stationActions(runStatus: RunStatus | undefined, def: Station | 
     rework: entered ? reworkTargets(def) : [],
     release: rec.status === "held",
     retry: open ? (rec.tasks ?? []).filter((t) => t.status === "failed").map((t) => t.id) : [],
+    rerunGates: open && (context.unmet ?? rec.checks ?? []).some((c) => c.kind === "gate" && (c.status === "error" || c.status === "fail")),
+    goto: true,
   };
 }
 
@@ -512,7 +536,7 @@ export function proposalOf(block: BlockShape, ns = "flow"): { id: string; propos
   const session = p.session && typeof p.session.instance === "string" && typeof p.session.session_id === "string" ? p.session : null;
   return {
     id: String(entry.id ?? ""),
-    proposal: { run: p.run, station: String(p.station ?? ""), kind: p.kind, to: p.to ?? null, reason: String(p.reason ?? ""), session },
+    proposal: { run: p.run, station: String(p.station ?? ""), id: typeof p.id === "string" && p.id ? p.id : null, kind: p.kind, to: p.to ?? null, reason: String(p.reason ?? ""), session },
   };
 }
 

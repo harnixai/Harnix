@@ -14,12 +14,16 @@
  * `/flow` in a conversation, with the card it leaves there, and "为这个项目建流程" in a project's
  * menu (`slash.tsx`).
  *
+ * A project's checkup for its bundles is a block of 设置 → 诊断 (`settings.section`, `within:
+ * "diagnostics"`).
+ *
  * It defines two points of its own (`points.tsx`): a badge on a task's row, and another way to start
  * a flow than now — what a schedule's interface fills.
  */
 
 import { t, type HostApi, type Registry } from "@harnix/react";
 
+import { DoctorSection } from "./bundles";
 import { START_ACTION, TASK_BADGE } from "./points";
 import { registerFlowSpace, type FlowSpace } from "./space";
 import { registerSlashFlow, registerTaskCard } from "./slash";
@@ -66,6 +70,8 @@ export function register(r: Registry, host: HostApi): void {
     },
     extension,
   );
+  // 设置 → 诊断: a project's checkup for its bundles (`doctor`).
+  r.register("settings.section", { id: "flow.doctor", within: "diagnostics", label: () => t("flowui.doctor.section"), render: () => <DoctorSection module={MODULE} /> }, extension);
   // The usage summary (the observability package's) lists what the runs spent, by flow; without it, nothing.
   r.register(
     USAGE_SECTION,

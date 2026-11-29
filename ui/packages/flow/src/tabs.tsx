@@ -4,7 +4,7 @@
  * (`FlowSpaceState`).
  *
  *   流程 / Flows      first row: add (the general conversation, the composer started) · filter, sort;
- *                     the flows (title, origin, valid)
+ *                     the flows (title, origin, valid), under their bundles' headings
  *   运行 / Runs       first row: filter (state, flow, kind), sort (start, duration, tokens); every
  *                     run and dry run
  *   参考 / Reference  the framework of a flow in one picture (`FlowFramework`), coloured by the
@@ -13,8 +13,9 @@
  *
  * What is selected opens in the shell's second side panel, beside the conversation (xops-04 §7,
  * `FlowSecondary`): a flow — its diagram (a station picked there opens below it), its definition
- * station by station, its 配套 (skills, rules, policies, gates, the hooks over it), its YAML, and a
- * dry run or a run of it started from there; a run — its graph with each station's time and tokens,
+ * station by station, its 配套 (skills, rules, policies, gates — each tried once on request — the
+ * hooks over it), its bundle (`bundles.tsx`: what it is, its commands, a project's checkup), its
+ * YAML, what its command gates need, and a dry run or a run of it started from there; a run — its graph with each station's time and tokens,
  * its stations' details and their hands, pause / resume / cancel, its sub-agents and tasks (the
  * run's parts are `RunPanel.tsx`'s, shared with the right column's 流程 tab).
  *
@@ -25,6 +26,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useHost, useT, type HostSessionRef as SessionRef } from "@harnix/react";
 
+import { bundleGroups, bundleOf, commandGates } from "./actions";
+import { BundleDetail } from "./bundles";
 import { FlowFramework, type FrameworkPick } from "./FlowFramework";
 import { FlowGraph } from "./FlowGraph";
 import { FlowReference } from "./FlowReference";
@@ -64,10 +67,10 @@ import {
 import { FlowParts, PermissionList, RuleChips } from "./parts";
 import { StartActions } from "./points";
 import { StartForm } from "./RunList";
-import { DryControls, PhaseBadge, RunExecs, RunHead, RunSessionsList, useNow } from "./RunPanel";
+import { DryControls, PhaseBadge, RunCommands, RunExecs, RunHead, RunSessionsList, useNow } from "./RunPanel";
 import type { FlowSelection, FlowSpaceState } from "./state";
 import { executorText, StationPanel, stationPermissions } from "./StationPanel";
-import type { DefInfo, DefSummary, FlowDef, Guide, Phase, Station } from "./types";
+import type { BundleRow, Catalog, DefInfo, DefSummary, FlowDef, Guide, Phase, Station } from "./types";
 
 // Shared with the right column's 流程 tab, and still named here.
 export { DryControls, PhaseBadge } from "./RunPanel";
@@ -145,6 +148,8 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
   const nest = useHost();
   const sel = useSelection(state);
   const defs = useDefs(state.module);
+  // The bundles, read again whenever the flows change: the flows are listed under theirs.
+  const bundles = useMethod<BundleRow[]>(state.module, "bundles", {}, defs.list.map((d) => d.digest).join(","));
   const [origin, setOrigin] = useState("");
   const [valid, setValid] = useState("");
   const [text, setText] = useState("");
@@ -196,7 +201,23 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
         {defs.loaded && !defs.list.length ? <p className="hx-flow-hint">{t("flowui.list.noFlows")}</p> : null}
         {defs.list.length && !shown.length ? <p className="hx-flow-hint">{t("flowui.list.noFlowMatch")}</p> : null}
         <ul className="hx-flow-rows" data-testid="flow-def-list">
-          {shown.map((d) => (
+          {bundleGroups(shown, bundles.value).flatMap((g) => [
+            g.bundle ? (
+              <li key={`bundle:${g.bundle.name}`} className="hx-flow-group-head" data-testid={`flow-bundle-head-${g.bundle.name}`} data-flows={g.flows.length}>
+                <span className="hx-flow-label">{g.bundle.title || g.bundle.name}</span> <code className="hx-flow-id">{g.bundle.name}</code>
+                {g.bundle.version ? <span className="hx-flow-badge">{g.bundle.version}</span> : null}
+                {g.bundle.unmet?.length ? (
+                  <span className="hx-flow-badge hx-flow-tone-error" title={g.bundle.unmet.join("\n")}>
+                    {t("flowui.bundle.unmetBadge")}
+                  </span>
+                ) : null}
+              </li>
+            ) : bundles.value?.length ? (
+              <li key="bundle:" className="hx-flow-group-head" data-testid="flow-bundle-head-">
+                <span className="hx-flow-label">{t("flowui.bundle.loose")}</span>
+              </li>
+            ) : null,
+            ...g.flows.map((d) => (
             <li key={d.name}>
               <button
                 type="button"
@@ -223,7 +244,8 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
                 <span className="hx-flow-faint">{d.name}</span>
               </button>
             </li>
-          ))}
+            )),
+          ])}
         </ul>
       </section>
       {sel.flow ? null : (
@@ -351,6 +373,10 @@ export function FlowDetail({ state, tabs, flow, summary, station }: TabProps & {
   const dry = useDryStart(state, tabs);
   const [starting, setStarting] = useState(false);
   const defs = useDefs(state.module);
+  const bundles = useMethod<BundleRow[]>(state.module, "bundles", {}, digest);
+  const bundle = bundleOf(bundles.value, flow);
+  const gates = commandGates(info.value);
+  const catalog = useMethod<Catalog>(state.module, "catalog", gates.length ? {} : null);
   return (
     <section className="hx-flow-section" data-testid="flow-detail" data-flow={flow} data-digest={digest}>
       <div className="hx-flow-head">
@@ -374,6 +400,11 @@ export function FlowDetail({ state, tabs, flow, summary, station }: TabProps & {
         {state.registry ? <StartActions registry={state.registry} draft={() => ({ flow })} disabled={summary?.valid === false} testid="flow-action" /> : null}
       </div>
       {def?.description ? <p className="hx-flow-desc">{def.description}</p> : null}
+      {gates.length ? (
+        <div className="hx-flow-task-note hx-flow-faint" data-testid="flow-command-gates" data-off={catalog.value?.command_gates === false ? "true" : undefined}>
+          {t(catalog.value?.command_gates === false ? "flowui.trust.commandGatesOff" : "flowui.trust.commandGates", { list: gates.join(", ") })}
+        </div>
+      ) : null}
       {dry.error ? <div className="hx-flow-error">{dry.error}</div> : null}
       {starting ? (
         <StartForm
@@ -446,6 +477,12 @@ export function FlowDetail({ state, tabs, flow, summary, station }: TabProps & {
       ) : null}
       <div className="hx-flow-section-head">{t("flowui.detail.parts")}</div>
       <FlowParts module={state.module} info={info.value ?? null} flow={flow} />
+      {bundle ? (
+        <>
+          <div className="hx-flow-section-head">{t("flowui.bundle.title")}</div>
+          <BundleDetail module={state.module} row={bundle} />
+        </>
+      ) : null}
       {info.value?.yaml ? (
         <details className="hx-flow-details" data-testid="flow-yaml">
           <summary>{t("flowui.flows.yaml")}</summary>
@@ -638,11 +675,12 @@ export function RunDetail({ state, run, station }: { state: FlowSpaceState; run:
   const def = defOf(view);
   return (
     <section className="hx-flow-section" data-testid="flow-run-detail" data-run={view.record.id}>
-      <RunHead view={view} module={state.module} />
+      <RunHead view={view} module={state.module} onRun={(id, flow) => state.showRun(id, flow)} />
       {isDryRun(run) ? <DryControls module={state.module} run={run} status={view.record.status} /> : null}
       {def ? <FlowGraph def={def} view={view} selected={station} onSelect={(s) => state.pick(station === s ? null : s)} history={history} /> : null}
       {def && station ? <StationPanel key={`${run}/${station}`} station={station} def={def} view={view} module={state.module} initialTab="run" /> : null}
       {isDryRun(run) ? null : <RunSessionsList module={state.module} run={run} rev={view.record.rev} />}
+      <RunCommands view={view} module={state.module} />
       <RunExecs history={history} />
     </section>
   );

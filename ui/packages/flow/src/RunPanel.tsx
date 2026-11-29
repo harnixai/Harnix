@@ -4,15 +4,19 @@
  * tab of a task's main session (`TaskTab.tsx`).
  *
  *   PhaseBadge       a run's state as a pill
- *   RunHead          title, id, state, its pace; pause / resume, cancel with a reason; under it how
- *                    its flow was chosen and switched, its definition's digest, its archive, its
- *                    child runs, the warnings its gates found and what its sessions proposed
+ *   RunHead          title, id, state, its pace; pause / resume, cancel with a reason, a switch to
+ *                    another flow of its bundle (before its first station passed), 再跑一次 once it
+ *                    is over; under it whether its definition is still current, how its flow was
+ *                    chosen and switched, its definition's digest, its archive (verified on
+ *                    request), its child runs, the warnings its gates found and what its sessions
+ *                    proposed (accepted or dismissed on the record)
  *   DryControls      a dry run's hands: the next piece of work, or everything up to a person
  *   RunStations      every station on a row: status, time, tokens, its output in a line, and the
  *                    results of its gates; a row clicked picks the station
  *   OutputDirLine    where the deliverables go (a task's `output_dir`): copy the path, open the files tab
  *   WorktreeLine     a task run in a worktree: its branch, and once it is over 合回 / 保留分支 / 丢弃
  *   RunSessionsList  the run's main session, sub-agents and tasks, each opened in the middle
+ *   RunCommands      the commands of its bundle, run as the run pinned them (`bundles.tsx`)
  *   RunExecs         the processes it started (its history's `exec` lines): command, sandbox, end
  *   RunPanel         all of them with the graph and the picked station's panel, following the
  *                    station at work until a person picks one
@@ -21,11 +25,13 @@
  */
 
 import { useEffect, useState } from "react";
-import { useHost, useT, type HostSessionRef as SessionRef } from "@harnix/react";
+import { t, useHost, useT, type HostSessionRef as SessionRef } from "@harnix/react";
 
 import { FlowGraph } from "./FlowGraph";
+import { archivePath, canRerun, defState, runBundle, switchTargets } from "./actions";
+import { BundleCommands } from "./bundles";
 import { FindingCounts } from "./checks";
-import { errorText, useMethod, useRunHistory, useRunView } from "./hooks";
+import { errorText, useDefs, useMethod, useRunHistory, useRunView } from "./hooks";
 import {
   actorLabel,
   argvText,
@@ -58,7 +64,7 @@ import {
   tokensOf,
 } from "./model";
 import { StationPanel } from "./StationPanel";
-import type { CheckRec, DryProgress, History, Phase, ProposalRec, RunSessions, RunStatus, RunView, SessionWire, StationRec, WorkspaceInfo, WorktreeRec } from "./types";
+import type { ArchiveReport, ArchiveRow, BundleRow, CheckRec, DryProgress, History, Phase, ProposalRec, RunSessions, RunStatus, RunView, SessionWire, StationRec, WorkspaceInfo, WorktreeRec } from "./types";
 import type { RunWarning } from "./model";
 
 /** Now, again every second while `live`: elapsed times of what is still going. */
@@ -124,30 +130,54 @@ export function PhaseBadge({ phase, testid }: { phase: Phase; testid?: string })
 
 /* ── the head ─────────────────────────────────────────────────────────── */
 
-export function RunHead({ view, module }: { view: RunView; module: string }) {
+export interface RunHeadProps {
+  view: RunView;
+  module: string;
+  /** Given: a run started from this one (运行一次) is shown with it; else a line in the banner names it. */
+  onRun?: ((run: string, flow: string) => void) | null;
+}
+
+export function RunHead({ view, module, onRun }: RunHeadProps) {
   const t = useT();
   const nest = useHost();
   const run = view.record;
   const active = run.status === "active";
   const now = useNow(active);
-  const [cancelling, setCancelling] = useState(false);
+  const [form, setForm] = useState<"cancel" | "switch" | null>(null);
   const [reason, setReason] = useState("");
+  const [to, setTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const call = async (name: "cancel" | "pause" | "resume", params: Record<string, unknown> = {}) => {
+  // The run's bundle, for the flows it may switch to: asked only while a switch may still be made.
+  const bundle = runBundle(view);
+  const first = defOf(view)?.stations[0]?.id;
+  const switchable = active && !!bundle && !isDryRun(run.id) && (!first || run.stations[first]?.status !== "passed");
+  const bundles = useMethod<BundleRow[]>(module, "bundles", switchable ? (run.project_root ? { project: run.project_root } : {}) : null);
+  const targets = switchTargets(view, bundles.value);
+  const call = async (name: "cancel" | "pause" | "resume" | "switch" | "rerun", params: Record<string, unknown> = {}) => {
     setBusy(true);
     setError(null);
     try {
-      await nest.call(methodName(module, name), { run: run.id, ...params });
-      if (name === "cancel") {
-        setCancelling(false);
+      const answer = await nest.call<{ run?: string; to?: string } | null>(methodName(module, name), { run: run.id, ...params });
+      if (name === "cancel" || name === "switch") {
+        setForm(null);
         setReason("");
+      }
+      if (name === "rerun" && answer?.run) {
+        if (onRun) onRun(answer.run, run.flow);
+        else notice(nest, t("flowui.rerun.started", { run: answer.run }));
       }
     } catch (e) {
       setError(errorText(e));
     } finally {
       setBusy(false);
     }
+  };
+  const open = (kind: "cancel" | "switch") => {
+    setError(null);
+    setReason("");
+    if (kind === "switch") setTo(targets[0]?.name ?? "");
+    setForm(form === kind ? null : kind);
   };
   const shown: Phase = phaseOf({ phase: view.phase, status: run.status });
   const usage = runUsage(run);
@@ -177,7 +207,17 @@ export function RunHead({ view, module }: { view: RunView; module: string }) {
             </button>
           )
         ) : null}
-        <button type="button" className="btn sm outline" data-testid="flow-cancel-run" disabled={!active} onClick={() => setCancelling(!cancelling)}>
+        {targets.length ? (
+          <button type="button" className="btn sm outline" data-testid="flow-switch-open" disabled={busy} title={t("flowui.switch.hint")} onClick={() => open("switch")}>
+            {t("flowui.switch.open")}
+          </button>
+        ) : null}
+        {canRerun(view, isDryRun(run.id)) ? (
+          <button type="button" className="btn sm outline" data-testid="flow-rerun" disabled={busy} title={t("flowui.rerun.hint")} onClick={() => void call("rerun")}>
+            {t("flowui.rerun")}
+          </button>
+        ) : null}
+        <button type="button" className="btn sm outline" data-testid="flow-cancel-run" disabled={!active} onClick={() => open("cancel")}>
           {t("flowui.act.cancelRun")}
         </button>
       </div>
@@ -196,17 +236,42 @@ export function RunHead({ view, module }: { view: RunView; module: string }) {
           </span>
         ) : null}
       </div>
-      <RunNotes view={view} />
+      {run.status !== "active" && run.def_digest && !isDryRun(run.id) ? <DefStateLine view={view} module={module} /> : null}
+      <RunNotes view={view} module={module} />
       <RunWarnings warnings={warnings} />
       <RunProposals view={view} module={module} />
-      {cancelling ? (
+      {form === "cancel" ? (
         <div className="hx-flow-form" data-testid="flow-cancel-form">
           <textarea className="hx-flow-input" data-testid="flow-cancel-reason" rows={2} value={reason} placeholder={t("flowui.act.reasonRequired")} onChange={(e) => setReason(e.target.value)} />
           <div className="hx-flow-actions">
             <button type="button" className="btn sm primary" data-testid="flow-cancel-submit" disabled={!reason.trim() || busy} onClick={() => void call("cancel", { reason: reason.trim() })}>
               {t("flowui.act.submit.cancel")}
             </button>
-            <button type="button" className="btn sm ghost" onClick={() => setCancelling(false)}>
+            <button type="button" className="btn sm ghost" onClick={() => setForm(null)}>
+              {t("flowui.act.cancel")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {form === "switch" && targets.length ? (
+        <div className="hx-flow-form" data-testid="flow-switch-form">
+          <label className="hx-flow-label" htmlFor="hx-flow-switch-to">
+            {t("flowui.switch.to")}
+          </label>
+          <select id="hx-flow-switch-to" data-testid="flow-switch-to" value={to} onChange={(e) => setTo(e.target.value)}>
+            {targets.map((f) => (
+              <option key={f.name} value={f.name}>
+                {f.title === f.name ? f.name : `${f.title} (${f.name})`}
+              </option>
+            ))}
+          </select>
+          <div className="hx-flow-faint">{t("flowui.switch.note")}</div>
+          <textarea className="hx-flow-input" data-testid="flow-switch-reason" rows={2} value={reason} placeholder={t("flowui.act.reasonRequired")} onChange={(e) => setReason(e.target.value)} />
+          <div className="hx-flow-actions">
+            <button type="button" className="btn sm primary" data-testid="flow-switch-submit" disabled={!reason.trim() || !to || busy} onClick={() => void call("switch", { to, reason: reason.trim() })}>
+              {t("flowui.switch.submit")}
+            </button>
+            <button type="button" className="btn sm ghost" onClick={() => setForm(null)}>
               {t("flowui.act.cancel")}
             </button>
           </div>
@@ -227,7 +292,7 @@ export function RunHead({ view, module }: { view: RunView; module: string }) {
  * worktree of its own a child forked, where it was archived, the child runs its tasks started, and
  * what each model its calls went to spent.
  */
-export function RunNotes({ view }: { view: RunView }) {
+export function RunNotes({ view, module }: { view: RunView; module: string }) {
   const t = useT();
   const run = view.record;
   const routed = run.routed && run.routed.by !== "named" ? run.routed : null;
@@ -259,14 +324,7 @@ export function RunNotes({ view }: { view: RunView }) {
           {t("flowui.worktree.forked", { branch: fork.parent_branch })}
         </div>
       ) : null}
-      {run.archive ? (
-        <div data-testid="flow-run-archive" data-dir={run.archive.dir}>
-          {t("flowui.archive.dir")}{" "}
-          <code className="hx-flow-id" title={run.archive.record_sha256}>
-            {run.archive.dir}
-          </code>
-        </div>
-      ) : null}
+      {run.archive ? <ArchiveLine view={view} module={module} /> : null}
       {children.length ? (
         <div data-testid="flow-run-children" data-count={children.length}>
           {t("flowui.overview.children", { n: children.length })}{" "}
@@ -279,6 +337,113 @@ export function RunNotes({ view }: { view: RunView }) {
       ) : null}
     </div>
   );
+}
+
+/**
+ * Whether the definition a run that is over ran is still the one on offer: the same, saved since,
+ * or gone — the flows as a task of its project sees them.
+ */
+export function DefStateLine({ view, module }: { view: RunView; module: string }) {
+  const t = useT();
+  const run = view.record;
+  const defs = useDefs(module, run.project_root ?? null);
+  const state = defs.loaded ? defState(run, defs.list) : null;
+  if (!state) return null;
+  return (
+    <div data-testid="flow-run-def-state" data-state={state} className={`hx-flow-faint${state === "current" ? "" : " hx-flow-tone-warn"}`}>
+      {t("flowui.defState." + state, { digest: run.def_digest.slice(0, 7), flow: run.flow })}
+    </div>
+  );
+}
+
+/** A line in the shell's banner; a host without one says nothing. */
+function notice(nest: ReturnType<typeof useHost>, text: string): void {
+  try {
+    nest.shell.notice(text, "info");
+  } catch {
+    // No banner here.
+  }
+}
+
+/**
+ * Where the run was archived, and 核对归档: the archive checked against its record and the run's
+ * ledger (`archive.verify`, nothing changed), what it found listed under it.
+ */
+export function ArchiveLine({ view, module }: { view: RunView; module: string }) {
+  const t = useT();
+  const nest = useHost();
+  const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState<ArchiveReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = view.record;
+  const archive = run.archive;
+  if (!archive) return null;
+  const verify = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      // The archive's absolute place: the ledger's when it lists the run, else its dir under the project.
+      let dir = archivePath(view);
+      try {
+        const rows = await nest.call<ArchiveRow[] | null>(methodName(module, "archive.list"), { project_root: run.project_root ?? undefined, flow: run.flow });
+        dir = rows?.find((r) => r.run === run.id)?.path ?? dir;
+      } catch {
+        // No listing: the path from the record.
+      }
+      if (!dir) throw new Error(t("flowui.archive.noPath"));
+      setReport(await nest.call<ArchiveReport>(methodName(module, "archive.verify"), { dir }));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const problems = report ? archiveProblems(report) : [];
+  return (
+    <div data-testid="flow-run-archive" data-dir={archive.dir}>
+      {t("flowui.archive.dir")}{" "}
+      <code className="hx-flow-id" title={archive.record_sha256}>
+        {archive.dir}
+      </code>{" "}
+      <button type="button" className="btn sm ghost" data-testid="flow-archive-verify" disabled={busy} onClick={() => void verify()}>
+        {t("flowui.archive.verify")}
+      </button>
+      {report ? (
+        <div className={report.ok ? "hx-flow-tone-ok" : "hx-flow-tone-error"} data-testid="flow-archive-report" data-ok={report.ok ? "true" : "false"} data-record={report.record ?? undefined}>
+          {report.ok ? t("flowui.archive.ok", { n: report.checked ?? 0 }) : t("flowui.archive.bad", { n: problems.length })}
+          {report.record && report.record !== "matches" ? ` · ${t("flowui.archive.record." + (report.record === "differs" ? "differs" : "noLedger"))}` : ""}
+          {problems.length ? (
+            <ul className="hx-flow-list">
+              {problems.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <div className="hx-flow-error" role="alert">
+          {error}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** What an archive check found, a line each: files missing, extra, changed, not listed, evidence, the rest. */
+function archiveProblems(r: ArchiveReport): string[] {
+  const out: string[] = [];
+  for (const [key, list] of [
+    ["missing", r.missing],
+    ["extra", r.extra],
+    ["changed", r.changed],
+    ["unlisted", r.unlisted],
+  ] as const) {
+    for (const path of list ?? []) out.push(t("flowui.archive." + key, { path }));
+  }
+  for (const e of r.evidence ?? []) out.push(`${e.path}: ${e.problem}`);
+  for (const p of r.problems ?? []) out.push(p);
+  return out;
 }
 
 /** What a page has told of: per run, the warnings seen. Shared by every head drawing the run, so each is told once. */
@@ -373,12 +538,13 @@ function ProposalLine({ p, run, module, active }: { p: ProposalRec; run: string;
   const nest = useHost();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const accept = async () => {
+  // 接受: the module does what it proposes (a rework to its station, or the cancel) and marks it
+  // accepted; 不采纳: marked dismissed in the record, for every page.
+  const decide = async (how: "proposal.accept" | "proposal.dismiss") => {
     setBusy(true);
     setError(null);
     try {
-      if (p.kind === "rework") await nest.call(methodName(module, "rework"), { run, to: p.to, reason: p.reason });
-      else await nest.call(methodName(module, "cancel"), { run, reason: p.reason });
+      await nest.call(methodName(module, how), { run, id: p.id });
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -393,8 +559,11 @@ function ProposalLine({ p, run, module, active }: { p: ProposalRec; run: string;
           {proposalText(t, p)} <span className="hx-flow-faint">{t("flowui.proposals.by", { by: actorLabel(p.by), task: p.task, at: formatTime(p.at) })}</span>
         </span>
         <span className="hx-flow-grow" />
-        <button type="button" className="btn sm outline" data-testid={`flow-run-proposal-accept-${p.id}`} disabled={busy || !active || (p.kind === "rework" && !p.to)} onClick={() => void accept()}>
+        <button type="button" className="btn sm outline" data-testid={`flow-run-proposal-accept-${p.id}`} disabled={busy || !active || (p.kind === "rework" && !p.to)} onClick={() => void decide("proposal.accept")}>
           {t("flowui.proposal.accept")}
+        </button>
+        <button type="button" className="btn sm ghost" data-testid={`flow-run-proposal-dismiss-${p.id}`} disabled={busy} onClick={() => void decide("proposal.dismiss")}>
+          {t("flowui.proposal.dismiss")}
         </button>
       </div>
       {p.reason ? <div className="hx-flow-faint">{p.reason}</div> : null}
@@ -885,7 +1054,15 @@ export function RunPanel({ module, run, onOpenFiles }: RunPanelProps) {
       <OutputDirLine view={view} onOpenFiles={onOpenFiles} />
       <WorktreeLine view={view} module={module} />
       {isDryRun(run) ? null : <RunSessionsList module={module} run={run} rev={view.record.rev} />}
+      <RunCommands view={view} module={module} />
       <RunExecs history={history} />
     </section>
   );
+}
+
+/** The commands of the run's bundle, run with the run's pinned ones (`command {run}`). */
+export function RunCommands({ view, module }: { view: RunView; module: string }) {
+  const bundle = runBundle(view);
+  if (!bundle || isDryRun(view.record.id)) return null;
+  return <BundleCommands module={module} bundle={bundle} run={view.record.id} project={view.record.project_root ?? null} />;
 }
