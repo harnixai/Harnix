@@ -24,7 +24,7 @@ default = ["wasm", "flow", "schedule", "proc", "devtools"]
 wasm = ["harnix/wasm"]
 # Extension processes: the `ext-proc` subcommand this binary is re-executed as (mode 3).
 proc = ["harnix/proc"]
-flow = ["harnix/flow"]
+flow = ["harnix/flow", "harnix/flow-bundles"]
 # Schedules: turns, new sessions and tasks at set times (`docs/harnix-app.md` §9).
 schedule = ["harnix/schedule"]
 # The developer tools, registered only under a profile that says `[dev] devtools = true`.
@@ -34,3 +34,4 @@ devtools = ["harnix/devtools"]
 # `harnix::testing::describe`: the route table this binary serves, pinned by `tests/method_table.rs`.
 harnix = { workspace = true, features = ["testing"] }
 serde_json = { workspace = true }
+tempfile = { workspace = true }

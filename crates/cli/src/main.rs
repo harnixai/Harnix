@@ -25,17 +25,31 @@
 //! model unless the profile says `[shell] model_switch = false`.
 
 #[cfg(feature = "flow")]
-use harnix::first_party::flow::{DirPacks, Flow, MemPacks};
+use harnix::first_party::flow::{builtin, DirPacks, Flow, MemPacks};
+
+#[cfg(feature = "flow")]
+/// The Harnix app's flows, in the flow extension's data directory `dir`. The bundles the library
+/// carries (xforge, xreport) are written out at every start, so the binary's are what is offered,
+/// as the lowest directory: a plugin's or a project's bundle of the same name stands in their place.
+/// The example pack is the library's (`MemPacks::examples`): it goes wherever the library is copied,
+/// and the library's golden runs play it. Saved flows go in the writable `packs/`.
+pub fn flow_packs(dir: &std::path::Path) -> DirPacks {
+    let bundles = dir.join("bundles");
+    let packs = match builtin::write(&bundles) {
+        Ok(_) => DirPacks::new([bundles]),
+        Err(e) => {
+            eprintln!("harnix: the built-in flow bundles could not be written to {}: {e}", bundles.display());
+            DirPacks::new(Vec::<std::path::PathBuf>::new())
+        }
+    };
+    packs.with_writable(dir.join("packs")).with_builtin(MemPacks::examples())
+}
 
 #[cfg(feature = "flow")]
 /// The flow module as the Harnix app registers it.
 pub fn flow() -> Flow {
     Flow::builder()
-        .packs_with(|dir| {
-            // The example pack is the flow library's (`MemPacks::examples`): it goes wherever the
-            // library is copied, and the library's golden runs play it.
-            DirPacks::writable(dir.join("packs")).with_builtin(MemPacks::examples())
-        })
+        .packs_with(flow_packs)
         .command_gates(true)
         // Under `--replay-dir` only (outside it the names mean nothing): a run's main session
         // replays `flow-run-<run>`, a flow's conversation `flow-conversation-<flow>`, the general
@@ -124,5 +138,22 @@ mod tests {
         assert_eq!(packs.flows(), ["example-review"]);
         assert_eq!(packs.origin("example-review"), harnix::first_party::flow::Origin::Builtin);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(all(test, feature = "flow"))]
+mod flow_tests {
+    use harnix::first_party::flow::Packs;
+
+    #[test]
+    fn the_app_offers_the_librarys_bundles_out_of_the_box() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = super::flow_packs(dir.path());
+        let flows = packs.flows();
+        assert!(flows.iter().any(|f| f == "xforge/quick") && flows.iter().any(|f| f == "xreport"), "{flows:?}");
+        // Written again at the next start: the binary's are what is offered.
+        std::fs::write(dir.path().join("bundles/xforge/bundle.yaml"), "name: xforge\n").unwrap();
+        let again = super::flow_packs(dir.path());
+        assert!(again.flows().iter().any(|f| f == "xforge/quick"), "{:?}", again.flows());
     }
 }
