@@ -168,6 +168,8 @@ pub struct Engine {
     /// Where the host keeps what the library writes for a project; none: no worktrees, no
     /// process directories, no project packs.
     pub(crate) layout: Option<ProjectLayout>,
+    /// One person decides every person-decided `confirm` exit ([`Engine::with_one_approver`]).
+    pub(crate) one_approver: bool,
 }
 
 /// Run `$body` in a fresh transaction `$t`, commit, and retry the whole thing on a conflict.
@@ -260,6 +262,7 @@ impl Engine {
             host_agents: false,
             workspaces: None,
             layout: None,
+            one_approver: false,
         }
     }
 
@@ -346,6 +349,23 @@ impl Engine {
     /// Whether the host starts sub-agents ([`Engine::with_host_agents`]).
     pub fn host_agents(&self) -> bool {
         self.host_agents
+    }
+
+    /// Whether one person decides every confirmation: on, a person's approval passes a `confirm`
+    /// exit and a rejection rejects it, whatever its `min`, `distinct`, `reject`, `not` and
+    /// `separate` say (those are not read, nor their `${settings.*}`); its `binds` and `timeout`
+    /// still hold, the vote is recorded as ever, and an exit `via: mcp` is its approval system's
+    /// as ever. For a host whose people are one — an application on someone's own machine, where
+    /// "the user" approves; approval by several people goes `via: mcp`. Off (the default), the
+    /// votes are counted as the exit says.
+    pub fn with_one_approver(mut self, on: bool) -> Self {
+        self.one_approver = on;
+        self
+    }
+
+    /// Whether one person decides every confirmation ([`Engine::with_one_approver`]).
+    pub fn one_approver(&self) -> bool {
+        self.one_approver
     }
 
     /// The scene a run's main session is opened on when its flow's `main` names none.
@@ -454,7 +474,12 @@ impl Engine {
     /// A run with its pinned definition and, per open station, what is not met — as anyone may
     /// read it: lease tokens are removed.
     pub async fn get(&self, run: &str) -> Result<RunView> {
-        Ok(view(self.record(run).await?))
+        Ok(self.view(self.record(run).await?))
+    }
+
+    /// [`view`] with this engine's way of counting votes ([`Engine::with_one_approver`]).
+    pub fn view(&self, record: RunRecord) -> RunView {
+        view_counted(record, self.one_approver)
     }
 
     /// The whole record, lease tokens included: for the host's own dispatcher, never for
@@ -636,7 +661,7 @@ impl Engine {
             .flow(&input.flow)
             .ok_or_else(|| FlowError::NotFound(format!("flow {}", input.flow)))?;
         check_def(&def, packs.as_ref())?;
-        let settings = pinned_settings(&def, packs.as_ref(), prepared.settings.clone())?;
+        let settings = pinned_settings(&def, packs.as_ref(), prepared.settings.clone(), self.one_approver)?;
         let inputs = apply_inputs(&def, &input.inputs).map_err(FlowError::Invalid)?;
         let place = placement(&input, &by, &def, prepared.worktree.clone(), prepared.base_commit.clone())?;
         transact!(self, by.clone(), |t| {
@@ -1675,7 +1700,7 @@ impl Engine {
             let now = t.fx.now;
             // Decided by an author where the exit says not: [author]: not a vote, and nothing the
             // run can fix by itself — an error a person looks at, as a request that failed is.
-            if let Some(why) = super::confirm::refused(t.get(run), station, &by) {
+            if let Some(why) = super::confirm::refused(t.get(run), station, &by, self.one_approver) {
                 let mut m = t.m(run);
                 if let Some(s) = m.rec.stations.get_mut(station) {
                     for c in s.checks.iter_mut().filter(|c| c.cond == Some(cond) && c.round == round) {
@@ -1800,7 +1825,7 @@ impl Engine {
                 &by,
                 Some(rec),
             )?;
-            if let Some(why) = super::confirm::refused(rec, station, &by) {
+            if let Some(why) = super::confirm::refused(rec, station, &by, self.one_approver) {
                 return Err(FlowError::Denied(why));
             }
             let now = t.fx.now;
@@ -1862,7 +1887,7 @@ impl Engine {
                 &by,
                 Some(rec),
             )?;
-            let view = view(rec.clone());
+            let view = self.view(rec.clone());
             let unmet = view.unmet.get(station).cloned().unwrap_or_default();
             let now = t.fx.now;
             let mut m = t.m(run);
@@ -2010,7 +2035,7 @@ impl Engine {
             let now = t.fx.now;
             if super::confirm::implicit(gate).is_some() {
                 let mut m = t.m(run);
-                let applied = super::confirm::take_result(m.rec, station, round, gate, &result, now) == Some(true);
+                let applied = super::confirm::take_result(m.rec, station, round, gate, &result, now, self.one_approver) == Some(true);
                 if applied {
                     m.log("gate_result", Some(station), None, json!({"gate": gate, "round": round, "pass": result.is_pass(), "verdict": result.verdict,
                            "detail": result.summary, "findings": result.findings, "evidence": result.evidence}));
@@ -2113,7 +2138,7 @@ impl Engine {
             let new_inputs = super::route::switch_inputs(&def, &rec.inputs, inputs.as_ref())
                 .map_err(|e| FlowError::Invalid(format!("the inputs for {to}: {e}")))?;
             // The same bundle, the same run: the settings it started under, not the file as it is now.
-            let settings = pinned_settings(&def, packs.as_ref(), rec.parts.settings.clone())?;
+            let settings = pinned_settings(&def, packs.as_ref(), rec.parts.settings.clone(), self.one_approver)?;
             let from = rec.flow.clone();
             self.authorize(&Op::Switch { from: from.clone(), to: to.clone() }, &by, Some(rec))?;
             // The open station's work is cancelled under the definition it was dispatched by.
@@ -2180,7 +2205,7 @@ impl Engine {
             let packs = self.packs_for(rec.project_root.as_deref());
             let (def, digest) = packs.flow(&rec.flow).ok_or_else(|| FlowError::NotFound(format!("flow {}", rec.flow)))?;
             let mut parts = super::parts::pin(&def, packs.as_ref());
-            parts.settings = pinned_settings(&def, packs.as_ref(), rec.parts.settings.clone())?;
+            parts.settings = pinned_settings(&def, packs.as_ref(), rec.parts.settings.clone(), self.one_approver)?;
             if digest == rec.def_digest && parts == rec.parts {
                 return Ok(json!({"run": run, "unchanged": true}));
             }
@@ -2345,10 +2370,11 @@ fn check_def(def: &FlowDef, packs: &dyn Packs) -> Result<()> {
 /// bundle's defaults; none when its bundle declares none. Checked against what its `confirm` exits
 /// read of them here, when the run starts: a rule that does not read is a definition problem then,
 /// not a default it quietly falls to later.
-pub(crate) fn pinned_settings(def: &FlowDef, packs: &dyn Packs, given: Option<Value>) -> Result<Option<Value>> {
+/// `one`: the host has one approver, and a person-decided exit reads nothing of them.
+pub(crate) fn pinned_settings(def: &FlowDef, packs: &dyn Packs, given: Option<Value>, one: bool) -> Result<Option<Value>> {
     let defaults = def.bundle.as_deref().and_then(|b| crate::bundle::default_settings(packs, b));
     let settings = defaults.map(|d| given.unwrap_or(d));
-    let problems = super::confirm::settings_problems(def, settings.as_ref());
+    let problems = super::confirm::settings_problems(def, settings.as_ref(), one);
     if problems.is_empty() {
         return Ok(settings);
     }
@@ -2472,8 +2498,13 @@ fn claimed<'r>(
     Ok(tr)
 }
 
-/// The record plus what each open station is still missing, lease tokens removed.
-pub fn view(mut record: RunRecord) -> RunView {
+/// The record plus what each open station is still missing, lease tokens removed; its votes
+/// counted as its exits say ([`Engine::view`] counts them the engine's way).
+pub fn view(record: RunRecord) -> RunView {
+    view_counted(record, false)
+}
+
+fn view_counted(mut record: RunRecord, one_approver: bool) -> RunView {
     for s in record.stations.values_mut() {
         for t in &mut s.tasks {
             if let Some(l) = t.lease.as_mut() {
@@ -2523,7 +2554,7 @@ pub fn view(mut record: RunRecord) -> RunView {
         unmet.insert(id.clone(), list);
     }
     let phase = Some(record.phase());
-    let votes = super::confirm::votes(&record);
+    let votes = super::confirm::votes(&record, one_approver);
     let proposals = record.proposals.iter().filter(|p| p.is_open()).cloned().collect();
     RunView {
         record,
@@ -2531,6 +2562,7 @@ pub fn view(mut record: RunRecord) -> RunView {
         phase,
         votes,
         proposals,
+        one_approver,
     }
 }
 

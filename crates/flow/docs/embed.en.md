@@ -173,6 +173,18 @@ buttons, as the device). A `confirm` exit `via: mcp` is decided by its approval 
 (`approval_decided`): a person's vote does not count for it, and `Engine::confirm` on a station
 whose every confirmation is `via: mcp` is refused.
 
+**One approver.** A host whose people are one — an application on someone's own machine, where
+"the user" decides, recorded as `Actor::person("user")` — turns on `Engine::with_one_approver(true)`:
+then one person's approval passes a `confirm` exit and one rejection rejects it, whatever its `min`,
+`distinct`, `reject`, `not: [author]` and `separate` say. Those fields are not read (nor the
+`${settings.*}` they point at, so a run does not stop at its start over them) and stay in the
+definition for a host that counts them; `binds` and `timeout` hold as written, every vote is
+recorded as before, and a `via: mcp` exit is its approval system's as before — approval by several
+people goes there. `Engine::view` (and `Engine::get`) counts the votes this way and says so
+(`RunView::one_approver`; a person-decided exit's `Votes::min` is 1); the free function `view`
+counts them as the exits say. Off (the default), votes are counted as the exit says. Whatever the
+switch, the `Authorizer` is still asked (`Op::Confirm` carries the exit's `who`).
+
 ### Processes: `Exec`
 
 The library starts no process itself. Every process it wants started — a command gate's command
@@ -826,6 +838,8 @@ bundle's run works in its output directory as any run), no bundles in its packs.
 **Added** (each in the tables of `tests/surface.rs`):
 
 - `ToolReply::end_turn` (§4): end the calling turn when it is set.
+- One approver (§2): `Engine::with_one_approver`, `Engine::one_approver`, `Engine::view`,
+  `RunView::one_approver`. Off by default: votes count as before.
 - `Actor::person`, `Actor::is_person`, `PERSON_KIND`, `PERSON_KINDS`.
 - `Exec`, `ExecRequest`, `ExecOutcome`, `ExecProfile`, `ExecError`, `Enforcement`, `OutputKeep`;
   `RunnerConfig.exec`, `RunnerConfig.env_deny`, `Runner::exec`; `PlainExec`, `run_plain`

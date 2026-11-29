@@ -228,7 +228,7 @@ pub(crate) fn implicit(engine: &crate::Engine, rec: &RunRecord, station: &str, g
         }
         Some(Implicit::Stale) => {
             let mut found = Findings::default();
-            let list = approvals(rec, station);
+            let list = approvals(rec, station, engine.one_approver());
             for a in &list {
                 let why = match reader.stat(&a.path) {
                     Ok(None) => "is gone",

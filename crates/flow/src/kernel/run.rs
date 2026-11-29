@@ -1653,6 +1653,10 @@ pub struct RunView {
     /// The proposals still waiting for a person (every one, decided or not, is in the record).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proposals: Vec<ProposalRec>,
+    /// The host has one person decide every confirmation (`Engine::with_one_approver`): a
+    /// person-decided exit's `votes` are counted as one approval needed, whatever it says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_approver: bool,
 }
 
 /// How one `confirm` exit's votes stand in the station's current round.

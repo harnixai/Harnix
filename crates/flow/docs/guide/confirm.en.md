@@ -51,6 +51,11 @@ tool call does them.
   Before every later station passes they are checked again: a changed or removed file leaves that station unmet
   (`confirm-stale`, naming the file and the station that approved it). Put the file back, or rework to that station
   so it is approved again.
+- **Where one person decides.** An application whose people are one (on someone's own machine, where "the user"
+  decides) may count every confirmation as one person's: one approval passes the exit, one rejection rejects it, and
+  `min`, `distinct`, `reject`, `not` and `separate` are kept for an application that counts them but do not apply
+  (nor are their `${settings.*}` read). `binds` and `timeout` still do, and every vote is recorded. Approval by several
+  people there goes `via: mcp`. The application's own notes say whether it counts this way.
 
 ## An outside approval system (`via: mcp`)
 

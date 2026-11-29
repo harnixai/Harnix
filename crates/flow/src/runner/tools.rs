@@ -252,7 +252,7 @@ async fn state(rn: &Runner, b: &Binding) -> ToolReply {
         .get(&b.station)
         .and_then(|s| s.task(&b.task))
         .is_some_and(|t| t.lease.as_ref().is_some_and(|l| l.token == b.token));
-    let view = crate::kernel::engine::view(full);
+    let view = rn.engine().view(full);
     let rec = &view.record;
     let st = rec.stations.get(&b.station);
     let task = st.and_then(|s| s.task(&b.task));

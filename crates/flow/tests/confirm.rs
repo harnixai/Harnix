@@ -1,5 +1,6 @@
 //! Confirmations that count votes (guide `confirm`): `min`, `distinct`, `reject`,
-//! `not: [author]`, and what the run view says of them. Binding files is in the runner's tests
+//! `not: [author]`, and what the run view says of them; and one approver deciding them all
+//! (`Engine::with_one_approver`). Binding files is in the runner's tests
 //! (`runner::checks`), where files are read.
 #![cfg(feature = "runner")]
 
@@ -102,6 +103,64 @@ async fn whoever_delivered_may_not_confirm_where_the_exit_says_not_author() {
     // someone else may
     let o = h.eng.confirm(&run, "ok", true, None, person("rev")).await.unwrap();
     assert!(has(&o, "run.finished"));
+}
+
+/// One approver: a person's one approval passes an exit whatever its counting fields say, a
+/// rejection rejects it, the author may vote; the votes are on record and the view says one is
+/// needed. Off, the same flows count as they say (the tests above).
+#[tokio::test]
+async fn with_one_approver_one_confirmation_by_the_person_decides() {
+    let mut h = harness(flows());
+    h.eng = h.eng.with_one_approver(true);
+    assert!(h.eng.one_approver());
+    let (run, _) = start(&h, "two").await;
+    let v = h.eng.get(&run).await.unwrap();
+    assert!(v.one_approver);
+    assert_eq!(votes(&h, &run).await, (0, 0, 1));
+    let o = h.eng.confirm(&run, "a", true, None, person("user")).await.unwrap();
+    assert!(has(&o, "run.finished"), "{:?}", kinds(&o));
+    let rec = h.eng.record(&run).await.unwrap();
+    assert_eq!(rec.stations["a"].confirms.len(), 1, "the vote is on record");
+    assert_eq!(rec.stations["a"].confirms[0].by, person("user"));
+
+    // a rejection rejects, under majority too
+    let (run, _) = start(&h, "majority").await;
+    h.eng.confirm(&run, "a", false, Some("no"), person("user")).await.unwrap();
+    assert_eq!(status(&h, &run, "a").await, StationStatus::Unmet);
+    assert_eq!(h.eng.get(&run).await.unwrap().unmet["a"][0].detail, "rejected by person:user: no");
+
+    // not: [author] keeps no one out: the one who started the run decides it
+    let (run, _) = start(&h, "sod").await;
+    let dev = person("dev");
+    let c = h.eng.claim(&run, "sign", "sign", dev.clone(), 1000).await.unwrap();
+    let token = c.value["token"].as_str().unwrap().to_string();
+    h.eng.submit(&run, "sign", "sign", &token, json!({}), dev.clone()).await.unwrap();
+    let o = h.eng.confirm(&run, "ok", true, None, me()).await.unwrap();
+    assert!(has(&o, "run.finished"));
+
+    // models still do not decide
+    let (run, _) = start(&h, "two").await;
+    assert!(matches!(h.eng.confirm(&run, "a", true, None, Actor::agent("main/s1")).await, Err(FlowError::Denied(_))));
+
+    // off, the same flow counts two
+    let h = harness(flows());
+    assert!(!h.eng.one_approver());
+    let (run, _) = start(&h, "two").await;
+    assert!(!h.eng.get(&run).await.unwrap().one_approver);
+    h.eng.confirm(&run, "a", true, None, person("user")).await.unwrap();
+    assert_eq!(votes(&h, &run).await, (1, 0, 2));
+}
+
+/// With one approver a timeout still fails a confirmation nobody made.
+#[tokio::test]
+async fn with_one_approver_a_timeout_still_holds() {
+    let mut h = harness(packs().flow("name: late\nstations: [{id: a, exit: [{kind: confirm, min: 2, timeout: 1h}]}]"));
+    h.eng = h.eng.with_one_approver(true);
+    let (run, _) = start(&h, "late").await;
+    h.clock.advance(2 * 3_600_000);
+    h.eng.tick().await.unwrap();
+    let v = h.eng.get(&run).await.unwrap();
+    assert_eq!(v.unmet["a"][0].detail, "no decision within 1h", "{:?}", v.unmet);
 }
 
 #[tokio::test]

@@ -814,7 +814,7 @@ mod tests {
                 "stations": {"a": {"status": "unmet", "round": 1}}
             }))
             .unwrap();
-            RunView { record: rec, unmet: [("a".to_string(), checks)].into(), phase: None, votes: Default::default(), proposals: vec![] }
+            RunView { record: rec, unmet: [("a".to_string(), checks)].into(), phase: None, votes: Default::default(), proposals: vec![], one_approver: false }
         };
         let check = |kind: &str, detail: &str| CheckRec {
             cond: Some(0),

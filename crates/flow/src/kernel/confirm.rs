@@ -7,6 +7,13 @@
 //! (`confirm-binds@<exit>`, `confirm-stale@`) that the runner runs beside the `check` gates, and their
 //! results come back through `Engine::gate_result` like any gate's — so they show in `CheckRec`,
 //! survive a restart (`dispatched_work`) and run again with `rerun_gates`.
+//!
+//! **One approver.** A host that has one person decide everything
+//! (`Engine::with_one_approver`) counts a person-decided exit under [`Rule::one`]: one approval
+//! passes it, one rejection rejects it, nobody is kept from voting, and its counting fields
+//! (`min`, `distinct`, `reject`, `not`, `separate`) are not read — not even their
+//! `${settings.*}`. `binds` and `timeout` hold as written, the votes stay on record, and an exit
+//! `via: mcp` is counted as it always is.
 
 use std::collections::BTreeMap;
 
@@ -46,14 +53,31 @@ pub(crate) struct Rule {
 impl Rule {
     /// Exit `e`'s rule, `${settings.*}` read from the run's pinned `settings`. A run is refused at
     /// its start when they do not read ([`settings_problems`]), so a field that still does not is
-    /// taken as unwritten here rather than stopping a judgement half done.
-    pub(crate) fn of(e: &ExitCond, settings: Option<&Value>) -> Option<Rule> {
-        Self::read(e, settings, &mut vec![])
+    /// taken as unwritten here rather than stopping a judgement half done. `one`: the host has
+    /// one approver ([`Rule::one`]).
+    pub(crate) fn of(e: &ExitCond, settings: Option<&Value>, one: bool) -> Option<Rule> {
+        Self::read(e, settings, one, &mut vec![])
+    }
+
+    /// The rule of a person-decided exit where one person decides: one approval passes it, one
+    /// rejection rejects it, no one is kept out; what it binds is the exit's own.
+    fn one(binds: &Option<Binds>) -> Rule {
+        Rule {
+            min: 1,
+            distinct: true,
+            reject_at: 1,
+            not_author: false,
+            binds: binds.clone().unwrap_or(Binds::Word(BindsWord::Deliverables)),
+            mcp: false,
+        }
     }
 
     /// [`Rule::of`], saying in `errs` what of the settings did not read.
-    fn read(e: &ExitCond, settings: Option<&Value>, errs: &mut Vec<String>) -> Option<Rule> {
+    fn read(e: &ExitCond, settings: Option<&Value>, one: bool, errs: &mut Vec<String>) -> Option<Rule> {
         let ExitCond::Confirm { min, distinct, reject, not, separate, binds, via, .. } = e else { return None };
+        if one && *via != Some(super::def::ConfirmVia::Mcp) {
+            return Some(Self::one(binds));
+        }
         let min = field("min", min, settings, errs, |n| *n >= 1, "a number of approvals, at least 1").unwrap_or(1).max(1);
         let reject = field("reject", reject, settings, errs, |_| true, "any or majority").unwrap_or_default();
         let mut not_author = field("separate", separate, settings, errs, |_| true, "true or false").unwrap_or(false);
@@ -134,12 +158,13 @@ fn field<T: Clone + serde::de::DeserializeOwned>(
 /// What of a run's `confirm` exits does not read in the settings it pinned: references to nothing,
 /// or to a value of the wrong kind. Asked when a run starts, right after it pinned them, so a
 /// governance file that says `separate: yes` stops the start instead of quietly meaning `false`.
-pub(crate) fn settings_problems(def: &FlowDef, settings: Option<&Value>) -> Vec<String> {
+/// With one approver (`one`) a person-decided exit reads none of them.
+pub(crate) fn settings_problems(def: &FlowDef, settings: Option<&Value>, one: bool) -> Vec<String> {
     let mut out = vec![];
     for s in &def.stations {
         for e in s.exit.iter().chain(s.task_exit.iter()) {
             let mut errs = vec![];
-            Rule::read(e, settings, &mut errs);
+            Rule::read(e, settings, one, &mut errs);
             out.extend(errs.into_iter().map(|m| format!("station {}: {m}", s.id)));
         }
     }
@@ -266,9 +291,10 @@ pub(crate) fn authors(rec: &RunRecord) -> Vec<(Actor, String)> {
 }
 
 /// Why `by` may not vote on `station`: a `confirm` exit of it says `not: [author]` and `by` is one.
-pub(crate) fn refused(rec: &RunRecord, station: &str, by: &Actor) -> Option<String> {
+/// With one approver (`one`) only an exit `via: mcp` keeps anyone out.
+pub(crate) fn refused(rec: &RunRecord, station: &str, by: &Actor, one: bool) -> Option<String> {
     let sdef = rec.def.station(station)?;
-    if !sdef.exit.iter().filter_map(|e| Rule::of(e, rec.parts.settings.as_ref())).any(|r| r.not_author) {
+    if !sdef.exit.iter().filter_map(|e| Rule::of(e, rec.parts.settings.as_ref(), one)).any(|r| r.not_author) {
         return None;
     }
     let (_, why) = authors(rec).into_iter().find(|(a, _)| a.id == by.id)?;
@@ -295,7 +321,8 @@ fn ancestors(def: &FlowDef, id: &str) -> Vec<String> {
 /// for those the station and the stations it needs declare, in the run's directory (as written, for
 /// a run that has none: the protocol tells sessions the same).
 pub(crate) fn bind_patterns(rec: &RunRecord, station: &str, e: &ExitCond) -> Vec<String> {
-    let Some(rule) = Rule::of(e, rec.parts.settings.as_ref()) else { return vec![] };
+    // What an exit binds is its own, however its votes are counted.
+    let Some(rule) = Rule::of(e, rec.parts.settings.as_ref(), false) else { return vec![] };
     let def = &rec.def;
     let deliverables = || {
         let before = ancestors(def, station);
@@ -388,8 +415,8 @@ pub(crate) struct Approval {
 
 /// What the passed stations other than `except` approved, through the vote that passed each of
 /// their `confirm` exits this round. A station reworked since (stale, or in a new round) approved
-/// nothing yet.
-pub(crate) fn approvals(rec: &RunRecord, except: &str) -> Vec<Approval> {
+/// nothing yet. `one`: the host has one approver.
+pub(crate) fn approvals(rec: &RunRecord, except: &str, one: bool) -> Vec<Approval> {
     let mut out = vec![];
     for (sid, st) in &rec.stations {
         if sid == except || st.status != StationStatus::Passed {
@@ -397,7 +424,7 @@ pub(crate) fn approvals(rec: &RunRecord, except: &str) -> Vec<Approval> {
         }
         let Some(sdef) = rec.def.station(sid) else { continue };
         for (i, e) in sdef.exit.iter().enumerate() {
-            let Some(rule) = Rule::of(e, rec.parts.settings.as_ref()) else { continue };
+            let Some(rule) = Rule::of(e, rec.parts.settings.as_ref(), one) else { continue };
             let Decision::Approved(_, vote) = tally(&rule, &st.confirms, st.round, i).decision else { continue };
             for (path, sha256) in vote.binds.iter().flatten() {
                 out.push(Approval { station: sid.clone(), path: path.clone(), sha256: sha256.clone() });
@@ -411,6 +438,7 @@ pub(crate) fn approvals(rec: &RunRecord, except: &str) -> Vec<Approval> {
 /// judged with `checks` (its exits). Asked for last, once everything else passed: the files are
 /// read right before the station would pass, not when its tasks settled and a person then took a
 /// day to confirm. A result is used in the round it was asked for; `bool` says to ask now.
+/// `one`: the host has one approver.
 pub(crate) fn stale_check(
     rec: &RunRecord,
     sid: &str,
@@ -418,8 +446,9 @@ pub(crate) fn stale_check(
     r: &StationRec,
     checks: &[CheckRec],
     now: u64,
+    one: bool,
 ) -> Option<(CheckRec, Option<WorkItem>)> {
-    if checks.iter().any(|c| c.status != CheckStatus::Pass) || approvals(rec, sid).is_empty() {
+    if checks.iter().any(|c| c.status != CheckStatus::Pass) || approvals(rec, sid, one).is_empty() {
         return None;
     }
     if let Some(k) = r.checks.iter().find(|k| is_stale_check(k) && k.round == round) {
@@ -459,7 +488,7 @@ pub(crate) fn implicit(gate: &str) -> Option<Implicit> {
 }
 
 /// A reserved work item's result taken into `rec`: `None` when `gate` is not one, else whether it
-/// was still waited for.
+/// was still waited for. `one`: the host has one approver.
 pub(crate) fn take_result(
     rec: &mut RunRecord,
     station: &str,
@@ -467,6 +496,7 @@ pub(crate) fn take_result(
     gate: &str,
     result: &GateResult,
     now: u64,
+    one: bool,
 ) -> Option<bool> {
     let which = implicit(gate)?;
     let Some(sdef) = rec.def.station(station).cloned() else { return Some(false) };
@@ -485,7 +515,7 @@ pub(crate) fn take_result(
             None => false,
         },
         Implicit::Binds(cond) => {
-            let Some(rule) = sdef.exit.get(cond).and_then(|e| Rule::of(e, settings.as_ref())) else { return Some(false) };
+            let Some(rule) = sdef.exit.get(cond).and_then(|e| Rule::of(e, settings.as_ref(), one)) else { return Some(false) };
             let waiting = st.checks.iter().any(|k| k.cond == Some(cond) && k.round == round && k.status == CheckStatus::Wait && k.detail == BINDING);
             let vote = match tally(&rule, &st.confirms, round, cond).decision {
                 Decision::Approved(i, v) if v.binds.is_none() => Some(i),
@@ -520,8 +550,8 @@ pub(crate) fn pending(rec: &RunRecord, sid: &str, st: &StationRec, c: &CheckRec)
     (confirm && c.detail == BINDING).then(|| binds_item(rec, sid, c.round, i))
 }
 
-/// Every station's `confirm` exits, counted for the run view.
-pub(crate) fn votes(rec: &RunRecord) -> BTreeMap<String, Vec<Votes>> {
+/// Every station's `confirm` exits, counted for the run view. `one`: the host has one approver.
+pub(crate) fn votes(rec: &RunRecord, one: bool) -> BTreeMap<String, Vec<Votes>> {
     let mut out = BTreeMap::new();
     for (sid, st) in &rec.stations {
         let Some(sdef) = rec.def.station(sid) else { continue };
@@ -532,7 +562,7 @@ pub(crate) fn votes(rec: &RunRecord) -> BTreeMap<String, Vec<Votes>> {
             // One its `when` left out asks no one for a vote; the station's `not_required` says why.
             .filter(|(i, _)| !st.not_required.iter().any(|n| n.cond == *i && n.round == st.round))
             .filter_map(|(i, e)| {
-                let t = tally(&Rule::of(e, rec.parts.settings.as_ref())?, &st.confirms, st.round, i);
+                let t = tally(&Rule::of(e, rec.parts.settings.as_ref(), one)?, &st.confirms, st.round, i);
                 Some(Votes { cond: i, approvals: t.approvals, rejections: t.rejections, min: t.min })
             })
             .collect();
@@ -625,7 +655,7 @@ mod tests {
     }
 
     fn rule(yaml: &str) -> Rule {
-        Rule::of(&serde_yaml::from_str::<ExitCond>(yaml).unwrap(), None).unwrap()
+        Rule::of(&serde_yaml::from_str::<ExitCond>(yaml).unwrap(), None, false).unwrap()
     }
 
     #[test]
@@ -667,6 +697,27 @@ mod tests {
         v.cond = Some(1);
         assert!(matches!(tally(&r, std::slice::from_ref(&v), 1, 0).decision, Decision::Open));
         assert!(matches!(tally(&r, std::slice::from_ref(&v), 1, 1).decision, Decision::Approved(0, _)));
+    }
+
+    #[test]
+    fn with_one_approver_one_vote_decides_a_persons_exit() {
+        let one = |y: &str| Rule::of(&serde_yaml::from_str::<ExitCond>(y).unwrap(), None, true).unwrap();
+        let r = one("{kind: confirm, min: 3, distinct: false, reject: majority, not: [author], separate: true, binds: ['a.md']}");
+        assert_eq!((r.min, r.reject_at, r.distinct, r.not_author), (1, 1, true, false));
+        assert_eq!(r.binds, Binds::List(vec!["a.md".into()]), "binds hold as written");
+        assert!(matches!(tally(&r, &[vote("user", true, 1)], 1, 0).decision, Decision::Approved(0, _)));
+        assert!(matches!(tally(&r, &[vote("user", false, 1)], 1, 0).decision, Decision::Rejected(_)));
+        // the same person changing their mind: the latest vote stands
+        assert!(matches!(tally(&r, &[vote("user", false, 1), vote("user", true, 1)], 1, 0).decision, Decision::Approved(1, _)));
+        // what a counting field reads of the settings is not read at all
+        let r = one("{kind: confirm, min: '${settings.approvals}', separate: '${settings.separate}'}");
+        assert_eq!(r.min, 1);
+        let def: FlowDef = serde_yaml::from_str("{name: f, stations: [{id: a, exit: [{kind: confirm, min: '${settings.n}'}]}]}").unwrap();
+        assert!(settings_problems(&def, None, true).is_empty());
+        assert_eq!(settings_problems(&def, None, false).len(), 1);
+        // an outside approval is counted as ever
+        let r = one("{kind: confirm, via: mcp, not: [author], mcp: {server: desk, request: {tool: open}, status: {tool: get}, decision: {path: s, approved: [Y], rejected: [N]}}}");
+        assert!(r.mcp && r.not_author);
     }
 
     #[test]

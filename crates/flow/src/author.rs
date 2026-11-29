@@ -44,7 +44,7 @@ use serde_json::{json, Value};
 
 use crate::dryrun::{is_dry, Sandbox, StartIn};
 use crate::kernel::def::{definition_schema, ExitCond, FlowDef, Work};
-use crate::kernel::engine::{view, CreateIn, Engine};
+use crate::kernel::engine::{CreateIn, Engine};
 use crate::kernel::host::{digest, Catalog, Op, Packs};
 use crate::kernel::parts::{part_schema, rules_of, PartKind};
 use crate::kernel::route::{Route, RouteCandidate};
@@ -659,7 +659,7 @@ impl Cx<'_> {
             Does::Run => {
                 let rec = self.run(input, current.as_deref()).await?;
                 self.authorize(&Op::ReadRun, Some(&rec))?;
-                Ok(run_detail(&rec, engine.clock().now_ms()))
+                Ok(run_detail(engine, &rec, engine.clock().now_ms()))
             }
             Does::Act(act) => self.act(act, input, current.as_deref()).await,
         }
@@ -1189,8 +1189,8 @@ fn run_line(s: &RunSummary) -> Value {
 }
 
 /// A run's stations, for the conversation: status, time, tokens, what each waits for.
-fn run_detail(rec: &RunRecord, now: u64) -> Value {
-    let v = view(rec.clone());
+fn run_detail(engine: &Engine, rec: &RunRecord, now: u64) -> Value {
+    let v = engine.view(rec.clone());
     let stations: Vec<Value> = rec
         .def
         .stations

@@ -279,7 +279,7 @@ impl<'e> Txn<'e> {
                     // piece of work, one set of rules, whatever the file says by the time it starts.
                     let up = self.get(&parent.run);
                     let given = if up.def.bundle == def.bundle { up.parts.settings.clone() } else { None };
-                    let settings = super::engine::pinned_settings(&def, packs.as_ref(), given).map_err(|e| match e {
+                    let settings = super::engine::pinned_settings(&def, packs.as_ref(), given, self.eng.one_approver).map_err(|e| match e {
                         super::FlowError::Invalid(m) => m,
                         e => e.to_string(),
                     });
@@ -1225,7 +1225,7 @@ impl<'a> M<'a> {
                 C::Confirm { via, mcp, timeout, .. } => {
                     use super::confirm::Decision;
                     let before = r.checks.iter().find(|k| k.cond == Some(i) && k.round == round);
-                    let rule = super::confirm::Rule::of(c, self.rec.parts.settings.as_ref()).expect("a confirm exit");
+                    let rule = super::confirm::Rule::of(c, self.rec.parts.settings.as_ref(), self.eng.one_approver).expect("a confirm exit");
                     let tally = super::confirm::tally(&rule, &r.confirms, round, i);
                     match tally.decision {
                         Decision::Approved(_, vote) => {
@@ -1330,7 +1330,7 @@ impl<'a> M<'a> {
             });
         }
         self.st(sid).not_required = not_required;
-        if let Some((k, ask)) = super::confirm::stale_check(self.rec, sid, round, &r, &checks, now) {
+        if let Some((k, ask)) = super::confirm::stale_check(self.rec, sid, round, &r, &checks, now, self.eng.one_approver) {
             self.fx.work.extend(ask);
             checks.push(k);
         }

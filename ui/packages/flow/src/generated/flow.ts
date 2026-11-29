@@ -1536,7 +1536,12 @@ votes?: { [key in string]: Array<Votes> },
 /**
  * The proposals still waiting for a person (every one, decided or not, is in the record).
  */
-proposals?: Array<ProposalRec>, };
+proposals?: Array<ProposalRec>, 
+/**
+ * The host has one person decide every confirmation (`Engine::with_one_approver`): a
+ * person-decided exit's `votes` are counted as one approval needed, whatever it says.
+ */
+one_approver?: boolean, };
 
 /**
  * Where the flow a pack offers under a name comes from. One word on the wire; which plugin a

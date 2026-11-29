@@ -141,6 +141,13 @@ Feature：
 space 里的按钮，算作设备）。`via: mcp` 的 `confirm` 出口只由它的审批系统决定（`approval_decided`）：人投的票对它不算数；
 一站的确认全是 `via: mcp` 时，对它的 `Engine::confirm` 被拒。
 
+**一人审批。** 只有一个人的宿主——装在某人自己机器上的应用，确认的就是「用户」，记成 `Actor::person("user")`——打开
+`Engine::with_one_approver(true)`：这时一个人批准就过 `confirm` 出口、驳回一次就驳回，不管它的 `min`、`distinct`、`reject`、
+`not: [author]`、`separate` 怎么写。这些字段不读（它们指向的 `${settings.*}` 也不读，运行不会在开始时因它们停下），仍留在定义里
+给要计票的宿主；`binds` 和 `timeout` 照写的算，每一票照旧记下，`via: mcp` 的出口照旧由它的审批系统决定——多人审批走那里。
+`Engine::view`（以及 `Engine::get`）按这个办法计票并标明（`RunView::one_approver`；人决定的出口的 `Votes::min` 是 1）；
+自由函数 `view` 照出口写的计。关着（缺省）就照出口写的计票。开不开，`Authorizer` 都照问（`Op::Confirm` 带着出口的 `who`）。
+
 ### 进程：`Exec`
 
 库自己不起进程。它要起的每个进程——命令门禁的命令（`sh -c <command>`）、`plan` 的 run（它们的 `argv`）、包脚本的
@@ -600,6 +607,7 @@ cargo run -p harnix-flow --features plain-exec --example flowctl -- show <state-
 **新增**（都在 `tests/surface.rs` 的表里）：
 
 - `ToolReply::end_turn`（§4）：它为真时结束发起调用的那一轮。
+- 一人审批（§2）：`Engine::with_one_approver`、`Engine::one_approver`、`Engine::view`、`RunView::one_approver`。缺省关着：照旧计票。
 - `Actor::person`、`Actor::is_person`、`PERSON_KIND`、`PERSON_KINDS`。
 - `Exec`、`ExecRequest`、`ExecOutcome`、`ExecProfile`、`ExecError`、`Enforcement`、`OutputKeep`；`RunnerConfig.exec`、
   `RunnerConfig.env_deny`、`Runner::exec`；`PlainExec`、`run_plain`（`plain-exec`）；`runner::exec_record`；`Engine::note_exec`。
