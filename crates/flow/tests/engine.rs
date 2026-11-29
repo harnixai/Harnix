@@ -93,6 +93,10 @@ fn all_packs() -> MemPacks {
         .flow(
             "name: parent\ninputs: {items: {schema: {type: array}}}\nstations: [{id: split, foreach: '${inputs.items}', executor: {kind: subflow, flow: child}, exit: [{kind: children}]}]",
         )
+        .flow("name: rchild\nresult: {from: {verdict: '${stations.do.output.v}', of: '${subject}'}, schema: {type: object, required: [verdict], properties: {verdict: {enum: [ok]}}}}\nstations: [{id: do, executor: {kind: program, step: work}, output: {type: object}, exit: [{kind: output}]}]")
+        .flow(
+            "name: rparent\ninputs: {items: {schema: {type: array}}}\nstations: [{id: split, foreach: '${inputs.items}', executor: {kind: subflow, flow: rchild}, exit: [{kind: children, require: any}]}]",
+        )
         .flow(
             "name: chat\nstations:\n  - {id: one, executor: {kind: session, scene: harnix, session: per_run}, skill: analyze, output: {type: object}, exit: [{kind: confirm}]}\n  - {id: two, executor: {kind: session, scene: harnix, session: per_run}, skill: report, output: {type: object}, exit: [{kind: confirm}]}",
         )
@@ -736,6 +740,34 @@ async fn subflow_station_passes_when_every_child_finished() {
 }
 
 #[tokio::test]
+async fn a_childs_declared_result_is_what_its_parent_task_gets_and_any_child_may_do() {
+    let h = h();
+    let (run, o) = start_with(&h, "rparent", json!({"items": ["x", "y"]})).await;
+    let js = jobs(&o);
+    submit(&h, &js[0], json!({"v": "ok"})).await;
+    assert_eq!(
+        task(&h, &run, "split", "x").await.output,
+        Some(json!({"verdict": "ok", "of": "x"}))
+    );
+    let o = submit(&h, &js[1], json!({"v": "bad"})).await;
+    let failed = task(&h, &run, "split", "y").await;
+    assert_eq!(failed.status, TaskStatus::Failed);
+    assert!(
+        failed.error.as_deref().unwrap_or("").contains("result schema"),
+        "{:?}",
+        failed.error
+    );
+    // One of two delivered is enough for `require: any`.
+    assert!(
+        o.events.iter().any(|e| e.kind == "run.finished" && e.run == run),
+        "{:?}",
+        kinds(&o)
+    );
+    let st = h.eng.get(&run).await.unwrap().record.stations["split"].clone();
+    assert!(st.checks.iter().all(|c| c.kind != "task"), "{:?}", st.checks);
+}
+
+#[tokio::test]
 async fn cancelling_a_parent_cancels_its_children() {
     let h = h();
     let (run, _) = start_with(&h, "parent", json!({"items": ["x"]})).await;
@@ -759,100 +791,6 @@ async fn cancelled_child_fails_the_parent_task() {
         .iter()
         .any(|e| e.kind == "task.failed" && e.run == run));
     assert_eq!(status(&h, &run, "split").await, StationStatus::Unmet);
-}
-
-// ── deleting runs ────────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn a_run_still_going_is_not_deleted_and_the_refusal_says_what_it_is_doing() {
-    let h = h();
-    let (run, _) = start(&h, "ok").await;
-    let e = h.eng.mark_deleted(&run, me()).await.unwrap_err();
-    assert!(
-        matches!(e, FlowError::Invalid(ref m) if m.contains(&format!("run {run} is active (phase: waiting, confirm)"))),
-        "{e:?}"
-    );
-    let e = h.eng.forget(&run).await.unwrap_err();
-    assert!(matches!(e, FlowError::Invalid(ref m) if m.contains("not being deleted")), "{e:?}");
-    assert!(h.eng.record(&run).await.unwrap().deleting.is_none());
-    assert!(matches!(h.eng.mark_deleted("nope-1", me()).await, Err(FlowError::NotFound(_))));
-}
-
-#[tokio::test]
-async fn a_parent_is_deleted_with_its_children_once_all_of_them_are_over() {
-    let h = h();
-    let (run, o) = start_with(&h, "parent", json!({"items": ["x", "y"]})).await;
-    // One child over, the other still going: refused, naming the one still going.
-    submit(&h, &jobs(&o)[0], json!({"done": "x"})).await;
-    let e = h.eng.mark_deleted(&run, me()).await.unwrap_err();
-    assert!(
-        matches!(e, FlowError::Invalid(ref m) if m.contains(&format!("run child-2 (under run {run}) is active"))),
-        "{e:?}"
-    );
-    assert!(h.eng.record("child-1").await.unwrap().deleting.is_none(), "nothing marked");
-
-    h.clock.advance(5);
-    h.eng.cancel(&run, "done with it", me()).await.unwrap();
-    let ended = h.eng.list(RunQuery { ended_before: Some(T0 + 6), ..Default::default() }).await.unwrap();
-    assert_eq!(ended.len(), 3);
-    assert!(h.eng.list(RunQuery { ended_before: Some(T0), ..Default::default() }).await.unwrap().is_empty());
-
-    // Marked in one commit, children first.
-    let o = h.eng.mark_deleted(&run, me()).await.unwrap();
-    assert_eq!(o.value["runs"], json!(["child-1", "child-2", run]));
-    for id in ["child-1", "child-2", run.as_str()] {
-        let rec = h.eng.record(id).await.unwrap();
-        assert_eq!(rec.deleting.as_ref().map(|d| d.by.clone()), Some(me()), "{id}");
-        assert_eq!(h.eng.history(id).await.unwrap().last().unwrap().op, "delete");
-    }
-    // Out of a list unless asked for; nothing else is done with them.
-    assert!(h.eng.list(RunQuery::default()).await.unwrap().is_empty());
-    let marked = h.eng.list(RunQuery { deleting: true, ..Default::default() }).await.unwrap();
-    assert!(marked.len() == 3 && marked.iter().all(|s| s.deleting));
-    let e = h.eng.evaluate(&run).await.unwrap_err();
-    assert!(matches!(e, FlowError::Invalid(ref m) if m.contains("is being deleted")), "{e:?}");
-    assert!(h.eng.cancel("child-1", "again", me()).await.is_err());
-    assert!(h.eng.get(&run).await.unwrap().record.deleting.is_some(), "still read as it is");
-
-    // Marking again answers the same runs and writes nothing.
-    let seq = h.eng.record(&run).await.unwrap().seq;
-    let again = h.eng.mark_deleted(&run, me()).await.unwrap();
-    assert_eq!(again.value["runs"], o.value["runs"]);
-    assert_eq!(h.eng.record(&run).await.unwrap().seq, seq);
-
-    // Forgotten children first.
-    let e = h.eng.forget(&run).await.unwrap_err();
-    assert!(matches!(e, FlowError::Invalid(ref m) if m.contains("still has child runs: child-1, child-2")), "{e:?}");
-    for id in ["child-1", "child-2", run.as_str()] {
-        let o = h.eng.forget(id).await.unwrap();
-        assert_eq!(kinds(&o), ["run.deleted"]);
-        assert!(matches!(h.eng.get(id).await, Err(FlowError::NotFound(_))));
-    }
-    assert!(h.eng.list(RunQuery { deleting: true, ..Default::default() }).await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn deleting_a_run_is_asked_of_the_authorizer_for_it_and_each_run_under_it() {
-    struct NoChildren;
-    impl Authorizer for NoChildren {
-        fn check(&self, op: &Op, _: &Actor, run: Option<&RunRecord>) -> std::result::Result<(), String> {
-            match (op, run) {
-                (Op::DeleteRun, Some(r)) if r.parent.is_some() => Err(format!("{} is a child", r.id)),
-                _ => Ok(()),
-            }
-        }
-    }
-    let store = Arc::new(MemStore::new());
-    let eng = Engine::new(store, Arc::new(all_packs())).with_authorizer(Arc::new(NoChildren));
-    let o = eng
-        .create(CreateIn { flow: "parent".into(), subject: "s".into(), inputs: json!({"items": ["x"]}), ..Default::default() }, me())
-        .await
-        .unwrap();
-    let run = o.value["run"].as_str().unwrap().to_string();
-    eng.cancel(&run, "over", me()).await.unwrap();
-    let e = eng.mark_deleted(&run, me()).await.unwrap_err();
-    assert!(matches!(e, FlowError::Denied(ref m) if m.contains("child-1 is a child")), "{e:?}");
-    assert!(eng.record(&run).await.unwrap().deleting.is_none());
 }
 
 // ── sessions, gates ──────────────────────────────────────────────────────────
@@ -908,10 +846,7 @@ async fn gate_results_are_per_round() {
         gate: "lint".into()
     }));
     assert_eq!(status(&h, &run, "lint").await, StationStatus::Working);
-    let fail = GateResult {
-        pass: false,
-        detail: "3 warnings".into(),
-    };
+    let fail = GateResult::failed("3 warnings");
     let wrong = h
         .eng
         .gate_result(&run, "lint", 7, "lint", fail.clone())
@@ -947,10 +882,7 @@ async fn gate_results_are_per_round() {
             "lint",
             2,
             "lint",
-            GateResult {
-                pass: true,
-                detail: String::new(),
-            },
+            GateResult::passed(""),
         )
         .await
         .unwrap();
@@ -964,9 +896,16 @@ fn flaky() -> (Arc<Hooked<MemStore>>, Arc<AtomicUsize>) {
     let conflicts = Arc::new(AtomicUsize::new(0));
     let left = conflicts.clone();
     let store = Hooked::new(MemStore::new()).check_commits(move |_| {
-        match left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)) {
-            Ok(_) => Err(StoreError::Conflict("injected".into())),
-            Err(_) => Ok(()),
+        // Not `fetch_update`: deprecated on newer toolchains, and its successor is not on older ones.
+        let mut n = left.load(Ordering::SeqCst);
+        loop {
+            if n == 0 {
+                break Ok(());
+            }
+            match left.compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break Err(StoreError::Conflict("injected".into())),
+                Err(now) => n = now,
+            }
         }
     });
     (Arc::new(store), conflicts)
@@ -1149,10 +1088,7 @@ fn operations_are_send(e: &Engine) {
         "s",
         1,
         "g",
-        GateResult {
-            pass: true,
-            detail: String::new(),
-        },
+        GateResult::passed(""),
     ));
 }
 
@@ -1237,10 +1173,7 @@ async fn dispatched_work_includes_gates_still_waiting() {
             "lint",
             1,
             "lint",
-            GateResult {
-                pass: true,
-                detail: String::new(),
-            },
+            GateResult::passed(""),
         )
         .await
         .unwrap();
@@ -1382,8 +1315,9 @@ async fn a_child_run_works_where_its_parent_does() {
         branch: format!("harnix/flow/{id}"),
         base: "0123".into(),
         outcome: None,
+        fork: None,
     };
-    let prepared = Prepared { id: Some(id.clone()), worktree: Some(worktree.clone()) };
+    let prepared = Prepared { id: Some(id.clone()), worktree: Some(worktree.clone()), ..Default::default() };
     let o = h
         .eng
         .create_prepared(
@@ -1438,63 +1372,4 @@ fn a_run_record_from_before_reads_as_a_manual_run_in_scratch() {
     assert_eq!(rec.project_root, None);
     assert_eq!(rec.workspace, Workspace::Scratch);
     assert!(rec.trigger.is_manual());
-}
-
-// ── token budgets ────────────────────────────────────────────────────────────
-
-const BUDGETED: &str = r#"
-name: budgeted
-token_budget: 1000
-stations:
-  - {id: a, executor: {kind: session, scene: harnix}, skill: analyze, retry: {max: 2}, token_budget: 300, output: {type: object}, exit: [{kind: output}]}
-  - {id: b, exit: [{kind: confirm}]}
-"#;
-
-/// A task in hand whose tokens reach its station's budget fails, with no attempt after it however
-/// many its retries allow; what was read from the cache does not count.
-#[tokio::test]
-async fn a_task_over_its_stations_budget_fails_for_good() {
-    let h = harness(all_packs().flow(BUDGETED));
-    let (run, o) = start(&h, "budgeted").await;
-    assert_eq!(stations_of(&o), ["a/a"]);
-    let spent = Usage { input_tokens: 200, output_tokens: 50, cache_read_input_tokens: 5000, ..Default::default() };
-    let o = h.eng.account(&run, Some(("a", "a")), spent).await.unwrap();
-    assert!(!has(&o, "task.failed:a/a"), "250 of 300");
-    assert_eq!(task(&h, &run, "a", "a").await.status, TaskStatus::Claimed);
-    let more = Usage { input_tokens: 40, output_tokens: 20, ..Default::default() };
-    let o = h.eng.account(&run, Some(("a", "a")), more).await.unwrap();
-    assert!(has(&o, "task.failed:a/a"), "{:?}", kinds(&o));
-    let failed = o.events.iter().find(|e| e.kind == "task.failed").unwrap();
-    assert_eq!(failed.data["retrying"], json!(false));
-    let t = task(&h, &run, "a", "a").await;
-    assert_eq!((t.status, t.attempt), (TaskStatus::Failed, 1), "no attempt after it");
-    assert!(t.error.as_deref().is_some_and(|e| e.contains("token budget of 300")), "{:?}", t.error);
-    assert_eq!(t.usage.budgeted(), 310);
-    assert!(h.eng.record(&run).await.unwrap().paused.is_none(), "310 of the run's 1000");
-}
-
-/// A run whose tokens reach its flow's budget is paused, once: resumed, it goes on, and spending
-/// more does not pause it again.
-#[tokio::test]
-async fn a_run_over_its_flows_budget_is_paused_once() {
-    let h = harness(all_packs().flow(BUDGETED));
-    let (run, _) = start(&h, "budgeted").await;
-    let o = h.eng.account(&run, Some(("a", "a")), Usage { input_tokens: 290, ..Default::default() }).await.unwrap();
-    assert!(!has(&o, "run.paused"));
-    let person = Usage { input_tokens: 600, output_tokens: 150, turns: 1, ..Default::default() };
-    let o = h.eng.account(&run, None, person).await.unwrap();
-    let paused = o.events.iter().find(|e| e.kind == "run.paused").expect("paused");
-    assert_eq!(paused.data, json!({"reason": "budget", "used": 1040, "budget": 1000}));
-    let rec = h.eng.record(&run).await.unwrap();
-    assert_eq!(rec.paused.as_ref().map(|p| p.by.clone()), Some(Actor::flow("budget")));
-    assert_eq!(rec.budget_paused_at, Some(T0));
-    let pause = h.eng.history(&run).await.unwrap().into_iter().find(|e| e.op == "pause").expect("in the history");
-    assert_eq!(pause.by, Actor::flow("budget"), "the history names the budget as the record does");
-    assert_eq!(task(&h, &run, "a", "a").await.status, TaskStatus::Claimed, "what is in hand goes on");
-
-    h.eng.resume(&run, me()).await.unwrap();
-    let o = h.eng.account(&run, None, person).await.unwrap();
-    assert!(!has(&o, "run.paused"), "paused for it once");
-    let rec = h.eng.record(&run).await.unwrap();
-    assert!(rec.paused.is_none() && rec.budget_paused_at == Some(T0));
 }

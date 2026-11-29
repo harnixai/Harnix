@@ -20,7 +20,7 @@ use super::host::{
     SystemClock, Tools,
 };
 use super::run::{
-    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, Correlation, DeleteRec, ForcedRec, History, ParentRef, RunQuery, RunRecord,
+    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, ForcedRec, History, ParentRef, RunQuery, RunRecord,
     RunStatus, RunSummary, RunView, StationStatus, TaskStatus, Trigger, Workspace, WorktreeOutcome,
     WorktreeRec,
 };
@@ -69,6 +69,14 @@ pub struct CreateIn {
     /// flow's own); recorded, the host shows the session there once it is opened.
     #[serde(default)]
     pub shown_in: Option<String>,
+    /// How its stations are gone through, over what its flow (or bundle) says: `step` holds each.
+    #[serde(default)]
+    pub pace: Option<super::def::Pace>,
+    /// How the starter chose the flow, when it says: `triage` (a model judged the inputs by the
+    /// bundle's triage skill) and why. A start naming a bundle is routed whatever this says; the
+    /// run records how ([`RunRecord::routed`]).
+    #[serde(default)]
+    pub routed: Option<super::run::RoutedRec>,
 }
 
 /// What the host made ready for a run before starting it ([`Engine::create_prepared`]): the id it
@@ -78,6 +86,12 @@ pub struct CreateIn {
 pub struct Prepared {
     pub id: Option<String>,
     pub worktree: Option<WorktreeRec>,
+    /// The commit the workspace stands at (`RunRecord::base_commit`), when the host looked: git is
+    /// the runner's, so the kernel cannot say it. A worktree's own base is taken when this is none.
+    pub base_commit: Option<String>,
+    /// The bundle's settings as the host read them from the project (`bundle.yaml`'s `settings`,
+    /// its file merged over its defaults): files are the host's to read. None: the defaults.
+    pub settings: Option<Value>,
 }
 
 /// Where a new run works and how it came to be, checked.
@@ -88,6 +102,7 @@ struct Place {
     trigger: Trigger,
     shown_in: Option<String>,
     worktree: Option<WorktreeRec>,
+    base_commit: Option<String>,
 }
 
 impl Place {
@@ -98,13 +113,14 @@ impl Place {
         rec.trigger = self.trigger.clone();
         rec.shown_in = self.shown_in.clone();
         rec.worktree = self.worktree.clone();
+        rec.base_commit = self.base_commit.clone().or_else(|| self.worktree.as_ref().map(|w| w.base.clone()));
     }
 }
 
 /// A start's project, workspace, output directory and trigger, as the run will hold them: the
 /// root absolute (kept as given, but for trailing `/`s), a workspace in the project only with one
 /// (the start's, else the flow's, else the project itself).
-fn placement(input: &CreateIn, by: &Actor, def: &FlowDef, worktree: Option<WorktreeRec>) -> Result<Place> {
+fn placement(input: &CreateIn, by: &Actor, def: &FlowDef, worktree: Option<WorktreeRec>, base_commit: Option<String>) -> Result<Place> {
     let project_root = project_root_of(input)?;
     let workspace = Workspace::chosen(input.workspace, def.workspace, project_root.as_deref());
     if workspace.in_project() && project_root.is_none() {
@@ -117,6 +133,7 @@ fn placement(input: &CreateIn, by: &Actor, def: &FlowDef, worktree: Option<Workt
         trigger: input.trigger.clone().unwrap_or_else(|| Trigger::manual(by.clone())),
         shown_in: input.shown_in.clone().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         worktree: worktree.filter(|_| workspace == Workspace::Worktree),
+        base_commit: base_commit.filter(|_| workspace.in_project()),
     })
 }
 
@@ -143,8 +160,6 @@ pub struct Engine {
     pub(crate) submit_scenes: std::collections::BTreeSet<String>,
     /// The scene a run's main session is opened on when its flow's `main` names none.
     pub(crate) main_scene: Option<String>,
-    /// The host starts a sub-agent task's sub-agent itself (`SessionHost::start_agent`).
-    pub(crate) host_agents: bool,
     /// Where runs' workspaces are (`${workspace}` is `<root>/<run>`); none: `${workspace}` is null.
     pub(crate) workspaces: Option<std::path::PathBuf>,
     /// Where the host keeps what the library writes for a project; none: no worktrees, no
@@ -174,6 +189,8 @@ macro_rules! transact {
         }
     }};
 }
+// The operations of `items.rs` and `handin.rs` are transactions like these.
+pub(crate) use transact;
 
 fn invalid<T>(m: impl Into<String>) -> Result<T> {
     Err(FlowError::Invalid(m.into()))
@@ -186,6 +203,9 @@ pub fn worktree_may_end(rec: &RunRecord) -> Result<&WorktreeRec> {
         return invalid(format!("run {} does not work in a worktree", rec.id));
     };
     if let Some(p) = &rec.parent {
+        if w.fork.is_some() {
+            return invalid(format!("run {} works in a worktree of its own forked from its parent run {}'s: it is merged back into {} when it delivers, else its branch {} is kept", rec.id, p.run, p.run, w.branch));
+        }
         return invalid(format!("run {} works in the worktree of its parent run {}: decide there", rec.id, p.run));
     }
     if rec.is_active() {
@@ -210,7 +230,6 @@ impl Engine {
             guarded: vec![],
             submit_scenes: Default::default(),
             main_scene: None,
-            host_agents: false,
             workspaces: None,
             layout: None,
         }
@@ -270,22 +289,6 @@ impl Engine {
     {
         self.submit_scenes = scenes.into_iter().map(Into::into).collect();
         self
-    }
-
-    /// Whether the host starts a `kind: agent` task's sub-agent itself, under the run's main
-    /// session (`SessionHost::start_agent`, which the runner then needs the host to offer). On, a
-    /// sub-agent task's work item has no session key, hands in by structured output with the
-    /// station's contract as the output schema, and its protocol layer is the sub-agent's own;
-    /// off (the default), the main Agent is told to hand it to a sub-agent of its own and hand
-    /// the result in with `flow_submit`, in a turn of the main session.
-    pub fn with_host_agents(mut self, on: bool) -> Self {
-        self.host_agents = on;
-        self
-    }
-
-    /// Whether the host starts sub-agents ([`Engine::with_host_agents`]).
-    pub fn host_agents(&self) -> bool {
-        self.host_agents
     }
 
     /// The scene a run's main session is opened on when its flow's `main` names none.
@@ -551,7 +554,7 @@ impl Engine {
             .packs_for(project_root)
             .flow(flow)
             .ok_or_else(|| FlowError::NotFound(format!("flow {flow}")))?;
-        Ok(self.store.alloc_id(&def.name).await?)
+        Ok(self.store.alloc_id(&id_base(&def.name)).await?)
     }
 
     /// Start a run of a pack's flow; the definition is validated and pinned.
@@ -566,21 +569,30 @@ impl Engine {
         self.may_create(&input, &by)?;
         // In a project, its own flows and parts over the application's.
         let packs = self.packs_for(project_root_of(&input)?.as_deref());
+        // A bundle's name is the flow it routes to; that one is asked about too.
+        let named = input.flow.clone();
+        let input = super::route::resolve(packs.as_ref(), input)?;
+        if input.flow != named {
+            self.may_create(&input, &by)?;
+        }
         let (def, digest) = packs
             .flow(&input.flow)
             .ok_or_else(|| FlowError::NotFound(format!("flow {}", input.flow)))?;
         check_def(&def, packs.as_ref())?;
+        let settings = pinned_settings(&def, packs.as_ref(), prepared.settings.clone())?;
         let inputs = apply_inputs(&def, &input.inputs).map_err(FlowError::Invalid)?;
-        let place = placement(&input, &by, &def, prepared.worktree.clone())?;
+        let place = placement(&input, &by, &def, prepared.worktree.clone(), prepared.base_commit.clone())?;
         transact!(self, by.clone(), |t| {
             let id = match &prepared.id {
                 Some(id) => id.clone(),
-                None => self.store.alloc_id(&def.name).await?,
+                None => self.store.alloc_id(&id_base(&def.name)).await?,
             };
+            let mut parts = super::parts::pin(&def, packs.as_ref());
+            parts.settings = settings.clone();
             let mut rec = new_record(
                 id.clone(),
                 def.clone(),
-                super::parts::pin(&def, packs.as_ref()),
+                parts,
                 digest.clone(),
                 input.title.clone().unwrap_or_default(),
                 input.subject.clone(),
@@ -590,11 +602,24 @@ impl Engine {
                 input.parent.clone(),
             );
             place.apply(&mut rec);
+            rec.governed = packs.governed(&def.name);
+            rec.pace = super::route::pace_of(&def, packs.as_ref(), input.pace);
+            rec.routed = input.routed.clone();
             // A relative output directory is taken where the run works: a run of no project's own
             // directory is known only once it has its id.
             if let Some(d) = rec.output_dir.clone().filter(|d| !std::path::Path::new(d).is_absolute()) {
                 if let Some(base) = self.workspace_for(&rec) {
                     rec.output_dir = Some(base.join(d).to_string_lossy().into_owned());
+                }
+            }
+            // A bundle's flow works in the run's own directory, and keeps what lasts in its bundle's
+            // (in Conix: docs/design/layout.md §3).
+            if let (Some(layout), Some(bundle), Some(base)) = (self.layout(), rec.def.bundle.clone(), self.workspace_for(&rec)) {
+                if let (Some(run_dir), Some(data)) = (layout.run_dir(&base, &id), layout.bundle_data_dir(&base, &bundle)) {
+                    if rec.output_dir.is_none() {
+                        rec.output_dir = Some(run_dir.to_string_lossy().into_owned());
+                    }
+                    rec.data_dir = Some(data.to_string_lossy().into_owned());
                 }
             }
             t.insert_new(rec);
@@ -636,108 +661,6 @@ impl Engine {
             t.settle().await?;
             Ok(json!({"run": run}))
         })
-    }
-
-    /// The run and every run under it, children before their parents — those being deleted too.
-    async fn with_descendants(&self, run: &str) -> Result<Vec<String>> {
-        let mut order = vec![];
-        let mut seen = std::collections::BTreeSet::new();
-        self.descend(run, &mut seen, &mut order).await?;
-        Ok(order)
-    }
-
-    fn descend<'a>(
-        &'a self,
-        run: &'a str,
-        seen: &'a mut std::collections::BTreeSet<String>,
-        order: &'a mut Vec<String>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
-        Box::pin(async move {
-            if !seen.insert(run.to_string()) {
-                return Ok(());
-            }
-            for child in self.children(run).await? {
-                self.descend(&child, seen, order).await?;
-            }
-            order.push(run.to_string());
-            Ok(())
-        })
-    }
-
-    /// The runs whose parent is `run`, being deleted or not, oldest first.
-    async fn children(&self, run: &str) -> Result<Vec<String>> {
-        let mut out = vec![];
-        for deleting in [false, true] {
-            let q = RunQuery { parent: Some(run.to_string()), deleting, ..Default::default() };
-            out.extend(self.store.list(&q).await?);
-        }
-        out.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
-        Ok(out.into_iter().map(|s| s.id).collect())
-    }
-
-    /// Mark a run that is over, and every run under it, as being deleted — in one commit, before
-    /// the host takes away what they left; [`Engine::forget`] takes each record once that is done.
-    /// Refused when the run or any run under it is still going (the message names it and its
-    /// phase). A marked run is refused by every other operation and left out of a list unless it
-    /// asks for them; marking one again answers the same runs, for a deletion that did not finish
-    /// to go on. `value`: `{run, runs}`, children before their parents.
-    pub async fn mark_deleted(&self, run: &str, by: Actor) -> Result<Outcome> {
-        let order = self.with_descendants(run).await?;
-        transact!(self, by.clone(), |t| {
-            t.deleting = true;
-            for id in &order {
-                t.load(id).await?;
-            }
-            for id in &order {
-                let rec = t.get(id);
-                if rec.is_active() {
-                    let phase = rec.phase();
-                    let reason = phase.reason.as_deref().map(|r| format!(", {r}")).unwrap_or_default();
-                    let whose = if id == run { String::new() } else { format!(" (under run {run})") };
-                    return invalid(format!(
-                        "run {id}{whose} is active (phase: {}{reason}): a run is deleted once it is over",
-                        phase.state
-                    ));
-                }
-            }
-            for id in &order {
-                self.authorize(&Op::DeleteRun, &by, Some(t.get(id)))?;
-            }
-            let at = t.fx.now;
-            for id in &order {
-                let mut m = t.m(id);
-                if m.rec.deleting.is_none() {
-                    m.rec.deleting = Some(DeleteRec { by: by.clone(), at });
-                    let detail = if id == run { Value::Null } else { json!({"with": run}) };
-                    m.log("delete", None, None, detail);
-                }
-            }
-            Ok(json!({"run": run, "runs": order}))
-        })
-    }
-
-    /// Take away the record and history of a run being deleted ([`Engine::mark_deleted`]), once
-    /// what it left is gone: through [`RunStore::delete`]. Its child runs go first: one still
-    /// there is refused. Event `run.deleted`. `value`: `{run}`.
-    pub async fn forget(&self, run: &str) -> Result<Outcome> {
-        let rec = self.record(run).await?;
-        if rec.deleting.is_none() {
-            return invalid(format!("run {run} is not being deleted"));
-        }
-        let left = self.children(run).await?;
-        if !left.is_empty() {
-            return invalid(format!("run {run} still has child runs: {}", left.join(", ")));
-        }
-        self.store.delete(run, rec.rev).await?;
-        let event = super::host::Event {
-            kind: "run.deleted".into(),
-            run: run.to_string(),
-            at: self.clock.now_ms(),
-            station: None,
-            task: None,
-            data: Value::Null,
-        };
-        Ok(Outcome { value: json!({"run": run}), events: vec![event], ..Default::default() })
     }
 
     /// Pause a run (xops-03 §3): what is in hand runs to its end and is recorded, and its
@@ -799,71 +722,27 @@ impl Engine {
     /// Count a turn's tokens (xops-03 §4): on the task it worked on, or — no task — on the
     /// run's other turns. No history: it is bookkeeping, not a step of the run. A task of
     /// another round or gone counts as the run's.
-    ///
-    /// The budgets are held here, softly (counted as [`super::run::Usage::budgeted`]): a task in
-    /// hand whose tokens reach its station's `token_budget` fails, with no attempt after it; a run
-    /// whose tokens reach its flow's is paused — once: resumed, it is not paused for it again.
     pub async fn account(
         &self,
         run: &str,
         task: Option<(&str, &str)>,
         usage: super::run::Usage,
     ) -> Result<Outcome> {
-        self.account_from(run, task, usage, &Correlation::default()).await
-    }
-
-    /// [`Engine::account`], for what `from` spent: what it leaves in the history says so.
-    pub async fn account_from(
-        &self,
-        run: &str,
-        task: Option<(&str, &str)>,
-        usage: super::run::Usage,
-        from: &Correlation,
-    ) -> Result<Outcome> {
         transact!(self, Actor::flow("dispatch"), |t| {
-            t.keyed(run, task, from);
             t.load(run).await?;
             let mut m = t.m(run);
-            let mut over = None;
             let counted = match task {
-                Some((sid, tid)) => {
-                    let budget = m.rec.def.stations.iter().find(|s| s.id == sid).and_then(|s| s.token_budget);
-                    match m.task_mut(sid, tid) {
-                        Some(tr) => {
-                            tr.usage.add(&usage);
-                            let used = tr.usage.budgeted();
-                            if let Some(b) = budget.filter(|b| used >= *b && tr.in_flight()) {
-                                over = Some((sid, tid, used, b));
-                            }
-                            true
-                        }
-                        None => false,
+                Some((sid, tid)) => match m.task_mut(sid, tid) {
+                    Some(tr) => {
+                        tr.usage.add(&usage);
+                        true
                     }
-                }
+                    None => false,
+                },
                 None => false,
             };
             if !counted {
                 m.rec.usage_other.add(&usage);
-            }
-            if let Some((sid, tid, used, b)) = over {
-                let why = format!("its token budget of {b} is used up ({used} spent)");
-                m.task_failed_for_good(sid, tid, why);
-            }
-            if let Some(b) = m.rec.def.token_budget {
-                let used = m.rec.usage().budgeted();
-                if used >= b && m.rec.budget_paused_at.is_none() && m.rec.is_active() && !m.rec.is_paused() {
-                    let at = m.fx.now;
-                    // The budget pauses it, not whoever's tokens were counted: the history says so as the record does.
-                    let by = Actor::flow("budget");
-                    m.rec.paused = Some(super::run::PauseRec { by: by.clone(), at });
-                    m.rec.budget_paused_at = Some(at);
-                    let data = json!({"reason": "budget", "used": used, "budget": b});
-                    m.emit("run.paused", None, None, data.clone());
-                    m.log_by(by, "pause", None, None, data);
-                }
-            }
-            if over.is_some() {
-                t.settle().await?;
             }
             Ok(json!({"run": run}))
         })
@@ -953,6 +832,31 @@ impl Engine {
             );
             m.log("attach_main", None, None, json!({"session": session}));
             Ok(json!({"run": run, "changed": true}))
+        })
+    }
+
+    /// Record where the run was archived and the digest of its `record.json` (`RunRecord::archive`).
+    /// Not an event: nothing a hook or a person is told.
+    pub async fn note_archive(&self, run: &str, archive: super::run::ArchiveRef) -> Result<Outcome> {
+        transact!(self, Actor::flow("archive"), |t| {
+            t.load(run).await?;
+            let mut m = t.m(run);
+            m.log("archived", None, None, json!({"dir": archive.dir, "record_sha256": archive.record_sha256}));
+            m.rec.archive = Some(archive.clone());
+            Ok(json!({"run": run}))
+        })
+    }
+
+    /// Record a process started for the run (in Conix; docs/design/flows.md §7.14): a command
+    /// gate's, a plan's run, a `flow.exec` — what ran, where, under what, how it ended (`detail`).
+    /// Whatever the run's status: a process started for it is the run's to account for. Not an
+    /// event.
+    pub async fn note_exec(&self, run: &str, station: Option<&str>, task: Option<&str>, detail: Value) -> Result<Outcome> {
+        transact!(self, Actor::flow("exec"), |t| {
+            t.load(run).await?;
+            let mut m = t.m(run);
+            m.log("exec", station, task, detail.clone());
+            Ok(json!({"run": run}))
         })
     }
 
@@ -1056,6 +960,9 @@ impl Engine {
                     "task {station}/{task} is {:?}, not ready",
                     tr.status
                 )));
+            }
+            if super::items::waits(st, tr) {
+                return invalid(format!("task {station}/{task} comes after items not done yet"));
             }
             if let super::def::Work::Foreach {
                 max_parallel: Some(m),
@@ -1172,12 +1079,13 @@ impl Engine {
         output: Value,
         by: Actor,
     ) -> Result<Outcome> {
-        self.submit_from(run, station, task, token, output, by, &Correlation::default()).await
+        self.submit_with(run, station, task, token, output, by, None).await
     }
 
-    /// [`Engine::submit`], handed in from `from`: the history says so.
+    /// [`Engine::submit`] for a sub-agent task, with the sub-agent task the output came from
+    /// (`flow_submit`'s `agent_task`, as the host saw it end): kept in the task's delivery.
     #[allow(clippy::too_many_arguments)]
-    pub async fn submit_from(
+    pub async fn submit_from_agent(
         &self,
         run: &str,
         station: &str,
@@ -1185,10 +1093,23 @@ impl Engine {
         token: &str,
         output: Value,
         by: Actor,
-        from: &Correlation,
+        agent: super::run::AgentDelivery,
+    ) -> Result<Outcome> {
+        self.submit_with(run, station, task, token, output, by, Some(agent)).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn submit_with(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        output: Value,
+        by: Actor,
+        agent: Option<super::run::AgentDelivery>,
     ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
-            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);
@@ -1196,7 +1117,11 @@ impl Engine {
             if !matches!(st.status, StationStatus::Working | StationStatus::Unmet) {
                 return invalid(format!("station {station} is {:?}", st.status));
             }
-            held(st, station, task, token, now)?;
+            if held(st, station, task, token, now)?.checking() {
+                return invalid(format!(
+                    "task {station}/{task}: what it handed in last is still being checked (task_exit); wait for the result"
+                ));
+            }
             let sdef = def.station(station).cloned();
             let executor = task_executor(def, station, task)?;
             hand_in_by(&executor, &by, station, task)?;
@@ -1217,9 +1142,13 @@ impl Engine {
             check_output(sdef.and_then(|s| s.output).as_ref(), &output).map_err(|e| {
                 FlowError::Contract(format!("output does not satisfy the contract: {e}"))
             })?;
-            t.m(run).task_submitted(station, task, output.clone());
+            // Taken now, or held for the station's `task_exit` gates (`handin.rs`).
+            t.m(run).hand_in(station, task, output.clone(), agent.clone()).await;
             t.settle().await?;
-            Ok(json!({"run": run, "station": t.get(run).stations[station].status}))
+            let after = &t.get(run).stations[station];
+            let checking = after.task(task).is_some_and(|x| x.checking());
+            let sent_back = after.task(task).and_then(super::handin::sent_back);
+            Ok(json!({"run": run, "station": after.status, "checking": checking, "sent_back": sent_back}))
         })
     }
 
@@ -1234,56 +1163,7 @@ impl Engine {
         error: &str,
         by: Actor,
     ) -> Result<Outcome> {
-        self.fail_from(run, station, task, token, error, by, &Correlation::default()).await
-    }
-
-    /// [`Engine::fail`], for an attempt `from` failed: the history says so.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn fail_from(
-        &self,
-        run: &str,
-        station: &str,
-        task: &str,
-        token: &str,
-        error: &str,
-        by: Actor,
-        from: &Correlation,
-    ) -> Result<Outcome> {
-        self.fail_attempt(run, station, task, token, error, by, from, true).await
-    }
-
-    /// [`Engine::fail_from`] with no attempt after this one, whatever the station's retries say:
-    /// for an attempt that ran into what no other gets past — its session stopped at its token
-    /// budget, which an engine may do before the tokens counted reach it (Agix sends no call it
-    /// cannot pay for).
-    #[allow(clippy::too_many_arguments)]
-    pub async fn fail_for_good_from(
-        &self,
-        run: &str,
-        station: &str,
-        task: &str,
-        token: &str,
-        error: &str,
-        by: Actor,
-        from: &Correlation,
-    ) -> Result<Outcome> {
-        self.fail_attempt(run, station, task, token, error, by, from, false).await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn fail_attempt(
-        &self,
-        run: &str,
-        station: &str,
-        task: &str,
-        token: &str,
-        error: &str,
-        by: Actor,
-        from: &Correlation,
-        may_retry: bool,
-    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
-            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);
@@ -1300,11 +1180,7 @@ impl Engine {
                 &by,
                 Some(rec),
             )?;
-            if may_retry {
-                t.m(run).task_failed(station, task, error.to_string());
-            } else {
-                t.m(run).task_failed_for_good(station, task, error.to_string());
-            }
+            t.m(run).task_failed(station, task, error.to_string());
             t.settle().await?;
             Ok(json!({"run": run}))
         })
@@ -1325,27 +1201,7 @@ impl Engine {
         opened_with: &Value,
         by: Actor,
     ) -> Result<Outcome> {
-        self.attach_session_from(run, station, task, token, session, session_key, opened_with, by, &Correlation::default())
-            .await
-    }
-
-    /// [`Engine::attach_session`], for a session `from` names (the sub-agent the host started for
-    /// the task): the history says so.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn attach_session_from(
-        &self,
-        run: &str,
-        station: &str,
-        task: &str,
-        token: &str,
-        session: &str,
-        session_key: Option<&str>,
-        opened_with: &Value,
-        by: Actor,
-        from: &Correlation,
-    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
-            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);
@@ -1428,6 +1284,206 @@ impl Engine {
         })
     }
 
+    /// Run a station's gates again: the ones of this round that did not pass (an `error` — a gate
+    /// that did not get to a conclusion — or a `fail` someone has since seen to by hand). Their
+    /// results are dropped and the station judged afresh, which hands them out again.
+    pub async fn rerun_gates(&self, run: &str, station: &str, by: Actor) -> Result<Outcome> {
+        transact!(self, by.clone(), |t| {
+            t.load(run).await?;
+            let rec = t.get(run);
+            let (def, st) = open_station(rec, station)?;
+            if !matches!(st.status, StationStatus::Working | StationStatus::Unmet) || !st.tasks_settled() {
+                return invalid(format!("station {station} is not waiting on its gates"));
+            }
+            let sdef = def.station(station).cloned();
+            // A gate, or an outside approval that could not be asked for (it errors, it never fails).
+            let is_gate = |c: &CheckRec| {
+                super::confirm::is_stale_check(c)
+                    || c.cond
+                        .and_then(|i| sdef.as_ref().and_then(|s| s.exit.get(i)))
+                        .is_some_and(|e| match e {
+                            ExitCond::Gate { .. } => true,
+                            ExitCond::Confirm { .. } => c.status == CheckStatus::Error,
+                            _ => false,
+                        })
+            };
+            let round = st.round;
+            let again: Vec<String> = st
+                .checks
+                .iter()
+                .filter(|c| c.round == round && is_gate(c) && matches!(c.status, CheckStatus::Fail | CheckStatus::Error))
+                .map(|c| c.label.clone())
+                .collect();
+            if again.is_empty() {
+                return invalid(format!("station {station} has no gate to run again"));
+            }
+            self.authorize(&Op::RerunGates { station: station.into() }, &by, Some(rec))?;
+            let mut m = t.m(run);
+            if let Some(s) = m.rec.stations.get_mut(station) {
+                s.checks.retain(|c| !(c.round == round && is_gate(c) && matches!(c.status, CheckStatus::Fail | CheckStatus::Error)));
+                s.status = StationStatus::Working;
+            }
+            m.log("rerun_gates", Some(station), None, json!({"gates": again, "round": round}));
+            m.judge_later(station);
+            t.settle().await?;
+            Ok(json!({"run": run, "gates": again}))
+        })
+    }
+
+    // ── outside approvals ────────────────────────────────────────────────────
+
+    /// The station's `cond` exit, a `via: mcp` confirmation, still waiting this round.
+    fn waiting_approval(rec: &RunRecord, station: &str, round: u32, cond: usize) -> bool {
+        let Some(st) = rec.stations.get(station) else { return false };
+        let mcp = rec.def.station(station).and_then(|s| s.exit.get(cond)).is_some_and(|e| {
+            matches!(e, ExitCond::Confirm { via: Some(super::def::ConfirmVia::Mcp), .. })
+        });
+        rec.is_active()
+            && mcp
+            && st.round == round
+            && st.status == StationStatus::Working
+            && !super::confirm::mcp_voted(st, round, cond)
+    }
+
+    /// The request for an outside approval is open: what it gave back is kept, so it is polled
+    /// and not opened again. `value.applied` = false when nobody waits for it any more.
+    pub async fn approval_requested(
+        &self,
+        run: &str,
+        station: &str,
+        round: u32,
+        cond: usize,
+        request: Value,
+        link: Option<String>,
+    ) -> Result<Outcome> {
+        transact!(self, Actor::flow("approval"), |t| {
+            t.load(run).await?;
+            if !Self::waiting_approval(t.get(run), station, round, cond) {
+                return Ok(json!({"applied": false}));
+            }
+            let now = t.fx.now;
+            let mut m = t.m(run);
+            let Some(s) = m.rec.stations.get_mut(station) else { return Ok(json!({"applied": false})) };
+            if s.approvals.iter().any(|a| a.cond == cond && a.round == round) {
+                return Ok(json!({"applied": false}));
+            }
+            s.approvals.push(super::run::ApprovalRec {
+                cond,
+                round,
+                requested_at: now,
+                request: request.clone(),
+                link: link.clone(),
+                polled_at: None,
+            });
+            m.log("approval_requested", Some(station), None, json!({"cond": cond, "round": round, "request": request, "link": link}));
+            m.judge_later(station);
+            t.settle().await?;
+            Ok(json!({"applied": true}))
+        })
+    }
+
+    /// An outside approval decided: recorded as a confirmation by `by` (the decider, as the
+    /// approval system names them), via `mcp`, with the request's reference.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn approval_decided(
+        &self,
+        run: &str,
+        station: &str,
+        round: u32,
+        cond: usize,
+        pass: bool,
+        by: Actor,
+        reason: Option<String>,
+        reference: Option<String>,
+    ) -> Result<Outcome> {
+        transact!(self, Actor::flow("approval"), |t| {
+            t.load(run).await?;
+            if !Self::waiting_approval(t.get(run), station, round, cond) {
+                return Ok(json!({"applied": false}));
+            }
+            let now = t.fx.now;
+            // Decided by an author where the exit says not: [author]: not a vote, and nothing the
+            // run can fix by itself — an error a person looks at, as a request that failed is.
+            if let Some(why) = super::confirm::refused(t.get(run), station, &by) {
+                let mut m = t.m(run);
+                if let Some(s) = m.rec.stations.get_mut(station) {
+                    for c in s.checks.iter_mut().filter(|c| c.cond == Some(cond) && c.round == round) {
+                        c.status = CheckStatus::Error;
+                        c.detail = why.clone();
+                        c.at = now;
+                    }
+                }
+                m.log("approval_refused", Some(station), None, json!({"cond": cond, "round": round, "by": by, "detail": why}));
+                m.judge_later(station);
+                t.settle().await?;
+                return Ok(json!({"applied": true, "refused": why}));
+            }
+            let mut m = t.m(run);
+            if let Some(s) = m.rec.stations.get_mut(station) {
+                s.confirms.push(ConfirmRec {
+                    by: by.clone(),
+                    at: now,
+                    round,
+                    pass,
+                    reason: reason.clone(),
+                    via: Some(super::def::ConfirmVia::Mcp),
+                    reference: reference.clone(),
+                    cond: Some(cond),
+                    binds: None,
+                });
+                if let Some(a) = s.approvals.iter_mut().find(|a| a.cond == cond && a.round == round) {
+                    a.polled_at = Some(now);
+                }
+            }
+            let data = json!({"pass": pass, "reason": reason, "round": round, "via": "mcp", "ref": reference, "by": by});
+            m.emit("station.confirmed", Some(station), None, data.clone());
+            m.log("confirm", Some(station), None, data);
+            m.judge_later(station);
+            t.settle().await?;
+            Ok(json!({"applied": true}))
+        })
+    }
+
+    /// An outside approval could not be asked for or read: the confirmation is an `error` until
+    /// someone runs it again (`rerun_gates`).
+    pub async fn approval_failed(&self, run: &str, station: &str, round: u32, cond: usize, detail: &str) -> Result<Outcome> {
+        transact!(self, Actor::flow("approval"), |t| {
+            t.load(run).await?;
+            if !Self::waiting_approval(t.get(run), station, round, cond) {
+                return Ok(json!({"applied": false}));
+            }
+            let now = t.fx.now;
+            let mut m = t.m(run);
+            if let Some(s) = m.rec.stations.get_mut(station) {
+                for c in s.checks.iter_mut().filter(|c| c.cond == Some(cond) && c.round == round) {
+                    c.status = CheckStatus::Error;
+                    c.detail = detail.to_string();
+                    c.at = now;
+                }
+            }
+            m.log("approval_failed", Some(station), None, json!({"cond": cond, "round": round, "detail": detail}));
+            m.judge_later(station);
+            t.settle().await?;
+            Ok(json!({"applied": true}))
+        })
+    }
+
+    /// An outside approval was polled and is still open.
+    pub async fn approval_polled(&self, run: &str, station: &str, round: u32, cond: usize) -> Result<Outcome> {
+        transact!(self, Actor::flow("approval"), |t| {
+            t.load(run).await?;
+            if !Self::waiting_approval(t.get(run), station, round, cond) {
+                return Ok(json!({"applied": false}));
+            }
+            let now = t.fx.now;
+            let m = t.m(run);
+            if let Some(a) = m.rec.stations.get_mut(station).and_then(|s| s.approvals.iter_mut().find(|a| a.cond == cond && a.round == round)) {
+                a.polled_at = Some(now);
+            }
+            Ok(json!({"applied": true}))
+        })
+    }
+
     // ── stations ─────────────────────────────────────────────────────────────
 
     /// Confirm (`pass`) or reject a station with a `confirm` exit, once its tasks are in.
@@ -1466,6 +1522,9 @@ impl Engine {
                 &by,
                 Some(rec),
             )?;
+            if let Some(why) = super::confirm::refused(rec, station, &by) {
+                return Err(FlowError::Denied(why));
+            }
             let now = t.fx.now;
             let mut m = t.m(run);
             let round = m.rec.stations[station].round;
@@ -1476,6 +1535,10 @@ impl Engine {
                     round,
                     pass,
                     reason: reason.map(String::from),
+                    via: None,
+                    reference: None,
+                    cond: None,
+                    binds: None,
                 });
             }
             let data = json!({"pass": pass, "reason": reason, "round": round});
@@ -1505,6 +1568,13 @@ impl Engine {
             let (_, st) = open_station(rec, station)?;
             if !st.status.is_open() {
                 return invalid(format!("station {station} is {:?}", st.status));
+            }
+            // A governed flow's conditions are the point of it: no one passes them by.
+            if rec.governed {
+                return invalid(format!(
+                    "run {run} is of the governed flow {}: a station of it cannot be forced, only met",
+                    rec.flow
+                ));
             }
             self.authorize(
                 &Op::Force {
@@ -1567,12 +1637,10 @@ impl Engine {
                 .filter(|_| def.station(to).is_some())
                 .ok_or_else(|| FlowError::NotFound(format!("station {to}")))?;
             if !target.status.is_open() {
-                let listed = rec.open_stations().iter().any(|o| {
-                    def.station(o).is_some_and(|s| {
-                        s.rework_to.iter().any(|r| r == to)
-                            || s.on_unmet.as_ref().is_some_and(|u| u.rework_to == to)
-                    })
-                });
+                let listed = rec
+                    .open_stations()
+                    .iter()
+                    .any(|o| def.station(o).is_some_and(|s| s.rework_points().iter().any(|r| r == to)));
                 if !listed {
                     return invalid(format!("no open station may rework to {to}"));
                 }
@@ -1660,6 +1728,20 @@ impl Engine {
                 return Ok(json!({"applied": false}));
             }
             let now = t.fx.now;
+            if super::confirm::implicit(gate).is_some() {
+                let mut m = t.m(run);
+                let applied = super::confirm::take_result(m.rec, station, round, gate, &result, now) == Some(true);
+                if applied {
+                    m.log("gate_result", Some(station), None, json!({"gate": gate, "round": round, "pass": result.is_pass(), "verdict": result.verdict,
+                           "detail": result.summary, "findings": result.findings, "evidence": result.evidence}));
+                    m.judge_later(station);
+                    t.settle().await?;
+                }
+                return Ok(json!({"applied": applied}));
+            }
+            let fail_on = rec.parts.gates.get(gate).and_then(|g| g.fail_on);
+            // The transaction may run again on a conflict: the result is taken afresh each time.
+            let result = result.clone().strict(fail_on);
             let mut m = t.m(run);
             let mut applied = false;
             if let Some(s) = m.rec.stations.get_mut(station) {
@@ -1668,29 +1750,280 @@ impl Engine {
                         .cond
                         .and_then(|i| sdef.exit.get(i))
                         .is_some_and(|e| matches!(e, ExitCond::Gate { gate: g, .. } if g == gate));
-                    if is_gate && c.round == round && c.status == CheckStatus::Wait {
-                        c.status = if result.pass {
-                            CheckStatus::Pass
-                        } else {
-                            CheckStatus::Fail
-                        };
-                        c.detail = result.detail.clone();
+                    if is_gate && c.round == round && c.status == CheckStatus::Wait && !c.held_by_when() {
+                        c.status = result.verdict.status();
+                        c.detail = result.summary.clone();
+                        c.findings = result.findings.clone();
+                        c.evidence = result.evidence.clone();
+                        c.metrics = result.metrics.clone();
+                        c.facts = result.facts.clone();
                         c.at = now;
                         applied = true;
                     }
                 }
             }
             if applied {
-                m.log(
-                    "gate_result",
-                    Some(station),
-                    None,
-                    json!({"gate": gate, "round": round, "pass": result.pass, "detail": result.detail}),
-                );
+                // The whole result goes into the log: what was found and what it rests on, for
+                // whoever checks the run afterwards.
+                let mut logged = json!({"gate": gate, "round": round, "pass": result.is_pass(), "verdict": result.verdict,
+                       "detail": result.summary, "findings": result.findings, "evidence": result.evidence,
+                       "metrics": result.metrics});
+                // Only when there are some: the histories of gates that give none read as before.
+                if !result.facts.is_empty() {
+                    logged["facts"] = json!(result.facts);
+                }
+                m.log("gate_result", Some(station), None, logged);
                 m.judge_later(station);
                 t.settle().await?;
             }
             Ok(json!({"applied": applied}))
+        })
+    }
+}
+
+// ── starting by a bundle, switching flows, proposals (in Conix: docs/design/flows.md) ──────────
+
+impl Engine {
+    /// Where a start of `name` (a flow, or a bundle with no flow of its own name) with `inputs`
+    /// goes, in the packs a run in `project_root` sees ([`super::route::route`]): what a host asks
+    /// before starting, to tell a person or a model which flow it will be, or that the inputs
+    /// need judging.
+    pub fn route(&self, name: &str, inputs: &Value, project_root: Option<&str>) -> Result<super::route::Route> {
+        super::route::route(self.packs_for(project_root).as_ref(), name, inputs)
+    }
+
+    /// A start with a bundle's name made the flow it routes to, and how that was chosen in
+    /// `routed`: what [`Engine::create`] does first, for a host that does something with the flow
+    /// before it (makes its worktree). A start that needs triage is refused, saying so.
+    pub fn resolve_start(&self, input: CreateIn) -> Result<CreateIn> {
+        let root = project_root_of(&input)?;
+        super::route::resolve(self.packs_for(root.as_deref()).as_ref(), input)
+    }
+
+    /// Switch a run to another flow of its bundle (`to`: its full name, or its file's stem): only
+    /// while the first station is the one open and has not passed, and only to a flow where that
+    /// station is a start too. The new flow and its parts are pinned as a start pins them, the
+    /// inputs are the run's that it knows with `inputs` over them, the open station's tasks are
+    /// cancelled and it is entered again — a new round — under the new flow. What the run wrote in
+    /// its directory stays. `value`: `{run, from, to}`.
+    pub async fn switch(&self, run: &str, to: &str, reason: &str, inputs: Option<Value>, by: Actor) -> Result<Outcome> {
+        if reason.trim().is_empty() {
+            return invalid("switching a run's flow needs a reason");
+        }
+        transact!(self, by.clone(), |t| {
+            t.load(run).await?;
+            let rec = t.get(run);
+            let Some(bundle) = rec.def.bundle.clone() else {
+                return invalid(format!("run {run} is of flow {}, which is in no bundle: there is no other flow to switch to", rec.flow));
+            };
+            let first = super::route::switch_point(rec).map_err(FlowError::Invalid)?;
+            let to = super::route::switch_target(&bundle, to);
+            if to == rec.flow {
+                return invalid(format!("run {run} is a run of {to} already"));
+            }
+            let packs = self.packs_for(rec.project_root.as_deref());
+            let (def, digest) = packs.flow(&to).ok_or_else(|| FlowError::NotFound(format!("flow {to}")))?;
+            if def.bundle.as_deref() != Some(bundle.as_str()) {
+                return invalid(format!("{to} is not a flow of bundle {bundle}: a run switches only within its bundle"));
+            }
+            check_def(&def, packs.as_ref())?;
+            if def.station(&first).is_none() || !def.needs_of(&first).is_empty() {
+                return invalid(format!("{to} does not start at station {first}, where run {run} is: it cannot take the run over"));
+            }
+            let new_inputs = super::route::switch_inputs(&def, &rec.inputs, inputs.as_ref())
+                .map_err(|e| FlowError::Invalid(format!("the inputs for {to}: {e}")))?;
+            // The same bundle, the same run: the settings it started under, not the file as it is now.
+            let settings = pinned_settings(&def, packs.as_ref(), rec.parts.settings.clone())?;
+            let from = rec.flow.clone();
+            self.authorize(&Op::Switch { from: from.clone(), to: to.clone() }, &by, Some(rec))?;
+            // The open station's work is cancelled under the definition it was dispatched by.
+            {
+                let mut m = t.m(run);
+                let ids: Vec<String> = m.rec.stations[&first].tasks.iter().filter(|x| x.in_flight()).map(|x| x.id.clone()).collect();
+                for id in ids {
+                    m.cancel_task(&first, &id);
+                }
+            }
+            let now = t.fx.now;
+            {
+                let mut parts = super::parts::pin(&def, packs.as_ref());
+                parts.settings = settings;
+                let rec = t.get_mut(run);
+                let kept = rec.stations.remove(&first).unwrap_or_default();
+                rec.stations = def.stations.iter().map(|s| (s.id.clone(), super::run::StationRec::new())).collect();
+                rec.stations.insert(first.clone(), kept);
+                rec.flow = to.clone();
+                rec.def_digest = digest.clone();
+                rec.parts = parts;
+                rec.inputs = new_inputs.clone();
+                rec.governed = packs.governed(&to);
+                rec.def = def.clone();
+                rec.switched.push(super::run::SwitchRec { from: from.clone(), to: to.clone(), by: by.clone(), at: now, reason: reason.to_string() });
+            }
+            let mut m = t.m(run);
+            let data = json!({"from": from, "to": to, "reason": reason, "station": first, "inputs": new_inputs});
+            m.emit("run.switched", None, None, data.clone());
+            m.log("switch", Some(&first), None, data);
+            m.proposals_dismissed(&first);
+            m.enter(&first, None);
+            if let Some(s) = m.rec.stations.get_mut(&first) {
+                // What the session doing it again is told first.
+                s.reworked = Some(super::run::ReworkRec {
+                    by: by.clone(),
+                    at: now,
+                    reason: format!("the run switched from flow {from} to {to}: {reason}"),
+                    from: None,
+                    unmet: vec![],
+                });
+            }
+            m.advance_later();
+            t.settle().await?;
+            Ok(json!({"run": run, "from": from, "to": to}))
+        })
+    }
+
+    /// For developing a bundle only, never offered to a person or a model: pin `run` afresh to its
+    /// flow as the packs hold it now — definition, gates, scripts, skills — keeping the settings it
+    /// started under, what it wrote and every station's record. A host calls it when it is told to
+    /// (Conix: `CONIX_DEV_REPIN=1` at the instance's start), so a long run resumed from a snapshot
+    /// goes on under the edited bundle instead of starting over. A station that has been entered must
+    /// still be in the flow — its record would refer to nothing — else it is refused; stations new
+    /// to the flow are added as not entered. An unchanged definition is left alone. `value`:
+    /// `{run, from, to}` (the digests), or `{run, unchanged: true}`.
+    pub async fn repin(&self, run: &str, by: Actor) -> Result<Outcome> {
+        transact!(self, by.clone(), |t| {
+            t.load(run).await?;
+            let rec = t.get(run);
+            if !rec.is_active() {
+                return invalid(format!("run {run} has ended: there is nothing to go on with"));
+            }
+            let packs = self.packs_for(rec.project_root.as_deref());
+            let (def, digest) = packs.flow(&rec.flow).ok_or_else(|| FlowError::NotFound(format!("flow {}", rec.flow)))?;
+            let mut parts = super::parts::pin(&def, packs.as_ref());
+            parts.settings = pinned_settings(&def, packs.as_ref(), rec.parts.settings.clone())?;
+            if digest == rec.def_digest && parts == rec.parts {
+                return Ok(json!({"run": run, "unchanged": true}));
+            }
+            check_def(&def, packs.as_ref())?;
+            let gone: Vec<String> = rec
+                .stations
+                .iter()
+                .filter(|(id, s)| s.status != StationStatus::Pending && def.station(id).is_none())
+                .map(|(id, _)| id.clone())
+                .collect();
+            if !gone.is_empty() {
+                return invalid(format!("run {run} has been through {} that {} no longer has: go on from before them", gone.join(", "), rec.flow));
+            }
+            let from = rec.def_digest.clone();
+            {
+                let rec = t.get_mut(run);
+                rec.stations.retain(|id, _| def.station(id).is_some());
+                for s in &def.stations {
+                    rec.stations.entry(s.id.clone()).or_default();
+                }
+                rec.def_digest = digest.clone();
+                rec.parts = parts;
+                rec.def = def.clone();
+            }
+            let mut m = t.m(run);
+            let data = json!({"from": from, "to": digest});
+            m.emit("run.repinned", None, None, data.clone());
+            m.log("repin", None, None, data);
+            m.advance_later();
+            t.settle().await?;
+            Ok(json!({"run": run, "from": from, "to": digest}))
+        })
+    }
+
+    /// A station's session proposes, under its task's claim, that a person rework the run to
+    /// `to` — one of the station's rework points ([`super::def::Station::rework_points`]) — or
+    /// cancel it. Recorded on the run, open until someone reworks there (accepted), the station
+    /// moves on (dismissed) or a person dismisses it. `value`: `{run, proposal}`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn propose(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        kind: super::run::ProposalKind,
+        to: Option<&str>,
+        reason: &str,
+        by: Actor,
+    ) -> Result<Outcome> {
+        use super::run::ProposalKind;
+        if reason.trim().is_empty() {
+            return invalid("a proposal needs a reason");
+        }
+        transact!(self, by.clone(), |t| {
+            t.load(run).await?;
+            let now = t.fx.now;
+            let rec = t.get(run);
+            let (def, st) = open_station(rec, station)?;
+            held(st, station, task, token, now)?;
+            let sdef = def.station(station).ok_or_else(|| FlowError::NotFound(format!("station {station}")))?;
+            let to = match (kind, to.map(str::trim).filter(|s| !s.is_empty())) {
+                (ProposalKind::Cancel, _) => None,
+                (ProposalKind::Rework, None) => return invalid("a rework proposal names the station to go back to in `to`"),
+                (ProposalKind::Rework, Some(to)) => {
+                    let points = sdef.rework_points();
+                    if !points.iter().any(|p| p == to) {
+                        return invalid(if points.is_empty() {
+                            format!("station {station} names no station to go back to: propose cancelling, or say in your output what is wrong")
+                        } else {
+                            format!("station {station} may go back to {} only, not {to}", points.join(", "))
+                        });
+                    }
+                    Some(to.to_string())
+                }
+            };
+            self.authorize(&Op::Propose { station: station.into(), kind: kind.as_str().into(), to: to.clone() }, &by, Some(rec))?;
+            let round = st.round;
+            let mut m = t.m(run);
+            let p = super::run::ProposalRec {
+                id: format!("p{}", m.rec.proposals.len() + 1),
+                station: station.to_string(),
+                round,
+                task: task.to_string(),
+                kind,
+                to,
+                reason: reason.trim().to_string(),
+                by: by.clone(),
+                at: now,
+                status: super::run::ProposalStatus::Open,
+                decided_by: None,
+                decided_at: None,
+            };
+            m.rec.proposals.push(p.clone());
+            let data = serde_json::to_value(&p).unwrap_or(Value::Null);
+            m.emit("proposal.opened", Some(station), Some(task), data.clone());
+            m.log("propose", Some(station), Some(task), data.clone());
+            Ok(json!({"run": run, "proposal": data}))
+        })
+    }
+
+    /// Dismiss an open proposal: nobody is going to do it. `value`: `{run, proposal}`.
+    pub async fn dismiss_proposal(&self, run: &str, id: &str, by: Actor) -> Result<Outcome> {
+        transact!(self, by.clone(), |t| {
+            t.load(run).await?;
+            let rec = t.get(run);
+            let p = rec.proposals.iter().find(|p| p.id == id).ok_or_else(|| FlowError::NotFound(format!("proposal {id} of run {run}")))?;
+            if !p.is_open() {
+                return invalid(format!("proposal {id} is {:?} already", p.status));
+            }
+            self.authorize(&Op::DismissProposal { id: id.into() }, &by, Some(rec))?;
+            let station = p.station.clone();
+            let now = t.fx.now;
+            let mut m = t.m(run);
+            if let Some(p) = m.rec.proposals.iter_mut().find(|p| p.id == id) {
+                p.status = super::run::ProposalStatus::Dismissed;
+                p.decided_by = Some(by.clone());
+                p.decided_at = Some(now);
+            }
+            let data = json!({"id": id, "by": by});
+            m.emit("proposal.dismissed", Some(&station), None, data.clone());
+            m.log("dismiss_proposal", Some(&station), None, data);
+            Ok(json!({"run": run, "proposal": id}))
         })
     }
 }
@@ -1726,6 +2059,20 @@ fn check_def(def: &FlowDef, packs: &dyn Packs) -> Result<()> {
             .collect::<Vec<_>>()
             .join("; ")
     ))
+}
+
+/// The settings a run of `def` pins: those `given` (read by the host from the project), else the
+/// bundle's defaults; none when its bundle declares none. Checked against what its `confirm` exits
+/// read of them here, when the run starts: a rule that does not read is a definition problem then,
+/// not a default it quietly falls to later.
+pub(crate) fn pinned_settings(def: &FlowDef, packs: &dyn Packs, given: Option<Value>) -> Result<Option<Value>> {
+    let defaults = def.bundle.as_deref().and_then(|b| crate::bundle::default_settings(packs, b));
+    let settings = defaults.map(|d| given.unwrap_or(d));
+    let problems = super::confirm::settings_problems(def, settings.as_ref());
+    if problems.is_empty() {
+        return Ok(settings);
+    }
+    invalid(format!("flow {} does not read in its bundle's settings: {}", def.name, problems.join("; ")))
 }
 
 /// The run is active and the station exists.
@@ -1765,7 +2112,7 @@ fn hand_in_by(
     let ok = match executor {
         E::External { .. } => true,
         E::Session { .. } | E::Agent { .. } => by.kind == FLOW_KIND || by.kind == AGENT_KIND,
-        E::Program { .. } | E::Subflow { .. } => by.kind == FLOW_KIND,
+        E::Program { .. } | E::Command { .. } | E::Subflow { .. } => by.kind == FLOW_KIND,
     };
     if ok {
         Ok(())
@@ -1874,7 +2221,8 @@ pub fn view(mut record: RunRecord) -> RunView {
                 status: CheckStatus::Wait,
                 detail: "waiting for a release".into(),
                 at: s.entered_at.unwrap_or(0),
-            });
+                ..Default::default()
+});
         } else if !s.tasks_settled() {
             let done = s
                 .tasks
@@ -1889,14 +2237,25 @@ pub fn view(mut record: RunRecord) -> RunView {
                 status: CheckStatus::Wait,
                 detail: format!("{done} of {} tasks submitted", s.tasks.len()),
                 at: s.entered_at.unwrap_or(0),
+                ..Default::default()
             });
         }
         unmet.insert(id.clone(), list);
     }
     let phase = Some(record.phase());
+    let votes = super::confirm::votes(&record);
+    let proposals = record.proposals.iter().filter(|p| p.is_open()).cloned().collect();
     RunView {
         record,
         unmet,
         phase,
+        votes,
+        proposals,
     }
+}
+
+/// What a run's id is made from: its flow's name, a bundle's `<bundle>/<flow>` as `<bundle>.<flow>`
+/// (an id names files and directories; Conix: docs/design/layout.md §2).
+pub fn id_base(flow: &str) -> String {
+    flow.replace('/', ".")
 }

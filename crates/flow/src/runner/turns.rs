@@ -20,14 +20,15 @@ use std::time::Duration;
 use futures::{Stream, StreamExt};
 use serde_json::Value;
 
-use super::dispatch::{apply, dispatcher, fail, fail_for_good_from, fail_from, renew, renew_every, settle, settle_quiet};
+use super::dispatch::{apply, dispatcher, fail, renew, renew_every, settle, settle_quiet};
 use super::host::{Frame, SessionHost, SessionId, TurnEnd};
 use super::session::{standing, Standing};
+use super::steps::{wait_checked, Checked};
 use super::state::{Binding, TaskKey};
 use super::Runner;
 use crate::kernel::host::Delivery;
 use crate::kernel::protocol::STRUCTURED_OUTPUT_TOOL;
-use crate::kernel::run::{CheckStatus, Correlation, StationStatus, Usage};
+use crate::kernel::run::{CheckStatus, StationStatus, Usage};
 use crate::kernel::FlowError;
 
 /// What the loop does to its session besides reading it.
@@ -88,13 +89,11 @@ pub const NUDGE_STRUCTURED: &str = "Your flow task is not handed in yet. Call th
      above. If you cannot do the task, say why.";
 
 /// How many times an output the station still judges unmet is sent back to be fixed.
-pub(crate) const CORRECTIONS: u32 = 2;
+const CORRECTIONS: u32 = 2;
 
 /// How a turn ended, as the loop reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settled {
-    /// The turn's id, as the host gave it.
-    pub turn: String,
     pub end: TurnEnd,
     pub output: Option<Value>,
     pub usage: Option<Usage>,
@@ -117,12 +116,19 @@ where
     S: TaskSession + ?Sized,
     F: Stream<Item = Frame> + Unpin + Send + ?Sized,
 {
+    let main = turns.main;
     let still_running = judge(rn, key, token, turns, session, frames).await;
     if still_running && !rn.stopping() {
         // The task is over while its turn runs on: stop that turn before the session is
         // anyone else's, so nothing it does lands under the next task.
         session.interrupt().await;
-        let _ = tokio::time::timeout(SETTLE_AFTER_INTERRUPT, next_settled(frames)).await;
+        // What the turn spent up to there is the task's all the same.
+        if let Ok(Some(Settled { usage: Some(u), .. })) = tokio::time::timeout(SETTLE_AFTER_INTERRUPT, next_settled(frames)).await {
+            if !main {
+                let r = rn.engine().account(&key.run, Some((&key.station, &key.task)), u).await;
+                settle_quiet(rn, &key.run, r).await;
+            }
+        }
     }
 }
 
@@ -151,33 +157,21 @@ where
     let mut corrections = 0;
     loop {
         let mut handed: Option<Value> = None;
-        // The turn the hand-in (or the failure) came from, for the run's history.
-        let mut from = Correlation::default();
         if running {
             match wait_own_turn(rn, frames, key, token, &mut own).await {
                 Waited::Settled(s) => {
-                    from = Correlation::turn(&s.turn);
-                    // A main session's turns are counted by its watch; a turn that failed spent
-                    // what it spent too (one stopped at its budget, say).
-                    if let (false, Some(u)) = (turns.main, s.usage) {
-                        let r = engine.account_from(&key.run, Some((&key.station, &key.task)), u, &from).await;
-                        settle_quiet(rn, &key.run, r).await;
-                    }
                     // A turn that failed and would fail again: the attempt is over now, not
                     // after two more turns like it.
-                    // One stopped at the session's token budget: no attempt gets past that.
-                    if let TurnEnd::Error { retryable: false, kind, message } = &s.end {
-                        if standing(rn, key, token).await == Standing::Claimed {
-                            let why = format!("the session's turn failed: {message}");
-                            if kind == TurnEnd::BUDGET_EXCEEDED {
-                                fail_for_good_from(rn, key, token, &why, &from).await;
-                            } else {
-                                fail_from(rn, key, token, &why, &from).await;
-                            }
-                        }
+                    if let TurnEnd::Error { retryable: false, message, .. } = &s.end {
+                        fail(rn, key, token, &format!("the session's turn failed: {message}")).await;
                         return false;
                     }
                     handed = s.output.filter(|v| !v.is_null());
+                    // A main session's turns are counted by its watch.
+                    if let (false, Some(u)) = (turns.main, s.usage) {
+                        let r = engine.account(&key.run, Some((&key.station, &key.task)), u).await;
+                        settle_quiet(rn, &key.run, r).await;
+                    }
                 }
                 Waited::Superseded => return true,
                 Waited::Gone => {
@@ -194,15 +188,37 @@ where
         // A structured output is the turn's hand-in, whichever way the session was told to hand
         // in: the dispatcher submits it under the task's claim.
         let mut problem: Option<String> = None;
+        // What the station's `task_exit` gates found in the last hand-in, when they sent it back.
+        let mut sent_back: Option<String> = None;
         if let Some(output) = handed {
-            let r = engine.submit_from(&key.run, &key.station, &key.task, token, output, dispatcher(), &from).await;
+            let r = engine.submit(&key.run, &key.station, &key.task, token, output, dispatcher()).await;
             match r {
-                Ok(o) => apply(rn, Some(&key.run), o).await,
+                Ok(o) => {
+                    let checking = o.value.get("checking").and_then(Value::as_bool).unwrap_or(false);
+                    let back = o.value.get("sent_back").and_then(Value::as_str).map(String::from);
+                    apply(rn, Some(&key.run), o).await;
+                    problem = match (back, checking) {
+                        (Some(why), _) => Some(format!("the checks of your task did not pass: {why}")),
+                        (None, true) => match wait_checked(rn, key, token).await {
+                            Checked::SentBack(why) => Some(format!("the checks of your task did not pass: {why}")),
+                            Checked::Taken | Checked::Open => None,
+                            Checked::Gone => return false,
+                        },
+                        (None, false) => None,
+                    };
+                }
                 Err(FlowError::Contract(m)) => problem = Some(m),
                 Err(e) => {
                     tracing::debug!(run = key.run, error = %e, "structured output not taken");
                     return false;
                 }
+            }
+        } else {
+            // A hand-in by `flow_submit` (or one made before a restart) may still be checked:
+            // its answer comes before the turn is judged.
+            match wait_checked(rn, key, token).await {
+                Checked::SentBack(why) => sent_back = Some(why),
+                Checked::Taken | Checked::Open | Checked::Gone => {}
             }
         }
         settle(rn, &key.run, "evaluate", engine.evaluate(&key.run).await).await;
@@ -259,8 +275,14 @@ where
             Delivery::FlowSubmit => NUDGE,
             Delivery::StructuredOutput => NUDGE_STRUCTURED,
         };
-        own.texts.push(nudge.to_string());
-        if let Err(e) = session.send(nudge).await {
+        // Sent back by the task's own checks: what they found goes with the reminder, so a session
+        // that never saw the reply (a restart in between) knows what to fix.
+        let nudge = match &sent_back {
+            Some(why) => format!("{nudge} What you handed in last was not taken: the checks of your task did not pass: {why}."),
+            None => nudge.to_string(),
+        };
+        own.texts.push(nudge.clone());
+        if let Err(e) = session.send(&nudge).await {
             fail(rn, key, token, &format!("the reminder was not sent: {e}")).await;
             return false;
         }
@@ -314,7 +336,7 @@ where
             Frame::TurnSettled { turn, end, output, usage }
                 if own.turns.remove(&turn) || std::mem::take(&mut own.any_next) =>
             {
-                return Waited::Settled(Settled { turn, end, output, usage });
+                return Waited::Settled(Settled { end, output, usage });
             }
             _ => {}
         }
@@ -350,8 +372,8 @@ where
     F: Stream<Item = Frame> + Unpin + Send + ?Sized,
 {
     while let Some(frame) = frames.next().await {
-        if let Frame::TurnSettled { turn, end, output, usage } = frame {
-            return Some(Settled { turn, end, output, usage });
+        if let Frame::TurnSettled { end, output, usage, .. } = frame {
+            return Some(Settled { end, output, usage });
         }
     }
     None
@@ -359,7 +381,7 @@ where
 
 /// The station's failed checks that are this task's output to fix: `None` when nothing failed
 /// that the session can fix (it waits for a gate, a person or other tasks, or it passed).
-pub(crate) async fn failed_checks(rn: &Runner, key: &TaskKey) -> Option<String> {
+async fn failed_checks(rn: &Runner, key: &TaskKey) -> Option<String> {
     let v = rn.engine().get(&key.run).await.ok()?;
     corrections_for(&v, &key.station, &key.task)
 }
@@ -384,10 +406,10 @@ pub(crate) fn corrections_for(v: &crate::RunView, station: &str, task: &str) -> 
                     out.push(format!("{} ({})", c.label, parts.join("; ")));
                 }
             }
-            "gate" if only => out.push(if c.detail.is_empty() {
+            "gate" if only => out.push(if c.detail.is_empty() && c.findings.is_empty() {
                 c.label.clone()
             } else {
-                format!("{} ({})", c.label, c.detail)
+                format!("{} ({})", c.label, c.explain())
             }),
             _ => {}
         }
@@ -420,11 +442,6 @@ mod tests {
         {id: a, executor: {kind: session, scene: harnix}, skill: do, output: {type: object}, exit: [{kind: output}, {kind: gate, gate: zero}]},\
         {id: b, exit: [{kind: confirm}]}]}";
 
-    /// The first, tried up to three times and held to a token budget.
-    const RETRIED: &str = "{name: retried, stations: [\
-        {id: a, executor: {kind: session, scene: harnix}, skill: do, retry: {max: 2}, token_budget: 1, output: {type: object, required: [n]}, exit: [{kind: output}]},\
-        {id: b, exit: [{kind: confirm}]}]}";
-
     fn packs() -> MemPacks {
         MemPacks::new()
             .scene("harnix")
@@ -433,8 +450,13 @@ mod tests {
             .gate_def("{name: zero, kind: tool, tool: count, args: {run: '${run}'}, assert: [{path: total, eq: 0}]}")
             .flow(FLOW)
             .flow(COUNTED)
-            .flow(RETRIED)
+            .flow(CHECKED)
     }
+
+    /// The same, the tool judging each hand-in before it is taken (`task_exit`).
+    const CHECKED: &str = "{name: checked, stations: [\
+        {id: a, executor: {kind: session, scene: harnix}, skill: do, output: {type: object}, task_exit: [{kind: gate, gate: zero}], exit: [{kind: output}]},\
+        {id: b, exit: [{kind: confirm}]}]}";
 
     /// `count`: what is left to fix, outside the run — what a session's work changes.
     struct Count(Arc<AtomicI64>);
@@ -569,6 +591,20 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_hand_in_its_tasks_gate_sends_back_goes_back_and_the_reminder_says_what_was_found() {
+        let left = Arc::new(AtomicI64::new(2));
+        let mut t = start_on(Arc::new(MemStore::new()), "checked", left, vec![ends(Some(json!({"n": 1}))), ends(None), ends(None)]).await;
+        t.carry(turns(Delivery::StructuredOutput)).await;
+        let sent = t.sent();
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert!(sent[1].starts_with("The flow did not take your output: the checks of your task did not pass: gate zero"), "{}", sent[1]);
+        assert!(sent[2].starts_with(NUDGE_STRUCTURED) && sent[2].contains("What you handed in last was not taken"), "{}", sent[2]);
+        let task = t.task().await;
+        assert_eq!(task.status, TaskStatus::Failed);
+        assert_eq!(task.task_exit.map(|x| x.status), Some(CheckStatus::Fail));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn an_output_the_contract_refuses_goes_back_with_what_is_wrong() {
         let mut t = start("f", vec![ends(Some(json!({"m": 1}))), ends(Some(json!({"n": 1})))]).await;
         t.carry(turns(Delivery::StructuredOutput)).await;
@@ -679,25 +715,6 @@ mod tests {
         assert_eq!(t.station().await, StationStatus::Passed);
     }
 
-    /// A turn the engine stopped at the session's token budget fails the task with no attempt
-    /// after it, though none of its tokens were counted (the engine called no model); another
-    /// failure for good leaves the attempts the station allows.
-    #[tokio::test(start_paused = true)]
-    async fn a_turn_stopped_at_its_budget_fails_the_task_with_no_attempt_after_it() {
-        let message = "this session's token budget of 1 is used up";
-        let mut t = start("retried", vec![Turn::Spent { message: message.into() }]).await;
-        t.carry(turns(Delivery::StructuredOutput)).await;
-        let task = t.task().await;
-        assert_eq!((task.status, task.attempt), (TaskStatus::Failed, 1));
-        assert_eq!(task.error.as_deref(), Some(format!("the session's turn failed: {message}").as_str()));
-        assert_eq!(t.station().await, StationStatus::Unmet);
-
-        let mut t = start("retried", vec![Turn::Errors { retryable: false, message: "no credentials for acme".into() }]).await;
-        t.carry(turns(Delivery::StructuredOutput)).await;
-        let task = t.task().await;
-        assert_eq!((task.status, task.attempt), (TaskStatus::Claimed, 2), "tried again");
-    }
-
     /// The runner restarted: the work is rebuilt from the store under the same claim. A turn
     /// that was still running is the task's, whoever's message started it — in a session of the
     /// task's own and in the main session alike — and nothing is sent again.
@@ -758,7 +775,7 @@ mod tests {
                 "stations": {"a": {"status": "unmet", "round": 1}}
             }))
             .unwrap();
-            RunView { record: rec, unmet: [("a".to_string(), checks)].into(), phase: None }
+            RunView { record: rec, unmet: [("a".to_string(), checks)].into(), phase: None, votes: Default::default(), proposals: vec![] }
         };
         let check = |kind: &str, detail: &str| CheckRec {
             cond: Some(0),
@@ -768,7 +785,8 @@ mod tests {
             status: CheckStatus::Fail,
             detail: detail.into(),
             at: 0,
-        };
+            ..Default::default()
+};
         let one = "{name: f, stations: [{id: a, executor: {kind: session, scene: harnix}, skill: s, output: {type: object}, exit: [{kind: output}]}]}";
         let many = "{name: f, stations: [{id: a, tasks: [{id: x, executor: {kind: session, scene: harnix}, skill: s}, {id: y, executor: {kind: external}}], output: {type: object}, exit: [{kind: output}]}]}";
         // Its own output: yes; another task's part of the same check: no.

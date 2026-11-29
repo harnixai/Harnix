@@ -18,8 +18,8 @@
 //! (beyond them the newest are dropped, and said so); its worker goes away once it has had nothing
 //! to do for a while. A URL is never shown with its query or credentials.
 //!
-//! How a delivery goes out is the host's [`HookTransport`]: the library itself sends nothing over
-//! the network. With none, no hook is delivered, and each hook's status says so.
+//! How a delivery goes out is a [`HookTransport`]: [`Webhooks`] over HTTP (feature `webhooks`), or
+//! whatever the host gives.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -33,7 +33,7 @@ use super::Runner;
 use crate::kernel::host::Event;
 use crate::kernel::parts::{HookDef, HookKind};
 
-/// How long one try may take: what a host's transport gives a delivery.
+/// How long one try may take.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// The waits before each try again.
 const BACKOFF: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(5), Duration::from_secs(30)];
@@ -50,8 +50,50 @@ pub trait HookTransport: Send + Sync {
     async fn post(&self, url: &str, headers: &[(String, String)], body: Vec<u8>) -> Result<u16, String>;
 }
 
-/// What a hook's status says when the host gave no transport.
-const NO_TRANSPORT: &str = "the host gives hooks no transport";
+/// Webhooks over HTTP (`reqwest`): the environment's proxy for the world, none for this machine.
+#[cfg(feature = "webhooks")]
+pub struct Webhooks {
+    world: Result<reqwest::Client, String>,
+    local: Result<reqwest::Client, String>,
+}
+
+#[cfg(feature = "webhooks")]
+impl Default for Webhooks {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(feature = "webhooks")]
+impl Webhooks {
+    pub fn new() -> Self {
+        Self {
+            world: reqwest::Client::builder().timeout(TIMEOUT).build().map_err(|e| e.without_url().to_string()),
+            local: reqwest::Client::builder().timeout(TIMEOUT).no_proxy().build().map_err(|e| e.without_url().to_string()),
+        }
+    }
+}
+
+#[cfg(feature = "webhooks")]
+#[async_trait::async_trait]
+impl HookTransport for Webhooks {
+    async fn post(&self, url: &str, headers: &[(String, String)], body: Vec<u8>) -> Result<u16, String> {
+        let client = if is_loopback(url) { &self.local } else { &self.world };
+        let client = client.as_ref().map_err(|e| format!("no HTTP client: {e}"))?;
+        let mut req = client.post(url).header("content-type", "application/json");
+        for (k, v) in headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        // The error without the URL: it may carry a token.
+        let res = req.body(body).send().await.map_err(|e| e.without_url().to_string())?;
+        let code = res.status().as_u16();
+        if res.status().is_success() {
+            Ok(code)
+        } else {
+            Err(format!("HTTP {code}"))
+        }
+    }
+}
 
 /// One delivery waiting to go out.
 pub(crate) struct Delivery {
@@ -71,9 +113,11 @@ pub(crate) struct Hooks {
 }
 
 impl Hooks {
-    /// With the host's `transport`; with none, hooks are not delivered (and said so in their
-    /// status).
+    /// With `transport`, or the HTTP one when the feature is on; with neither, hooks are not
+    /// delivered (and said so in their status).
     pub(crate) fn new(transport: Option<Arc<dyn HookTransport>>) -> Self {
+        #[cfg(feature = "webhooks")]
+        let transport = transport.or_else(|| Some(Arc::new(Webhooks::new()) as Arc<dyn HookTransport>));
         Self { queues: Mutex::new(HashMap::new()), status: Mutex::new(BTreeMap::new()), transport }
     }
 
@@ -102,12 +146,6 @@ impl Hooks {
 
 /// Tell the hooks that want them about `events` (already committed).
 pub(crate) async fn notify(rn: &Arc<Runner>, events: &[Event]) {
-    notify_with(rn, events, None).await;
-}
-
-/// [`notify`], with the record of a run that is not in the store any more (one just deleted):
-/// its events are told as the run was.
-pub(crate) async fn notify_with(rn: &Arc<Runner>, events: &[Event], gone: Option<&crate::kernel::run::RunRecord>) {
     if events.is_empty() || rn.stopping() {
         return;
     }
@@ -119,11 +157,7 @@ pub(crate) async fn notify_with(rn: &Arc<Runner>, events: &[Event], gone: Option
     let mut runs: HashMap<String, Option<(Value, Vec<HookDef>)>> = HashMap::new();
     for e in events {
         if !runs.contains_key(&e.run) {
-            let known = match gone.filter(|r| r.id == e.run) {
-                Some(r) => Some(r.clone()),
-                None => engine.record(&e.run).await.ok(),
-            };
-            let seen = known.and_then(|r| {
+            let seen = engine.record(&e.run).await.ok().and_then(|r| {
                 let hooks = engine.packs_for(r.project_root.as_deref()).hooks();
                 let summary = serde_json::to_value(r.summary()).ok()?;
                 Some((summary, hooks))
@@ -191,11 +225,11 @@ fn enqueue(rn: &Arc<Runner>, d: Delivery) {
 
 async fn work(rn: Arc<Runner>, name: String, mut rx: mpsc::Receiver<Delivery>) {
     let Some(transport) = rn.hooks.transport.clone() else {
-        tracing::warn!(hook = name, "the host gives hooks no transport: not delivered");
+        tracing::warn!(hook = name, "hooks have no transport here");
         while let Some(d) = rx.recv().await {
             rn.hooks.set_status(
                 &d.hook.name,
-                json!({"at": now_ms(), "event": d.kind, "run": d.run, "status": "failed", "error": NO_TRANSPORT}),
+                json!({"at": now_ms(), "event": d.kind, "run": d.run, "status": "failed", "error": "no transport for hooks here"}),
             );
         }
         return;
@@ -296,6 +330,24 @@ async fn send(transport: &dyn HookTransport, prefix: &str, d: &Delivery) -> Resu
     }
 }
 
+/// Whether a URL is this machine's.
+pub(crate) fn is_loopback(url: &str) -> bool {
+    let host = url.split_once("://").map_or(url, |(_, r)| r).split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let host = if host.starts_with('[') {
+        host.split(']').next().unwrap_or_default().trim_start_matches('[')
+    } else {
+        host.split(':').next().unwrap_or_default()
+    };
+    host == "localhost"
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.is_unspecified() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            }
+        })
+}
+
 /// A URL as it may be shown: no credentials, no query, no fragment.
 pub fn redact_url(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
@@ -335,6 +387,17 @@ mod tests {
     use super::*;
     use crate::runner::{RunnerConfig, ScriptedHost};
     use crate::{Actor, CreateIn, Engine, MemPacks, MemStore};
+
+    #[test]
+    fn this_machine_is_not_reached_through_a_proxy() {
+        for url in ["http://127.0.0.1:4099/h", "http://localhost/x", "http://[::1]:80/", "http://u@127.0.0.2/"] {
+            assert!(is_loopback(url), "{url}");
+        }
+        for url in ["https://erp.example.com/h", "http://10.0.0.1/", "http://localhost.example/"] {
+            assert!(!is_loopback(url), "{url}");
+        }
+        assert!(is_loopback("http://[::ffff:127.0.0.1]:8/") && is_loopback("http://0.0.0.0:9/"));
+    }
 
     #[test]
     fn a_url_is_shown_without_what_it_may_carry() {
@@ -417,23 +480,5 @@ mod tests {
         assert_eq!(erp["last"]["status"], "failed");
         assert_eq!(erp["last"]["tries"], 4);
         assert_eq!(posted.calls.lock().unwrap().len(), 5);
-    }
-
-    /// With no transport from the host nothing goes out, and the hook's status says why.
-    #[tokio::test(start_paused = true)]
-    async fn with_no_transport_no_hook_is_delivered_and_the_status_says_so() {
-        let packs = MemPacks::new()
-            .hook("{name: erp, kind: webhook, on: [run.created], action: 'https://erp.example/h'}")
-            .flow("{name: f, stations: [{id: a, exit: [{kind: confirm}]}]}");
-        let engine = Arc::new(Engine::new(Arc::new(MemStore::new()), Arc::new(packs)));
-        let rn = Runner::for_tests_with(engine.clone(), ScriptedHost::new(), RunnerConfig::default());
-        let o = engine.create(CreateIn { flow: "f".into(), subject: "s".into(), ..Default::default() }, Actor::device("d")).await.unwrap();
-        notify(&rn, &o.events).await;
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-        }
-        let erp = rn.hook_status().into_iter().find(|h| h["name"] == "erp").unwrap();
-        assert_eq!(erp["last"]["status"], "failed");
-        assert_eq!(erp["last"]["error"], NO_TRANSPORT);
     }
 }

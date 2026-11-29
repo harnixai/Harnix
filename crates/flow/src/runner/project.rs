@@ -75,14 +75,34 @@ pub(crate) async fn start(rn: &Arc<Runner>, mut input: CreateIn, by: Actor) -> c
         // In a project a name means the project's own flow: not run until it is trusted.
         super::trust::withheld(engine.packs_for(Some(root)).as_ref(), &input.flow)?;
     }
+    // A bundle's name is the flow it routes to, before anything is made for that flow.
+    let named = input.flow.clone();
+    input = engine.resolve_start(input)?;
+    if let Some(root) = root.as_ref().filter(|_| input.flow != named) {
+        super::trust::withheld(engine.packs_for(Some(root)).as_ref(), &input.flow)?;
+    }
     let mut prepared = Prepared::default();
+    // The bundle's settings, read once here and pinned: before anything is made, so a file that
+    // does not read refuses the start with nothing to take back. The project's root, not a
+    // worktree's copy: what the project says now, committed or not, is what this run goes by.
+    {
+        let packs = engine.packs_for(root.as_deref());
+        if let Some(bundle) = packs.flow(&input.flow).and_then(|(d, _)| d.bundle) {
+            prepared.settings = crate::bundle::read_settings(packs.as_ref(), &bundle, root.as_deref().map(Path::new))
+                .map_err(crate::kernel::FlowError::Invalid)?;
+        }
+    }
     if let Some(root) = &root {
         let def = engine.packs_for(Some(root)).flow(&input.flow).map(|(d, _)| d);
         let workspace = Workspace::chosen(input.workspace, def.as_ref().and_then(|d| d.workspace), Some(root));
         input.workspace = Some(workspace);
         if workspace == Workspace::Worktree && def.is_some() {
-            let (id, w) = super::worktree::make(engine, root, &input.flow).await?;
-            prepared = Prepared { id: Some(id), worktree: Some(w) };
+            let (id, w) = super::worktree::make(engine, root, &input.flow, None, None).await?;
+            prepared = Prepared { base_commit: Some(w.base.clone()), id: Some(id), worktree: Some(w), ..prepared };
+        } else if workspace.in_project() {
+            // Where the run works is the project itself: what its `HEAD` is now.
+            let dir = std::path::PathBuf::from(root);
+            prepared.base_commit = tokio::task::spawn_blocking(move || super::git::head(&dir)).await.ok().flatten();
         }
     }
     let claimed = match prepare(engine, &mut input, prepared.worktree.as_ref()) {
@@ -135,6 +155,11 @@ pub(crate) fn prepare(engine: &Engine, input: &mut CreateIn, worktree: Option<&W
     let Some((def, _)) = engine.packs_for(input.project_root.as_deref()).flow(&input.flow) else {
         return Ok(None);
     };
+    // A bundle's flow works in the run's own directory, known once the run has its id (the kernel
+    // sets it; in Conix: docs/design/layout.md §3).
+    if def.bundle.is_some() && engine.layout().is_some_and(|l| l.artifacts.is_some()) {
+        return Ok(None);
+    }
     let template = input
         .output_dir
         .clone()
@@ -292,6 +317,17 @@ fn inside(real_base: &Path, dir: &Path) -> Result<(), String> {
 /// is not written in, nor a `.gitignore` that is a link (a cloned repository may point either
 /// anywhere): the file is opened without following links.
 pub(crate) fn ensure_gitignore(project: &Path, layout: &ProjectLayout) -> std::io::Result<()> {
+    // With a directory of artifacts the runs are in it, and only its `runs/` is ignored (in Conix:
+    // docs/design/layout.md §1); the data directory is not written in.
+    if let Some(a) = &layout.artifacts {
+        let dir = project.join(a);
+        std::fs::create_dir_all(&dir)?;
+        let rel = format!("{}/{}/", a.trim_end_matches('/'), crate::kernel::layout::ARTIFACT_RUNS);
+        if super::git::ignored(project, &rel) == Some(true) {
+            return Ok(());
+        }
+        return append_line(&dir.join(".gitignore"), &format!("{}/", crate::kernel::layout::ARTIFACT_RUNS));
+    }
     let dir = layout.data_dir(project);
     std::fs::create_dir_all(&dir)?;
     let own_dir = dir.symlink_metadata().is_ok_and(|m| m.is_dir());
@@ -347,7 +383,11 @@ pub(crate) fn process_dir(engine: &Engine, rec: &RunRecord) -> Option<PathBuf> {
         Some(root) => PathBuf::from(root),
         None => engine.workspace(&rec.id)?,
     };
-    Some(workspace_of(&engine.layout()?.runs_dir(&base), &rec.id))
+    let layout = engine.layout()?;
+    if let Some(dir) = layout.run_dir(&base, &rec.id) {
+        return Some(dir.join(crate::kernel::layout::PROCESS_DIR));
+    }
+    Some(workspace_of(&layout.runs_dir(&base), &rec.id))
 }
 
 /// A station's directory in the process directory.
@@ -356,7 +396,7 @@ pub(crate) fn station_dir(engine: &Engine, rec: &RunRecord, station: &str) -> Op
 }
 
 /// A name as one file name: what a path cannot hold made `-`, never `.` or `..`.
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     let s: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
@@ -369,11 +409,13 @@ fn file_name(name: &str) -> String {
 }
 
 /// Write the run's projection into its process directory, after a change. A failure is logged.
-pub(crate) fn project_run(engine: &Engine, rec: &RunRecord) {
-    let Some(dir) = process_dir(engine, rec) else { return };
+/// What archiving the run just made, for the ledger (`Engine::note_archive`).
+pub(crate) fn project_run(engine: &Engine, rec: &RunRecord) -> Option<crate::kernel::run::ArchiveRef> {
+    let dir = process_dir(engine, rec)?;
     if let Err(e) = write_projection(&dir, rec) {
         tracing::warn!(run = rec.id, dir = %dir.display(), error = %e, "the run's process directory not written");
     }
+    super::archive::archive(engine, rec, &dir)
 }
 
 fn write_projection(dir: &Path, rec: &RunRecord) -> std::io::Result<()> {
@@ -464,6 +506,30 @@ fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
         return Ok(());
     }
     std::fs::write(path, text)
+}
+
+/// Put a station's deliverables' skeletons (its bundle's `templates/`) into the run's directory,
+/// each where no file is yet: a rework keeps what was written. A skeleton without the mark gets it
+/// at the top, so a station is not met while one is left as it was.
+pub(crate) fn place_templates(rec: &RunRecord, packs: &dyn crate::kernel::host::Packs, station: &str) {
+    let (Some(bundle), Some(dir)) = (&rec.def.bundle, &rec.output_dir) else { return };
+    let Some(st) = rec.def.stations.iter().find(|s| s.id == station) else { return };
+    for d in &st.deliverables {
+        let Some(t) = &d.template else { continue };
+        let dest = Path::new(dir).join(&d.path);
+        if dest.exists() {
+            continue;
+        }
+        let Some(text) = packs.bundle_file(bundle, &format!("templates/{t}")) else {
+            tracing::warn!(run = rec.id, template = t, "the deliverable's template is not in the bundle");
+            continue;
+        };
+        let text = if text.contains(crate::bundle::TEMPLATE_MARK) { text } else { format!("{}\n{text}", crate::bundle::TEMPLATE_MARK) };
+        let made = dest.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&dest, text));
+        if let Err(e) = made {
+            tracing::warn!(run = rec.id, path = %dest.display(), error = %e, "the deliverable's template not put in place");
+        }
+    }
 }
 
 #[cfg(test)]

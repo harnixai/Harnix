@@ -91,41 +91,6 @@ async fn a_station_without_a_scene_and_a_sub_agent_take_turns_in_the_main_sessio
     }
 }
 
-/// With a host that starts sub-agents, a sub-agent task is no turn of the main session: it has no
-/// session key, hands in by structured output under the station's contract, and is told the task
-/// itself. A task bound to the main session still takes its turn there.
-#[tokio::test]
-async fn a_sub_agent_the_host_starts_is_told_its_task_and_hands_in_by_structured_output() {
-    let mut h = h();
-    h.eng = h.eng.with_host_agents(true);
-    assert!(h.eng.host_agents());
-    let (run, o) = start(&h, "main").await;
-    let WorkItem::Task { session_key, delivery, protocol, .. } = &work_of(&o)[0] else { unreachable!() };
-    assert_eq!(session_key.as_deref(), Some(MAIN_SESSION_KEY), "a main-session task is as it was");
-    assert_eq!(*delivery, Some(Delivery::FlowSubmit));
-    assert!(protocol.as_ref().unwrap().contains("this run's main agent: this message"));
-
-    let o = submit(&h, &jobs(&o)[0], json!({})).await;
-    let WorkItem::Task { session_key, session, scene, delivery, placement, protocol, output_schema, executor, .. } = &work_of(&o)[0]
-    else {
-        unreachable!()
-    };
-    assert_eq!(executor.kind(), "agent");
-    assert_eq!(*session_key, None);
-    assert_eq!(*session, None);
-    assert_eq!(scene.as_deref(), Some("flow-harnix"), "the main session's scene, which it runs under");
-    assert_eq!(*delivery, Some(Delivery::StructuredOutput));
-    assert_eq!(output_schema.as_ref(), Some(&json!({"type": "object"})));
-    assert_eq!(placement.as_ref().unwrap().model.as_deref(), Some("small"));
-    let p = protocol.as_ref().unwrap();
-    for want in ["You are a sub-agent of this run's main agent", "`StructuredOutput`", "station `check`"] {
-        assert!(p.to_lowercase().contains(&want.to_lowercase()), "{want} not in {p}");
-    }
-    for not in ["`Agent` tool", &format!("flow:{run}/check/check"), "flow_submit", "main agent: this message"] {
-        assert!(!p.contains(not), "{not} in {p}");
-    }
-}
-
 #[tokio::test]
 async fn a_task_in_the_main_session_takes_its_place_from_the_flow() {
     let h = h();
@@ -244,11 +209,11 @@ async fn tokens_count_on_the_task_or_on_the_run() {
     let h = h();
     let (run, o) = start(&h, "main").await;
     let turn = Usage::of_turn(&json!({"input_tokens": 100, "output_tokens": 20}));
-    h.eng.account(&run, Some(("draft", "draft")), turn).await.unwrap();
-    h.eng.account(&run, Some(("draft", "draft")), turn).await.unwrap();
+    h.eng.account(&run, Some(("draft", "draft")), turn.clone()).await.unwrap();
+    h.eng.account(&run, Some(("draft", "draft")), turn.clone()).await.unwrap();
     // No task, or one that is not there: the run's.
-    h.eng.account(&run, None, turn).await.unwrap();
-    h.eng.account(&run, Some(("nope", "x")), turn).await.unwrap();
+    h.eng.account(&run, None, turn.clone()).await.unwrap();
+    h.eng.account(&run, Some(("nope", "x")), turn.clone()).await.unwrap();
     let rec = h.eng.record(&run).await.unwrap();
     assert_eq!(rec.stations["draft"].usage().input_tokens, 200);
     assert_eq!(rec.stations["draft"].usage().turns, 2);
@@ -331,7 +296,7 @@ async fn tokens_spent_stay_counted_through_a_rework() {
     let h = h();
     let (run, o) = start(&h, "main").await;
     let turn = Usage::of_turn(&json!({"input_tokens": 100, "output_tokens": 10}));
-    h.eng.account(&run, Some(("draft", "draft")), turn).await.unwrap();
+    h.eng.account(&run, Some(("draft", "draft")), turn.clone()).await.unwrap();
     let o = submit(&h, &jobs(&o)[0], json!({})).await;
     h.eng.account(&run, Some(("check", "check")), turn).await.unwrap();
     submit(&h, &jobs(&o)[0], json!({})).await;

@@ -1,7 +1,8 @@
 //! The library's public surface, written down: what a host implements (the traits in
 //! `kernel::host` and the runner's `SessionHost`), the types those traits hand it and take from it
 //! (the runner's `OpenSpec`, `Frame` and the rest among them), the names `lib.rs` re-exports, how
-//! the stores and packs are built, what the runner offers, and the authoring tools' host and offer. A change that removes or alters an
+//! the stores and packs are built, what the runner offers, the authoring tools' host and offer, and
+//! a bundle's doctor. A change that removes or alters an
 //! entry breaks the hosts that use it, and `FLOW_API_VERSION` goes up with it; an addition goes on
 //! the list, with a line in the version section of `docs/embed.en.md` and `docs/embed.zh-CN.md`.
 //!
@@ -22,12 +23,12 @@ const TRAITS: &[(&str, &str)] = &[
     ("RunStore::list", "asyncfnlist(&self,q:&RunQuery)->Result<Vec<RunSummary>,StoreError>"),
     ("RunStore::commit", "asyncfncommit(&self,cs:&ChangeSet)->Result<(),StoreError>"),
     ("RunStore::history", "asyncfnhistory(&self,run:&str)->Result<Vec<History>,StoreError>"),
-    ("RunStore::delete", "asyncfndelete(&self,_run:&str,_rev:u64)->Result<(),StoreError> = default"),
     ("Packs", "pubtraitPacks:Send+Sync"),
     ("Packs::flows", "fnflows(&self)->Vec<String>"),
     ("Packs::flow", "fnflow(&self,name:&str)->Option<(FlowDef,String)>"),
     ("Packs::catalog", "fncatalog(&self)->Catalog"),
     ("Packs::flow_text", "fnflow_text(&self,_name:&str)->Option<String> = default"),
+    ("Packs::bundle_file", "fnbundle_file(&self,_bundle:&str,_rel:&str)->Option<String> = default"),
     ("Packs::part", "fnpart(&self,kind:PartKind,name:&str)->Option<(String,String)>"),
     ("Packs::parts", "fnparts(&self,_kind:PartKind)->Vec<String> = default"),
     ("Packs::skill", "fnskill(&self,name:&str)->Option<(String,String)> = default"),
@@ -41,21 +42,27 @@ const TRAITS: &[(&str, &str)] = &[
     ("Packs::part_origin", "fnpart_origin(&self,_kind:PartKind,_name:&str)->Origin = default"),
     ("Packs::source", "fnsource(&self,_flow:&str)->Option<String> = default"),
     ("Packs::part_source", "fnpart_source(&self,_kind:PartKind,_name:&str)->Option<String> = default"),
-    ("Packs::set_plugins", "fnset_plugins(&self,_plugins:Vec<(String,std::path::PathBuf)>) = default"),
     ("Packs::save_flow", "fnsave_flow(&self,_yaml:&str)->Result<String,String> = default"),
     ("Packs::delete_flow", "fndelete_flow(&self,_name:&str)->Result<(),String> = default"),
     ("Packs::save_part", "fnsave_part(&self,_kind:PartKind,_name:&str,_text:&str)->Result<String,String> = default"),
     ("Packs::delete_part", "fndelete_part(&self,_kind:PartKind,_name:&str)->Result<(),String> = default"),
     ("Packs::project", "fnproject(&self,_root:&str)->Option<std::sync::Arc<dynPacks>> = default"),
     ("Packs::withheld_flows", "fnwithheld_flows(&self)->Vec<(String,Withheld)> = default"),
+    ("Packs::governed", "fngoverned(&self,_flow:&str)->bool = default"),
+    ("Packs::governed_part", "fngoverned_part(&self,_kind:PartKind,_name:&str)->bool = default"),
     ("Authorizer", "pubtraitAuthorizer:Send+Sync"),
     ("Authorizer::check", "fncheck(&self,op:&Op,by:&Actor,run:Option<&RunRecord>)->Result<(),String>"),
     ("Tools", "#[async_trait]pubtraitTools:Send+Sync"),
     ("Tools::call", "asyncfncall(&self,tool:&str,args:&Value)->Result<Value,String>"),
+    ("Approvals", "#[async_trait]pubtraitApprovals:Send+Sync"),
+    ("Approvals::call", "asyncfncall(&self,run:&RunRecord,server:&str,tool:&str,arguments:&Value)->Result<Value,String>"),
     ("Gates", "#[async_trait]pubtraitGates:Send+Sync"),
     ("Gates::run", "asyncfnrun(&self,run:&RunRecord,station:&str,gate:&str)->GateResult"),
+    ("Gates::run_for_task", "asyncfnrun_for_task(&self,run:&RunRecord,station:&str,_task:&str,_item:Option<&Value>,gate:&str)->GateResult = default"),
     ("Programs", "#[async_trait]pubtraitPrograms:Send+Sync"),
     ("Programs::run", "asyncfnrun(&self,step:&str,run:&RunRecord,item:Option<&Value>)->Result<Value,String>"),
+    ("Exec", "#[async_trait]pubtraitExec:Send+Sync"),
+    ("Exec::run", "asyncfnrun(&self,req:ExecRequest)->Result<ExecOutcome,ExecError>"),
     ("Clock", "pubtraitClock:Send+Sync"),
     ("Clock::now_ms", "fnnow_ms(&self)->u64"),
 ];
@@ -77,12 +84,17 @@ const TYPES: &[(&str, &str)] = &[
         "WorkItem::Task",
         "{run:String,station:String,round:u32,task:String,token:String,attempt:u32,executor:Executor,\
          skill:Option<String>,skill_digest:Option<String>,rules:Vec<(String,Option<String>)>,\
-         permissions:Vec<Granted>,item:Option<Value>,output_schema:Option<Value>,protocol:Option<String>,\
+         permissions:Vec<Granted>,writes:Option<super::parts::WriteScope>,item:Option<Value>,output_schema:Option<Value>,protocol:Option<String>,\
          session_key:Option<String>,session:Option<String>,placement:Option<Placement>,\
          delivery:Option<Delivery>,scene:Option<String>}",
     ),
     ("WorkItem::Gate", "{run:String,station:String,round:u32,gate:String}"),
+    ("WorkItem::Approval", "{run:String,station:String,round:u32,cond:usize}"),
     ("WorkItem::CloseSession", "{session:String}"),
+    ("WorkItem::TaskGate", "{run:String,station:String,round:u32,task:String,seq:u32,cond:usize,gate:String}"),
+    ("WorkItem::Items", "{run:String,station:String,round:u32,script:String}"),
+    ("WorkItem::Fork", "{run:String,station:String,round:u32,task:String,token:String}"),
+    ("WorkItem::Join", "{run:String,station:String,task:String,child:String}"),
     ("Outcome.value", "Value"),
     ("Outcome.events", "Vec<Event>"),
     ("Outcome.work", "Vec<WorkItem>"),
@@ -98,6 +110,7 @@ const TYPES: &[(&str, &str)] = &[
     ("Op::Rework", "{to:String,tasks:Option<Vec<String>>}"),
     ("Op::Release", "{station:String}"),
     ("Op::Retry", "{station:String,task:String}"),
+    ("Op::RerunGates", "{station:String}"),
     ("Op::Cancel", ""),
     ("Op::Pause", ""),
     ("Op::Resume", ""),
@@ -110,7 +123,9 @@ const TYPES: &[(&str, &str)] = &[
     ("Op::ListRuns", "{flow:Option<String>}"),
     ("Op::ReadRun", ""),
     ("Op::DryRun", "{flow:String}"),
-    ("Op::DeleteRun", ""),
+    ("Op::Switch", "{from:String,to:String}"),
+    ("Op::Propose", "{station:String,kind:String,to:Option<String>}"),
+    ("Op::DismissProposal", "{id:String}"),
     ("Origin", "#[non_exhaustive]"),
     ("Origin::Builtin", ""),
     ("Origin::Override", ""),
@@ -121,6 +136,7 @@ const TYPES: &[(&str, &str)] = &[
     ("Withheld::Untrusted", ""),
     ("Withheld::Unreadable", ""),
     ("Withheld::Shadowed", ""),
+    ("Withheld::Governed", ""),
 ];
 
 /// What `lib.rs` offers at the root: each re-exported name with the module it comes from, the
@@ -129,7 +145,9 @@ const EXPORTS: &[(&str, &str)] = &[
     ("FLOW_API_VERSION", "const:u32"),
     ("DEFINITION_FORMAT", "const:u32"),
     ("RUN_FORMAT", "const:u32"),
+    ("archive", "mod"),
     ("author", "mod"),
+    ("bundle", "mod"),
     ("conformance", "mod"),
     ("dryrun", "mod"),
     ("kernel", "mod"),
@@ -141,13 +159,31 @@ const EXPORTS: &[(&str, &str)] = &[
     ("Sandbox", "dryrun"),
     ("definition_schema", "kernel::def"),
     ("Assert", "kernel::def"),
+    ("ConfirmVia", "kernel::def"),
+    ("Binds", "kernel::def"),
+    ("BindsWord", "kernel::def"),
+    ("BINDS_DELIVERABLES", "kernel::def"),
+    ("RejectRule", "kernel::def"),
+    ("FlowResult", "kernel::def"),
+    ("Foreach", "kernel::def"),
+    ("ForeachScript", "kernel::def"),
+    ("Require", "kernel::def"),
+    ("RequireWord", "kernel::def"),
+    ("DecisionMap", "kernel::def"),
+    ("McpApproval", "kernel::def"),
+    ("McpCall", "kernel::def"),
+    ("duration_ms", "kernel::def"),
     ("Executor", "kernel::def"),
     ("ExitCond", "kernel::def"),
+    ("ExitWhen", "kernel::def"),
+    ("WhenAnswer", "kernel::def"),
     ("FlowDef", "kernel::def"),
     ("Guard", "kernel::def"),
     ("InputDef", "kernel::def"),
     ("MainSession", "kernel::def"),
     ("OnUnmet", "kernel::def"),
+    ("OrSetting", "kernel::def"),
+    ("Pace", "kernel::def"),
     ("Retry", "kernel::def"),
     ("SessionBinding", "kernel::def"),
     ("Station", "kernel::def"),
@@ -158,7 +194,6 @@ const EXPORTS: &[(&str, &str)] = &[
     ("EFFORTS", "kernel::def"),
     ("MAIN_SESSION_KEY", "kernel::def"),
     ("MAX_REWORK_LIMIT", "kernel::def"),
-    ("MAX_TOKEN_BUDGET", "kernel::def"),
     ("view", "kernel::engine"),
     ("worktree_may_end", "kernel::engine"),
     ("CreateIn", "kernel::engine"),
@@ -169,6 +204,7 @@ const EXPORTS: &[(&str, &str)] = &[
     ("MAX_LEASE_MS", "kernel::engine"),
     ("MAX_SUBFLOW_DEPTH", "kernel::engine"),
     ("digest", "kernel::host"),
+    ("facts_problem", "kernel::host"),
     ("AllowAll", "kernel::host"),
     ("Authorizer", "kernel::host"),
     ("Catalog", "kernel::host"),
@@ -178,6 +214,7 @@ const EXPORTS: &[(&str, &str)] = &[
     ("Event", "kernel::host"),
     ("FixedClock", "kernel::host"),
     ("GateResult", "kernel::host"),
+    ("Approvals", "kernel::host"),
     ("Gates", "kernel::host"),
     ("ManualClock", "kernel::host"),
     ("NoTools", "kernel::host"),
@@ -187,6 +224,13 @@ const EXPORTS: &[(&str, &str)] = &[
     ("Packs", "kernel::host"),
     ("Placement", "kernel::host"),
     ("Programs", "kernel::host"),
+    ("Enforcement", "kernel::host"),
+    ("Exec", "kernel::host"),
+    ("ExecError", "kernel::host"),
+    ("ExecOutcome", "kernel::host"),
+    ("ExecProfile", "kernel::host"),
+    ("ExecRequest", "kernel::host"),
+    ("OutputKeep", "kernel::host"),
     ("RunStore", "kernel::host"),
     ("StoreError", "kernel::host"),
     ("SystemClock", "kernel::host"),
@@ -213,23 +257,36 @@ const EXPORTS: &[(&str, &str)] = &[
     ("Pinned", "kernel::parts"),
     ("PolicyDef", "kernel::parts"),
     ("Verdict", "kernel::parts"),
+    ("narrow_writes", "kernel::parts"),
+    ("resolve_writes", "kernel::parts"),
+    ("WriteScope", "kernel::parts"),
+    ("WRITE_TOOLS", "kernel::parts"),
     ("agent_tag", "kernel::protocol"),
     ("ask_rules", "kernel::protocol"),
     ("skill_body", "kernel::protocol"),
     ("STRUCTURED_OUTPUT_TOOL", "kernel::protocol"),
     ("run_schema", "kernel::run"),
     ("Actor", "kernel::run"),
+    ("ArchiveRef", "kernel::run"),
     ("BoundSession", "kernel::run"),
     ("CheckRec", "kernel::run"),
+    ("Evidence", "kernel::run"),
+    ("Finding", "kernel::run"),
+    ("GateVerdict", "kernel::run"),
+    ("ReworkRec", "kernel::run"),
+    ("Severity", "kernel::run"),
     ("CheckStatus", "kernel::run"),
     ("ConfirmRec", "kernel::run"),
-    ("Correlation", "kernel::run"),
-    ("DeleteRec", "kernel::run"),
     ("ForcedRec", "kernel::run"),
+    ("ForkPoint", "kernel::run"),
+    ("ForkRec", "kernel::run"),
     ("History", "kernel::run"),
     ("Lease", "kernel::run"),
     ("ParentRef", "kernel::run"),
     ("AskRec", "kernel::run"),
+    ("ApprovalRec", "kernel::run"),
+    ("AgentDelivery", "kernel::run"),
+    ("DeliveryRec", "kernel::run"),
     ("PauseRec", "kernel::run"),
     ("Phase", "kernel::run"),
     ("RunQuery", "kernel::run"),
@@ -239,10 +296,15 @@ const EXPORTS: &[(&str, &str)] = &[
     ("RunView", "kernel::run"),
     ("StationRec", "kernel::run"),
     ("StationStatus", "kernel::run"),
+    ("TaskExitRec", "kernel::run"),
     ("TaskRec", "kernel::run"),
     ("TaskStatus", "kernel::run"),
+    ("Tokens", "kernel::run"),
     ("Trigger", "kernel::run"),
     ("Usage", "kernel::run"),
+    ("Votes", "kernel::run"),
+    ("NotRequiredRec", "kernel::run"),
+    ("WhenRec", "kernel::run"),
     ("Workspace", "kernel::run"),
     ("WorktreeEnd", "kernel::run"),
     ("WorktreeOutcome", "kernel::run"),
@@ -250,6 +312,14 @@ const EXPORTS: &[(&str, &str)] = &[
     ("AGENT_KIND", "kernel::run"),
     ("DEVICE_KIND", "kernel::run"),
     ("FLOW_KIND", "kernel::run"),
+    ("Route", "kernel::route"),
+    ("RouteCandidate", "kernel::route"),
+    ("ProposalKind", "kernel::run"),
+    ("ProposalRec", "kernel::run"),
+    ("ProposalStatus", "kernel::run"),
+    ("RoutedBy", "kernel::run"),
+    ("RoutedRec", "kernel::run"),
+    ("SwitchRec", "kernel::run"),
     ("minimal", "kernel::schema"),
     ("part_problems", "kernel::validate"),
     ("validate", "kernel::validate"),
@@ -257,6 +327,13 @@ const EXPORTS: &[(&str, &str)] = &[
     ("Problem", "kernel::validate"),
     ("FlowError", "kernel"),
     ("Result", "kernel"),
+    ("doctor", "runner"),
+    ("doctor_with", "runner"),
+    ("DoctorExec", "runner"),
+    ("DoctorFinding", "runner"),
+    ("DoctorLevel", "runner"),
+    ("DoctorReport", "runner"),
+    ("DOCTOR_TIMEOUT", "runner"),
     ("project_pack_dir", "packs"),
     ("DirPacks", "packs"),
     ("MemPacks", "packs"),
@@ -268,6 +345,7 @@ const EXPORTS: &[(&str, &str)] = &[
     ("MemStore", "store"),
     ("GUIDE_EN", "const:&str"),
     ("GUIDE_ZH", "const:&str"),
+    ("GUIDE_TOPICS", "const:&[&str]"),
 ];
 
 /// How the stores and packs are built and what else their own impls offer: every public method of
@@ -308,9 +386,8 @@ const BUILDERS: &[(&str, &str)] = &[
     ("DirPacks::writable", "fnwritable(dir:implInto<PathBuf>)->Self"),
     ("DirPacks::with_writable", "fnwith_writable(mutself,dir:implInto<PathBuf>)->Self"),
     ("DirPacks::with_builtin", "fnwith_builtin(mutself,packs:MemPacks)->Self"),
-    ("DirPacks::with_plugin", "fnwith_plugin(self,name:implInto<String>,dir:implInto<PathBuf>)->Self"),
-    ("DirPacks::set_plugins", "fnset_plugins(&self,plugins:Vec<(String,PathBuf)>)"),
-    ("DirPacks::plugin_list", "fnplugin_list(&self)->Vec<(String,PathBuf)>"),
+    ("DirPacks::with_plugin", "fnwith_plugin(mutself,name:implInto<String>,dir:implInto<PathBuf>)->Self"),
+    ("DirPacks::with_governed", "fnwith_governed(mutself,plugin:implInto<String>,flows:Option<Vec<String>>)->Self"),
     ("DirPacks::with_catalog", "fnwith_catalog(mutself,catalog:Catalog)->Self"),
     ("DirPacks::shadowed", "fnshadowed(&self)->Vec<Shadowing>"),
     ("DirPacks::writable_dir", "fnwritable_dir(&self)->Option<&Path>"),
@@ -327,6 +404,11 @@ const BUILDERS: &[(&str, &str)] = &[
     ),
     ("ProjectLayout::with_agent_dirs", "fnwith_agent_dirs<I,S>(mutself,dirs:I)->SelfwhereI:IntoIterator<Item=S>,S:Into<String>,"),
     ("ProjectLayout::with_runs_dir", "fnwith_runs_dir(mutself,dir:implInto<String>)->Self"),
+    ("ProjectLayout::with_artifacts_dir", "fnwith_artifacts_dir(mutself,dir:implInto<String>)->Self"),
+    ("ProjectLayout::with_commit_word", "fnwith_commit_word(mutself,word:implInto<String>)->Self"),
+    ("ProjectLayout::artifacts_dir", "fnartifacts_dir(&self,base:&Path)->Option<PathBuf>"),
+    ("ProjectLayout::run_dir", "fnrun_dir(&self,base:&Path,run:&str)->Option<PathBuf>"),
+    ("ProjectLayout::bundle_data_dir", "fnbundle_data_dir(&self,base:&Path,bundle:&str)->Option<PathBuf>"),
     ("ProjectLayout::data_dir", "fndata_dir(&self,project:&Path)->PathBuf"),
     ("ProjectLayout::pack_dir", "fnpack_dir(&self,project:&Path)->PathBuf"),
     ("ProjectLayout::runs_dir", "fnruns_dir(&self,base:&Path)->PathBuf"),
@@ -361,12 +443,8 @@ const SESSION_HOST: &[(&str, &str)] = &[
     ("SessionHost::answer", "asyncfnanswer(&self,id:&SessionId,ask:&str,decision:Decision)->Result<(),HostError>"),
     ("SessionHost::note", "asyncfnnote(&self,id:&SessionId,note:Note)->Result<(),HostError>"),
     ("SessionHost::project_trusted", "asyncfnproject_trusted(&self,root:&Path)->Result<bool,HostError>"),
+    ("SessionHost::agent_tasks", "asyncfnagent_tasks(&self,_id:&SessionId,_tag:&str)->Result<Option<Vec<AgentTask>>,HostError> = default"),
     ("SessionHost::run_over", "asyncfnrun_over(&self,_run:&str) = default"),
-    ("SessionHost::run_deleted", "asyncfnrun_deleted(&self,_run:&str,_sessions:&[SessionId])->Result<(),HostError> = default"),
-    ("SessionHost::starts_agents", "fnstarts_agents(&self)->bool = default"),
-    ("SessionHost::start_agent", "asyncfnstart_agent(&self,_spec:AgentSpec)->Result<AgentStarted,AgentError> = default"),
-    ("SessionHost::agent_task", "asyncfnagent_task(&self,_parent:&SessionId,_tag:&str)->Result<Option<AgentTask>,HostError> = default"),
-    ("SessionHost::stop_agent", "asyncfnstop_agent(&self,_parent:&SessionId,_task:&str)->Result<(),HostError> = default"),
     ("SessionId", "type=String"),
     ("OpenSpec", "#[non_exhaustive]"),
     ("OpenSpec.key", "String"),
@@ -382,7 +460,7 @@ const SESSION_HOST: &[(&str, &str)] = &[
     ("OpenSpec.shown_in", "Option<String>"),
     ("OpenSpec.recording", "Option<String>"),
     ("OpenSpec.tools", "Vec<ToolSpec>"),
-    ("OpenSpec.token_budget", "Option<u64>"),
+    ("OpenSpec.deny_read", "Vec<PathBuf>"),
     ("ToolSpec.name", "String"),
     ("ToolSpec.description", "String"),
     ("ToolSpec.input_schema", "Value"),
@@ -401,8 +479,6 @@ const SESSION_HOST: &[(&str, &str)] = &[
     ("Frame::AgentStarted", "{turn:String,call:Option<String>,agent:SessionId,agent_type:Option<String>}"),
     ("Frame::AgentEnded", "{turn:String,agent:SessionId,ok:bool}"),
     ("Frame::TurnSettled", "{turn:String,end:TurnEnd,output:Option<Value>,usage:Option<Usage>}"),
-    ("Frame::AgentTask", "(AgentTask)"),
-    ("Frame::AgentAsked", "{task:Option<String>,agent:Option<SessionId>,ask:String,call:Option<String>,tool:String,paths:Vec<String>}"),
     ("Frame::Lagged", ""),
     ("TurnEnd::Done", ""),
     ("TurnEnd::Interrupted", ""),
@@ -415,51 +491,6 @@ const SESSION_HOST: &[(&str, &str)] = &[
     ("HostError::Refused", "(String)"),
     ("HostError::Unavailable", "(String)"),
     ("HostError::Other", "(String)"),
-    ("Commands", "#[async_trait]pubtraitCommands:Send+Sync"),
-    ("Commands::run", "asyncfnrun(&self,c:CommandRun)->CommandResult"),
-    ("CommandRun", "#[non_exhaustive]"),
-    ("CommandRun.run", "String"),
-    ("CommandRun.station", "String"),
-    ("CommandRun.gate", "String"),
-    ("CommandRun.command", "String"),
-    ("CommandRun.cwd", "PathBuf"),
-    ("CommandRun.env", "Vec<(String,String)>"),
-    ("CommandRun.timeout", "Duration"),
-    ("CommandRun.project_root", "Option<PathBuf>"),
-    ("CommandResult.exit", "Option<i32>"),
-    ("CommandResult.output", "String"),
-    ("CommandResult.timed_out", "bool"),
-    ("CommandResult.error", "Option<String>"),
-    ("CommandResult.note", "Option<String>"),
-    ("AgentSpec", "#[non_exhaustive]"),
-    ("AgentSpec.run", "String"),
-    ("AgentSpec.parent", "SessionId"),
-    ("AgentSpec.tag", "String"),
-    ("AgentSpec.prompt", "String"),
-    ("AgentSpec.description", "String"),
-    ("AgentSpec.agent_type", "Option<String>"),
-    ("AgentSpec.model", "Option<String>"),
-    ("AgentSpec.provider", "Option<String>"),
-    ("AgentSpec.output_schema", "Option<Value>"),
-    ("AgentSpec.disallowed_tools", "Vec<String>"),
-    ("AgentSpec.token_budget", "Option<u64>"),
-    ("AgentStarted.task", "String"),
-    ("AgentStarted.agent", "SessionId"),
-    ("AgentError::Busy", "(String)"),
-    ("AgentError::Host", "(HostError)"),
-    ("AgentStatus::Running", ""),
-    ("AgentStatus::Waiting", ""),
-    ("AgentStatus::Done", ""),
-    ("AgentStatus::Failed", ""),
-    ("AgentStatus::Stopped", ""),
-    ("AgentTask", "#[non_exhaustive]"),
-    ("AgentTask.task", "String"),
-    ("AgentTask.tag", "Option<String>"),
-    ("AgentTask.agent", "Option<SessionId>"),
-    ("AgentTask.status", "AgentStatus"),
-    ("AgentTask.output", "Option<Value>"),
-    ("AgentTask.usage", "Option<Usage>"),
-    ("AgentTask.error", "Option<String>"),
 ];
 
 /// What the runner offers a host (`src/runner/mod.rs`, `tools.rs`): the public methods of
@@ -473,7 +504,6 @@ const RUNNER: &[(&str, &str)] = &[
     ("Runner::settle", "asyncfnsettle(self:&Arc<Self>,result:crate::Result<Outcome>)->crate::Result<Value>"),
     ("Runner::start_run", "asyncfnstart_run(self:&Arc<Self>,input:CreateIn,by:Actor)->crate::Result<Outcome>"),
     ("Runner::end_worktree", "asyncfnend_worktree(&self,run:&str,how:WorktreeEnd,by:Actor)->Result<Outcome,EndError>"),
-    ("Runner::delete_run", "asyncfndelete_run(self:&Arc<Self>,run:&str,by:Actor)->crate::Result<Deleted>"),
     ("Runner::ensure_main", "asyncfnensure_main(self:&Arc<Self>,run:&str)->Result<SessionId,String>"),
     ("Runner::events", "fnevents(&self)->broadcast::Receiver<Event>"),
     ("Runner::changes", "fnchanges(&self)->broadcast::Receiver<Changed>"),
@@ -484,10 +514,9 @@ const RUNNER: &[(&str, &str)] = &[
     ("Runner::host", "fnhost(&self)->&Arc<dynSessionHost>"),
     ("Runner::config", "fnconfig(&self)->&RunnerConfig"),
     ("Runner::trust", "fntrust(&self)->&Arc<ProjectTrust>"),
+    ("Runner::exec", "fnexec(&self)->&Arc<dyncrate::kernel::host::Exec>"),
     ("Runner::hook_status", "fnhook_status(&self)->Vec<Value>"),
     ("Runner::agents_of", "fnagents_of(&self,run:&str)->Vec<Value>"),
-    ("Runner::set_agents_per_run", "fnset_agents_per_run(&self,n:usize)"),
-    ("Runner::agents_per_run", "fnagents_per_run(&self)->usize"),
     ("Runner::run_of_session", "asyncfnrun_of_session(&self,id:&SessionId)->Option<String>"),
     ("Runner::binding", "fnbinding(&self,id:&SessionId)->Option<Binding>"),
     ("Runner::stopping", "fnstopping(&self)->bool"),
@@ -498,14 +527,17 @@ const RUNNER: &[(&str, &str)] = &[
     ("CatalogPacks::set_layout", "fnset_layout(&self,layout:ProjectLayout)"),
     ("FlowTools::specs", "fnspecs(&self)->&[ToolSpec]"),
     ("FlowTools::call", "asyncfncall(&self,session:&SessionId,tool:&str,input:Value)->ToolReply"),
-    ("FlowTools::call_in", "asyncfncall_in(&self,session:&SessionId,turn:Option<&str>,tool:&str,input:Value)->ToolReply"),
+    ("FlowTools::call_in", "asyncfncall_in(&self,session:&SessionId,tool:&str,input:Value,project:Option<&std::path::Path>)->ToolReply"),
     ("ScriptedHost::new", "fnnew()->Arc<Self>"),
     ("ScriptedHost::station", "fnstation(&self,station:&str,turns:Vec<Turn>)->&Self"),
     ("ScriptedHost::main", "fnmain(&self,turns:Vec<Turn>)->&Self"),
     ("ScriptedHost::shared", "fnshared(&self,key:&str,turns:Vec<Turn>)->&Self"),
     ("ScriptedHost::on_send", "fnon_send(&self,f:implFnMut(&SessionId,&str)+Send+'static)->&Self"),
     ("ScriptedHost::trust", "fntrust(&self,root:&Path,trusted:bool)->&Self"),
+    ("ScriptedHost::agent_task", "fnagent_task(&self,tag:&str,task:super::host::AgentTask)->&Self"),
+    ("ScriptedHost::tells_agent_tasks", "fntells_agent_tasks(&self)->&Self"),
     ("ScriptedHost::refuse", "fnrefuse(&self,why:Option<&str>)->&Self"),
+    ("ScriptedHost::interrupted_turns_spend", "fninterrupted_turns_spend(&self,u:crate::Usage)->&Self"),
     ("ScriptedHost::unavailable", "fnunavailable(&self,on:bool)->&Self"),
     ("ScriptedHost::opened", "fnopened(&self)->Vec<OpenSpec>"),
     ("ScriptedHost::sent", "fnsent(&self)->Vec<(SessionId,String)>"),
@@ -514,26 +546,16 @@ const RUNNER: &[(&str, &str)] = &[
     ("ScriptedHost::interrupts", "fninterrupts(&self)->Vec<SessionId>"),
     ("ScriptedHost::notes", "fnnotes(&self)->Vec<(SessionId,Note)>"),
     ("ScriptedHost::over", "fnover(&self)->Vec<String>"),
-    ("ScriptedHost::deleted", "fndeleted(&self)->Vec<(String,Vec<SessionId>)>"),
     ("ScriptedHost::session_of", "fnsession_of(&self,key:&str)->Option<SessionId>"),
     ("ScriptedHost::running", "fnrunning(&self,id:&str)->bool"),
     ("ScriptedHost::push", "fnpush(&self,id:&str,frame:Frame)"),
-    ("ScriptedHost::agent", "fnagent(&self,station:&str,starts:Vec<AgentScript>)->&Self"),
-    ("ScriptedHost::starting_agents", "fnstarting_agents(&self,on:bool)->&Self"),
-    ("ScriptedHost::agents_started", "fnagents_started(&self)->Vec<AgentSpec>"),
-    ("ScriptedHost::agent_tasks", "fnagent_tasks(&self)->Vec<AgentTask>"),
-    ("ScriptedHost::agents_running", "fnagents_running(&self)->usize"),
-    ("ScriptedHost::agent_stops", "fnagent_stops(&self)->Vec<(SessionId,String)>"),
-    ("ScriptedHost::finish_agent", "fnfinish_agent(&self,task:&str,output:Option<Value>)"),
-    ("ScriptedHost::spend_agent", "fnspend_agent(&self,task:&str,usage:Usage)"),
-    ("ScriptedHost::forget_agent", "fnforget_agent(&self,task:&str)"),
     ("RunnerConfig.profiles", "Vec<String>"),
     ("RunnerConfig.submit_profiles", "BTreeSet<String>"),
     ("RunnerConfig.main_profile", "Option<String>"),
     ("RunnerConfig.project_profiles", "BTreeSet<String>"),
     ("RunnerConfig.guarded", "Vec<String>"),
     ("RunnerConfig.command_gates", "bool"),
-    ("RunnerConfig.commands", "Option<Arc<dynCommands>>"),
+    ("RunnerConfig.env_deny", "Vec<String>"),
     ("RunnerConfig.lease_ms", "u64"),
     ("RunnerConfig.tick_ms", "u64"),
     ("RunnerConfig.hook_headers", "String"),
@@ -541,8 +563,10 @@ const RUNNER: &[(&str, &str)] = &[
     ("RunnerConfig.main_recording", "Option<MainRecordingFn>"),
     ("RunnerConfig.programs", "Option<Arc<dynPrograms>>"),
     ("RunnerConfig.gates", "Option<Arc<dynGates>>"),
+    ("RunnerConfig.approvals", "Option<Arc<dyncrate::kernel::host::Approvals>>"),
     ("RunnerConfig.hook_transport", "Option<Arc<dynHookTransport>>"),
     ("RunnerConfig.trust", "Arc<ProjectTrust>"),
+    ("RunnerConfig.exec", "Option<Arc<dyncrate::kernel::host::Exec>>"),
     ("Changed.runs", "BTreeSet<String>"),
     ("Changed.substantive", "bool"),
     ("ToolReply.text", "String"),
@@ -551,24 +575,10 @@ const RUNNER: &[(&str, &str)] = &[
     ("Turn::Runs", ""),
     ("Turn::Asks", "{tool:String,paths:Vec<String>,input:Value,then:Box<Turn>}"),
     ("Turn::Errors", "{retryable:bool,message:String}"),
-    ("Turn::Spent", "{message:String}"),
     ("EndError::Flow", "(FlowError)"),
     ("EndError::Conflict", "{files:Vec<String>,branch:String,worktree:String}"),
     ("EndError::Git", "{message:String,branch:String}"),
     ("EndError::Lost", "(String)"),
-    ("Deleted", "#[non_exhaustive]"),
-    ("Deleted.runs", "Vec<DeletedRun>"),
-    ("DeletedRun", "#[non_exhaustive]"),
-    ("DeletedRun.run", "String"),
-    ("DeletedRun.deleted", "bool"),
-    ("DeletedRun.removed", "Vec<Item>"),
-    ("DeletedRun.kept", "Vec<Item>"),
-    ("DeletedRun.failed", "Vec<Item>"),
-    ("Item", "#[non_exhaustive]"),
-    ("Item.what", "String"),
-    ("Item.path", "Option<String>"),
-    ("Item.branch", "Option<String>"),
-    ("Item.why", "Option<String>"),
 ];
 
 /// The authoring tools (`src/author.rs`): `AuthorHost`'s methods, `Notice`, what `AuthorTools`
@@ -583,6 +593,7 @@ const AUTHOR: &[(&str, &str)] = &[
     ("AuthorHost::set_project", "asyncfnset_project(&self,_session:&SessionId,_root:&str) = default"),
     ("AuthorHost::created", "asyncfncreated(&self,_session:&SessionId,_flow:&str)->Option<String> = default"),
     ("AuthorHost::notice", "asyncfnnotice(&self,_notice:Notice) = default"),
+    ("AuthorHost::guide_notes", "fnguide_notes(&self,_topic:Option<&str>,_zh:bool)->Option<String> = default"),
     ("Notice", "#[non_exhaustive]"),
     ("Notice::Packs", ""),
     ("Notice::Deleted", "{flow:String,gone:bool}"),
@@ -597,6 +608,7 @@ const AUTHOR: &[(&str, &str)] = &[
     ("TOOL_PART_SET", "const:&str"),
     ("TOOL_PART_DELETE", "const:&str"),
     ("TOOL_DRY_RUN", "const:&str"),
+    ("TOOL_GATE_TRY", "const:&str"),
     ("TOOL_START", "const:&str"),
     ("TOOL_GUIDE", "const:&str"),
     ("TOOL_RUNS", "const:&str"),
@@ -609,7 +621,8 @@ const AUTHOR: &[(&str, &str)] = &[
     ("TOOL_REWORK", "const:&str"),
     ("TOOL_RETRY", "const:&str"),
     ("TOOL_RELEASE", "const:&str"),
-    ("RUN_TOOLS", "const:[&str;8]"),
+    ("TOOL_SWITCH", "const:&str"),
+    ("RUN_TOOLS", "const:[&str;9]"),
     ("CONVERSATION_KIND", "const:&str"),
     ("NO_CURRENT", "const:&str"),
     ("tool_specs", "fntool_specs()->Vec<ToolSpec>"),
@@ -620,6 +633,27 @@ const AUTHOR: &[(&str, &str)] = &[
     ("catalog_json", "fncatalog_json(packs:&dynPacks)->Value"),
     ("part_schemas", "fnpart_schemas()->Value"),
     ("parts_used", "fnparts_used(packs:&dynPacks,def:&FlowDef)->Value"),
+];
+
+/// A bundle's doctor (`src/runner/doctor.rs`, in Conix): the function a host calls, what it gets
+/// back, the report's own methods.
+const DOCTOR: &[(&str, &str)] = &[
+    ("doctor", "asyncfndoctor(packs:&dynPacks,layout:Option<&ProjectLayout>,bundle:&str,project:&Path)->Result<DoctorReport,String>"),
+    ("doctor_with", "asyncfndoctor_with(packs:&dynPacks,layout:Option<&ProjectLayout>,bundle:&str,project:&Path,exec:Option<&DoctorExec>,)->Result<DoctorReport,String>"),
+    ("DOCTOR_TIMEOUT", "const:Duration"),
+    ("DoctorLevel::Info", ""),
+    ("DoctorLevel::Warn", ""),
+    ("DoctorLevel::Error", ""),
+    ("DoctorFinding.level", "DoctorLevel"),
+    ("DoctorFinding.message", "String"),
+    ("DoctorFinding.path", "Option<String>"),
+    ("DoctorFinding.fix", "Option<String>"),
+    ("DoctorReport.bundle", "String"),
+    ("DoctorReport.script", "Option<String>"),
+    ("DoctorReport.findings", "Vec<DoctorFinding>"),
+    ("DoctorReport.log", "String"),
+    ("DoctorReport::count", "fncount(&self,level:DoctorLevel)->usize"),
+    ("DoctorReport::worst", "fnworst(&self)->Option<DoctorLevel>"),
 ];
 
 const HOST: &str = "src/kernel/host.rs";
@@ -766,10 +800,7 @@ fn session_host() -> Vec<(String, String)> {
     let mut out = traits_in(RUNNER_HOST);
     out.extend(types_in(
         RUNNER_HOST,
-        &[
-            "SessionId", "OpenSpec", "ToolSpec", "Opened", "SessionInfo", "Watch", "Frame", "TurnEnd", "Decision", "Note", "HostError",
-            "CommandRun", "CommandResult", "AgentSpec", "AgentStarted", "AgentError", "AgentStatus", "AgentTask",
-        ],
+        &["SessionId", "OpenSpec", "ToolSpec", "Opened", "SessionInfo", "Watch", "Frame", "TurnEnd", "Decision", "Note", "HostError"],
     ));
     out
 }
@@ -800,7 +831,6 @@ fn runner() -> Vec<(String, String)> {
     out.extend(types_in("src/runner/tools.rs", &["ToolReply"]));
     out.extend(types_in("src/runner/testing.rs", &["Turn"]));
     out.extend(types_in("src/runner/worktree.rs", &["EndError"]));
-    out.extend(types_in("src/runner/delete.rs", &["Deleted", "DeletedRun", "Item"]));
     out
 }
 
@@ -828,6 +858,32 @@ fn author() -> Vec<(String, String)> {
             _ => {}
         }
     }
+    out
+}
+
+/// The doctor: its public function and constant, its types, the report's methods.
+fn doctor() -> Vec<(String, String)> {
+    const FILE: &str = "src/runner/doctor.rs";
+    let mut out = Vec::new();
+    for item in parse(FILE).items {
+        match item {
+            syn::Item::Fn(f) if public(&f.vis) => out.push((f.sig.ident.to_string(), squash(&f.sig))),
+            syn::Item::Const(c) if public(&c.vis) => out.push((c.ident.to_string(), format!("const:{}", squash(&c.ty)))),
+            syn::Item::Impl(i) if i.trait_.is_none() => {
+                let syn::Type::Path(p) = &*i.self_ty else { continue };
+                let Some(ty) = p.path.segments.last().map(|s| s.ident.to_string()) else { continue };
+                for item in &i.items {
+                    if let syn::ImplItem::Fn(f) = item {
+                        if public(&f.vis) {
+                            out.push((format!("{ty}::{}", f.sig.ident), squash(&f.sig)));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.extend(types_in(FILE, &["DoctorLevel", "DoctorFinding", "DoctorReport"]));
     out
 }
 
@@ -921,5 +977,11 @@ fn the_runner_offers_what_it_did() {
 #[test]
 fn the_authoring_tools_keep_their_shape() {
     let problems = compare("authoring item", "AUTHOR", AUTHOR, &author());
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_doctor_keeps_its_shape() {
+    let problems = compare("doctor item", "DOCTOR", DOCTOR, &doctor());
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

@@ -12,10 +12,7 @@
 //! station's limit so holds in a session that every station shares. A turn that works on no task
 //! (a person talking to the main Agent) is asked of the person as ever. The main session's watch
 //! also counts each turn's tokens on the task it worked on, or on the run (`Engine::account`), and
-//! notes the sub-agents it starts. The sub-agents the runner has the host start under it
-//! (`agent.rs`) report on its frames, part of no turn: what becomes of each goes to the task
-//! waiting for it, and its questions are judged by that task's permissions — a question the host
-//! could not put down to one of them is a person's.
+//! notes the sub-agents it starts.
 
 use std::sync::Arc;
 
@@ -23,14 +20,14 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 
 use super::dispatch::settle_quiet;
-use super::host::{AgentStatus, Decision, Frame, OpenSpec, SessionId, Watch};
+use super::host::{Decision, Frame, OpenSpec, SessionId, Watch};
 use super::session::{asks_of, session_root};
 use super::state::Binding;
 use super::Runner;
 use crate::kernel::def::Guard;
 use crate::kernel::def::MAIN_SESSION_KEY;
 use crate::kernel::parts::{judge_under, Call, Effect, Verdict};
-use crate::kernel::run::{Correlation, RunRecord, Usage};
+use crate::kernel::run::{RunRecord, Usage};
 
 /// The key the main session is opened under, and the lock its turns take (the shared-session
 /// lock of the `@main` key).
@@ -87,6 +84,7 @@ pub(crate) async fn open_or_make(rn: &Arc<Runner>, run: &str) -> Result<SessionI
     spec.shown_in = rec.shown_in.clone();
     spec.recording = rn.cfg.main_recording.as_ref().and_then(|f| f(&rec));
     spec.tools = rn.tools().specs().to_vec();
+    spec.deny_read = super::fork::deny_read(engine, &rec).await;
     let opened = host.open(spec).await.map_err(|e| format!("no main session: {e}"))?;
     let attached = engine.attach_main(run, &opened.id, wanted).await;
     settle_quiet(rn, run, attached).await;
@@ -171,21 +169,29 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
     let mut turns: std::collections::HashMap<String, Option<Binding>> = std::collections::HashMap::new();
     // `Agent` calls of the main Agent: the call → what it named the sub-agent.
     let mut agent_calls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    // Tool calls, newest last — (call, tool, input, the sub-agent's session when one's): what a
-    // question about a call is judged on.
-    let mut inputs: std::collections::VecDeque<(String, String, Value, Option<SessionId>)> = Default::default();
+    // Tool calls, newest last — (call, tool, input): what a question about a call is judged on.
+    let mut inputs: std::collections::VecDeque<(String, String, Value)> = Default::default();
     // Questions held for a person: the call (the question's id when it names none) → the task.
     let mut held: std::collections::HashMap<String, Binding> = Default::default();
-    // The same for the sub-agents the runner started: by tag, until the sub-agent works again.
-    let mut agent_held: std::collections::HashMap<String, Binding> = Default::default();
+    // Quiet ticks since the run was seen over.
+    let mut over = 0;
     loop {
         let frame = tokio::select! {
             f = watching.frames.next() => f,
             _ = rn.cancelled().cancelled() => return,
             _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
-                // A run that is over stops being watched.
-                if rn.stopping() || !run_active(rn, run).await {
+                // A run that is over stops being watched — once the turn it ended in is counted:
+                // the last task hands in mid-turn, the run is over then, and the turn's tokens
+                // come with its settlement after (the session is interrupted and closed only
+                // when it has come, `close_session`). A turn that never settles is given a minute.
+                if rn.stopping() {
                     return;
+                }
+                if !run_active(rn, run).await {
+                    over += 1;
+                    if turns.is_empty() || over >= 12 {
+                        return;
+                    }
                 }
                 continue;
             }
@@ -196,6 +202,9 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
             // any other a person's.
             Frame::TurnStarted { turn, text } => {
                 turns.insert(turn, rn.state.take_sent(s, &text));
+                if main {
+                    rn.state.turning(s, true);
+                }
             }
             Frame::TurnSettled { turn, usage, .. } => {
                 let task = turns.remove(&turn).flatten().map(|b| (b.station, b.task));
@@ -204,15 +213,18 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
                     unhold(rn, &b).await;
                 }
                 if let (true, Some(u)) = (main, usage) {
-                    count(rn, run, task, u, &turn).await;
+                    count(rn, run, task, u).await;
+                }
+                if turns.is_empty() {
+                    rn.state.turning(s, false);
                 }
             }
-            Frame::ToolCall { call, tool, input, agent, .. } => {
+            Frame::ToolCall { call, tool, input, .. } => {
                 if main && tool == "Agent" {
                     let d = input.get("description").and_then(Value::as_str).unwrap_or_default();
                     agent_calls.insert(call.clone(), d.to_string());
                 }
-                inputs.push_back((call, tool, input, agent));
+                inputs.push_back((call, tool, input));
                 if inputs.len() > CALLS_KEPT {
                     inputs.pop_front();
                 }
@@ -234,10 +246,10 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
                 };
                 // By the call; a sub-agent's question names none — its latest call of the tool.
                 let input = match &call {
-                    Some(id) => inputs.iter().rev().find(|(k, _, _, _)| k == id),
-                    None => inputs.iter().rev().find(|(_, t, _, _)| *t == tool),
+                    Some(id) => inputs.iter().rev().find(|(k, _, _)| k == id),
+                    None => inputs.iter().rev().find(|(_, t, _)| *t == tool),
                 }
-                .map(|(_, _, v, _)| v.clone());
+                .map(|(_, _, v)| v.clone());
                 if let Some(b) = owner {
                     let question = Question { ask: &ask, tool: &tool, paths: &paths };
                     let asked_person = answer(rn, s, &question, input.as_ref(), &judging, &b).await;
@@ -264,38 +276,6 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
             Frame::AgentEnded { agent, ok, .. } if main => {
                 rn.state.note_agent(run, json!({"agent": agent, "status": if ok { "done" } else { "failed" }}));
             }
-            // A sub-agent the runner started: its news to the task waiting for it, which then
-            // works again if it waited for a person.
-            Frame::AgentTask(t) if main => {
-                if let Some((tag, _)) = rn.state.agent_news(s, &t) {
-                    if t.status != AgentStatus::Waiting {
-                        if let Some(b) = agent_held.remove(&tag) {
-                            unhold(rn, &b).await;
-                        }
-                    }
-                }
-            }
-            Frame::AgentAsked { task, agent, ask, call, tool, paths } if main => {
-                if !answers(&judging, &asked, &tool) {
-                    continue;
-                }
-                let Some((tag, b)) = rn.state.agent_binding(s, task.as_deref(), agent.as_deref()) else {
-                    tracing::info!(run, tool, "a sub-agent's question no task of the run's is known for: a person's");
-                    continue;
-                };
-                // By the call; else the sub-agent's latest call of the tool.
-                let input = match &call {
-                    Some(id) => inputs.iter().rev().find(|(k, _, _, _)| k == id),
-                    None => inputs.iter().rev().find(|(_, t, _, a)| *t == tool && (agent.is_none() || *a == agent)),
-                }
-                .map(|(_, _, v, _)| v.clone());
-                let question = Question { ask: &ask, tool: &tool, paths: &paths };
-                if answer(rn, s, &question, input.as_ref(), &judging, &b).await {
-                    agent_held.insert(tag, b);
-                }
-            }
-            // Frames were dropped: the tasks waiting for sub-agents under it ask the host.
-            Frame::Lagged if main => rn.state.agents_lagged(s),
             _ => {}
         }
     }
@@ -305,9 +285,9 @@ async fn run_active(rn: &Runner, run: &str) -> bool {
     rn.engine().record(run).await.is_ok_and(|r| r.is_active())
 }
 
-async fn count(rn: &Arc<Runner>, run: &str, task: Option<(String, String)>, u: Usage, turn: &str) {
+async fn count(rn: &Arc<Runner>, run: &str, task: Option<(String, String)>, u: Usage) {
     let task = task.as_ref().map(|(st, t)| (st.as_str(), t.as_str()));
-    let r = rn.engine().account_from(run, task, u, &Correlation::turn(turn)).await;
+    let r = rn.engine().account(run, task, u).await;
     settle_quiet(rn, run, r).await;
 }
 
@@ -341,21 +321,20 @@ pub(crate) fn answers(j: &Judging, asked: &[String], tool: &str) -> bool {
 
 /// What becomes of a question about a call of a task's turn: its permissions judge it.
 fn verdict(rn: &Runner, b: &Binding, q: &Question<'_>, input: Option<&Value>, j: &Judging) -> Verdict {
-    judge_under(
-        j.guard,
-        &b.permissions,
-        &rn.cfg.guarded,
-        &Call {
-            tool: q.tool,
-            input,
-            paths: q.paths,
-            workspace: j.workspace.as_deref(),
-            root: j.root.as_deref(),
-            reserved: &j.reserved,
-            agent_dirs: &j.agent_dirs,
-        },
-        &b.station,
-    )
+    let call = Call {
+        tool: q.tool,
+        input,
+        paths: q.paths,
+        workspace: j.workspace.as_deref(),
+        root: j.root.as_deref(),
+        reserved: &j.reserved,
+        agent_dirs: &j.agent_dirs,
+    };
+    let v = judge_under(j.guard, &b.permissions, &rn.cfg.guarded, &call, &b.station);
+    match &b.writes {
+        Some(w) => crate::kernel::parts::narrow_writes(w, v, &call, &b.station),
+        None => v,
+    }
 }
 
 /// The answer to give the host for a verdict; `None` for `ask` (a person answers).

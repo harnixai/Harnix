@@ -25,7 +25,7 @@ use super::turns::{carry, wait_turn, HostSession, Turns, Waited};
 use super::Runner;
 use crate::kernel::host::{Delivery, Placement};
 use crate::kernel::parts::asked_tools;
-use crate::kernel::protocol::{skill_with_output_dir, task_message};
+use crate::kernel::protocol::{skill_with_output_dir, skill_with_parent_output_dir, task_message};
 use crate::kernel::run::{RunRecord, StationStatus, TaskStatus};
 
 /// What a session is opened with and keeps for good.
@@ -117,6 +117,7 @@ pub(crate) struct SessionJob {
     pub(crate) rules: Vec<(String, Option<String>)>,
     /// What it works under.
     pub(crate) permissions: Vec<crate::kernel::parts::Granted>,
+    pub(crate) writes: Option<crate::kernel::parts::WriteScope>,
     pub(crate) protocol: String,
     pub(crate) session_key: Option<String>,
     pub(crate) recording: Option<String>,
@@ -285,10 +286,7 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
             };
             spec.recording = job.recording.clone();
             spec.tools = rn.tools().specs().to_vec();
-            // A session of the claim's own: its engine holds it to the station's budget too.
-            if job.session_key.is_none() {
-                spec.token_budget = rec.def.stations.iter().find(|s| s.id == key.station).and_then(|s| s.token_budget);
-            }
+            spec.deny_read = super::fork::deny_read(rn.engine(), &rec).await;
             match host.open(spec).await {
                 Ok(o) => o.id,
                 Err(e) => {
@@ -348,6 +346,7 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
             task: key.task.clone(),
             token: job.token.clone(),
             permissions: job.permissions.clone(),
+            writes: job.writes.clone(),
         },
     );
     let turns = Turns {
@@ -356,7 +355,9 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
         // The run's project's rules and skill: its own packs over the host's.
         message: (!resume).then(|| {
             let packs = engine.packs_for(rec.project_root.as_deref());
-            task_message_of(job, packs.as_ref(), rec.output_dir.as_deref())
+            super::project::place_templates(&rec, packs.as_ref(), &key.station);
+            let parent_out = crate::kernel::refs::parent_output_dir(&rec);
+            task_message_of(job, packs.as_ref(), rec.output_dir.as_deref(), rec.data_dir.as_deref(), parent_out.as_deref())
         }),
         resumed_running: resume && running,
     };
@@ -369,24 +370,17 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
     }
 }
 
-/// The protocol layer, the rules, then the skill (`${output_dir}` in it put in), from the packs
-/// of the run's project.
-fn task_message_of(job: &SessionJob, packs: &dyn crate::kernel::host::Packs, output_dir: Option<&str>) -> String {
-    let skill = job.skill.as_ref().map(|s| (s.as_str(), job.skill_digest.as_deref()));
-    task_message_from(&job.protocol, &job.rules, skill, packs, output_dir)
-}
-
-/// [`task_message_of`] from its parts: the protocol layer, the rules with their pinned digests,
-/// the skill with its own.
-pub(crate) fn task_message_from(
-    protocol: &str,
-    rules_pinned: &[(String, Option<String>)],
-    skill_pinned: Option<(&str, Option<&str>)>,
+/// The protocol layer, the rules, then the skill (`${output_dir}`, `${data_dir}` and a child's
+/// `${parent.output_dir}` in it put in), from the packs of the run's project.
+fn task_message_of(
+    job: &SessionJob,
     packs: &dyn crate::kernel::host::Packs,
     output_dir: Option<&str>,
+    data_dir: Option<&str>,
+    parent_output_dir: Option<&str>,
 ) -> String {
     let mut rules = vec![];
-    for (name, pinned) in rules_pinned {
+    for (name, pinned) in &job.rules {
         match packs.rule(name) {
             Some((text, digest)) => {
                 if pinned.as_ref().is_some_and(|d| *d != digest) {
@@ -398,18 +392,22 @@ pub(crate) fn task_message_from(
         }
     }
     let mut skill = None;
-    if let Some((name, pinned)) = skill_pinned {
+    if let Some(name) = &job.skill {
         match packs.skill(name) {
             Some((body, digest)) => {
-                if pinned.is_some_and(|d| d != digest) {
+                if job.skill_digest.as_ref().is_some_and(|d| *d != digest) {
                     tracing::warn!(skill = name, "the skill changed since the station was entered");
                 }
-                skill = Some((name.to_string(), skill_with_output_dir(&body, output_dir)));
+                let body = skill_with_parent_output_dir(&skill_with_output_dir(&body, output_dir), parent_output_dir);
+                skill = Some((name.clone(), match data_dir {
+                    Some(d) => body.replace("${data_dir}", d),
+                    None => body,
+                }));
             }
             None => tracing::warn!(skill = name, "skill not found"),
         }
     }
-    task_message(protocol, &rules, skill.as_ref().map(|(n, b)| (n.as_str(), b.as_str())))
+    task_message(&job.protocol, &rules, skill.as_ref().map(|(n, b)| (n.as_str(), b.as_str())))
 }
 
 #[cfg(test)]
@@ -431,6 +429,7 @@ mod tests {
             skill_digest: None,
             rules: vec![],
             permissions: vec![],
+            writes: None,
             protocol: String::new(),
             session_key: session_key.map(String::from),
             recording: None,
@@ -472,7 +471,12 @@ mod tests {
         let g: Vec<String> = ["Bash", "mcp__db__*"].map(String::from).to_vec();
         assert_eq!(
             ask_rules(&asked_tools(&def, &policies, &g)),
-            ["Bash", "mcp__db", "mcp__desk__emit_row", "Read"]
+            json!([
+                {"source": "session", "behavior": "ask", "tool_name": "Bash"},
+                {"source": "session", "behavior": "ask", "tool_name": "mcp__db"},
+                {"source": "session", "behavior": "ask", "tool_name": "mcp__desk__emit_row"},
+                {"source": "session", "behavior": "ask", "tool_name": "Read"},
+            ])
         );
     }
 

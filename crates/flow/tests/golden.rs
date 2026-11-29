@@ -37,10 +37,6 @@ struct Script {
     subject: String,
     #[serde(default)]
     inputs: Value,
-    /// The host starts a sub-agent station's sub-agents (`Engine::with_host_agents`): a task has no
-    /// session key and its sub-agent's own session is bound to it.
-    #[serde(default)]
-    host_agents: bool,
     #[serde(with = "serde_yaml::with::singleton_map_recursive")]
     steps: Vec<Step>,
     /// What the run is once the steps are done.
@@ -115,9 +111,7 @@ async fn play(case: &Path) -> (Value, String) {
     };
     let packs = Arc::new(DirPacks::new([pack]).with_catalog(script.catalog.clone()));
     let clock = Arc::new(ManualClock::new(T0));
-    let eng = Engine::new(Arc::new(MemStore::new()), packs.clone())
-        .with_clock(clock.clone())
-        .with_host_agents(script.host_agents);
+    let eng = Engine::new(Arc::new(MemStore::new()), packs.clone()).with_clock(clock.clone());
     let flow = Packs::flow(packs.as_ref(), &script.flow).map(|(_, digest)| digest);
     assert!(flow.is_some(), "{}: the pack has no flow {}", case.display(), script.flow);
     let problems = validate(&Packs::flow(packs.as_ref(), &script.flow).unwrap().0, packs.as_ref());
@@ -154,7 +148,7 @@ async fn play(case: &Path) -> (Value, String) {
             Step::Advance { ms } => clock.advance(*ms),
             Step::Gate { station, gate, pass, detail } => {
                 let round = eng.record(&run).await.unwrap().stations[station].round;
-                eng.gate_result(&run, station, round, gate, GateResult { pass: *pass, detail: detail.clone() }).await.expect(&at);
+                eng.gate_result(&run, station, round, gate, if *pass { GateResult::passed(detail.clone()) } else { GateResult::failed(detail.clone()) }).await.expect(&at);
             }
         }
     }

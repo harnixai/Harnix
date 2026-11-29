@@ -1,5 +1,5 @@
 //! Two [`RunStore`]s: [`MemStore`] for tests, [`FileStore`] for a directory; and [`Hooked`], one
-//! over another that allocates ids its own way or looks at each commit first. All three delete.
+//! over another that allocates ids its own way or looks at each commit first.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -27,15 +27,6 @@ fn check_revs(cs: &ChangeSet, current: impl Fn(&str) -> Option<u64>) -> Result<(
         }
     }
     Ok(())
-}
-
-/// That the run a delete names is there at the rev it expects.
-fn check_rev(run: &str, have: Option<u64>, expected: u64) -> Result<(), StoreError> {
-    if have == Some(expected) {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict(format!("run {run}: stored rev {have:?}, expected {expected} to delete it")))
-    }
 }
 
 // ── memory ───────────────────────────────────────────────────────────────────
@@ -95,14 +86,6 @@ impl RunStore for MemStore {
 
     async fn history(&self, run: &str) -> Result<Vec<History>, StoreError> {
         Ok(self.lock()?.history.get(run).cloned().unwrap_or_default())
-    }
-
-    async fn delete(&self, run: &str, rev: u64) -> Result<(), StoreError> {
-        let mut m = self.lock()?;
-        check_rev(run, m.runs.get(run).map(|r| r.rev), rev)?;
-        m.runs.remove(run);
-        m.history.remove(run);
-        Ok(())
     }
 }
 
@@ -182,10 +165,6 @@ impl<S: RunStore> RunStore for Hooked<S> {
 
     async fn history(&self, run: &str) -> Result<Vec<History>, StoreError> {
         self.inner.history(run).await
-    }
-
-    async fn delete(&self, run: &str, rev: u64) -> Result<(), StoreError> {
-        self.inner.delete(run, rev).await
     }
 }
 
@@ -483,28 +462,6 @@ impl Files {
         Ok(())
     }
 
-    /// The history first, then the record: a crash in between leaves the record, and deleting
-    /// it again finishes. The id counters are left as they are.
-    fn delete(&self, run: &str, rev: u64) -> Result<(), StoreError> {
-        let _g = guard()?;
-        if !safe_id(run) {
-            return Err(StoreError::Conflict(format!("{run:?} names no run")));
-        }
-        check_rev(run, self.read_record(run)?.map(|r| r.rev), rev)?;
-        for path in [self.history_path(run), self.record_path(run)] {
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(other(format!("{}: {e}", path.display()))),
-            }
-        }
-        self.sync_dir()?;
-        if let Some(index) = self.lock_index()?.as_mut() {
-            index.remove(run);
-        }
-        Ok(())
-    }
-
     fn history(&self, run: &str) -> Result<Vec<History>, StoreError> {
         if !safe_id(run) {
             return Ok(vec![]);
@@ -620,10 +577,5 @@ impl RunStore for FileStore {
     async fn history(&self, run: &str) -> Result<Vec<History>, StoreError> {
         let (files, run) = (self.inner.clone(), run.to_string());
         blocking(move || files.history(&run)).await
-    }
-
-    async fn delete(&self, run: &str, rev: u64) -> Result<(), StoreError> {
-        let (files, run) = (self.inner.clone(), run.to_string());
-        blocking(move || files.delete(&run, rev)).await
     }
 }

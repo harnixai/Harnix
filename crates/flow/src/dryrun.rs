@@ -10,7 +10,7 @@
 //! | work | in a dry run |
 //! |---|---|
 //! | a session or program task | handed in by the dispatcher: `mocks.stations.<id>` (one value, or a table by task id for a station of several tasks), else the contract's `examples` / `default`, else [`minimal`] of the contract; a session task first records the message its session would have been sent (`preview`) |
-//! | a gate | passes, unless `mocks.gates.<gate>` is `false` |
+//! | a gate | passes, unless `mocks.gates.<gate>` is `false`; gives the facts `mocks.facts.<gate>`, none when not given (an exit whose `when` reads one is then required) |
 //! | a `tool` exit | answers `mocks.tools.<tool>`, `{}` when not given |
 //! | a confirmation, an external task | waits for a person, through the same methods as a real run |
 //! | a subflow | a child run in the sandbox |
@@ -63,8 +63,12 @@ pub struct Mocks {
     pub stations: BTreeMap<String, Value>,
     /// Gate → whether a `command` or `host` gate passes (`true` when absent).
     pub gates: BTreeMap<String, bool>,
+    /// Gate → the facts its result gives (none when absent: a `when` that reads one is required).
+    pub facts: BTreeMap<String, Map<String, Value>>,
     /// Tool → what a `tool` gate's tool gets back (`{}` when absent).
     pub tools: BTreeMap<String, Value>,
+    /// Station id → the items a `foreach: {script}` gives (`[]` when absent).
+    pub items: BTreeMap<String, Value>,
 }
 
 /// Starting a dry run: a pack's flow by name, or a definition text not saved anywhere.
@@ -173,7 +177,7 @@ fn take_in(c: &mut Catalog, def: &FlowDef, packs: &dyn Packs) {
     }
     c.command_gates = true;
     for s in &def.stations {
-        for e in &s.exit {
+        for e in s.exit.iter().chain(s.task_exit.iter()) {
             if let ExitCond::Gate { gate, .. } = e {
                 c.gates.insert(gate.clone());
                 if let Some(t) = packs.gate(gate).and_then(|g| g.tool) {
@@ -220,6 +224,9 @@ fn take_in(c: &mut Catalog, def: &FlowDef, packs: &dyn Packs) {
 }
 
 impl Packs for SandboxPacks {
+    fn bundle_file(&self, bundle: &str, rel: &str) -> Option<String> {
+        self.base.bundle_file(bundle, rel)
+    }
     fn flows(&self) -> Vec<String> {
         let mut names = self.base.flows();
         if let Some((n, _)) = &self.extra {
@@ -321,6 +328,12 @@ impl Sandbox {
     /// Start a dry run; its first work is queued, not taken. `value`: the run id. Starting one
     /// beyond [`KEEP`] drops the oldest.
     pub async fn start(&self, input: StartIn, by: Actor) -> Result<String> {
+        self.start_in(input, by, self.packs.clone()).await
+    }
+
+    /// [`Sandbox::start`] over other packs than the sandbox's own: a project's, whose flows and
+    /// parts the application's packs do not have.
+    pub async fn start_in(&self, input: StartIn, by: Actor, base: Arc<dyn Packs>) -> Result<String> {
         let extra = match (&input.flow, &input.yaml) {
             (_, Some(text)) => {
                 let def = FlowDef::parse(text)
@@ -342,7 +355,7 @@ impl Sandbox {
             (None, None) => unreachable!(),
         };
         let packs: Arc<dyn Packs> = Arc::new(SandboxPacks {
-            base: self.packs.clone(),
+            base,
             extra,
         });
         let seq = self.seq.clone();
@@ -632,18 +645,9 @@ impl Sandbox {
                 } else {
                     "mocked: does not pass"
                 };
-                let r = engine
-                    .gate_result(
-                        &run,
-                        &station,
-                        round,
-                        &gate,
-                        GateResult {
-                            pass,
-                            detail: detail.into(),
-                        },
-                    )
-                    .await;
+                let mut result = if pass { GateResult::passed(detail) } else { GateResult::failed(detail) };
+                result.facts = d.mocks.facts.get(&gate).cloned().unwrap_or_default();
+                let r = engine.gate_result(&run, &station, round, &gate, result).await;
                 let stepped = Stepped {
                     kind: "gate".into(),
                     run,
@@ -654,6 +658,70 @@ impl Sandbox {
                 };
                 (stepped, r.map(|o| o.work).unwrap_or_default())
             }
+            WorkItem::TaskGate { run, station, round, task, seq, cond, gate } => {
+                let pass = d.mocks.gates.get(&gate).copied().unwrap_or(true);
+                let detail = if pass { "mocked: passes" } else { "mocked: does not pass" };
+                let result = if pass { GateResult::passed(detail) } else { GateResult::failed(detail) };
+                let r = engine.task_gate_result(&run, &station, round, &task, seq, cond, result).await;
+                let stepped = Stepped {
+                    kind: "task_gate".into(),
+                    run,
+                    station: Some(station),
+                    task: Some(task),
+                    gate: Some(gate),
+                    result: if pass { "passed" } else { "not passed" }.into(),
+                };
+                (stepped, r.map(|o| o.work).unwrap_or_default())
+            }
+            WorkItem::Items { run, station, round, script } => {
+                let items = d.mocks.items.get(&station).cloned().unwrap_or_else(|| json!([]));
+                let n = items.as_array().map_or(0, Vec::len);
+                let r = engine.foreach_items(&run, &station, round, Ok(items)).await;
+                let stepped = Stepped {
+                    kind: "items".into(),
+                    run,
+                    station: Some(station),
+                    task: None,
+                    gate: None,
+                    result: format!("mocked: script {script} gives {n} items"),
+                };
+                (stepped, r.map(|o| o.work).unwrap_or_default())
+            }
+            WorkItem::Approval { run, station, .. } => (
+                Stepped {
+                    kind: "approval".into(),
+                    run,
+                    station: Some(station),
+                    task: None,
+                    gate: None,
+                    result: "waits for an outside approval, as a confirmation waits for a person".into(),
+                },
+                vec![],
+            ),
+            // A worktree of its own is git work on a real project: a dry run makes none, and the
+            // child is not started.
+            WorkItem::Fork { run, station, task, .. } => (
+                Stepped {
+                    kind: "fork".into(),
+                    run,
+                    station: Some(station),
+                    task: Some(task),
+                    gate: None,
+                    result: "waits: a child in a worktree of its own is not forked in a dry run".into(),
+                },
+                vec![],
+            ),
+            WorkItem::Join { run, station, task, .. } => (
+                Stepped {
+                    kind: "join".into(),
+                    run,
+                    station: Some(station),
+                    task: Some(task),
+                    gate: None,
+                    result: "ignored: nothing to merge back in a dry run".into(),
+                },
+                vec![],
+            ),
             WorkItem::CloseSession { session } => (
                 Stepped {
                     kind: "close_session".into(),

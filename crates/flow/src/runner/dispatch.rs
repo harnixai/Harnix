@@ -5,7 +5,7 @@
 //! of claims that are over dropped), the hooks are told, and each work item is started on its own
 //! task — a caller answers without waiting for a session. A work item's own engine calls come
 //! back through [`apply`] again. A program keeps its claim alive while it runs; a session task is
-//! `session.rs`'s, a sub-agent task the host starts `agent.rs`'s, a gate `gate.rs`'s.
+//! `session.rs`'s, a gate `gate.rs`'s.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -13,13 +13,12 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::agent::AgentJob;
 use super::session::{session_task, SessionJob};
 use super::state::TaskKey;
 use super::Runner;
 use crate::kernel::def::{Executor, MAIN_SESSION_KEY};
 use crate::kernel::host::{Delivery, Outcome, WorkItem};
-use crate::kernel::run::{Actor, Correlation, RunQuery, RunStatus};
+use crate::kernel::run::{Actor, RunQuery, RunStatus};
 use crate::kernel::FlowError;
 
 pub(crate) fn dispatcher() -> Actor {
@@ -28,7 +27,13 @@ pub(crate) fn dispatcher() -> Actor {
 
 fn run_of(w: &WorkItem) -> Option<&str> {
     match w {
-        WorkItem::Task { run, .. } | WorkItem::Gate { run, .. } => Some(run),
+        WorkItem::Task { run, .. }
+        | WorkItem::Gate { run, .. }
+        | WorkItem::Approval { run, .. }
+        | WorkItem::TaskGate { run, .. }
+        | WorkItem::Items { run, .. }
+        | WorkItem::Fork { run, .. }
+        | WorkItem::Join { run, .. } => Some(run),
         WorkItem::CloseSession { .. } => None,
     }
 }
@@ -38,7 +43,6 @@ pub(crate) async fn apply(rn: &Arc<Runner>, hint: Option<&str>, o: Outcome) {
     for e in &o.events {
         let _ = rn.events.send(e.clone());
         if matches!(e.kind.as_str(), "run.finished" | "run.cancelled") {
-            rn.state.drop_agent_slots(&e.run);
             let (rn2, run) = (rn.clone(), e.run.clone());
             rn.spawn(async move { rn2.host().run_over(&run).await });
         }
@@ -163,6 +167,7 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
                 skill_digest,
                 rules,
                 permissions,
+                writes,
                 item,
                 protocol,
                 session_key,
@@ -181,25 +186,16 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
             }
             match executor {
                 Executor::Program { step } => program_task(&rn, &key, &token, &step, item.as_ref()).await,
-                // No session key: the host starts its sub-agent (`Engine::with_host_agents`).
-                Executor::Agent { agent_type, description, .. } if session_key.is_none() => {
-                    let job = AgentJob {
-                        key: key.clone(),
-                        token: token.clone(),
-                        skill,
-                        skill_digest,
-                        rules,
-                        permissions,
-                        protocol: protocol.unwrap_or_default(),
-                        output_schema,
-                        placement: placement.unwrap_or_default(),
-                        agent_type,
-                        description,
-                        resume,
-                    };
-                    super::agent::agent_task(&rn, job).await
+                Executor::Command { command, args } => {
+                    super::steps::command_task(&rn, &key, &token, &command, &args, item.as_ref()).await
                 }
                 Executor::Session { .. } | Executor::Agent { .. } => {
+                    // A write scope no reference could be expanded for is a failed task, not an open door.
+                    if let Some(e) = writes.as_ref().and_then(|w| w.error.clone()) {
+                        fail(&rn, &key, &token, &e).await;
+                        rn.state.end(&key, &token);
+                        return;
+                    }
                     let main = session_key.as_deref() == Some(MAIN_SESSION_KEY);
                     let scene = match (scene, executor) {
                         (Some(s), _) => s,
@@ -219,6 +215,7 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
                         skill_digest,
                         rules,
                         permissions,
+                        writes,
                         protocol: protocol.unwrap_or_default(),
                         session_key,
                         recording,
@@ -234,14 +231,30 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
             rn.state.end(&key, &token);
         }
         WorkItem::Gate { run, station, round, gate } => super::gate::run_gate(&rn, run, station, round, gate).await,
-        WorkItem::CloseSession { session } => {
-            rn.state.unbind_session(&session);
-            let host = rn.host();
-            let _ = host.interrupt(&session).await;
-            if let Err(e) = host.close(&session).await {
-                tracing::debug!(session, error = %e, "session not closed");
-            }
+        WorkItem::Approval { run, station, round, cond } => super::approvals::run_approval(&rn, run, station, round, cond).await,
+        WorkItem::TaskGate { run, station, round, task, seq, cond, gate } => {
+            super::steps::run_task_gate(&rn, run, station, round, task, seq, cond, gate).await
         }
+        WorkItem::Items { run, station, round, script } => super::steps::run_items(&rn, run, station, round, script).await,
+        WorkItem::Fork { run, station, task, token, .. } => super::fork::run_fork(&rn, run, station, task, token).await,
+        WorkItem::Join { run, station, task, child } => super::fork::run_join(&rn, run, station, task, child).await,
+        WorkItem::CloseSession { session } => close_session(&rn, &session).await,
+    }
+}
+
+/// Close a session whose work is over: stop its turn, and — a watched one — wait for that turn to
+/// settle and be counted first. Its run is over once its last task hands in, mid-turn; closed at
+/// once, the turn's settlement, which carries its tokens, never comes.
+async fn close_session(rn: &Arc<Runner>, session: &super::host::SessionId) {
+    rn.state.unbind_session(session);
+    let host = rn.host();
+    let _ = host.interrupt(session).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
+    while rn.state.is_turning(session) && tokio::time::Instant::now() < until && !rn.stopping() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if let Err(e) = host.close(session).await {
+        tracing::debug!(session, error = %e, "session not closed");
     }
 }
 
@@ -300,18 +313,7 @@ async fn program_task(rn: &Arc<Runner>, key: &TaskKey, token: &str, step: &str, 
 }
 
 pub(crate) async fn fail(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str) {
-    fail_from(rn, key, token, error, &Correlation::default()).await;
-}
-
-/// [`fail`], for an attempt `from` failed (a turn, a sub-agent the host started).
-pub(crate) async fn fail_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
-    let r = rn.engine().fail_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
-    settle(rn, &key.run, "fail", r).await;
-}
-
-/// [`fail_from`] with no attempt after this one, whatever the station's retries say.
-pub(crate) async fn fail_for_good_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
-    let r = rn.engine().fail_for_good_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
+    let r = rn.engine().fail(&key.run, &key.station, &key.task, token, error, dispatcher()).await;
     settle(rn, &key.run, "fail", r).await;
 }
 
@@ -344,6 +346,7 @@ mod tests {
             skill_digest: None,
             rules: vec![],
             permissions: vec![],
+            writes: None,
             item: None,
             output_schema: None,
             protocol: None,

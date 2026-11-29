@@ -272,6 +272,30 @@ fn children_only_with_subflow() {
 }
 
 #[test]
+fn children_require_and_a_result_are_checked() {
+    assert_problem(
+        "name: x\nstations: [{id: a, executor: {kind: subflow, flow: x}, exit: [{kind: children, require: 2}]}]",
+        "only 1 task",
+    );
+    assert_problem(
+        "name: x\nstations: [{id: a, executor: {kind: subflow, flow: x}, exit: [{kind: children, require: 0}]}]",
+        "at least 1",
+    );
+    assert_problem(
+        "name: x\nresult: {from: '${item.k}'}\nstations: [{id: a, exit: [{kind: confirm}]}]",
+        "a result may refer to",
+    );
+    assert_problem(
+        "name: x\nresult: {from: '${stations.b.output}'}\nstations: [{id: a, exit: [{kind: confirm}]}]",
+        "no station b",
+    );
+    assert_problem(
+        "name: x\nresult: {from: 1, schema: {type: 12}}\nstations: [{id: a, exit: [{kind: confirm}]}]",
+        "result.schema is not a valid JSON Schema",
+    );
+}
+
+#[test]
 fn session_tasks_need_skill_and_scene() {
     assert_problem(
         "name: x\nstations: [{id: a, executor: {kind: session, scene: harnix}, exit: [{kind: confirm}]}]",
@@ -379,24 +403,6 @@ fn rework_limit_is_bounded() {
 }
 
 #[test]
-fn token_budgets_are_bounded_and_only_for_work_that_spends_tokens() {
-    let flow = |head: &str, station: &str| format!("name: x\n{head}stations: [{{id: a, {station}exit: [{{kind: output}}], output: {{type: object}}}}]");
-    let session = "executor: {kind: session, scene: harnix}, skill: analyze, ";
-    let ok = flow("token_budget: 2000000\n", &format!("{session}token_budget: 300000, "));
-    assert!(problems(&ok).is_empty(), "{:#?}", problems(&ok));
-    let agent = flow("main: {scene: harnix}\n", "executor: {kind: agent}, skill: analyze, token_budget: 1, ");
-    assert!(problems(&agent).is_empty(), "{:#?}", problems(&agent));
-    assert_problem(&flow("token_budget: 0\n", session), "token_budget 0 must be between 1 and 1000000000");
-    assert_problem(&flow("token_budget: 1000000001\n", session), "token_budget 1000000001");
-    assert_problem(&flow("", &format!("{session}token_budget: 0, ")), "token_budget 0");
-    assert_problem(&flow("", "executor: {kind: program, step: work}, token_budget: 10, "), "token_budget only goes with session or sub-agent work");
-    assert_eq!(MAX_TOKEN_BUDGET, 1_000_000_000);
-    let def = definition_schema();
-    assert_eq!(def["properties"]["token_budget"]["minimum"], serde_json::json!(1));
-    assert_eq!(def["properties"]["token_budget"]["maximum"], serde_json::json!(MAX_TOKEN_BUDGET));
-}
-
-#[test]
 fn guard_and_output_dir_are_checked() {
     let ok = "name: x\nguard: strict\ninputs: {m: {schema: {type: string}, default: a}}\noutput_dir: 'out/${inputs.m}/${date}${seq}'\nstations: [{id: a, permissions: [{effect: allow, tools: [Write], paths: ['${output_dir}/**']}], exit: [{kind: confirm}]}]";
     assert!(problems(ok).is_empty(), "{:#?}", problems(ok));
@@ -478,8 +484,6 @@ fn parts_are_checked_on_their_own() {
     assert!(problems(PartKind::Gate, "t", "{name: t, kind: command, command: make test}").contains("not turned on"));
     let on = packs().command_gates();
     assert!(part_problems(PartKind::Gate, "t", "{name: t, kind: command, command: make test}", &on).is_empty());
-    assert!(part_problems(PartKind::Gate, "t", "{name: t, kind: command, command: make, timeout_seconds: 600}", &on).is_empty());
-    assert!(part_problems(PartKind::Gate, "t", "{name: t, kind: command, command: make, timeout_seconds: 601}", &on).join("; ").contains("between 1 and 600"));
     assert!(problems(PartKind::Gate, "t", "{name: t, kind: command, command: make, tool: count}").contains("go with a tool gate"));
     assert!(problems(PartKind::Gate, "nope", "{name: nope, kind: host}").contains("no check named nope"));
     assert_eq!(problems(PartKind::Gate, "lint", "{name: lint, kind: host}"), "");

@@ -9,7 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::def::FlowDef;
+use super::def::{FlowDef, Pace};
 use super::parts::Pinned;
 
 /// Whoever did something. The kernel records it and never interprets it.
@@ -165,6 +165,77 @@ pub struct TaskRec {
     /// (xops-04 §3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asking: Option<AskRec>,
+    /// Who handed the output in, and as what (docs/design/flows.md §6.4, in Conix).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<DeliveryRec>,
+    /// Its station's `task_exit` gates on its latest hand-in: waiting, taken, or sent back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_exit: Option<TaskExitRec>,
+}
+
+/// A hand-in judged by its station's `task_exit` gates. While they run the task stays claimed (its
+/// lease does not run out: the wait is the flow's, not the worker's) and the output waits here;
+/// taken, it becomes the task's output; sent back, it stays here with what was found.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TaskExitRec {
+    /// Which hand-in of the task's this is (from 1): a result for another one is not this one's.
+    pub seq: u32,
+    /// `wait` while a gate runs; `pass` taken; `fail` or `error` sent back.
+    pub status: CheckStatus,
+    /// One per `task_exit` condition, `cond` its index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<CheckRec>,
+    /// What was handed in, until it is taken.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub output: Value,
+    pub by: Actor,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentDelivery>,
+}
+
+impl TaskExitRec {
+    /// What did not pass, in one piece, for the task sent back to fix it.
+    pub fn explain(&self) -> String {
+        self.checks
+            .iter()
+            .filter(|c| matches!(c.status, CheckStatus::Fail | CheckStatus::Error))
+            .map(|c| format!("{}: {}", c.label, c.explain()))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
+/// How a task's output came in: who handed it in, when, as which kind of executor — and for a
+/// sub-agent task, the sub-agent's own task it came from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DeliveryRec {
+    pub by: Actor,
+    pub at: u64,
+    /// The executor's kind (`session`, `agent`, `program`, `external`, `subflow`).
+    pub executor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentDelivery>,
+}
+
+/// The sub-agent task a sub-agent station's output came from, as the host saw it end.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct AgentDelivery {
+    /// The engine's task id.
+    pub task: String,
+    /// Its own session (the sub-agent's side chain), when the host knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// How it ended, as the host says (`done`…); `unknown` when the host cannot tell.
+    pub status: String,
+    /// Whether the host could check it: a host that cannot is taken at its word.
+    pub verified: bool,
+    #[serde(default, skip_serializing_if = "Usage::is_empty")]
+    pub usage: Usage,
 }
 
 /// A call held for a person (xops-04 §3).
@@ -193,7 +264,14 @@ impl TaskRec {
             ended_at: None,
             usage: Usage::default(),
             asking: None,
+            delivery: None,
+            task_exit: None,
         }
+    }
+
+    /// A hand-in of it is still being judged by its station's `task_exit`.
+    pub fn checking(&self) -> bool {
+        self.status == TaskStatus::Claimed && self.task_exit.as_ref().is_some_and(|x| x.status == CheckStatus::Wait)
     }
 
     /// Ready or claimed: still to be done.
@@ -203,7 +281,7 @@ impl TaskRec {
 }
 
 /// Tokens a model spent, summed over turns (`turn_complete.usage`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Usage {
@@ -215,6 +293,46 @@ pub struct Usage {
     pub cache_creation_input_tokens: u64,
     /// How many turns were counted.
     pub turns: u64,
+    /// Of these, what each model the calls actually went to spent (the engine's `served`, after
+    /// routing): a session's turn is the session's own calls and its sub-agents', often on other
+    /// models, and a provider out of quota hands the call to the next. What no call names — side
+    /// calls (compaction, memory), a sub-agent still running when the turn ended — is the rest:
+    /// the sum here can be less than the whole, never more.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_model: BTreeMap<String, Tokens>,
+}
+
+/// One model's tokens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(default)]
+pub struct Tokens {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_read_input_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_creation_input_tokens: u64,
+}
+
+impl Tokens {
+    /// One call's usage, from the engine's `usage` object; missing fields count 0.
+    pub fn of(v: &Value) -> Self {
+        let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
+        Self {
+            input_tokens: n("input_tokens"),
+            output_tokens: n("output_tokens"),
+            cache_read_input_tokens: n("cache_read_input_tokens"),
+            cache_creation_input_tokens: n("cache_creation_input_tokens"),
+        }
+    }
+
+    pub fn add(&mut self, o: &Tokens) {
+        self.input_tokens += o.input_tokens;
+        self.output_tokens += o.output_tokens;
+        self.cache_read_input_tokens += o.cache_read_input_tokens;
+        self.cache_creation_input_tokens += o.cache_creation_input_tokens;
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -231,6 +349,7 @@ impl Usage {
             cache_read_input_tokens: n("cache_read_input_tokens"),
             cache_creation_input_tokens: n("cache_creation_input_tokens"),
             turns: 1,
+            by_model: BTreeMap::new(),
         }
     }
 
@@ -240,6 +359,9 @@ impl Usage {
         self.cache_read_input_tokens += o.cache_read_input_tokens;
         self.cache_creation_input_tokens += o.cache_creation_input_tokens;
         self.turns += o.turns;
+        for (m, t) in &o.by_model {
+            self.by_model.entry(m.clone()).or_default().add(t);
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -253,12 +375,6 @@ impl Usage {
             + self.cache_read_input_tokens
             + self.cache_creation_input_tokens
     }
-
-    /// What a token budget counts, as the engine counts its own: input, what was written to the
-    /// cache, and output — what was read from the cache is not.
-    pub fn budgeted(&self) -> u64 {
-        self.input_tokens + self.cache_creation_input_tokens + self.output_tokens
-    }
 }
 
 /// A pause: who asked and when (xops-03 §3).
@@ -269,18 +385,104 @@ pub struct PauseRec {
     pub at: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CheckStatus {
     Pass,
     Fail,
     /// Not decided yet: a gate running, a confirmation or children outstanding.
+    #[default]
     Wait,
+    /// A gate that did not get to a conclusion (a timeout, a script that threw, a path out of
+    /// bounds): the station is unmet, but it is not reworked automatically — no session can fix
+    /// a gate. Running the gates again is a person's (`Engine::rerun_gates`).
+    Error,
+}
+
+/// A gate's conclusion (docs/design/flows.md §3, in Conix).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum GateVerdict {
+    Pass,
+    Fail,
+    Error,
+}
+
+impl GateVerdict {
+    pub fn status(self) -> CheckStatus {
+        match self {
+            Self::Pass => CheckStatus::Pass,
+            Self::Fail => CheckStatus::Fail,
+            Self::Error => CheckStatus::Error,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    #[default]
+    Error,
+    Warn,
+}
+
+/// One thing a gate found wrong.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Finding {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rule: String,
+    #[serde(default)]
+    pub severity: Severity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    pub message: String,
+}
+
+impl Finding {
+    pub fn new(rule: impl Into<String>, message: impl Into<String>) -> Self {
+        Self { rule: rule.into(), severity: Severity::Error, path: None, line: None, message: message.into() }
+    }
+
+    pub fn at(mut self, path: impl Into<String>) -> Self {
+        self.path = Some(path.into());
+        self
+    }
+
+    pub fn line(mut self, line: u64) -> Self {
+        self.line = Some(line);
+        self
+    }
+
+    /// One line for people and for the session sent back to fix it.
+    pub fn line_text(&self) -> String {
+        let at = match (&self.path, self.line) {
+            (Some(p), Some(l)) => format!("{p}:{l}: "),
+            (Some(p), None) => format!("{p}: "),
+            _ => String::new(),
+        };
+        let warn = if self.severity == Severity::Warn { "warning: " } else { "" };
+        format!("{at}{warn}{}", self.message)
+    }
+}
+
+/// A file a gate's conclusion rests on, as it was when the gate read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Evidence {
+    /// Relative to the run's workspace.
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
 }
 
 /// The latest result of one exit condition (or of the tasks, `cond: None`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CheckRec {
     /// Index into the station's `exit`; `None` for the station's tasks themselves.
@@ -293,6 +495,86 @@ pub struct CheckRec {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
     pub at: u64,
+    /// A gate's findings, evidence and metrics (`GateResult`), kept with its conclusion.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<Finding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
+    pub metrics: serde_json::Map<String, Value>,
+    /// A gate's facts (`GateResult::facts`), what a later `when` reads.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
+    pub facts: serde_json::Map<String, Value>,
+    /// An exit with a `when`: whether it was required in this judgement, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<WhenRec>,
+}
+
+/// How an exit's `when` came out (in Conix: docs/design/flows.md §4.2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct WhenRec {
+    /// `true`: required — the value said so, or gave no definite answer (`why` says which);
+    /// `false`: not required, the value said so; absent: not known yet — the gate of this station it
+    /// reads is still running, so the exit waits with it and asks for nothing meanwhile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<bool>,
+    pub why: String,
+    /// The value read, when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub value: Option<Value>,
+}
+
+/// An exit its `when` made not required this round: kept on the station, so that an exit left out
+/// shows as left out, with what said so.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct NotRequiredRec {
+    /// Index into the station's `exit`.
+    pub cond: usize,
+    pub label: String,
+    pub round: u32,
+    pub when: super::def::ExitWhen,
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub value: Value,
+}
+
+impl CheckRec {
+    /// An exit whose `when` has not made it required (not known yet, or not required): a check
+    /// that stands for no judgement of the exit itself — nothing asked for, no result to wait for.
+    pub fn held_by_when(&self) -> bool {
+        self.when.as_ref().is_some_and(|w| w.required != Some(true))
+    }
+}
+
+/// How many findings an explanation spells out; the rest are counted.
+const FINDINGS_SHOWN: usize = 10;
+
+impl CheckRec {
+    /// What is wrong, in one piece: the detail, then the findings (a few, the rest counted).
+    /// What a person reads in the station, and what a session sent back to fix it is told.
+    pub fn explain(&self) -> String {
+        let mut parts = vec![];
+        if !self.detail.is_empty() {
+            parts.push(self.detail.clone());
+        }
+        parts.extend(self.findings.iter().take(FINDINGS_SHOWN).map(Finding::line_text));
+        if self.findings.len() > FINDINGS_SHOWN {
+            parts.push(format!("{} more", self.findings.len() - FINDINGS_SHOWN));
+        }
+        // A conditional exit says why it is there: most of all when no definite answer made it so.
+        if let Some(w) = self.when.as_ref().filter(|w| w.required == Some(true)) {
+            parts.push(format!("required: {}", w.why));
+        }
+        if parts.is_empty() {
+            self.label.clone()
+        } else {
+            parts.join("; ")
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -304,6 +586,38 @@ pub struct ConfirmRec {
     pub pass: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// How it was decided: `person` (absent) or `mcp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<super::def::ConfirmVia>,
+    /// The outside request it was decided in: its link, else its id.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// The `confirm` exit it is a vote for, when it is one exit's alone (an outside approval's);
+    /// `None` counts for every `confirm` exit of the station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cond: Option<usize>,
+    /// On the vote that passed the exit: what was approved, path (relative to the workspace) →
+    /// sha256, as it was then. `None` until recorded; empty when the exit binds no file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binds: Option<BTreeMap<String, String>>,
+}
+
+/// A confirmation asked of an outside approval system (`via: mcp`): what the request gave back,
+/// so that a restart polls the same request and does not open another.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ApprovalRec {
+    /// Index into the station's `exit`.
+    pub cond: usize,
+    pub round: u32,
+    pub requested_at: u64,
+    /// The request tool's result.
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub request: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polled_at: Option<u64>,
 }
 
 /// A station passed by force: who, why, and what was not met at the time.
@@ -339,6 +653,9 @@ pub struct StationRec {
     pub tasks: Vec<TaskRec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<CheckRec>,
+    /// The exits its latest judgement found not required (`when`), with what said so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_required: Vec<NotRequiredRec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub confirms: Vec<ConfirmRec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,6 +667,48 @@ pub struct StationRec {
     /// Tokens of tasks a later round no longer has (a skip, other items), still spent.
     #[serde(default, skip_serializing_if = "Usage::is_empty")]
     pub spent: Usage,
+    /// Why this round started over, when a rework started it: what the session doing it again is
+    /// told first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reworked: Option<ReworkRec>,
+    /// The outside approvals asked for (`via: mcp` confirmations).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<ApprovalRec>,
+    /// Where its subflow tasks in worktrees of their own branched from (`runner/fork.rs`): the
+    /// fork commit of the round, made once for every child of that round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<ForkPoint>,
+}
+
+/// The commit a station's children in worktrees of their own branch from: everything the
+/// parent's worktree held when the first of them was dispatched in `round`, committed on the
+/// parent's branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ForkPoint {
+    pub round: u32,
+    pub commit: String,
+    pub at: u64,
+    /// The id taken for the child of each task that forks this round, task by task, when the
+    /// commit was made: its worktree is `<worktrees_root>/<id>`, known before it is made, so the
+    /// children forked first are kept from reading the ones forked after (`ForkRec::siblings`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub children: BTreeMap<String, String>,
+}
+
+/// A round started by a rework: by whom, why, and — sent back by a station left unmet — what
+/// was not met there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ReworkRec {
+    pub by: Actor,
+    pub at: u64,
+    pub reason: String,
+    /// The station whose unmet checks sent it back (`on_unmet`); `None` for a rework asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmet: Vec<CheckRec>,
 }
 
 impl StationRec {
@@ -363,11 +722,15 @@ impl StationRec {
             rule_digest: BTreeMap::new(),
             tasks: vec![],
             checks: vec![],
+            not_required: vec![],
             confirms: vec![],
             forced: None,
             entered_at: None,
             left_at: None,
             spent: Usage::default(),
+            reworked: None,
+            approvals: vec![],
+            fork: None,
         }
     }
 
@@ -393,7 +756,7 @@ impl StationRec {
 
     /// Its tasks' usage, and what tasks gone from it spent.
     pub fn usage(&self) -> Usage {
-        let mut u = self.spent;
+        let mut u = self.spent.clone();
         for t in &self.tasks {
             u.add(&t.usage);
         }
@@ -487,6 +850,10 @@ pub struct RunRecord {
     /// directory), resolved from its template when the run was started; `${output_dir}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_dir: Option<String>,
+    /// Its bundle's data directory (in Conix: docs/design/layout.md §3), absolute: where the
+    /// bundle's commands keep what lasts beyond a run, and its archive; `${data_dir}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_dir: Option<String>,
     /// How it came to be started.
     #[serde(default)]
     pub trigger: Trigger,
@@ -498,22 +865,135 @@ pub struct RunRecord {
     /// start, and what became of it once the run was over. A child run holds its parent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeRec>,
-    /// Set once someone asked for the run to be deleted (`Engine::mark_deleted`): what it left is
-    /// being taken away, and nothing else is done with it; the record goes last.
+    /// The commit the run's workspace stood at when it started (its worktree's `HEAD`, else the
+    /// project's): what `${base_commit}` and `flow.git` measure changes against. A record, not a
+    /// lookup, because the branch moves on while the run goes. Absent: the project is no git
+    /// repository (or the run has no project). A child run holds its parent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deleting: Option<DeleteRec>,
-    /// When the run was paused for reaching its flow's `token_budget`: it is paused for that
-    /// once, and goes on when resumed.
+    pub base_commit: Option<String>,
+    /// Started from a governed flow (`Packs::governed`): it cannot be forced past a station.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub governed: bool,
+    /// Where the run was archived and the digest of the archive's `record.json` then. Written by
+    /// the library, so a `record.json` edited afterwards no longer matches (`archive::verify`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget_paused_at: Option<u64>,
+    pub archive: Option<ArchiveRef>,
+    /// How it goes from station to station: `step` holds every station on entry.
+    #[serde(default, skip_serializing_if = "Pace::is_auto")]
+    pub pace: Pace,
+    /// How its flow was chosen, when it was started by name (a child run's is its parent's word).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routed: Option<RoutedRec>,
+    /// Each switch to another flow of its bundle, oldest first (`Engine::switch`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switched: Vec<SwitchRec>,
+    /// What its stations' sessions proposed (a rework, a cancel) for a person to decide, oldest
+    /// first (`Engine::propose`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposals: Vec<ProposalRec>,
 }
 
-/// Who asked for a run to be deleted, and when.
+/// How a run's flow was chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RoutedBy {
+    /// The start named the flow.
+    Named,
+    /// The start named its bundle, and the bundle's `start.route` took the first flow that
+    /// accepts the inputs.
+    Route,
+    /// As `route`, with inputs a model judged by the bundle's `start.triage` skill.
+    Triage,
+}
+
+/// How a run's flow was chosen, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct DeleteRec {
+pub struct RoutedRec {
+    pub by: RoutedBy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// A run switched to another flow of its bundle before its first station passed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SwitchRec {
+    pub from: String,
+    pub to: String,
     pub by: Actor,
     pub at: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalKind {
+    Rework,
+    Cancel,
+}
+
+impl ProposalKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rework => "rework",
+            Self::Cancel => "cancel",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalStatus {
+    /// Waiting for a person.
+    Open,
+    /// Done as proposed: the rework went to `to` (or the run was cancelled).
+    Accepted,
+    /// Not taken: a person said no, or the station moved on without it.
+    Dismissed,
+}
+
+/// What a station's session proposed for a person to decide.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ProposalRec {
+    /// `p1`, `p2`, … within the run.
+    pub id: String,
+    pub station: String,
+    pub round: u32,
+    pub task: String,
+    pub kind: ProposalKind,
+    /// With `rework`: the station to go back to, one of the proposing station's rework points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    pub reason: String,
+    pub by: Actor,
+    pub at: u64,
+    pub status: ProposalStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<Actor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<u64>,
+}
+
+impl ProposalRec {
+    pub fn is_open(&self) -> bool {
+        self.status == ProposalStatus::Open
+    }
+}
+
+/// An archive as the ledger records it (in Conix: docs/design/layout.md §3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ArchiveRef {
+    /// The archive directory, relative to the project (the worktree's place in it, for a run that
+    /// worked in a worktree); absolute when it is under neither.
+    pub dir: String,
+    /// sha256 of its `record.json` as written.
+    pub record_sha256: String,
 }
 
 /// A run's worktree of its project (`docs/glossary.md`, 项目任务): outside the project, in the
@@ -535,6 +1015,32 @@ pub struct WorktreeRec {
     /// What became of it, once someone decided; absent while nobody has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<WorktreeOutcome>,
+    /// A child run's worktree of its own: what it forked from and merges back into. Absent for a
+    /// run's own worktree, and for a child holding its parent's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<ForkRec>,
+}
+
+/// Where a child run's worktree came from (`executor: {kind: subflow, workspace: worktree}`):
+/// made from its parent's fork commit (its `base`), merged back into its parent's branch in its
+/// parent's worktree when it delivers — by the runner, with no person to decide.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ForkRec {
+    /// The parent's worktree, absolute: what the child's sessions are kept from reading.
+    pub parent_path: String,
+    /// The parent's branch: what the child merges into.
+    pub parent_branch: String,
+    /// The parent's output directory as this worktree holds it, as of the fork:
+    /// `${parent.output_dir}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_output_dir: Option<String>,
+    /// The worktrees of its siblings, absolute, fixed when it forked: those its station's round
+    /// took ids for (`ForkPoint::children`, made yet or not) and those of its siblings still going
+    /// then. Kept from reading with its parent's. `None` in a record from before it was kept: the
+    /// siblings are then looked up as the session opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub siblings: Option<Vec<String>>,
 }
 
 impl WorktreeRec {
@@ -693,7 +1199,7 @@ impl RunRecord {
 
     /// Every task's usage and the main session's other turns.
     pub fn usage(&self) -> Usage {
-        let mut u = self.usage_other;
+        let mut u = self.usage_other.clone();
         for s in self.stations.values() {
             u.add(&s.usage());
         }
@@ -819,14 +1325,20 @@ impl RunRecord {
             .collect()
     }
 
-    /// The earliest expiry among claimed tasks' leases.
+    /// The earliest expiry among claimed tasks' leases and confirmations' timeouts.
     pub fn next_expiry(&self) -> Option<u64> {
-        self.stations
+        let leases = self
+            .stations
             .values()
             .flat_map(|s| &s.tasks)
-            .filter(|t| t.status == TaskStatus::Claimed)
-            .filter_map(|t| t.lease.as_ref().map(|l| l.until))
-            .min()
+            .filter(|t| t.status == TaskStatus::Claimed && !t.checking())
+            .filter_map(|t| t.lease.as_ref().map(|l| l.until));
+        let confirms = self
+            .stations
+            .iter()
+            .filter(|(_, s)| s.status == StationStatus::Working)
+            .filter_map(|(id, _)| super::txn::confirm_due(self, id));
+        leases.chain(confirms).min()
     }
 
     pub fn summary(&self) -> RunSummary {
@@ -851,17 +1363,7 @@ impl RunRecord {
             trigger: self.trigger.clone(),
             shown_in: self.shown_in.clone(),
             worktree: self.worktree.clone(),
-            deleting: self.deleting.is_some(),
-            sessions: self.sessions(),
         }
-    }
-
-    /// [`RunSummary::sessions`].
-    pub fn sessions(&self) -> Vec<String> {
-        let keyed = self.session_keys.values().map(|b| b.id.as_str());
-        let tasks = self.stations.values().flat_map(|s| &s.tasks).filter_map(|t| t.session.as_deref());
-        let all: std::collections::BTreeSet<&str> = keyed.chain(tasks).filter(|s| !s.is_empty()).collect();
-        all.into_iter().map(String::from).collect()
     }
 }
 
@@ -911,45 +1413,6 @@ pub struct History {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub detail: Value,
-    /// The turn it came from, of the session serving the task (the run's main session for a task
-    /// worked there), when the host said: with that session's id, the key a ledger of turns is
-    /// read by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn: Option<String>,
-    /// The host's task of the sub-agent it started for the entry's task (`SessionHost::start_agent`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_task: Option<String>,
-    /// That sub-agent's own session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_session: Option<String>,
-}
-
-/// What a step of a run came from, as the host names it, written into its history
-/// ([`History::turn`], [`History::agent_task`], [`History::agent_session`]). Opaque to the kernel.
-/// The turn goes on every entry of the run the step is about; the sub-agent only on those of its
-/// task.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Correlation {
-    pub turn: Option<String>,
-    pub agent_task: Option<String>,
-    pub agent_session: Option<String>,
-}
-
-impl Correlation {
-    /// A step that came from a session's turn.
-    pub fn turn(turn: impl Into<String>) -> Self {
-        Self { turn: Some(turn.into()), ..Self::default() }
-    }
-
-    /// A step that came from the sub-agent the host started for a task, under its task id there,
-    /// with its own session when known.
-    pub fn agent(task: impl Into<String>, session: Option<String>) -> Self {
-        Self { agent_task: Some(task.into()), agent_session: session, ..Self::default() }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.turn.is_none() && self.agent_task.is_none() && self.agent_session.is_none()
-    }
 }
 
 /// A run for a list.
@@ -997,15 +1460,6 @@ pub struct RunSummary {
     /// Its worktree, branch and what became of them (`RunRecord::worktree`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeRec>,
-    /// Being deleted (`RunRecord::deleting`): what it left is being taken away. A list leaves it
-    /// out unless asked ([`RunQuery::deleting`]).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub deleting: bool,
-    /// The sessions its record names, sorted: those its session keys are bound to (its main
-    /// session among them) and each task's (a sub-agent the host started is its task's). What a
-    /// ledger of turns and tasks is read by for the run.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sessions: Vec<String>,
 }
 
 /// Which runs to list. Every field set must match.
@@ -1020,13 +1474,6 @@ pub struct RunQuery {
     pub parent: Option<String>,
     /// Runs of this project (`project_root`, as the run was given it; a trailing `/` aside).
     pub project: Option<String>,
-    /// Runs that ended before this instant (epoch ms): finished or cancelled earlier. A run that
-    /// has not ended does not match.
-    pub ended_before: Option<u64>,
-    /// Runs being deleted, instead of the others: a list leaves them out unless this says so —
-    /// for a host taking up a deletion that did not finish.
-    #[cfg_attr(feature = "ts", ts(optional = nullable))]
-    pub deleting: bool,
     /// The newest `limit` runs.
     pub limit: Option<usize>,
 }
@@ -1045,10 +1492,6 @@ impl RunQuery {
                     .as_deref()
                     .is_some_and(|r| same_root(r, p))
             })
-            && self
-                .ended_before
-                .is_none_or(|t| s.finished_at.is_some_and(|f| f < t))
-            && self.deleting == s.deleting
     }
 
     /// Filter, order newest first, and cut to `limit` — what a store returns.
@@ -1088,6 +1531,24 @@ pub struct RunView {
     /// What the run is doing (`RunRecord::phase`, xops-03 §3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<Phase>,
+    /// Station id → how each of its `confirm` exits stands this round ("1 of 2 approvals").
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub votes: BTreeMap<String, Vec<Votes>>,
+    /// The proposals still waiting for a person (every one, decided or not, is in the record).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposals: Vec<ProposalRec>,
+}
+
+/// How one `confirm` exit's votes stand in the station's current round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Votes {
+    /// Index into the station's `exit`.
+    pub cond: usize,
+    pub approvals: u32,
+    pub rejections: u32,
+    /// Approvals needed.
+    pub min: u32,
 }
 
 impl RunView {

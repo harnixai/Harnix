@@ -16,9 +16,9 @@ use super::def::{Executor, FlowDef, TaskSpec, Work};
 use super::engine::{Engine, MAX_FOREACH_ITEMS, MAX_LEASE_MS, MAX_SUBFLOW_DEPTH};
 use super::host::{ChangeSet, Event, Outcome, WorkItem};
 use super::parts::{GateKind, Pinned};
-use super::refs::{asserts_fail, context_in, resolve, resolve_str, station_output};
+use super::refs::{asserts_fail, context_in, resolve, station_output};
 use super::run::{
-    Actor, CheckRec, CheckStatus, Correlation, History, Lease, ParentRef, RunRecord, RunStatus, StationRec,
+    Actor, CheckRec, CheckStatus, History, Lease, ParentRef, RunRecord, RunStatus, StationRec,
     StationStatus, TaskRec, TaskStatus, Trigger, Workspace,
 };
 use super::validate::validate;
@@ -35,6 +35,8 @@ pub(crate) enum Cross {
         flow: String,
         subject: String,
         inputs: Value,
+        /// A child in a worktree of its own: the id the runner made it under, and where it works.
+        own: Option<Box<super::fork::Own>>,
     },
     ChildDone {
         child: String,
@@ -57,15 +59,6 @@ pub(crate) struct Fx {
     pub judge: BTreeSet<(String, String)>,
     pub advance: BTreeSet<String>,
     pub cross: VecDeque<Cross>,
-    /// What the operation came from, for the history of the run and task it is about.
-    pub keyed: Option<Keyed>,
-}
-
-/// An operation's [`Correlation`], with the run (and task) it is about.
-pub(crate) struct Keyed {
-    pub run: String,
-    pub task: Option<(String, String)>,
-    pub keys: Correlation,
 }
 
 struct Slot {
@@ -79,8 +72,6 @@ pub(crate) struct Txn<'e> {
     pub by: Actor,
     slots: BTreeMap<String, Slot>,
     pub fx: Fx,
-    /// Whether a run being deleted may be loaded: only marking runs deleted does.
-    pub deleting: bool,
 }
 
 impl<'e> Txn<'e> {
@@ -97,20 +88,7 @@ impl<'e> Txn<'e> {
                 judge: BTreeSet::new(),
                 advance: BTreeSet::new(),
                 cross: VecDeque::new(),
-                keyed: None,
             },
-            deleting: false,
-        }
-    }
-
-    /// Write `keys` into the history this operation leaves for `run` (and the task's).
-    pub fn keyed(&mut self, run: &str, task: Option<(&str, &str)>, keys: &Correlation) {
-        if !keys.is_empty() {
-            self.fx.keyed = Some(Keyed {
-                run: run.to_string(),
-                task: task.map(|(s, t)| (s.to_string(), t.to_string())),
-                keys: keys.clone(),
-            });
         }
     }
 
@@ -124,10 +102,6 @@ impl<'e> Txn<'e> {
             .load(id)
             .await?
             .ok_or_else(|| FlowError::NotFound(format!("run {id}")))?;
-        // A run being deleted is done with: nothing more happens to it.
-        if rec.deleting.is_some() && !self.deleting {
-            return Err(FlowError::Invalid(format!("run {id} is being deleted")));
-        }
         self.slots.insert(
             id.to_string(),
             Slot {
@@ -140,6 +114,12 @@ impl<'e> Txn<'e> {
 
     pub fn get(&self, id: &str) -> &RunRecord {
         &self.slots[id].rec
+    }
+
+    /// A loaded run's record itself: for a change the state machine cannot make, since it reads
+    /// the definition once (a switch to another flow).
+    pub fn get_mut(&mut self, id: &str) -> &mut RunRecord {
+        &mut self.slots.get_mut(id).expect("run loaded").rec
     }
 
     pub fn insert_new(&mut self, rec: RunRecord) {
@@ -179,7 +159,8 @@ impl<'e> Txn<'e> {
                 flow,
                 subject,
                 inputs,
-            } => self.spawn(parent, token, flow, subject, inputs).await,
+                own,
+            } => self.spawn(parent, token, flow, subject, inputs, own).await,
             Cross::ChildDone {
                 child,
                 parent,
@@ -198,7 +179,7 @@ impl<'e> Txn<'e> {
                     let mut m = self.m(&parent.run);
                     m.by = Actor::flow("dispatch");
                     match result {
-                        Ok(out) => m.task_submitted(&parent.station, &parent.task, out),
+                        Ok(out) => m.hand_in(&parent.station, &parent.task, out, None).await,
                         Err(e) => m.task_failed(&parent.station, &parent.task, e),
                     }
                     self.fx.advance.insert(parent.run);
@@ -222,6 +203,7 @@ impl<'e> Txn<'e> {
         flow: String,
         subject: String,
         inputs: Value,
+        own: Option<Box<super::fork::Own>>,
     ) -> Result<()> {
         self.load(&parent.run).await?;
         let waiting = self
@@ -265,12 +247,24 @@ impl<'e> Txn<'e> {
                             .join("; ")
                     ))
                 } else {
-                    match apply_inputs(&def, &inputs) {
+                    // A child of its parent's bundle goes by the settings its parent started under: one
+                    // piece of work, one set of rules, whatever the file says by the time it starts.
+                    let up = self.get(&parent.run);
+                    let given = if up.def.bundle == def.bundle { up.parts.settings.clone() } else { None };
+                    let settings = super::engine::pinned_settings(&def, packs.as_ref(), given).map_err(|e| match e {
+                        super::FlowError::Invalid(m) => m,
+                        e => e.to_string(),
+                    });
+                    match apply_inputs(&def, &inputs).and_then(|i| settings.map(|s| (i, s))) {
                         Err(e) => Err(e),
-                        Ok(inputs) => {
-                            let id = self.eng.store.alloc_id(&flow).await?;
+                        Ok((inputs, settings)) => {
+                            let id = match &own {
+                                Some(o) => o.id.clone(),
+                                None => self.eng.store.alloc_id(&super::engine::id_base(&flow)).await?,
+                            };
                             let title = format!("{} / {}", parent.run, parent.task);
-                            let parts = super::parts::pin(&def, packs.as_ref());
+                            let mut parts = super::parts::pin(&def, packs.as_ref());
+                            parts.settings = settings;
                             let mut child = new_record(
                                 id,
                                 def,
@@ -288,7 +282,13 @@ impl<'e> Txn<'e> {
                             child.project_root = up.project_root.clone();
                             child.workspace = up.workspace;
                             child.output_dir = up.output_dir.clone();
+                            child.data_dir = up.data_dir.clone();
                             child.worktree = up.worktree.clone();
+                            child.base_commit = up.base_commit.clone();
+                            child.pace = super::route::pace_of(&child.def, packs.as_ref(), None);
+                            if let Some(o) = &own {
+                                o.apply(&mut child);
+                            }
                             Ok(child)
                         }
                     }
@@ -389,9 +389,15 @@ pub(crate) fn new_record(
         project_root: None,
         workspace: Workspace::Scratch,
         output_dir: None,
+        data_dir: None,
         worktree: None,
-        deleting: None,
-        budget_paused_at: None,
+        base_commit: None,
+        governed: false,
+        archive: None,
+        pace: Default::default(),
+        routed: None,
+        switched: vec![],
+        proposals: vec![],
         def,
     }
 }
@@ -454,7 +460,7 @@ pub(crate) fn check_output(
 
 /// Task ids for foreach items: the items themselves (strings, or an object's `id`/`name`)
 /// when they are all present and distinct, otherwise positions `0`, `1`, ….
-fn item_ids(items: &[Value]) -> Vec<String> {
+pub(super) fn item_ids(items: &[Value]) -> Vec<String> {
     let key = |v: &Value| match v {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
@@ -476,7 +482,7 @@ fn item_ids(items: &[Value]) -> Vec<String> {
 }
 
 /// Why a `foreach` list did not resolve.
-fn foreach_problem(items: &str, got: &Value) -> String {
+pub(super) fn foreach_problem(items: &str, got: &Value) -> String {
     match got {
         Value::Array(list) => format!(
             "{items} has {} items; a station fans out to at most {MAX_FOREACH_ITEMS}",
@@ -536,35 +542,16 @@ impl<'a> M<'a> {
     }
 
     pub fn log(&mut self, op: &str, station: Option<&str>, task: Option<&str>, detail: Value) {
-        let by = self.by.clone();
-        self.log_by(by, op, station, task, detail);
-    }
-
-    /// [`M::log`], for a step taken by someone other than whoever the transaction is for:
-    /// the flow's budget pausing a run as a turn's tokens are counted, say.
-    pub fn log_by(&mut self, by: Actor, op: &str, station: Option<&str>, task: Option<&str>, detail: Value) {
         self.rec.seq += 1;
-        let (mut turn, mut agent_task, mut agent_session) = (None, None, None);
-        if let Some(k) = self.fx.keyed.as_ref().filter(|k| k.run == self.rec.id) {
-            turn = k.keys.turn.clone();
-            let own = k.task.as_ref().is_some_and(|(s, t)| station == Some(s.as_str()) && task == Some(t.as_str()));
-            if own {
-                agent_task = k.keys.agent_task.clone();
-                agent_session = k.keys.agent_session.clone();
-            }
-        }
         self.fx.history.push(History {
             run: self.rec.id.clone(),
             seq: self.rec.seq,
             at: self.fx.now,
-            by,
+            by: self.by.clone(),
             op: op.to_string(),
             station: station.map(String::from),
             task: task.map(String::from),
             detail,
-            turn,
-            agent_task,
-            agent_session,
         });
     }
 
@@ -681,7 +668,9 @@ impl<'a> M<'a> {
         r.entered_at = Some(now);
         r.left_at = None;
         r.checks.clear();
+        r.not_required.clear();
         r.forced = None;
+        r.reworked = None;
         let round = r.round;
         if let Some(why) = skip {
             r.status = StationStatus::Skipped;
@@ -715,7 +704,7 @@ impl<'a> M<'a> {
                 for n in names {
                     if let Some(t) = r.task_mut(n) {
                         // What it spent before stays spent.
-                        let usage = t.usage;
+                        let usage = std::mem::take(&mut t.usage);
                         *t = TaskRec::new(n.clone(), t.item.take());
                         t.usage = usage;
                     }
@@ -730,35 +719,10 @@ impl<'a> M<'a> {
                         .iter()
                         .map(|t| TaskRec::new(t.id.clone(), None))
                         .collect(),
-                    Work::Foreach { items, .. } => match resolve_str(items, &ctx) {
-                        Value::Array(list) if list.len() <= MAX_FOREACH_ITEMS => item_ids(&list)
-                            .into_iter()
-                            .zip(list)
-                            .map(|(id, v)| TaskRec::new(id, Some(v)))
-                            .collect(),
-                        other => {
-                            let r = self.st(sid);
-                            r.clear_tasks();
-                            r.status = StationStatus::Unmet;
-                            r.checks = vec![CheckRec {
-                                cond: None,
-                                kind: "foreach".into(),
-                                label: "foreach".into(),
-                                round,
-                                status: CheckStatus::Fail,
-                                detail: foreach_problem(items, &other),
-                                at: now,
-                            }];
-                            self.emit("station.entered", Some(sid), None, json!({"round": round}));
-                            self.emit("station.unmet", Some(sid), None, json!({"round": round}));
-                            self.log(
-                                "enter",
-                                Some(sid),
-                                None,
-                                json!({"round": round, "error": "foreach"}),
-                            );
-                            return;
-                        }
+                    // Resolved now, or worked out by a script; `None`: left unmet (`items.rs`).
+                    Work::Foreach { items, .. } => match self.foreach_entered(sid, items, &ctx, round) {
+                        Some(tasks) => tasks,
+                        None => return,
                     },
                 };
                 let ids = tasks.iter().map(|t| t.id.clone()).collect();
@@ -776,8 +740,10 @@ impl<'a> M<'a> {
             }
         };
 
+        // A run stepped through holds every station as `hold` holds one.
+        let hold = st.hold || self.rec.pace == super::def::Pace::Step;
         let r = self.st(sid);
-        r.status = if st.hold {
+        r.status = if hold {
             StationStatus::Held
         } else {
             StationStatus::Working
@@ -786,7 +752,7 @@ impl<'a> M<'a> {
         let data = json!({"round": round, "tasks": fresh});
         self.emit("station.entered", Some(sid), None, data.clone());
         self.log("enter", Some(sid), None, data);
-        if st.hold {
+        if hold {
             self.emit("station.held", Some(sid), None, json!({"round": round}));
         }
         for t in &fresh {
@@ -794,7 +760,7 @@ impl<'a> M<'a> {
         }
         // Paused (a rework while paused): nothing is judged or dispatched here until the run
         // resumes — a station with no tasks would run its gates now (review).
-        if !st.hold && self.rec.paused.is_none() {
+        if !hold && self.rec.paused.is_none() {
             if empty {
                 self.judge_later(sid);
             }
@@ -811,6 +777,8 @@ impl<'a> M<'a> {
         let Some(st) = self.def.station(sid).cloned() else {
             return;
         };
+        // An item after one that failed for good cannot start (`items.rs`).
+        self.fail_unreachable(sid);
         let Some(r) = self.rec.stations.get(sid) else {
             return;
         };
@@ -832,7 +800,7 @@ impl<'a> M<'a> {
         let ready: Vec<String> = r
             .tasks
             .iter()
-            .filter(|t| t.status == TaskStatus::Ready)
+            .filter(|t| t.status == TaskStatus::Ready && !super::items::waits(r, t))
             .map(|t| t.id.clone())
             .collect();
         for tid in ready {
@@ -844,10 +812,12 @@ impl<'a> M<'a> {
             };
             match &spec.executor {
                 Executor::External { .. } => continue,
-                Executor::Session { .. } | Executor::Agent { .. } | Executor::Program { .. } => {
+                Executor::Session { .. } | Executor::Agent { .. } | Executor::Program { .. } | Executor::Command { .. } => {
                     self.claim_push(sid, &tid, &spec)
                 }
-                Executor::Subflow { flow, inputs } => self.claim_subflow(sid, &tid, flow, inputs),
+                Executor::Subflow { flow, inputs, workspace } => {
+                    self.claim_subflow(sid, &tid, flow, inputs, *workspace == Some(Workspace::Worktree))
+                }
             }
             busy += 1;
         }
@@ -899,11 +869,11 @@ impl<'a> M<'a> {
         self.by = by;
     }
 
-    fn claim_subflow(&mut self, sid: &str, tid: &str, flow: &str, inputs: &Value) {
+    fn claim_subflow(&mut self, sid: &str, tid: &str, flow: &str, inputs: &Value, own_worktree: bool) {
         let token = new_token();
         let dispatcher = Actor::flow("dispatch");
         let now = self.now();
-        let item = {
+        {
             let Some(t) = self.task_mut(sid, tid) else {
                 return;
             };
@@ -917,8 +887,25 @@ impl<'a> M<'a> {
                 token: token.clone(),
                 until: FOREVER,
             });
-            t.item.clone()
-        };
+        }
+        self.emit(
+            "task.claimed",
+            Some(sid),
+            Some(tid),
+            json!({"by": dispatcher}),
+        );
+        // A worktree of its own is made by the runner first (git is not the kernel's): it starts
+        // the child once it has one (`fork.rs`).
+        if own_worktree {
+            self.fork_or_fail(sid, tid, token);
+            return;
+        }
+        self.spawn_child(sid, tid, flow, inputs, token, None);
+    }
+
+    /// Start the child of a claimed subflow task: queued, started by [`Txn::settle`].
+    pub(crate) fn spawn_child(&mut self, sid: &str, tid: &str, flow: &str, inputs: &Value, token: String, own: Option<Box<super::fork::Own>>) {
+        let item = self.rec.station(sid).and_then(|s| s.task(tid)).and_then(|t| t.item.clone());
         let ctx = self.ctx(item.as_ref(), Some(tid));
         let subject = match &item {
             Some(Value::String(s)) => s.clone(),
@@ -935,23 +922,21 @@ impl<'a> M<'a> {
             flow: flow.to_string(),
             subject,
             inputs: resolve(inputs, &ctx),
+            own,
         });
-        self.emit(
-            "task.claimed",
-            Some(sid),
-            Some(tid),
-            json!({"by": dispatcher}),
-        );
     }
 
     /// A task handed in its output (already checked against the contract).
     pub fn task_submitted(&mut self, sid: &str, tid: &str, output: Value) {
         let now = self.now();
+        let by = self.by.clone();
+        let executor = self.spec(sid, tid).map_or_else(String::new, |s| s.executor.kind().to_string());
         if let Some(t) = self.task_mut(sid, tid) {
             t.ended_at = Some(now);
             t.status = TaskStatus::Submitted;
             t.output = Some(output);
             t.error = None;
+            t.delivery = Some(super::run::DeliveryRec { by, at: now, executor, agent: None });
         }
         self.emit("task.submitted", Some(sid), Some(tid), Value::Null);
         self.log("submit", Some(sid), Some(tid), Value::Null);
@@ -960,15 +945,6 @@ impl<'a> M<'a> {
 
     /// A task's attempt failed: back to ready while attempts remain, otherwise failed.
     pub fn task_failed(&mut self, sid: &str, tid: &str, error: String) {
-        self.fail_task(sid, tid, error, true);
-    }
-
-    /// A task failed with no attempt after this one, whatever its retries say.
-    pub fn task_failed_for_good(&mut self, sid: &str, tid: &str, error: String) {
-        self.fail_task(sid, tid, error, false);
-    }
-
-    fn fail_task(&mut self, sid: &str, tid: &str, error: String, may_retry: bool) {
         let attempts = self.spec(sid, tid).map_or(1, |s| s.attempts());
         let now = self.now();
         let retrying = {
@@ -978,7 +954,7 @@ impl<'a> M<'a> {
             t.ended_at = Some(now);
             t.error = Some(error.clone());
             t.lease = None;
-            let retrying = may_retry && t.attempt < attempts;
+            let retrying = t.attempt < attempts;
             t.status = if retrying {
                 TaskStatus::Ready
             } else {
@@ -1057,31 +1033,29 @@ impl<'a> M<'a> {
             (r.status, r.round)
         };
         let mut checks = vec![];
-        let r = self.rec.stations[sid].clone();
+        let mut not_required = vec![];
+        let mut r = self.rec.stations[sid].clone();
+        // A check a `when` held back stands for no judgement of its exit: one required now starts
+        // afresh — its gate asked for, its approval requested — instead of carrying a placeholder.
+        r.checks.retain(|k| !k.held_by_when());
         // A fan-out whose list never resolved has no tasks, and an `output` exit over no tasks
-        // would pass: the station stays unmet until a rework enters it again.
-        if let Work::Foreach { items, .. } = st.work() {
-            if r.tasks.is_empty() {
-                match resolve_str(&items, &self.ctx(None, None)) {
-                    Value::Array(list) if list.len() <= MAX_FOREACH_ITEMS => {}
-                    other => checks.push(CheckRec {
-                        cond: None,
-                        kind: "foreach".into(),
-                        label: "foreach".into(),
-                        round,
-                        status: CheckStatus::Fail,
-                        detail: foreach_problem(&items, &other),
-                        at: now,
-                    }),
-                }
+        // would pass: the station stays unmet until a rework enters it again. One whose script
+        // is still working out its items has nothing to judge yet.
+        if let Some(c) = self.foreach_judged(sid) {
+            if c.status == CheckStatus::Wait {
+                return false;
             }
+            checks.push(c);
         }
+        // A `children` exit short of `all` counts the failed children itself.
+        let partial = st.exit.iter().any(|e| matches!(e, super::def::ExitCond::Children { require: Some(q), .. } if !q.is_all()));
         for t in &r.tasks {
             let detail = match t.status {
+                TaskStatus::Failed if partial => continue,
                 TaskStatus::Failed => t.error.clone().unwrap_or_else(|| "failed".into()),
                 TaskStatus::Cancelled => "cancelled".into(),
                 _ => continue,
-            };
+};
             checks.push(CheckRec {
                 cond: None,
                 kind: "task".into(),
@@ -1090,11 +1064,48 @@ impl<'a> M<'a> {
                 status: CheckStatus::Fail,
                 detail,
                 at: now,
+                ..Default::default()
             });
         }
         for (i, c) in st.exit.iter().enumerate() {
             use super::def::ExitCond as C;
+            // Judged afresh every time: a rework, or gates run again, may change what it reads.
+            let mut when = None;
+            if let Some(w) = c.when() {
+                let wr = super::when::judge(self.rec, sid, round, &r, w);
+                let held = match wr.required {
+                    Some(true) => None,
+                    Some(false) => {
+                        not_required.push(super::run::NotRequiredRec {
+                            cond: i,
+                            label: c.label(),
+                            round,
+                            when: w.clone(),
+                            value: wr.value.clone().unwrap_or(Value::Null),
+                        });
+                        Some((CheckStatus::Pass, format!("not required: {}", wr.why)))
+                    }
+                    None => Some((CheckStatus::Wait, wr.why.clone())),
+                };
+                if let Some((status, detail)) = held {
+                    checks.push(CheckRec {
+                        cond: Some(i),
+                        kind: c.kind().into(),
+                        label: c.label(),
+                        round,
+                        status,
+                        detail,
+                        at: now,
+                        when: Some(wr),
+                        ..Default::default()
+                    });
+                    continue;
+                }
+                when = Some(wr);
+            }
             let mut at = now;
+            // A gate's result as it came in: its findings, evidence and metrics go on with it.
+            let mut carried: Option<CheckRec> = None;
             let (status, detail) = match c {
                 C::Output { .. } => {
                     let mut bad = vec![];
@@ -1105,6 +1116,7 @@ impl<'a> M<'a> {
                                     bad.push(format!("task {}: {e}", t.id));
                                 }
                             }
+                            (TaskStatus::Failed, _) if partial => {}
                             _ => bad.push(format!("task {}: no output", t.id)),
                         }
                     }
@@ -1116,7 +1128,7 @@ impl<'a> M<'a> {
                 }
                 C::Gate { gate, .. } => match self.rec.parts.gates.get(gate).cloned() {
                     None => (
-                        CheckStatus::Fail,
+                        CheckStatus::Error,
                         format!("gate {gate} was not in the packs when the run started"),
                     ),
                     Some(g) if g.kind == GateKind::Tool => {
@@ -1128,7 +1140,8 @@ impl<'a> M<'a> {
                                 None => (CheckStatus::Pass, String::new()),
                                 Some(d) => (CheckStatus::Fail, d),
                             },
-                            Err(e) => (CheckStatus::Fail, format!("{tool} failed: {e}")),
+                            // The tool did not answer: nothing the station can fix.
+                            Err(e) => (CheckStatus::Error, format!("{tool} failed: {e}")),
                         }
                     }
                     Some(_) => match r
@@ -1138,6 +1151,7 @@ impl<'a> M<'a> {
                 {
                     Some(k) => {
                         at = k.at;
+                        carried = Some(k.clone());
                         (k.status, k.detail.clone())
                     }
                     None => {
@@ -1151,18 +1165,80 @@ impl<'a> M<'a> {
                     }
                 },
                 },
-                C::Confirm { .. } => match r.confirms.iter().rev().find(|c| c.round == round) {
-                    Some(c) if c.pass => (CheckStatus::Pass, String::new()),
-                    Some(c) => (
-                        CheckStatus::Fail,
-                        format!(
-                            "rejected by {}: {}",
-                            c.by,
-                            c.reason.clone().unwrap_or_default()
-                        ),
-                    ),
-                    None => (CheckStatus::Wait, "awaiting confirmation".into()),
-                },
+                C::Confirm { via, mcp, timeout, .. } => {
+                    use super::confirm::Decision;
+                    let before = r.checks.iter().find(|k| k.cond == Some(i) && k.round == round);
+                    let rule = super::confirm::Rule::of(c, self.rec.parts.settings.as_ref()).expect("a confirm exit");
+                    let tally = super::confirm::tally(&rule, &r.confirms, round, i);
+                    match tally.decision {
+                        Decision::Approved(_, vote) => {
+                            let a = super::confirm::approved(self.rec, sid, round, i, vote, before);
+                            self.fx.work.extend(a.ask);
+                            carried = a.carried;
+                            (a.status, a.detail)
+                        }
+                        Decision::Rejected(c) => (CheckStatus::Fail, tally.rejected(c)),
+                        // An approval that could not be asked for stays so until someone asks again.
+                        Decision::Open if before.is_some_and(|k| k.status == CheckStatus::Error) => {
+                            let k = before.unwrap();
+                            at = k.at;
+                            (CheckStatus::Error, k.detail.clone())
+                        }
+                        Decision::Open => {
+                            // Waiting since it first waited this round: what a timeout counts from.
+                            let since = before.filter(|k| k.status == CheckStatus::Wait).map_or(now, |k| k.at);
+                            at = since;
+                            let limit = timeout.as_deref().and_then(super::def::duration_ms);
+                            if limit.is_some_and(|l| now >= since.saturating_add(l)) {
+                                (CheckStatus::Fail, format!("no decision within {}", timeout.as_deref().unwrap_or_default()))
+                            } else if *via == Some(super::def::ConfirmVia::Mcp) && !super::confirm::mcp_voted(&r, round, i) {
+                                let server = mcp.as_ref().map_or("", |m| m.server.as_str());
+                                match r.approvals.iter().find(|a| a.cond == i && a.round == round) {
+                                    Some(a) => (
+                                        CheckStatus::Wait,
+                                        match &a.link {
+                                            Some(l) => format!("awaiting approval in {server}: {l}"),
+                                            None => format!("awaiting approval in {server}"),
+                                        },
+                                    ),
+                                    None => {
+                                        // Asked for once a round; a restart picks it up again from
+                                        // the waiting check (`dispatched_work`).
+                                        if before.is_none() {
+                                            self.fx.work.push(WorkItem::Approval {
+                                                run: self.rec.id.clone(),
+                                                station: sid.to_string(),
+                                                round,
+                                                cond: i,
+                                            });
+                                        }
+                                        (CheckStatus::Wait, format!("asking {server} for approval"))
+                                    }
+                                }
+                            } else {
+                                (CheckStatus::Wait, format!("awaiting confirmation{}", tally.so_far()))
+                            }
+                        }
+                    }
+                }
+                C::Children { require: Some(q), .. } if !q.is_all() => {
+                    let delivered = r.tasks.iter().filter(|t| t.status == TaskStatus::Submitted).count();
+                    let needed = q.needed(r.tasks.len());
+                    if delivered >= needed {
+                        (CheckStatus::Pass, format!("{delivered} of {} children delivered", r.tasks.len()))
+                    } else {
+                        let failed: Vec<&str> =
+                            r.tasks.iter().filter(|t| t.status != TaskStatus::Submitted).map(|t| t.id.as_str()).collect();
+                        (
+                            CheckStatus::Fail,
+                            format!(
+                                "{delivered} of {} children delivered, {needed} needed; not delivered: {}",
+                                r.tasks.len(),
+                                failed.join(", ")
+                            ),
+                        )
+                    }
+                }
                 C::Children { .. } => {
                     let open: Vec<&str> = r
                         .tasks
@@ -1179,7 +1255,8 @@ impl<'a> M<'a> {
                         )
                     }
                 }
-            };
+};
+            let carried = carried.unwrap_or_default();
             checks.push(CheckRec {
                 cond: Some(i),
                 kind: c.kind().into(),
@@ -1188,9 +1265,19 @@ impl<'a> M<'a> {
                 status,
                 detail,
                 at,
+                findings: carried.findings,
+                evidence: carried.evidence,
+                metrics: carried.metrics,
+                facts: carried.facts,
+                when,
             });
         }
-        let fail = checks.iter().any(|c| c.status == CheckStatus::Fail);
+        self.st(sid).not_required = not_required;
+        if let Some((k, ask)) = super::confirm::stale_check(self.rec, sid, round, &r, &checks, now) {
+            self.fx.work.extend(ask);
+            checks.push(k);
+        }
+        let fail = checks.iter().any(|c| matches!(c.status, CheckStatus::Fail | CheckStatus::Error));
         let wait = checks.iter().any(|c| c.status == CheckStatus::Wait);
         self.st(sid).checks = checks;
         if fail {
@@ -1203,13 +1290,17 @@ impl<'a> M<'a> {
             let unmet: Vec<CheckRec> = self.rec.stations[sid]
                 .checks
                 .iter()
-                .filter(|c| c.status == CheckStatus::Fail)
+                .filter(|c| matches!(c.status, CheckStatus::Fail | CheckStatus::Error))
                 .cloned()
                 .collect();
             let data = json!({"round": round, "unmet": unmet});
             self.emit("station.unmet", Some(sid), None, data.clone());
             self.log("unmet", Some(sid), None, data);
-            self.on_unmet(sid);
+            // A gate that did not conclude is not the station's to fix: no automatic rework, a
+            // person looks at it and runs the gates again.
+            if !unmet.iter().any(|c| c.status == CheckStatus::Error) {
+                self.on_unmet(sid, unmet);
+            }
             true
         } else if wait {
             self.st(sid).status = StationStatus::Working;
@@ -1228,20 +1319,31 @@ impl<'a> M<'a> {
         let data = json!({"round": r.round, "forced": r.forced.is_some()});
         self.emit("station.passed", Some(sid), None, data.clone());
         self.log("pass", Some(sid), None, data);
+        self.proposals_dismissed(sid);
     }
 
     /// `on_unmet`: rework automatically while under `max` and the rework limit.
-    fn on_unmet(&mut self, sid: &str) -> bool {
-        let Some(u) = self.def.station(sid).and_then(|s| s.on_unmet.clone()) else {
+    fn on_unmet(&mut self, sid: &str, unmet: Vec<CheckRec>) -> bool {
+        let Some(st) = self.def.station(sid).cloned() else {
             return false;
         };
-        if self.st(sid).auto_reworks >= u.max || self.can_rework(&u.rework_to).is_err() {
+        let Some(u) = st.on_unmet.clone() else {
+            return false;
+        };
+        // A failed gate may name its own point to go back to.
+        let to = super::route::unmet_target(&self.def, &st, &unmet, &u.rework_to);
+        if self.st(sid).auto_reworks >= u.max || self.can_rework(&to).is_err() {
             return false;
         }
         self.st(sid).auto_reworks += 1;
         let by = std::mem::replace(&mut self.by, Actor::flow("auto"));
-        self.rework(&u.rework_to, None, &format!("on_unmet of {sid}"));
+        self.rework(&to, None, &format!("on_unmet of {sid}"));
         self.by = by;
+        // The round that starts over is told what was not met, findings and all.
+        if let Some(r) = self.st(&to).reworked.as_mut() {
+            r.from = Some(sid.to_string());
+            r.unmet = unmet;
+        }
         true
     }
 
@@ -1296,7 +1398,10 @@ impl<'a> M<'a> {
         let data = json!({"reason": reason, "tasks": partial, "stale": swept});
         self.emit("station.reworked", Some(to), None, data.clone());
         self.log("rework", Some(to), None, data);
+        self.proposals_on_rework(to);
         self.enter(to, partial);
+        let rec = super::run::ReworkRec { by: self.by.clone(), at: now, reason: reason.to_string(), from: None, unmet: vec![] };
+        self.st(to).reworked = Some(rec);
     }
 
     // ── run level ───────────────────────────────────────────────────────────
@@ -1305,22 +1410,39 @@ impl<'a> M<'a> {
         let now = self.now();
         self.rec.status = RunStatus::Finished;
         self.rec.finished_at = Some(now);
+        self.proposals_closed(false);
         self.close_keyed_sessions();
         self.emit("run.finished", None, None, Value::Null);
         self.log("finish", None, None, Value::Null);
+        if self.joins_later() {
+            return;
+        }
         if let Some(p) = self.rec.parent.clone() {
+            let result = self.child_result();
+            self.fx.cross.push_back(Cross::ChildDone {
+                child: self.rec.id.clone(),
+                parent: p,
+                result,
+            });
+        }
+    }
+
+    /// What this run, as a child, hands its parent task: the flow's `result`, or every station's
+    /// output. A `result` short of its schema fails the parent's task, saying where.
+    pub(crate) fn child_result(&self) -> std::result::Result<Value, String> {
+        let Some(r) = &self.def.result else {
             let stations: serde_json::Map<String, Value> = self
                 .def
                 .stations
                 .iter()
                 .map(|s| (s.id.clone(), station_output(&self.def, self.rec, &s.id)))
                 .collect();
-            self.fx.cross.push_back(Cross::ChildDone {
-                child: self.rec.id.clone(),
-                parent: p,
-                result: Ok(json!({"run": self.rec.id, "stations": stations})),
-            });
-        }
+            return Ok(json!({"run": self.rec.id, "stations": stations}));
+        };
+        let value = super::refs::resolve(&r.from, &self.ctx(None, None));
+        check_output(r.schema.as_ref(), &value)
+            .map_err(|e| format!("child run {}'s result does not satisfy flow {}'s result schema: {e}", self.rec.id, self.def.name))?;
+        Ok(value)
     }
 
     pub fn cancel_run(&mut self, reason: &str) {
@@ -1331,10 +1453,14 @@ impl<'a> M<'a> {
         }
         self.rec.status = RunStatus::Cancelled;
         self.rec.finished_at = Some(now);
+        self.proposals_closed(true);
         self.close_keyed_sessions();
         let data = json!({"reason": reason});
         self.emit("run.cancelled", None, None, data.clone());
         self.log("cancel", None, None, data);
+        if self.joins_later() {
+            return;
+        }
         if let Some(p) = self.rec.parent.clone() {
             self.fx.cross.push_back(Cross::ChildDone {
                 child: self.rec.id.clone(),
@@ -1360,7 +1486,9 @@ impl<'a> M<'a> {
         let mut expired = vec![];
         for (sid, r) in &self.rec.stations {
             for t in &r.tasks {
+                // A hand-in waiting on its `task_exit` gates waits on the flow, not the worker.
                 if t.status == TaskStatus::Claimed
+                    && !t.checking()
                     && t.lease.as_ref().is_some_and(|l| l.until <= now)
                 {
                     expired.push((sid.clone(), t.id.clone()));
@@ -1386,6 +1514,35 @@ impl<'a> M<'a> {
                 self.emit("task.ready", Some(sid), Some(tid), Value::Null);
             }
         }
-        !expired.is_empty()
+        // Confirmations whose time is up are judged again: no decision is a failure now.
+        let mut due = vec![];
+        for (sid, r) in &self.rec.stations {
+            if r.status != StationStatus::Working {
+                continue;
+            }
+            if confirm_due(self.rec, sid).is_some_and(|d| d <= now) {
+                due.push(sid.clone());
+            }
+        }
+        for sid in &due {
+            self.judge_later(sid);
+        }
+        !expired.is_empty() || !due.is_empty()
     }
+}
+
+/// When the earliest confirmation a station waits for runs out of time, if one has a timeout.
+pub(crate) fn confirm_due(rec: &RunRecord, sid: &str) -> Option<u64> {
+    let st = rec.stations.get(sid)?;
+    let def = rec.def.station(sid)?;
+    st.checks
+        .iter()
+        .filter(|c| c.round == st.round && c.status == CheckStatus::Wait && !c.held_by_when())
+        .filter_map(|c| match def.exit.get(c.cond?)? {
+            super::def::ExitCond::Confirm { timeout: Some(t), .. } => {
+                super::def::duration_ms(t).map(|ms| c.at.saturating_add(ms))
+            }
+            _ => None,
+        })
+        .min()
 }

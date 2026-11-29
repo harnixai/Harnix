@@ -78,7 +78,7 @@ impl Seed {
                 self.wait(1);
                 let r = self
                     .eng
-                    .gate_result(run, station, *round, gate, GateResult { pass: true, detail: "ok".into() })
+                    .gate_result(run, station, *round, gate, GateResult::passed("ok"))
                     .await
                     .expect("gate answered");
                 out.push(r);

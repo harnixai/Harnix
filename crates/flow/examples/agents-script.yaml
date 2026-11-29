@@ -1,9 +1,0 @@
-# `flowctl run crates/flow/tests/golden/packs/demo demo-each --script crates/flow/examples/agents-script.yaml`
-# The main Agent lists two modules; the host starts a sub-agent for each, one hands in at once.
-main:
-  - ends: {output: {modules: [core, ui]}}
-  - ends: {output: {text: done}}
-agents:
-  analyze:
-    - hands: {output: {risk: low}}
-    - hands: {output: {risk: medium}}
