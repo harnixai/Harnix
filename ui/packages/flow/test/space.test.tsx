@@ -526,6 +526,24 @@ describe("运行", () => {
     expect(rows()).toEqual(["example-review-1"]);
   });
 
+  it("a child run under the run it serves, marked; one whose parent is filtered out stands alone", () => {
+    const fake = fakeHost();
+    fake.push("flow.defs", {}, DEFS);
+    fake.push("flow.runs", {}, [...RUNS, { id: "other-1-c1", flow: "example-review", subject: "x", status: "active", created_at: 8, parent: "other-1", phase: { state: "running" } }]);
+    fake.push("flow.dry_runs", {}, []);
+    const state = new FlowSpaceState();
+    render(
+      <HostProvider host={fake.host}>
+        <RunsTab state={state} tabs={TABS} />
+      </HostProvider>,
+    );
+    const rows = () => [...screen.getByTestId("flow-run-list").querySelectorAll("button")].map((b) => `${b.dataset.testid!.replace("flow-run-", "")}:${b.dataset.depth ?? 0}`);
+    expect(rows()).toEqual(["example-review-2:0", "other-1:0", "other-1-c1:1", "example-review-1:0"]);
+    expect(screen.getByTestId("flow-run-other-1-c1").querySelector(".hx-flow-child-mark")?.getAttribute("aria-label")).toBe("child run of other-1");
+    fireEvent.change(screen.getByTestId("flow-filter-flow"), { target: { value: "example-review" } });
+    expect(rows()).toEqual(["other-1-c1:0", "example-review-2:0", "example-review-1:0"]);
+  });
+
   it("a run picked in the list selects its flow with it, so the left column opens on that flow with the run in it", async () => {
     const fake = fakeHost({
       "flow.session": conversations,

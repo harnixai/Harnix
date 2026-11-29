@@ -284,13 +284,13 @@ r.register("harnix-app.project.items", {
 
 **来源**是贡献点 `harnix-app.inbox`（`register`，`ui/packages/harnix-app/src/inbox.tsx`）：`{ id, items(), subscribe(fn), open(item) }`。
 一项是 `{ id, kind, label, title, detail?, project_root?, data? }`：`kind` 是等什么（`approval`、`plan`、`answer`、`elicitation`；
-`confirm`、`held`、`external`），`label` 是它的说法，`title` 是在等的会话或任务，`detail` 多一行（工具、问句、server、站），
+`confirm`、`held`、`external`、`no_verdict`、`proposal`、`worktree`），`label` 是它的说法，`title` 是在等的会话或任务，`detail` 多一行（工具、问句、server、站），
 `project_root` 让概况只列自己项目的。列表不认识任何一种来源；`items` 抛错只丢那个来源、记进诊断。
 
 | 来源 | 数据 | 点了 |
 |---|---|---|
 | `harnix-app.asks`（本包） | 中枢的主题 `harnix.inbox`（[Harnix 扩展](harnix-ext.md) §21.3）：每个会话正在等的每一个提问，带会话的 space、名字、项目和引擎原样的 `prompt` | `host.session.open(会话, {switchSpace: true})`：到会话所属的 space 打开它，卡片就在对话里，照 §2.1 作答；答了这一行就消失 |
-| `flow.waiting`（`@harnix/flow`） | 流程自己的 `flow.runs` 主题里阶段是 `waiting`、原因是 `confirm`、`held` 或 `external` 的运行（试运行不算） | 照 §3.2 打开这个任务，右栏「流程」页签上确认、放行 |
+| `flow.waiting`（`@harnix/flow`） | 流程自己的 `flow.runs` 主题里阶段是 `waiting`、原因是 `confirm`、`held` 或 `external` 的运行（等的确认全是外部审批 `via: mcp` 的不算）；还没结束的运行另跟它的 `flow.run {run}`：有站因门禁没得出结论（`error`）而未达标的（`no_verdict`）、有会话的建议在等人定的（`proposal`）；已结束、worktree 还没人决定的（`worktree`，子运行的不算）。试运行不算；一个运行有几件就几行 | 照 §3.2 打开这个任务，右栏「流程」页签上确认、放行 |
 
 中枢不认识流程：它只给会话的提问，流程的部分由流程的界面包从它自己的主题来，页面把两者合在一起。
 

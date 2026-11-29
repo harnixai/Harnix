@@ -44,6 +44,7 @@ import {
   inlineOf,
   isDryRun,
   methodName,
+  nestRuns,
   phaseOf,
   permissionsOf,
   problemText,
@@ -491,6 +492,8 @@ interface Row {
   elapsed: number | null;
   tokens: number;
   dry: boolean;
+  /** The run a child run serves. */
+  parent: string | null;
 }
 
 type RunSort = "start" | "duration" | "tokens";
@@ -508,7 +511,7 @@ export function RunsTab({ state, onPick }: ListProps) {
   const live = runs.some((r) => phaseOf(r).state !== "finished" && phaseOf(r).state !== "cancelled");
   const now = useNow(live);
 
-  const rows = useMemo<Row[]>(() => {
+  const rows = useMemo<{ row: Row; depth: number }[]>(() => {
     const all: Row[] = [
       ...runs.map((r) => ({
         id: r.id,
@@ -519,6 +522,7 @@ export function RunsTab({ state, onPick }: ListProps) {
         elapsed: runElapsed(r, now),
         tokens: tokensOf(r.usage),
         dry: !!r.dry || isDryRun(r.id),
+        parent: r.parent ?? null,
       })),
       ...dry.map((d) => ({
         id: d.id,
@@ -529,6 +533,7 @@ export function RunsTab({ state, onPick }: ListProps) {
         elapsed: runElapsed(d, now),
         tokens: 0,
         dry: true,
+        parent: null,
       })),
     ];
     const by: Record<RunSort, (a: Row, b: Row) => number> = {
@@ -536,11 +541,13 @@ export function RunsTab({ state, onPick }: ListProps) {
       duration: (a, b) => (b.elapsed ?? 0) - (a.elapsed ?? 0),
       tokens: (a, b) => b.tokens - a.tokens,
     };
-    return all
+    const shown = all
       .filter((r) => !byState || r.phase.state === byState)
       .filter((r) => !byFlow || r.flow === byFlow)
       .filter((r) => !kind || (kind === "dry") === r.dry)
       .sort((a, b) => by[sort](a, b) || b.id.localeCompare(a.id));
+    // A child run under the run it serves, when both are shown.
+    return nestRuns(shown, (r) => r.id, (r) => r.parent);
   }, [runs, dry, byState, byFlow, kind, sort, now]);
   const flows = [...new Set([...defs.list.map((d) => d.name), ...runs.map((r) => r.flow), ...dry.map((d) => d.flow)])];
 
@@ -578,7 +585,7 @@ export function RunsTab({ state, onPick }: ListProps) {
         </div>
         {rows.length === 0 ? <p className="hx-flow-hint">{t(runs.length || dry.length ? "flowui.list.noMatch" : "flowui.list.noRuns")}</p> : null}
         <ul className="hx-flow-rows" data-testid="flow-run-list">
-          {rows.map((r) => (
+          {rows.map(({ row: r, depth }) => (
             <li key={r.id}>
               <button
                 type="button"
@@ -586,10 +593,17 @@ export function RunsTab({ state, onPick }: ListProps) {
                 data-testid={`flow-run-${r.id}`}
                 data-phase={r.phase.state}
                 data-dry={r.dry ? "true" : undefined}
+                data-depth={depth || undefined}
+                data-parent={r.parent ?? undefined}
                 aria-current={sel.run === r.id ? "true" : undefined}
                 onClick={() => (onPick ? onPick(r.id, r.flow) : state.showRun(sel.run === r.id ? null : r.id, r.flow))}
               >
                 <span className="hx-flow-row-title">
+                  {r.parent ? (
+                    <span className="hx-flow-child-mark" aria-label={t("flowui.runs.childOf", { run: r.parent })}>
+                      ↳
+                    </span>
+                  ) : null}
                   <PhaseBadge phase={r.phase} />
                   {r.title}
                   {r.dry ? <span className="hx-flow-badge">{t("flowui.dry.badge")}</span> : null}
