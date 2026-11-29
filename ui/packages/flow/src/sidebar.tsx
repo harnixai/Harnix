@@ -15,7 +15,7 @@ import { useMemo } from "react";
 import { useT } from "@harnix/react";
 
 import { useDefs, useDryRuns, useTopic } from "./hooks";
-import { formatTime, isDryRun, phaseOf, runsOf, runsTopic } from "./model";
+import { formatTime, isDryRun, nestRuns, phaseOf, runsOf, runsTopic } from "./model";
 import type { FlowSpaceState } from "./state";
 import { PhaseBadge, useSelection } from "./tabs";
 
@@ -29,10 +29,12 @@ export function FlowSidebar({ state }: { state: FlowSpaceState }) {
   const tab = state.tabNow();
   const rows = useMemo(() => {
     if (!flow) return [];
-    return [
-      ...runs.filter((r) => r.flow === flow).map((r) => ({ id: r.id, title: r.title || r.subject || r.id, phase: phaseOf(r), at: Number(r.created_at ?? 0), dry: !!r.dry || isDryRun(r.id) })),
-      ...dry.filter((d) => d.flow === flow).map((d) => ({ id: d.id, title: d.id, phase: phaseOf(d), at: Number(d.created_at ?? 0), dry: true })),
+    const all = [
+      ...runs.filter((r) => r.flow === flow).map((r) => ({ id: r.id, title: r.title || r.subject || r.id, phase: phaseOf(r), at: Number(r.created_at ?? 0), dry: !!r.dry || isDryRun(r.id), parent: r.parent ?? null })),
+      ...dry.filter((d) => d.flow === flow).map((d) => ({ id: d.id, title: d.id, phase: phaseOf(d), at: Number(d.created_at ?? 0), dry: true, parent: null })),
     ].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+    // A child run under the run it serves, when that one is of this flow too.
+    return nestRuns(all, (r) => r.id, (r) => r.parent).map(({ row, depth }) => ({ ...row, depth }));
   }, [flow, runs, dry]);
   const general = !flow && (tab === state.tabs.flows || tab === state.tabs.reference || (tab === state.tabs.runs && !sel.run));
   const from = state.from();
@@ -103,10 +105,17 @@ export function FlowSidebar({ state }: { state: FlowSpaceState }) {
                           data-testid={`flow-run-${r.id}`}
                           data-phase={r.phase.state}
                           data-dry={r.dry ? "true" : undefined}
+                          data-depth={r.depth || undefined}
+                          data-parent={r.parent ?? undefined}
                           aria-current={current ? "true" : undefined}
                           onClick={() => pickRun(r.id)}
                         >
                           <span className="hx-flow-row-title">
+                            {r.parent ? (
+                              <span className="hx-flow-child-mark" aria-label={t("flowui.runs.childOf", { run: r.parent })}>
+                                ↳
+                              </span>
+                            ) : null}
                             <PhaseBadge phase={r.phase} />
                             {r.title}
                             {r.dry ? <span className="hx-flow-badge">{t("flowui.dry.badge")}</span> : null}

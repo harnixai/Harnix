@@ -4,13 +4,16 @@
  * tab of a task's main session (`TaskTab.tsx`).
  *
  *   PhaseBadge       a run's state as a pill
- *   RunHead          title, id, state; pause / resume, cancel with a reason
+ *   RunHead          title, id, state, its pace; pause / resume, cancel with a reason; under it how
+ *                    its flow was chosen and switched, its definition's digest, its archive, its
+ *                    child runs, the warnings its gates found and what its sessions proposed
  *   DryControls      a dry run's hands: the next piece of work, or everything up to a person
  *   RunStations      every station on a row: status, time, tokens, its output in a line, and the
  *                    results of its gates; a row clicked picks the station
  *   OutputDirLine    where the deliverables go (a task's `output_dir`): copy the path, open the files tab
  *   WorktreeLine     a task run in a worktree: its branch, and once it is over 合回 / 保留分支 / 丢弃
  *   RunSessionsList  the run's main session, sub-agents and tasks, each opened in the middle
+ *   RunExecs         the processes it started (its history's `exec` lines): command, sandbox, end
  *   RunPanel         all of them with the graph and the picked station's panel, following the
  *                    station at work until a person picks one
  *
@@ -21,10 +24,21 @@ import { useEffect, useState } from "react";
 import { useHost, useT, type HostSessionRef as SessionRef } from "@harnix/react";
 
 import { FlowGraph } from "./FlowGraph";
-import { errorText, useMethod, useRunView } from "./hooks";
+import { FindingCounts } from "./checks";
+import { errorText, useMethod, useRunHistory, useRunView } from "./hooks";
 import {
-  checkOk,
+  actorLabel,
+  argvText,
+  byModelLine,
+  checkTone,
+  childRunsOf,
   defOf,
+  execHeld,
+  execsOf,
+  newWarnings,
+  proposalsOf,
+  runWarnings,
+  votesFor,
   formatDuration,
   formatTime,
   formatTokens,
@@ -44,7 +58,8 @@ import {
   tokensOf,
 } from "./model";
 import { StationPanel } from "./StationPanel";
-import type { CheckRec, DryProgress, Phase, RunSessions, RunStatus, RunView, SessionWire, StationRec, WorkspaceInfo, WorktreeRec } from "./types";
+import type { CheckRec, DryProgress, History, Phase, ProposalRec, RunSessions, RunStatus, RunView, SessionWire, StationRec, WorkspaceInfo, WorktreeRec } from "./types";
+import type { RunWarning } from "./model";
 
 /** Now, again every second while `live`: elapsed times of what is still going. */
 export function useNow(live: boolean): number {
@@ -135,13 +150,21 @@ export function RunHead({ view, module }: { view: RunView; module: string }) {
     }
   };
   const shown: Phase = phaseOf({ phase: view.phase, status: run.status });
-  const tokens = tokensOf(runUsage(run));
+  const usage = runUsage(run);
+  const tokens = tokensOf(usage);
+  const warnings = runWarnings(run);
+  useWarningNotice(run.id, run.title || run.subject || run.id, warnings);
   return (
     <>
       <div className="hx-flow-head">
         <div className="hx-flow-head-title">{run.title || run.subject || run.id}</div>
         <code className="hx-flow-id">{run.id}</code>
         <PhaseBadge phase={shown} testid="flow-run-phase" />
+        {run.pace === "step" ? (
+          <span className="hx-flow-pill hx-flow-tone-info" data-testid="flow-run-pace" data-pace="step" title={t("flowui.pace.stepHint")}>
+            {t("flowui.pace.step")}
+          </span>
+        ) : null}
         <span className="hx-flow-grow" />
         {active && !isDryRun(run.id) ? (
           run.paused ? (
@@ -161,9 +184,21 @@ export function RunHead({ view, module }: { view: RunView; module: string }) {
       <div className="hx-flow-meta hx-flow-faint" data-testid="flow-run-meta" data-tokens={tokens}>
         {t("flowui.overview.meta", { flow: run.flow, subject: run.subject, at: formatTime(run.created_at), by: `${run.created_by?.kind ?? ""}:${run.created_by?.id ?? ""}` })}
         {` · ${t("flowui.overview.elapsed", { d: formatDuration(runElapsed(run, now)) })}`}
-        {tokens ? ` · ${t("flowui.tokens", { n: formatTokens(tokens) })}` : ""}
+        {tokens ? (
+          <span data-testid="flow-run-tokens" title={byModelLine(usage) || undefined}>
+            {` · ${t("flowui.tokens", { n: formatTokens(tokens) })}`}
+          </span>
+        ) : null}
         {run.parent ? ` · ${t("flowui.overview.parent", { run: run.parent.run, station: run.parent.station })}` : ""}
+        {run.def_digest ? (
+          <span data-testid="flow-run-def-digest" data-digest={run.def_digest} title={run.def_digest}>
+            {` · ${t("flowui.overview.def", { digest: run.def_digest.slice(0, 7) })}`}
+          </span>
+        ) : null}
       </div>
+      <RunNotes view={view} />
+      <RunWarnings warnings={warnings} />
+      <RunProposals view={view} module={module} />
       {cancelling ? (
         <div className="hx-flow-form" data-testid="flow-cancel-form">
           <textarea className="hx-flow-input" data-testid="flow-cancel-reason" rows={2} value={reason} placeholder={t("flowui.act.reasonRequired")} onChange={(e) => setReason(e.target.value)} />
@@ -183,6 +218,192 @@ export function RunHead({ view, module }: { view: RunView; module: string }) {
         </div>
       ) : null}
     </>
+  );
+}
+
+/**
+ * What a run's record says of it beyond its stations, a line each, under its head: how its flow
+ * was chosen (by the bundle's route, by triage), each switch to another flow of the bundle, the
+ * worktree of its own a child forked, where it was archived, the child runs its tasks started, and
+ * what each model its calls went to spent.
+ */
+export function RunNotes({ view }: { view: RunView }) {
+  const t = useT();
+  const run = view.record;
+  const routed = run.routed && run.routed.by !== "named" ? run.routed : null;
+  const fork = run.worktree?.fork ?? null;
+  const children = childRunsOf(run);
+  const models = byModelLine(runUsage(run));
+  if (!routed && !run.switched?.length && !fork && !run.archive && !children.length && !models) return null;
+  return (
+    <div className="hx-flow-run-notes hx-flow-faint" data-testid="flow-run-notes">
+      {models ? (
+        <div data-testid="flow-run-models">
+          {t("flowui.usage.models")}: {models}
+        </div>
+      ) : null}
+      {routed ? (
+        <div data-testid="flow-run-routed" data-by={routed.by}>
+          {t("flowui.routed." + routed.by)}
+          {routed.reason ? ` — ${routed.reason}` : ""}
+        </div>
+      ) : null}
+      {(run.switched ?? []).map((w, i) => (
+        <div key={i} data-testid="flow-run-switched" data-from={w.from} data-to={w.to}>
+          {t("flowui.switched", { from: w.from, to: w.to, by: actorLabel(w.by), at: formatTime(w.at) })}
+          {w.reason ? ` — ${w.reason}` : ""}
+        </div>
+      ))}
+      {fork ? (
+        <div data-testid="flow-run-forked" title={fork.parent_path}>
+          {t("flowui.worktree.forked", { branch: fork.parent_branch })}
+        </div>
+      ) : null}
+      {run.archive ? (
+        <div data-testid="flow-run-archive" data-dir={run.archive.dir}>
+          {t("flowui.archive.dir")}{" "}
+          <code className="hx-flow-id" title={run.archive.record_sha256}>
+            {run.archive.dir}
+          </code>
+        </div>
+      ) : null}
+      {children.length ? (
+        <div data-testid="flow-run-children" data-count={children.length}>
+          {t("flowui.overview.children", { n: children.length })}{" "}
+          {children.map((c) => (
+            <code key={c.run} className="hx-flow-id" title={`${c.station}/${c.task}`}>
+              {c.run}
+            </code>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** What a page has told of: per run, the warnings seen. Shared by every head drawing the run, so each is told once. */
+const toldWarnings = new Map<string, Set<string>>();
+
+/**
+ * A line in the shell's banner when a run shows a warning it had not shown before on this page
+ * (`newWarnings`): those it had when first drawn are listed under its head, not announced.
+ */
+function useWarningNotice(run: string, title: string, warnings: RunWarning[]): void {
+  const t = useT();
+  const nest = useHost();
+  const keys = warnings.map((w) => w.key).join("\n");
+  useEffect(() => {
+    const before = toldWarnings.get(run);
+    const fresh = newWarnings(before, warnings);
+    toldWarnings.set(run, new Set([...(before ?? []), ...warnings.map((w) => w.key)]));
+    const first = fresh[0];
+    if (!first) return;
+    try {
+      nest.shell.notice(t("flowui.warnings.notice", { run: title, station: first.station, message: first.message, n: fresh.length }), "info");
+    } catch {
+      // A host without a banner: the warning is listed under the head all the same.
+    }
+  }, [run, keys]);
+}
+
+/** The `warn` findings of the run's gates, passed ones' included: station, check, where, what. */
+export function RunWarnings({ warnings }: { warnings: RunWarning[] }) {
+  const t = useT();
+  if (!warnings.length) return null;
+  return (
+    <div className="hx-flow-run-warnings" data-testid="flow-run-warnings" data-count={warnings.length}>
+      <div className="hx-flow-label hx-flow-tone-warn">{t("flowui.warnings.title", { n: warnings.length })}</div>
+      <ul className="hx-flow-list">
+        {warnings.map((w) => (
+          <li key={w.key} className="hx-flow-tone-warn" data-station={w.station}>
+            <strong>{w.task ? `${w.station}/${w.task}` : w.station}</strong> · {w.check}
+            {w.place ? (
+              <>
+                {" "}
+                <code className="hx-flow-finding-place">{w.place}</code>
+              </>
+            ) : null}{" "}
+            <span className="hx-flow-faint">{w.message}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * What the run's sessions proposed, from its record: those waiting for a person on a line each —
+ * a rework to a station, or a cancel; who, from where, why — with 接受 (a rework or a cancel,
+ * which the module marks accepted); those decided folded, with how.
+ */
+export function RunProposals({ view, module }: { view: RunView; module: string }) {
+  const t = useT();
+  const { open, decided } = proposalsOf(view);
+  if (!open.length && !decided.length) return null;
+  const active = view.record.status === "active";
+  return (
+    <div className="hx-flow-run-proposals" data-testid="flow-run-proposals" data-open={open.length}>
+      {open.map((p) => (
+        <ProposalLine key={p.id} p={p} run={view.record.id} module={module} active={active} />
+      ))}
+      {decided.length ? (
+        <details className="hx-flow-details" data-testid="flow-run-proposals-decided">
+          <summary className="hx-flow-faint">{t("flowui.proposals.decided", { n: decided.length })}</summary>
+          <ul className="hx-flow-list">
+            {decided.map((p) => (
+              <li key={p.id} data-status={p.status} data-proposal={p.id}>
+                {proposalText(t, p)}{" "}
+                <span className={`hx-flow-pill hx-flow-tone-${p.status === "accepted" ? "ok" : "muted"}`}>{t("flowui.proposals.status." + p.status)}</span>
+                {p.decided_by ? <span className="hx-flow-faint"> {t("flowui.proposals.decidedBy", { by: actorLabel(p.decided_by), at: formatTime(p.decided_at) })}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function proposalText(t: (k: string, v?: Record<string, unknown>) => string, p: ProposalRec): string {
+  return p.kind === "rework" ? t("flowui.proposals.rework", { station: p.station, to: p.to ?? "?" }) : t("flowui.proposals.cancel", { station: p.station });
+}
+
+function ProposalLine({ p, run, module, active }: { p: ProposalRec; run: string; module: string; active: boolean }) {
+  const t = useT();
+  const nest = useHost();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const accept = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (p.kind === "rework") await nest.call(methodName(module, "rework"), { run, to: p.to, reason: p.reason });
+      else await nest.call(methodName(module, "cancel"), { run, reason: p.reason });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="hx-flow-run-proposal" data-testid={`flow-run-proposal-${p.id}`} data-kind={p.kind} data-status={p.status}>
+      <div className="hx-flow-actions">
+        <span aria-hidden="true">⚑</span>
+        <span>
+          {proposalText(t, p)} <span className="hx-flow-faint">{t("flowui.proposals.by", { by: actorLabel(p.by), task: p.task, at: formatTime(p.at) })}</span>
+        </span>
+        <span className="hx-flow-grow" />
+        <button type="button" className="btn sm outline" data-testid={`flow-run-proposal-accept-${p.id}`} disabled={busy || !active || (p.kind === "rework" && !p.to)} onClick={() => void accept()}>
+          {t("flowui.proposal.accept")}
+        </button>
+      </div>
+      {p.reason ? <div className="hx-flow-faint">{p.reason}</div> : null}
+      {error ? (
+        <div className="hx-flow-error" role="alert">
+          {error}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -251,17 +472,24 @@ function outputLine(rec: StationRec | undefined): string {
   return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }
 
-function GateResults({ checks }: { checks: CheckRec[] }) {
+/** A station's condition results as chips: each with what its gate found and, for a confirm, how its votes stand. */
+function GateResults({ checks, view, station }: { checks: CheckRec[]; view: RunView; station: string }) {
   const t = useT();
   if (!checks.length) return null;
   return (
     <span className="hx-flow-task-gates">
-      {checks.map((c, i) => (
-        <span key={i} className={`hx-flow-chip hx-flow-tone-${checkOk(c) ? "ok" : c.status === "wait" ? "warn" : "error"}`} data-testid="flow-gate-result" data-status={c.status} title={c.detail ?? undefined}>
-          {c.label || t("flowui.exit." + c.kind)}
-          {` · ${t("flowui.task.check." + c.status)}`}
-        </span>
-      ))}
+      {checks.map((c, i) => {
+        const votes = c.kind === "confirm" && typeof c.cond === "number" ? votesFor(view, station, c.cond) : null;
+        const tone = c.status === "wait" ? "warn" : checkTone(c.status);
+        return (
+          <span key={i} className={`hx-flow-chip hx-flow-tone-${tone}`} data-testid="flow-gate-result" data-status={c.status} title={c.detail ?? undefined}>
+            {c.label || t("flowui.exit." + c.kind)}
+            {` · ${t("flowui.task.check." + c.status)}`}
+            {votes ? ` · ${t("flowui.votes.count", { n: votes.approvals, min: votes.min })}${votes.rejections ? `, ${t("flowui.votes.rejections", { n: votes.rejections })}` : ""}` : ""}
+            <FindingCounts check={c} />
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -299,10 +527,10 @@ export function RunStations({ view, selected, onPick }: { view: RunView; selecte
                 <span className={`hx-flow-pill ${style.className}`}>{t("flowui.status." + (rec?.status ?? "pending"))}</span>
               </td>
               <td>{formatDuration(stationElapsed(rec, now))}</td>
-              <td>{tokens ? formatTokens(tokens) : ""}</td>
+              <td title={byModelLine(stationUsage(rec)) || undefined}>{tokens ? formatTokens(tokens) : ""}</td>
               <td className="hx-flow-task-output">
                 {outputLine(rec)}
-                <GateResults checks={rec?.checks ?? []} />
+                <GateResults checks={rec?.checks ?? []} view={view} station={s.id} />
               </td>
             </tr>
           );
@@ -541,6 +769,85 @@ export function RunSessionsList({ module, run, rev }: { module: string; run: str
   );
 }
 
+/* ── the processes it started ─────────────────────────────────────────── */
+
+/**
+ * Every process the run started — its gates' commands, a plan's runs, `flow.exec` — from its
+ * history's `exec` lines: what for, the command, the sandbox asked (profile, network) and what the
+ * backend made hold of it, how it ended and how long it took. Never what it printed: the history
+ * does not keep it.
+ */
+export function RunExecs({ history }: { history: History[] | null }) {
+  const t = useT();
+  const execs = execsOf(history);
+  if (!execs.length) return null;
+  return (
+    <section className="hx-flow-section" data-testid="flow-run-execs" data-count={execs.length}>
+      <div className="hx-flow-section-head">{t("flowui.execs.title")}</div>
+      <p className="hx-flow-faint">{t("flowui.execs.note")}</p>
+      <table className="hx-flow-table hx-flow-execs">
+        <thead>
+          <tr>
+            <th>{t("flowui.execs.what")}</th>
+            <th>{t("flowui.execs.command")}</th>
+            <th>{t("flowui.execs.sandbox")}</th>
+            <th>{t("flowui.execs.ended")}</th>
+            <th>{t("flowui.execs.took")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {execs.map((e) => {
+            const held = execHeld(e);
+            const ended = e.error
+              ? { tone: "error", text: e.error }
+              : e.timedOut
+                ? { tone: "error", text: t("flowui.execs.timedOut") }
+                : e.signal !== null
+                  ? { tone: "error", text: t("flowui.execs.signal", { signal: e.signal }) }
+                  : e.code !== null
+                    ? { tone: e.code === 0 ? "ok" : "error", text: t("flowui.execs.exit", { code: e.code }) }
+                    : { tone: "muted", text: "" };
+            return (
+              <tr key={e.seq} data-testid={`flow-exec-${e.seq}`} data-profile={e.profile} data-held={held ?? undefined} data-code={e.code ?? undefined}>
+                <td>
+                  {e.what}
+                  {e.station ? <div className="hx-flow-faint">{e.task ? `${e.station}/${e.task}` : e.station}</div> : null}
+                  <div className="hx-flow-faint">{formatTime(e.at)}</div>
+                </td>
+                <td>
+                  <code className="hx-flow-exec-argv" title={e.cwd}>
+                    {argvText(e.argv)}
+                  </code>
+                </td>
+                <td>
+                  <div>
+                    {t("flowui.execs.profile." + (["read", "workspace", "host"].includes(e.profile) ? e.profile : "other"), { profile: e.profile })}
+                    {" · "}
+                    {t(e.network ? "flowui.execs.network" : "flowui.execs.noNetwork")}
+                  </div>
+                  {e.writable.length ? <div className="hx-flow-faint">{t("flowui.execs.writable", { list: e.writable.join(", ") })}</div> : null}
+                  {e.enforced ? (
+                    <div className={`hx-flow-tone-${held === "ok" ? "ok" : "warn"}`} data-testid={`flow-exec-held-${e.seq}`}>
+                      {t("flowui.execs.held." + held, { backend: e.enforced.backend })}
+                    </div>
+                  ) : null}
+                  {e.enforced?.unmet.map((u, i) => (
+                    <div key={i} className="hx-flow-faint">
+                      {u}
+                    </div>
+                  ))}
+                </td>
+                <td className={`hx-flow-tone-${ended.tone}`}>{ended.text}</td>
+                <td>{formatDuration(e.ms)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 /* ── all of it ────────────────────────────────────────────────────────── */
 
 export interface RunPanelProps {
@@ -558,6 +865,7 @@ export interface RunPanelProps {
 export function RunPanel({ module, run, onOpenFiles }: RunPanelProps) {
   const t = useT();
   const view = useRunView(module, run);
+  const history = useRunHistory(module, run, view?.record.rev);
   const [picked, setPicked] = useState<{ station: string | null; byHand: boolean }>({ station: null, byHand: false });
   const current = currentStation(view);
   useEffect(() => {
@@ -571,12 +879,13 @@ export function RunPanel({ module, run, onOpenFiles }: RunPanelProps) {
     <section className="hx-flow-section hx-flow-run-panel" data-testid="flow-run-panel" data-run={view.record.id} data-station={station ?? undefined}>
       <RunHead view={view} module={module} />
       {isDryRun(run) ? <DryControls module={module} run={run} status={view.record.status} /> : null}
-      {def ? <FlowGraph def={def} view={view} selected={station} onSelect={pick} /> : null}
+      {def ? <FlowGraph def={def} view={view} selected={station} onSelect={pick} history={history} /> : null}
       {def && station ? <StationPanel key={`${run}/${station}`} station={station} def={def} view={view} module={module} initialTab="run" /> : null}
       <RunStations view={view} selected={station} onPick={pick} />
       <OutputDirLine view={view} onOpenFiles={onOpenFiles} />
       <WorktreeLine view={view} module={module} />
       {isDryRun(run) ? null : <RunSessionsList module={module} run={run} rev={view.record.rev} />}
+      <RunExecs history={history} />
     </section>
   );
 }

@@ -284,13 +284,13 @@ r.register("harnix-app.project.items", {
 
 **来源**是贡献点 `harnix-app.inbox`（`register`，`ui/packages/harnix-app/src/inbox.tsx`）：`{ id, items(), subscribe(fn), open(item) }`。
 一项是 `{ id, kind, label, title, detail?, project_root?, data? }`：`kind` 是等什么（`approval`、`plan`、`answer`、`elicitation`；
-`confirm`、`held`、`external`），`label` 是它的说法，`title` 是在等的会话或任务，`detail` 多一行（工具、问句、server、站），
+`confirm`、`held`、`external`、`no_verdict`、`proposal`、`worktree`），`label` 是它的说法，`title` 是在等的会话或任务，`detail` 多一行（工具、问句、server、站），
 `project_root` 让概况只列自己项目的。列表不认识任何一种来源；`items` 抛错只丢那个来源、记进诊断。
 
 | 来源 | 数据 | 点了 |
 |---|---|---|
 | `harnix-app.asks`（本包） | 中枢的主题 `harnix.inbox`（[Harnix 扩展](harnix-ext.md) §21.3）：每个会话正在等的每一个提问，带会话的 space、名字、项目和引擎原样的 `prompt` | `host.session.open(会话, {switchSpace: true})`：到会话所属的 space 打开它，卡片就在对话里，照 §2.1 作答；答了这一行就消失 |
-| `flow.waiting`（`@harnix/flow`） | 流程自己的 `flow.runs` 主题里阶段是 `waiting`、原因是 `confirm`、`held` 或 `external` 的运行（试运行不算） | 照 §3.2 打开这个任务，右栏「流程」页签上确认、放行 |
+| `flow.waiting`（`@harnix/flow`） | 流程自己的 `flow.runs` 主题里阶段是 `waiting`、原因是 `confirm`、`held` 或 `external` 的运行（等的确认全是外部审批 `via: mcp` 的不算）；还没结束的运行另跟它的 `flow.run {run}`：有站因门禁没得出结论（`error`）而未达标的（`no_verdict`）、有会话的建议在等人定的（`proposal`）；已结束、worktree 还没人决定的（`worktree`，子运行的不算）。试运行不算；一个运行有几件就几行 | 照 §3.2 打开这个任务，右栏「流程」页签上确认、放行 |
 
 中枢不认识流程：它只给会话的提问，流程的部分由流程的界面包从它自己的主题来，页面把两者合在一起。
 
@@ -951,7 +951,18 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 没带 `run` 时按这个会话在浏览器里记下的，再没有就在最近的运行里找主会话是它的那条）。
 两处画的是同一组件（`ui/packages/flow/src/RunPanel.tsx`）：`RunHead`（状态，暂停 / 恢复 / 取消）、`FlowGraph`（当前站高亮）、
 选中站的 `StationPanel`（确认、放行、退回、强制通过……按站给）、`RunStations`（每站的状态、耗时、token、输出一行、门禁结果）、
-`OutputDirLine`（输出目录：复制路径、打开文件页签）、`RunSessionsList`（子 Agent 与后台任务）。流程 space 的二级栏是 `RunDetail`，从这里取件。
+`OutputDirLine`（输出目录：复制路径、打开文件页签）、`RunSessionsList`（子 Agent 与后台任务）、`RunExecs`（「进程」：历史里 op 为 `exec` 的每一条——
+命令、沙箱档位与网络、后端实际守住了什么、退出码、耗时，从不显示输出）。流程 space 的二级栏是 `RunDetail`，从这里取件。
+
+运行记录里流程库记下的都直接画出来：`RunHead` 下面是步进（`pace: step`）标记、定义摘要前 7 位、由路由或分诊选中（`routed`）与换路（`switched`）、
+归档目录、子运行、各模型的用量，然后是告警（门禁 findings 里 `severity: warn` 的，过了的门禁、`task_exit` 的也算；运行在这一页第一次出现新告警时
+外壳横幅里提一行）和会话的建议（`RunRecord.proposals`：在等的带「采纳」，即照建议打回或取消；已处理的折起来）。站面板里每条检查可以展开看门禁结论：
+findings 表（严重度、rule、`path:line`、内容，超过 10 条折叠）、evidence（路径、sha256 前缀、大小）、metrics 与 facts、`when` 的要 / 不要 / 待定与依据；
+`error` 单独一种颜色，写明「门禁没得出结论，不会自动打回」。这一轮 `when` 不要的出口淡色列出；每个 `confirm` 出口的票数（`RunView.votes`），
+按记录推出谁不能投（`not: [author]` / `separate`：发起运行的、交付过的）；外部审批（`via: mcp`）只显示发出与最近一次查询的时间和单的链接，
+站上的出口全是外部审批时没有确认按钮；受管运行不能强制放行；`RunView.may` 有这一站时（模块说这台设备不能投）确认按钮置灰并写原因。
+工作项上有谁、以什么交付（`delivery`，子 Agent 的任务与会话）与 `task_exit` 的检查；站上有这一轮为什么重来（`reworked`）和子运行分出的提交（`fork`）。
+运行模式的图上 rework 边标出打回过几次，门禁没得出结论的站描虚的红边。「运行」页签、左栏与项目的任务列表里，子运行缩在父运行下面，计数只算人起的。
 
 **子 Agent 站**：`kind: agent` 的工作项由 `flow` 扩展自己起子 Agent（`engine.session.startAgent`，父会话是运行的主会话，
 `tag` 为 `flow:<运行>/<站>/<任务>@<认领>`，`notify_parent: false`），不占主会话的一轮：同一站的几个工作项并排跑，一个运行同时至多 4 个，

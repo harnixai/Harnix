@@ -28,10 +28,11 @@ import { useLocale, useHost, useT, type HostSessionRef as SessionRef } from "@ha
 import { FlowFramework, type FrameworkPick } from "./FlowFramework";
 import { FlowGraph } from "./FlowGraph";
 import { FlowReference } from "./FlowReference";
-import { errorText, useDefs, useDryRuns, useMethod, useRunView, useTopic } from "./hooks";
+import { errorText, useDefs, useDryRuns, useMethod, useRunHistory, useRunView, useTopic } from "./hooks";
 import {
   MAIN_SESSION_KEY,
   PHASE_STATES,
+  confirmRules,
   defOf,
   formatDuration,
   gateTitle,
@@ -43,6 +44,7 @@ import {
   inlineOf,
   isDryRun,
   methodName,
+  nestRuns,
   phaseOf,
   permissionsOf,
   problemText,
@@ -62,7 +64,7 @@ import {
 import { FlowParts, PermissionList, RuleChips } from "./parts";
 import { StartActions } from "./points";
 import { StartForm } from "./RunList";
-import { DryControls, PhaseBadge, RunHead, RunSessionsList, useNow } from "./RunPanel";
+import { DryControls, PhaseBadge, RunExecs, RunHead, RunSessionsList, useNow } from "./RunPanel";
 import type { FlowSelection, FlowSpaceState } from "./state";
 import { executorText, StationPanel, stationPermissions } from "./StationPanel";
 import type { DefInfo, DefSummary, FlowDef, Guide, Phase, Station } from "./types";
@@ -313,9 +315,17 @@ function StationSummary({ def, s, info, picked, onPick }: { def: FlowDef; s: Sta
         <dt>{t("flowui.def.exit")}</dt>
         <dd>
           {(s.exit ?? []).map((c, i) => (
-            <span key={i} className="hx-flow-chip" data-kind={c.kind}>
+            <span
+              key={i}
+              className="hx-flow-chip"
+              data-kind={c.kind}
+              data-when={c.when ? "true" : undefined}
+              title={c.kind === "confirm" ? confirmRules(c).map((r) => t("flowui.confirm.rule." + r.key, r.vars)).join("\n") : undefined}
+            >
               {t("flowui.exit." + c.kind)}
               {c.kind === "gate" ? ` ${c.gate}${gateTitle(c.gate, info) ? ` · ${gateTitle(c.gate, info)}` : ""}` : c.kind === "confirm" && c.who ? ` · ${c.who}` : ""}
+              {c.kind === "confirm" && c.via === "mcp" ? ` · ${t("flowui.confirm.viaMcp")}` : ""}
+              {c.when ? ` · ${t("flowui.def.conditional")}` : ""}
             </span>
           ))}
         </dd>
@@ -482,6 +492,8 @@ interface Row {
   elapsed: number | null;
   tokens: number;
   dry: boolean;
+  /** The run a child run serves. */
+  parent: string | null;
 }
 
 type RunSort = "start" | "duration" | "tokens";
@@ -499,7 +511,7 @@ export function RunsTab({ state, onPick }: ListProps) {
   const live = runs.some((r) => phaseOf(r).state !== "finished" && phaseOf(r).state !== "cancelled");
   const now = useNow(live);
 
-  const rows = useMemo<Row[]>(() => {
+  const rows = useMemo<{ row: Row; depth: number }[]>(() => {
     const all: Row[] = [
       ...runs.map((r) => ({
         id: r.id,
@@ -510,6 +522,7 @@ export function RunsTab({ state, onPick }: ListProps) {
         elapsed: runElapsed(r, now),
         tokens: tokensOf(r.usage),
         dry: !!r.dry || isDryRun(r.id),
+        parent: r.parent ?? null,
       })),
       ...dry.map((d) => ({
         id: d.id,
@@ -520,6 +533,7 @@ export function RunsTab({ state, onPick }: ListProps) {
         elapsed: runElapsed(d, now),
         tokens: 0,
         dry: true,
+        parent: null,
       })),
     ];
     const by: Record<RunSort, (a: Row, b: Row) => number> = {
@@ -527,11 +541,13 @@ export function RunsTab({ state, onPick }: ListProps) {
       duration: (a, b) => (b.elapsed ?? 0) - (a.elapsed ?? 0),
       tokens: (a, b) => b.tokens - a.tokens,
     };
-    return all
+    const shown = all
       .filter((r) => !byState || r.phase.state === byState)
       .filter((r) => !byFlow || r.flow === byFlow)
       .filter((r) => !kind || (kind === "dry") === r.dry)
       .sort((a, b) => by[sort](a, b) || b.id.localeCompare(a.id));
+    // A child run under the run it serves, when both are shown.
+    return nestRuns(shown, (r) => r.id, (r) => r.parent);
   }, [runs, dry, byState, byFlow, kind, sort, now]);
   const flows = [...new Set([...defs.list.map((d) => d.name), ...runs.map((r) => r.flow), ...dry.map((d) => d.flow)])];
 
@@ -569,7 +585,7 @@ export function RunsTab({ state, onPick }: ListProps) {
         </div>
         {rows.length === 0 ? <p className="hx-flow-hint">{t(runs.length || dry.length ? "flowui.list.noMatch" : "flowui.list.noRuns")}</p> : null}
         <ul className="hx-flow-rows" data-testid="flow-run-list">
-          {rows.map((r) => (
+          {rows.map(({ row: r, depth }) => (
             <li key={r.id}>
               <button
                 type="button"
@@ -577,10 +593,17 @@ export function RunsTab({ state, onPick }: ListProps) {
                 data-testid={`flow-run-${r.id}`}
                 data-phase={r.phase.state}
                 data-dry={r.dry ? "true" : undefined}
+                data-depth={depth || undefined}
+                data-parent={r.parent ?? undefined}
                 aria-current={sel.run === r.id ? "true" : undefined}
                 onClick={() => (onPick ? onPick(r.id, r.flow) : state.showRun(sel.run === r.id ? null : r.id, r.flow))}
               >
                 <span className="hx-flow-row-title">
+                  {r.parent ? (
+                    <span className="hx-flow-child-mark" aria-label={t("flowui.runs.childOf", { run: r.parent })}>
+                      ↳
+                    </span>
+                  ) : null}
                   <PhaseBadge phase={r.phase} />
                   {r.title}
                   {r.dry ? <span className="hx-flow-badge">{t("flowui.dry.badge")}</span> : null}
@@ -605,6 +628,7 @@ export function RunsTab({ state, onPick }: ListProps) {
 export function RunDetail({ state, run, station }: { state: FlowSpaceState; run: string; station: string | null }) {
   const t = useT();
   const view = useRunView(state.module, run);
+  const history = useRunHistory(state.module, run, view?.record.rev);
   // A run just started has its main session a moment later: the middle goes to it then.
   const main = view?.record.session_keys?.[MAIN_SESSION_KEY]?.id ?? null;
   useEffect(() => {
@@ -616,9 +640,10 @@ export function RunDetail({ state, run, station }: { state: FlowSpaceState; run:
     <section className="hx-flow-section" data-testid="flow-run-detail" data-run={view.record.id}>
       <RunHead view={view} module={state.module} />
       {isDryRun(run) ? <DryControls module={state.module} run={run} status={view.record.status} /> : null}
-      {def ? <FlowGraph def={def} view={view} selected={station} onSelect={(s) => state.pick(station === s ? null : s)} /> : null}
+      {def ? <FlowGraph def={def} view={view} selected={station} onSelect={(s) => state.pick(station === s ? null : s)} history={history} /> : null}
       {def && station ? <StationPanel key={`${run}/${station}`} station={station} def={def} view={view} module={state.module} initialTab="run" /> : null}
       {isDryRun(run) ? null : <RunSessionsList module={state.module} run={run} rev={view.record.rev} />}
+      <RunExecs history={history} />
     </section>
   );
 }

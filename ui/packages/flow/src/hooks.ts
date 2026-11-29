@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useHost } from "@harnix/react";
 
 import { defsOf, defsTopic, dryRunsOf, dryRunsTopic, methodName, runTopic } from "./model";
-import type { DefSummary, DryRunSummary, FlowMethod, RunView } from "./types";
+import type { DefSummary, DryRunSummary, FlowMethod, History, RunView } from "./types";
 
 /** A topic's latest value; undefined until the first arrives, or while `params` is null. */
 export function useTopic<T>(topic: string, params: Record<string, unknown> | null): T | undefined {
@@ -30,6 +30,14 @@ export function useRunView(module: string, run: string | null): RunView | undefi
   const live = useTopic<RunView>(runTopic(module), run ? { run } : null);
   const fetched = useMethod<RunView>(module, "get", run && !live ? { run } : null);
   return live ?? fetched.value;
+}
+
+/** A run's history (`history {run}`), read again whenever its revision moves; null until read, or when it cannot be. */
+export function useRunHistory(module: string, run: string | null, rev: number | undefined): History[] | null {
+  const read = useMethod<History[] | { history?: History[] }>(module, "history", run ? { run } : null, rev);
+  const v = read.value;
+  if (v === undefined || v === null) return null;
+  return Array.isArray(v) ? v : (v.history ?? []);
 }
 
 /**

@@ -3,9 +3,14 @@
  *
  * Definition: what the station is — its work, skill (with the body), scene, the output contract,
  * exit conditions (a gate with its title), rework targets, its rules and its permissions in the
- * order they are judged (xops-04), and the protocol layer when the module gives it. Run: what happened to it in this run — status and rounds, what it still lacks, its
- * tasks (claimant, output, error, a link to the session), condition results, confirmations, the
- * forced record, its history — and the hands to act: confirm, reject, force, rework, release, retry,
+ * order they are judged (xops-04), a `confirm` exit's voting rules and an exit's `when`, and the
+ * protocol layer when the module gives it. Run: what happened to it in this run — status and
+ * rounds, why its round started over (a rework), where its children forked, what it still lacks
+ * (a gate's verdict in full: `checks.tsx`), the exits its `when` left out, how each `confirm`
+ * exit's votes stand and who may not cast them, an outside approval asked for, its tasks
+ * (claimant, who handed in and how, `task_exit` checks, output, error, a link to the session),
+ * condition results, confirmations, the forced record, its history — and the hands to act:
+ * confirm, reject, force, rework, release, retry,
  * and for an external task, claim and hand in its output. A button that does not apply to the
  * station's status is disabled. A dry run's session task also shows the message its session would
  * have been sent (`preview`, xops-02 §5).
@@ -14,11 +19,20 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useHost, useT } from "@harnix/react";
 
+import { CheckList } from "./checks";
 import { errorText } from "./hooks";
 import {
   actorLabel,
-  checkOk,
+  barredVoters,
+  byModelLine,
+  checkTone,
+  confirmExits,
+  confirmRules,
   digestLines,
+  externalLink,
+  isPersonConfirm,
+  votesFor,
+  whenSource,
   formatDuration,
   formatTime,
   formatTokens,
@@ -40,7 +54,7 @@ import {
   workLabel,
 } from "./model";
 import { PermissionList, RuleChips } from "./parts";
-import type { DefInfo, Executor, FlowDef, FlowMethod, Granted, History, RunView, Station, TaskRec, TaskSpec } from "./types";
+import type { ConfirmRec, DefInfo, Executor, ExitCond, FlowDef, FlowMethod, Granted, History, RunView, Station, StationRec, TaskRec, TaskSpec } from "./types";
 
 export interface StationPanelProps {
   station: string;
@@ -199,8 +213,9 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
       <Field label={t("flowui.def.exit")}>
         <ul className="hx-flow-list" data-testid="flow-exit">
           {(s.exit ?? []).map((c, i) => (
-            <li key={i}>
+            <li key={i} data-kind={c.kind}>
               <strong>{t("flowui.exit." + c.kind)}</strong>
+              {c.label ? ` · ${c.label}` : ""}
               {c.kind === "gate" ? (
                 <>
                   {" "}
@@ -208,6 +223,21 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
                 </>
               ) : c.kind === "confirm" && c.who ? (
                 ` · ${c.who}`
+              ) : null}
+              {c.kind === "confirm" ? (
+                <div className="hx-flow-faint hx-flow-rules" data-testid={`flow-confirm-rules-${i}`}>
+                  {/* Lines, not a list: the exits are the list's items. */}
+                  {confirmRules(c).map((r) => (
+                    <div key={r.key} data-rule={r.key}>
+                      {t("flowui.confirm.rule." + r.key, r.vars)}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {c.when ? (
+                <div className="hx-flow-faint" data-testid={`flow-exit-when-${i}`}>
+                  {t("flowui.def.exitWhen", { source: whenSource(c.when) })}
+                </div>
               ) : null}
             </li>
           ))}
@@ -237,8 +267,13 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
   const nest = useHost();
   const run = view.record;
   const rec = run.stations[s.id];
-  const actions = stationActions(run.status, s, rec);
+  const may = view.may?.[s.id] ?? null;
+  const actions = stationActions(run.status, s, rec, { governed: run.governed, may });
   const unmet = view.unmet?.[s.id] ?? [];
+  const confirms = confirmExits(s);
+  // Every `confirm` exit decided outside (`via: mcp`): nobody here confirms, so no such hands.
+  const outsideOnly = confirms.length > 0 && !confirms.some((c) => isPersonConfirm(c.exit));
+  const entered = rec?.status === "working" || rec?.status === "unmet" || rec?.status === "held";
   const [form, setForm] = useState<Form>(null);
   const [reason, setReason] = useState("");
   const [target, setTarget] = useState<string>("");
@@ -314,13 +349,17 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
   return (
     <div className="hx-flow-tab" data-testid="flow-run">
       <div className="hx-flow-actions" data-testid="flow-actions">
-        <button type="button" className="btn sm primary" data-testid="flow-confirm" disabled={busy || !actions.confirm} onClick={() => void act("confirm", { station: s.id, pass: true })}>
-          {t("flowui.act.confirm")}
-        </button>
-        <button type="button" className="btn sm outline" data-testid="flow-reject" disabled={busy || !actions.confirm} onClick={() => open("reject")}>
-          {t("flowui.act.reject")}
-        </button>
-        <button type="button" className="btn sm outline" data-testid="flow-force" disabled={busy || !actions.force} onClick={() => open("force")}>
+        {outsideOnly ? null : (
+          <>
+            <button type="button" className="btn sm primary" data-testid="flow-confirm" disabled={busy || !actions.confirm} title={may?.confirm === false ? (may.why ?? undefined) : undefined} onClick={() => void act("confirm", { station: s.id, pass: true })}>
+              {t("flowui.act.confirm")}
+            </button>
+            <button type="button" className="btn sm outline" data-testid="flow-reject" disabled={busy || !actions.confirm} title={may?.confirm === false ? (may.why ?? undefined) : undefined} onClick={() => open("reject")}>
+              {t("flowui.act.reject")}
+            </button>
+          </>
+        )}
+        <button type="button" className="btn sm outline" data-testid="flow-force" disabled={busy || !actions.force} title={run.governed ? t("flowui.act.governed") : undefined} onClick={() => open("force")}>
           {t("flowui.act.force")}
         </button>
         <button type="button" className="btn sm outline" data-testid="flow-rework" disabled={busy || !actions.rework.length} onClick={() => open("rework")}>
@@ -330,6 +369,21 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
           {t("flowui.act.release")}
         </button>
       </div>
+      {may?.confirm === false && entered && confirms.some((c) => isPersonConfirm(c.exit)) ? (
+        <div className="hx-flow-faint" data-testid="flow-may-not-confirm">
+          {may.why ? t("flowui.act.mayNotConfirmWhy", { why: may.why }) : t("flowui.act.mayNotConfirm")}
+        </div>
+      ) : null}
+      {outsideOnly && entered ? (
+        <div className="hx-flow-faint" data-testid="flow-outside-only">
+          {t("flowui.approval.outsideOnly")}
+        </div>
+      ) : null}
+      {run.governed && entered ? (
+        <div className="hx-flow-faint" data-testid="flow-governed">
+          {t("flowui.act.governed")}
+        </div>
+      ) : null}
       {form ? (
         <div className="hx-flow-form" data-testid="flow-action-form" data-kind={form.kind}>
           {form.kind === "rework" ? (
@@ -401,7 +455,7 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
             <Field label={t("flowui.run.times")}>
               {formatTime(rec.entered_at)}
               {rec.left_at ? ` → ${formatTime(rec.left_at)}` : ""}
-              <span className="hx-flow-faint" data-testid="flow-station-spent" data-tokens={tokensOf(stationUsage(rec))}>
+              <span className="hx-flow-faint" data-testid="flow-station-spent" data-tokens={tokensOf(stationUsage(rec))} title={byModelLine(stationUsage(rec)) || undefined}>
                 {[` · ${formatDuration(stationElapsed(rec, Date.now()))}`, tokensOf(stationUsage(rec)) ? t("flowui.tokens", { n: formatTokens(tokensOf(stationUsage(rec))) }) : ""].filter(Boolean).join(" · ")}
               </span>
             </Field>
@@ -415,21 +469,19 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
               ))}
             </Field>
           ) : null}
+          {rec.reworked ? <Reworked rec={rec} /> : null}
+          {rec.fork ? <Forked rec={rec} /> : null}
           {unmet.length && rec.status !== "passed" && rec.status !== "skipped" ? (
             <Field label={t("flowui.run.unmet")} testid="flow-unmet">
               <div className="hx-flow-faint" data-testid="flow-unmet-hint">
-                {t("flowui.run.unmetHint")}
+                {t(unmet.some((u) => u.status === "error") ? "flowui.run.unmetNoVerdict" : "flowui.run.unmetHint")}
                 {unmet.some((u) => u.kind === "gate") ? ` ${t("flowui.run.gateLog", { run: run.id, station: s.id, dir: projectDir(nest) })}` : ""}
               </div>
-              <ul className="hx-flow-list">
-                {unmet.map((u, i) => (
-                  <li key={i}>
-                    <strong>{u.label || t("flowui.exit." + u.kind)}</strong> {u.detail !== undefined && u.detail !== null && u.detail !== "" ? pretty(u.detail) : ""}
-                  </li>
-                ))}
-              </ul>
+              <CheckList checks={unmet} />
             </Field>
           ) : null}
+          <NotRequired rec={rec} />
+          {confirms.length ? <Votes station={s} rec={rec} view={view} /> : null}
           {rec.forced ? (
             <Field label={t("flowui.run.forced")} testid="flow-forced">
               {t("flowui.run.forcedBy", { by: actorLabel(rec.forced.by), at: formatTime(rec.forced.at) })}
@@ -480,6 +532,15 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
                         </div>
                       ) : null}
                       {task.child ? <div className="hx-flow-faint">{t("flowui.run.child", { run: task.child })}</div> : null}
+                      {task.delivery ? <DeliveryLine task={task} /> : null}
+                      {task.task_exit ? (
+                        <div className="hx-flow-task-exit" data-testid={`flow-task-exit-${task.id}`} data-status={task.task_exit.status} data-seq={task.task_exit.seq}>
+                          <span className="hx-flow-label">{t("flowui.run.taskExit", { seq: task.task_exit.seq })}</span>{" "}
+                          <span className={`hx-flow-pill hx-flow-tone-${checkTone(task.task_exit.status)}`}>{t("flowui.task.check." + task.task_exit.status)}</span>{" "}
+                          <span className="hx-flow-faint">{t("flowui.run.handedIn", { by: actorLabel(task.task_exit.by), at: formatTime(task.task_exit.at) })}</span>
+                          {task.task_exit.checks?.length ? <CheckList checks={task.task_exit.checks} /> : null}
+                        </div>
+                      ) : null}
                       {task.error ? <div className="hx-flow-error">{task.error}</div> : null}
                       {task.preview ? (
                         <details className="hx-flow-details" data-testid={`flow-preview-${task.id}`}>
@@ -521,23 +582,14 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
           </Field>
           {rec.checks?.length ? (
             <Field label={t("flowui.run.checks")} testid="flow-checks">
-              <ul className="hx-flow-list">
-                {rec.checks.map((c, i) => (
-                  <li key={i} className={`hx-flow-tone-${checkOk(c) ? "ok" : c.status === "wait" ? "muted" : "error"}`} data-status={c.status}>
-                    {checkOk(c) ? "✓" : c.status === "wait" ? "…" : "✗"} {c.label || t("flowui.exit." + c.kind)} {c.detail !== undefined && c.detail !== null && c.detail !== "" ? <span className="hx-flow-faint">{clipped(c.detail)}</span> : null}
-                  </li>
-                ))}
-              </ul>
+              <CheckList checks={rec.checks} />
             </Field>
           ) : null}
           {rec.confirms?.length ? (
             <Field label={t("flowui.run.confirms")} testid="flow-confirms">
               <ul className="hx-flow-list">
                 {rec.confirms.map((c, i) => (
-                  <li key={i}>
-                    {t(c.pass ? "flowui.run.confirmed" : "flowui.run.rejected", { by: actorLabel(c.by), at: formatTime(c.at) })}
-                    {c.reason ? ` — ${c.reason}` : ""}
-                  </li>
+                  <ConfirmLine key={i} c={c} station={s} rec={rec} />
                 ))}
               </ul>
             </Field>
@@ -571,7 +623,7 @@ function TaskSpent({ task }: { task: TaskRec }) {
   const tokens = tokensOf(task.usage);
   if (took === null && !tokens) return null;
   return (
-    <span className="hx-flow-faint" data-testid={`flow-task-spent-${task.id}`} data-tokens={tokens}>
+    <span className="hx-flow-faint" data-testid={`flow-task-spent-${task.id}`} data-tokens={tokens} title={byModelLine(task.usage) || undefined}>
       {[formatDuration(took), tokens ? t("flowui.tokens", { n: formatTokens(tokens) }) : ""].filter(Boolean).join(" · ")}
     </span>
   );
@@ -706,4 +758,201 @@ function HandIn({
 function clipped(v: unknown): string {
   const text = typeof v === "string" ? v : JSON.stringify(v);
   return text && text.length > 160 ? `${text.slice(0, 159)}…` : (text ?? "");
+}
+
+/* ── what the record keeps beyond the round ──────────────────────────── */
+
+/** An exit's name for a person: its label, a confirm's `who`, else its kind. */
+function exitName(t: (k: string, v?: Record<string, unknown>) => string, c: ExitCond | undefined, cond: number): string {
+  if (!c) return `#${cond}`;
+  if (c.label) return c.label;
+  if (c.kind === "confirm" && c.who) return t("flowui.confirm.by", { who: c.who });
+  if (c.kind === "gate") return c.gate;
+  return t("flowui.exit." + c.kind);
+}
+
+/** Why this round started over: who sent the work back, why, and — sent back by an unmet station — what was not met there. */
+function Reworked({ rec }: { rec: StationRec }) {
+  const t = useT();
+  const r = rec.reworked!;
+  return (
+    <Field label={t("flowui.run.reworked")} testid="flow-reworked">
+      <div data-from={r.from ?? undefined}>
+        {r.from ? t("flowui.run.reworkedFrom", { from: r.from, at: formatTime(r.at) }) : t("flowui.run.reworkedBy", { by: actorLabel(r.by), at: formatTime(r.at) })}
+      </div>
+      {r.reason ? <div className="hx-flow-faint">{r.reason}</div> : null}
+      {r.unmet?.length ? <CheckList checks={r.unmet} testid="flow-reworked-unmet" /> : null}
+    </Field>
+  );
+}
+
+/** Where the station's children in worktrees of their own branched from: the fork commit of the round, and the run each task took. */
+function Forked({ rec }: { rec: StationRec }) {
+  const t = useT();
+  const f = rec.fork!;
+  const children = Object.entries(f.children ?? {});
+  return (
+    <Field label={t("flowui.run.fork")} testid="flow-fork">
+      <div>
+        {t("flowui.run.forkAt", { round: f.round, at: formatTime(f.at) })}{" "}
+        <code className="hx-flow-id" title={f.commit}>
+          {f.commit.slice(0, 7)}
+        </code>
+      </div>
+      {children.length ? (
+        <ul className="hx-flow-list">
+          {children.map(([task, run]) => (
+            <li key={task}>
+              <code>{task}</code> → <code className="hx-flow-id">{run}</code>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </Field>
+  );
+}
+
+/** The exits this round's judgement found not required (`when`), faint, with what said so. */
+function NotRequired({ rec }: { rec: StationRec }) {
+  const t = useT();
+  const list = (rec.not_required ?? []).filter((n) => n.round === rec.round);
+  if (!list.length) return null;
+  return (
+    <Field label={t("flowui.run.notRequired")} testid="flow-not-required">
+      <ul className="hx-flow-list hx-flow-faint">
+        {list.map((n) => (
+          <li key={n.cond} data-cond={n.cond}>
+            <strong>{n.label}</strong> {t("flowui.when.notRequiredBy", { source: whenSource(n.when), value: JSON.stringify(n.value) ?? "null" })}
+          </li>
+        ))}
+      </ul>
+    </Field>
+  );
+}
+
+/**
+ * How each `confirm` exit stands this round: a person-decided one's votes ("1 of 2 approvals,
+ * 1 rejection") and who it keeps from voting, as far as the record says; an outside approval's
+ * request — when it was sent, when last asked, its link — which nobody here decides.
+ */
+function Votes({ station: s, rec, view }: { station: Station; rec: StationRec; view: RunView }) {
+  const t = useT();
+  const run = view.record;
+  return (
+    <Field label={t("flowui.run.votes")} testid="flow-votes">
+      <ul className="hx-flow-list">
+        {confirmExits(s).map(({ cond, exit }) => {
+          const name = exitName(t, exit, cond);
+          if (!isPersonConfirm(exit)) {
+            const asked = (rec.approvals ?? []).filter((a) => a.cond === cond).sort((a, b) => a.round - b.round || a.requested_at - b.requested_at).at(-1) ?? null;
+            const link = externalLink(asked?.link);
+            return (
+              <li key={cond} data-testid={`flow-approval-${cond}`} data-requested={asked ? "true" : undefined}>
+                <strong>{name}</strong> <span className="hx-flow-pill hx-flow-tone-info">{t("flowui.approval.outside", { server: exit.mcp?.server ?? "" })}</span>{" "}
+                <span className="hx-flow-faint">
+                  {asked
+                    ? [t("flowui.approval.sent", { at: formatTime(asked.requested_at) }), asked.polled_at ? t("flowui.approval.polled", { at: formatTime(asked.polled_at) }) : ""].filter(Boolean).join(" · ")
+                    : t("flowui.approval.notYet")}
+                </span>
+                {link ? (
+                  <>
+                    {" "}
+                    <a href={link} target="_blank" rel="noopener noreferrer" data-testid={`flow-approval-link-${cond}`}>
+                      {t("flowui.approval.open")}
+                    </a>
+                  </>
+                ) : asked?.link ? (
+                  <code className="hx-flow-id"> {asked.link}</code>
+                ) : null}
+              </li>
+            );
+          }
+          const v = votesFor(view, s.id, cond);
+          const barred = barredVoters(run, exit);
+          const who = barred
+            ? [...barred.actors.map((a) => t(a.why === "started" ? "flowui.votes.started" : "flowui.votes.delivered", { who: actorLabel(a.actor) })), ...barred.words].join(", ")
+            : "";
+          return (
+            <li key={cond} data-testid={`flow-votes-${cond}`} data-approvals={v?.approvals} data-rejections={v?.rejections} data-min={v?.min}>
+              <strong>{name}</strong>{" "}
+              {v ? (
+                <span className={v.rejections ? "hx-flow-tone-error" : v.approvals >= v.min ? "hx-flow-tone-ok" : undefined}>
+                  {t("flowui.votes.count", { n: v.approvals, min: v.min })}
+                  {v.rejections ? `, ${t("flowui.votes.rejections", { n: v.rejections })}` : ""}
+                </span>
+              ) : null}
+              {who ? (
+                <div className="hx-flow-faint" data-testid={`flow-barred-${cond}`}>
+                  {t("flowui.votes.barred", { list: who })}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </Field>
+  );
+}
+
+/** Who handed a task's output in, when, as which executor — and for a sub-agent task, the sub-agent's own task and session. */
+function DeliveryLine({ task }: { task: TaskRec }) {
+  const t = useT();
+  const nest = useHost();
+  const d = task.delivery!;
+  const agent = d.agent ?? null;
+  const session = agent?.session ? sessionOf({ session: agent.session } as TaskRec) : null;
+  return (
+    <div className="hx-flow-faint" data-testid={`flow-delivery-${task.id}`} data-executor={d.executor}>
+      {t("flowui.run.delivered", { by: actorLabel(d.by), executor: d.executor, at: formatTime(d.at) })}
+      {agent ? ` · ${t("flowui.run.deliveredAgent", { task: agent.task })}` : ""}
+      {session ? (
+        <button type="button" className="btn sm ghost" data-testid={`flow-open-agent-${task.id}`} onClick={() => void nest.session.open(session, { switchSpace: true })}>
+          {t("flowui.run.openAgent")}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** One decision: who, when, passed or not — how (a person, an outside approval), its request, the exit it counts for, what it bound. */
+function ConfirmLine({ c, station: s, rec }: { c: ConfirmRec; station: Station; rec: StationRec }) {
+  const t = useT();
+  const binds = Object.entries(c.binds ?? {});
+  const link = externalLink(c.ref);
+  return (
+    <li data-via={c.via ?? "person"} data-pass={c.pass ? "true" : "false"} data-cond={c.cond ?? undefined}>
+      {t(c.pass ? "flowui.run.confirmed" : "flowui.run.rejected", { by: actorLabel(c.by), at: formatTime(c.at) })}
+      {c.via === "mcp" ? ` · ${t("flowui.confirm.viaMcp")}` : ""}
+      {typeof c.cond === "number" ? ` · ${t("flowui.confirm.forExit", { exit: exitName(t, s.exit?.[c.cond], c.cond) })}` : ""}
+      {c.round !== rec.round ? ` · ${t("flowui.graph.round", { n: c.round })}` : ""}
+      {c.ref ? (
+        <>
+          {" · "}
+          {link ? (
+            <a href={link} target="_blank" rel="noopener noreferrer">
+              {t("flowui.approval.open")}
+            </a>
+          ) : (
+            <code className="hx-flow-id">{c.ref}</code>
+          )}
+        </>
+      ) : null}
+      {c.reason ? ` — ${c.reason}` : ""}
+      {c.binds ? (
+        <details className="hx-flow-details" data-testid="flow-confirm-binds">
+          <summary>{binds.length ? t("flowui.confirm.binds", { n: binds.length }) : t("flowui.confirm.bindsNothing")}</summary>
+          <ul className="hx-flow-list">
+            {binds.map(([path, sha]) => (
+              <li key={path}>
+                <code>{path}</code>{" "}
+                <span className="hx-flow-faint" title={sha}>
+                  {sha.slice(0, 12)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </li>
+  );
 }
