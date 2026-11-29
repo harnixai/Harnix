@@ -1038,8 +1038,9 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
             if let Some(root) = &input.project_root {
                 sh.hear(root).await;
             }
-            // A bundle's name whose inputs do not decide: its triage, nothing started.
-            let route = engine.route(&input.flow, &input.inputs, input.project_root.as_deref()).map_err(rpc_error)?;
+            // A bundle's name whose inputs do not decide: its triage, nothing started. A project's
+            // own flow while the project is not trusted is refused as the start would refuse it.
+            let route = crate::runner::route_start(&engine, &input.flow, &input.inputs, input.project_root.as_deref()).map_err(rpc_error)?;
             let routed_by = match route {
                 crate::Route::Triage { bundle, skill, candidates } => {
                     let packs = engine.packs_for(input.project_root.as_deref());

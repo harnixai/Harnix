@@ -40,12 +40,18 @@ pub(crate) struct ForTask<'a> {
 /// Judge a gate of the run, for its station or (`task`) for one task's hand-in.
 pub(crate) async fn judge_gate(rn: &Arc<Runner>, rec: &RunRecord, station: &str, round: u32, gate: &str, task: Option<&ForTask<'_>>) -> GateResult {
     let engine = rn.engine();
+    // A command runs on this machine: a project's run gets to run one only while the project is
+    // trusted, as its hooks and its own servers do. Not trusted when last heard, the host is asked
+    // again first: a person may have trusted it since (to run this gate again), and a host need
+    // not push every change.
+    let untrusted = match (rec.parts.gates.get(gate), rec.project_root.as_deref()) {
+        (Some(g), Some(root)) if g.kind == GateKind::Command => !rn.cfg.trust.trusted(root) && !super::trust::hear(rn, root).await,
+        _ => false,
+    };
     match rec.parts.gates.get(gate) {
         // What a confirmation approved, recorded or checked again: the library's own reading.
         None if crate::kernel::confirm::implicit(gate).is_some() => super::checks::implicit(engine, rec, station, gate),
-        // A command runs on this machine: a project's run gets to run one only while the project
-        // is trusted, as its hooks and its own servers do.
-        Some(g) if g.kind == GateKind::Command && rec.project_root.as_deref().is_some_and(|r| !rn.cfg.trust.trusted(r)) => {
+        Some(g) if g.kind == GateKind::Command && untrusted => {
             GateResult::errored(format!("the project is not trusted: its command gate {} does not run", g.name))
         }
         // A plan picks what to run from what people declared; the runs are commands all the same.
@@ -670,6 +676,7 @@ mod tests {
     /// A run whose first station waits for gate `gate`, and the runner it runs in.
     struct Gated {
         rn: Arc<Runner>,
+        host: Arc<ScriptedHost>,
         engine: Arc<Engine>,
         run: String,
         work: WorkItem,
@@ -706,7 +713,8 @@ mod tests {
             );
             let mut cfg = RunnerConfig { lease_ms: 60_000, guarded: vec![], ..Default::default() };
             configure(&mut cfg);
-            let rn = Runner::for_tests_with(engine.clone(), ScriptedHost::new(), cfg);
+            let host = ScriptedHost::new();
+            let rn = Runner::for_tests_with(engine.clone(), host.clone(), cfg);
             let o = engine
                 .create(
                     CreateIn {
@@ -729,7 +737,7 @@ mod tests {
                 .into_iter()
                 .find(|w| matches!(w, WorkItem::Gate { .. }))
                 .expect("the gate is handed out");
-            Gated { rn, engine, run, work, _ws: ws }
+            Gated { rn, host, engine, run, work, _ws: ws }
         }
         async fn run_it(&self) {
             let WorkItem::Gate { run, station, round, gate } = self.work.clone() else {
@@ -749,6 +757,36 @@ mod tests {
     fn command(cfg: &mut RunnerConfig) {
         cfg.command_gates = true;
         cfg.exec = Some(Arc::new(crate::PlainExec));
+    }
+
+    /// A project not trusted when last heard is asked about again before its command gate is
+    /// refused: trusted since, with nothing pushed to the runner, the gate run again runs.
+    #[tokio::test]
+    async fn a_command_gate_asks_again_of_a_project_not_trusted_when_last_heard() {
+        let g = Gated::new(r#"{name: mark, kind: command, command: 'touch marked'}"#, Arc::new(MemStore::new()), command).await;
+        let project = tempfile::tempdir().unwrap();
+        let path = std::fs::canonicalize(project.path()).unwrap();
+        let root = path.to_string_lossy().into_owned();
+        let o = g.engine.create(CreateIn { flow: "g".into(), subject: "s".into(), project_root: Some(root.clone()), ..Default::default() }, Actor::device("d")).await.unwrap();
+        let run = o.value["run"].as_str().unwrap().to_string();
+        let judged = async || {
+            let round = g.engine.record(&run).await.unwrap().stations["a"].round;
+            run_gate(&g.rn, run.clone(), "a".into(), round, "mark".into()).await;
+            let rec = g.engine.record(&run).await.unwrap();
+            rec.stations["a"].checks.iter().rfind(|c| c.kind == "gate").unwrap().clone()
+        };
+        let c = judged().await;
+        assert_eq!(c.status, CheckStatus::Error);
+        assert!(c.detail.contains("the project is not trusted: its command gate mark does not run"), "{}", c.detail);
+        assert!(!path.join("marked").exists());
+
+        g.host.trust(&path, true);
+        assert!(!g.rn.cfg.trust.trusted(&root), "nothing was pushed");
+        g.engine.rerun_gates(&run, "a", Actor::device("d")).await.unwrap();
+        let c = judged().await;
+        assert_eq!(c.status, CheckStatus::Pass, "{}", c.detail);
+        assert!(path.join("marked").exists());
+        assert!(g.rn.cfg.trust.trusted(&root), "what was heard is kept");
     }
 
     /// Where the run works, with the run in its environment and nothing of this process's but

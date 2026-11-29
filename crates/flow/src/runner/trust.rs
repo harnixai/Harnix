@@ -57,6 +57,16 @@ pub fn withheld(packs: &dyn Packs, flow: &str) -> crate::Result<()> {
     }
 }
 
+/// Where a start of `flow` goes in the packs a run in `project_root` sees ([`crate::Engine::route`]),
+/// after [`withheld`] for a task: a host that asks before it starts (a bundle's triage) hears what
+/// the start would say of a project's own flow not yet trusted, not that there is no such flow.
+pub fn route_start(engine: &crate::Engine, flow: &str, inputs: &serde_json::Value, project_root: Option<&str>) -> crate::Result<crate::Route> {
+    if let Some(root) = project_root {
+        withheld(engine.packs_for(Some(root)).as_ref(), flow)?;
+    }
+    engine.route(flow, inputs, project_root)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -113,6 +123,9 @@ mod tests {
         assert!(matches!(withheld(eng.packs_for(Some(&at)).as_ref(), "shared"), Err(FlowError::Denied(_))));
         let r = eng.create(start(Some(&at)), me.clone()).await;
         assert!(matches!(r, Err(FlowError::NotFound(_))), "{r:?}");
+        // Asked where a start goes, the answer is the start's: trust the project first.
+        let r = route_start(&eng, "shared", &serde_json::Value::Null, Some(&at));
+        assert!(matches!(&r, Err(FlowError::Denied(m)) if m.contains("trust the project first")), "{r:?}");
         // Elsewhere the application's.
         let rows = defs_list(eng.packs().as_ref());
         assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.origin)).collect::<Vec<_>>(), [("shared", Origin::Builtin)]);
@@ -127,6 +140,7 @@ mod tests {
         assert_eq!((row.origin, row.valid, row.reason, row.title.as_str()), (Origin::Project, true, None, "The project's"));
         let lacking = rows.iter().find(|r| r.name == "lacking").unwrap();
         assert_eq!((lacking.origin, lacking.valid, lacking.reason), (Origin::Project, false, None));
+        assert!(matches!(route_start(&eng, "shared", &serde_json::Value::Null, Some(&at)), Ok(crate::Route::Flow { .. })));
         let o = eng.create(start(Some(&format!("{at}/"))), me.clone()).await.unwrap();
         let rec = eng.record(o.value["run"].as_str().unwrap()).await.unwrap();
         assert_eq!(rec.def.title, "The project's");
