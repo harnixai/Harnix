@@ -379,8 +379,9 @@ host says, with `ProjectLayout { dir, worktrees_root, branch_prefix, agent_dirs,
 commit_word }` (`Engine::with_layout`; there is no default; built with `ProjectLayout::new` and the
 `with_*` methods). Harnix gives `.harnix`, its flow extension's data directory's `worktrees`,
 `harnix/flow`, and the directories of `.harnix/` its engine's sandbox lets a session write
-(`with_agent_dirs`), and keeps the default `runs` for process directories; a branded application
-built on Harnix gives its own `.<product_id>` and `<name>/flow`. Codix gives
+(`with_agent_dirs`), the directory of artifacts `harnix` (`with_artifacts_dir`, so a run's process
+directory is `harnix/runs/<run>/_run/`) and the commit word `Harnix run`; a branded application
+built on Harnix gives its own `.<product_id>`, `<name>/flow`, `<product_id>` and `<name> run`. Codix gives
 `ProjectLayout::new(".codix", <repository root>/.wkts, "codix/flow").with_agent_dirs(["state/scratchpad", "state/memory"]).with_runs_dir("state/codix/runs")`.
 
 ```text

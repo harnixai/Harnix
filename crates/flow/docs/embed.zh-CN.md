@@ -285,7 +285,8 @@ paths, agent }`、`AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: Turn
 库没有自己的项目数据目录名，也不知道 worktree 放哪：由宿主给，`ProjectLayout { dir, worktrees_root, branch_prefix,
 agent_dirs, runs, artifacts, commit_word }`（`Engine::with_layout`；没有缺省值；用 `ProjectLayout::new` 和 `with_*` 建）。
 Harnix 给的是 `.harnix`、流程扩展数据目录下的 `worktrees`、`harnix/flow`，以及引擎沙箱允许会话写的 `.harnix/` 子目录
-（`with_agent_dirs`），过程目录用缺省的 `runs`；在 Harnix 上做的带品牌的应用给的是它自己的 `.<product_id>` 与 `<name>/flow`。
+（`with_agent_dirs`）、制品目录 `harnix`（`with_artifacts_dir`，所以运行的过程目录是 `harnix/runs/<运行>/_run/`）和提交词 `Harnix run`；
+在 Harnix 上做的带品牌的应用给的是它自己的 `.<product_id>`、`<name>/flow`、`<product_id>` 与 `<name> run`。
 Codix 给的是
 `ProjectLayout::new(".codix", <repository root>/.wkts, "codix/flow").with_agent_dirs(["state/scratchpad", "state/memory"]).with_runs_dir("state/codix/runs")`。
 

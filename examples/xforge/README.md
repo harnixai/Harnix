@@ -18,9 +18,9 @@ git init -q -b main && git add -A && git commit -qm base
 
 xforge 要在流程里看得到：
 
-- Harnix app 把 xforge 与 xreport 作为内置包挂上时（流程库的 feature `bundles`），流程 space 的流程列表里就有 `xforge/quick`、
+- Harnix app 缺省把 xforge 与 xreport 作为内置包挂上（流程库的 feature `bundles`），流程 space 的流程列表里就有 `xforge/quick`、
   `xforge/solid`、`xforge/major` 与 `xreport`，什么都不用做。
-- 还没挂上，或者你想改这个包：把它拷进项目自己的流程包目录，项目里的这份就是这个项目用的 xforge——
+- 你的应用没挂上，或者你想改这个包：把它拷进项目自己的流程包目录，项目里的这份就是这个项目用的 xforge（盖过内置的）——
 
   ```sh
   mkdir -p .harnix/flows && cp -R <Harnix 仓库>/crates/flow/packs/xforge .harnix/flows/
@@ -70,7 +70,7 @@ quick 直接在项目里改（`workspace: project`）。哪一站没过、你看
 7. 运行结束后**合并运行的 worktree**进你的分支（或保留分支、丢弃）。
 
 major 在 solid 之上多一站**澄清**：开发线把会改变范围的问题记进台账，问题只有人能答——你运行一条包命令
-`xledger set questions <编号> answered "<回答>"`。这要宿主给人一个运行包命令的入口（例如流程 space 里的包命令）：
+`xledger set questions <编号> answered "<回答>"`。Harnix 的入口是流程 space 运行页上的包命令（`flow.command`，记成用户）：
 命令按调用的是谁判，模型调的不算人答。答完让这一站的门禁重判，再确认「范围定了」。major 还检视规格侧与验证记录。
 
 ## 提交历史报告：xreport
