@@ -649,6 +649,7 @@ const RUNNER: &[(&str, &str)] = &[
     ("Turn::Asks", "{tool:String,paths:Vec<String>,input:Value,then:Box<Turn>}"),
     ("Turn::Errors", "{retryable:bool,message:String}"),
     ("Turn::Spent", "{message:String}"),
+    ("Turn::Delegates", "{description:String,output:Value,then:Box<Turn>}"),
     ("EndError::Flow", "(FlowError)"),
     ("EndError::Conflict", "{files:Vec<String>,branch:String,worktree:String}"),
     ("EndError::Git", "{message:String,branch:String}"),

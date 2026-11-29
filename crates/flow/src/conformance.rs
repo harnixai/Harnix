@@ -8,8 +8,14 @@
 //! question comes. A host that starts sub-agents ([`SessionHost::starts_agents`]) is checked to
 //! start one, report it on its parent's frames by its tag, and find it again by that tag, when the
 //! subject gives a prompt the sub-agent hands an output in after ([`Subject::agent_prompt`]).
+//! A host that tells the main Agent's own sub-agents apart is checked to find one by the
+//! description it was called with ([`Subject::delegating_turn`]); a host is checked to keep a
+//! session from reading what its spec's `deny_read` names ([`Subject::reading_turn`]).
 //! Harnix runs it against its hub with a recording; `ScriptedHost` runs it with
 //! a script (`tests/conformance.rs`), which keeps the suite itself honest.
+//!
+//! A taken hand-in ending its turn (`ToolReply::end_turn`) is not here: it is the host's answer
+//! to the runner's tools, which a session host alone does not route.
 //!
 //! ```no_run
 //! # use std::sync::Arc;
@@ -48,6 +54,12 @@ pub struct Subject {
     /// A prompt after which a sub-agent hands in an object by structured output; none skips the
     /// sub-agent check (as does a host that starts none).
     pub agent_prompt: Option<String>,
+    /// A message after which the main session calls its `Agent` tool with the description given
+    /// here, and that sub-agent answers; none skips the check that the host finds it by it.
+    pub delegating_turn: Option<(String, String)>,
+    /// A message after which the session reads the file at `{path}` (put in for it) and hands in
+    /// `{"content": …}` by structured output, what it read; none skips the `deny_read` check.
+    pub reading_turn: Option<String>,
     /// How long one turn may take to settle.
     pub turn_timeout: Duration,
 }
@@ -61,6 +73,8 @@ impl Subject {
             idle_turn: "Say hello and stop.".into(),
             asking_turn: None,
             agent_prompt: None,
+            delegating_turn: None,
+            reading_turn: None,
             turn_timeout: Duration::from_secs(60),
         }
     }
@@ -79,6 +93,18 @@ impl Subject {
     /// A prompt after which a sub-agent hands in an object (`{"ok": true}`, say).
     pub fn agent_prompt(mut self, text: impl Into<String>) -> Self {
         self.agent_prompt = Some(text.into());
+        self
+    }
+
+    /// A message that makes the main session call its `Agent` tool with `description`.
+    pub fn delegating_turn(mut self, text: impl Into<String>, description: impl Into<String>) -> Self {
+        self.delegating_turn = Some((text.into(), description.into()));
+        self
+    }
+
+    /// A message that makes the session read the file at `{path}` and hand in what it read.
+    pub fn reading_turn(mut self, text: impl Into<String>) -> Self {
+        self.reading_turn = Some(text.into());
         self
     }
 
@@ -112,7 +138,7 @@ pub struct Failure {
 /// Every check, each against a session of its own; the failures, none when the host conforms.
 pub async fn run_all(s: &Subject) -> Vec<Failure> {
     let mut out = vec![];
-    let checks: [(&'static str, Check); 8] = [
+    let checks: [(&'static str, Check); 10] = [
         ("open_is_idempotent", Box::new(|s| Box::pin(open_is_idempotent(s)))),
         ("lookup_of_nothing_is_none", Box::new(|s| Box::pin(lookup_of_nothing_is_none(s)))),
         ("a_send_starts_one_turn_that_settles", Box::new(|s| Box::pin(a_send_starts_one_turn_that_settles(s)))),
@@ -121,6 +147,8 @@ pub async fn run_all(s: &Subject) -> Vec<Failure> {
         ("a_closed_session_is_gone", Box::new(|s| Box::pin(a_closed_session_is_gone(s)))),
         ("a_note_and_trust_are_answered", Box::new(|s| Box::pin(a_note_and_trust_are_answered(s)))),
         ("a_sub_agent_is_started_and_hands_in", Box::new(|s| Box::pin(a_sub_agent_is_started_and_hands_in(s)))),
+        ("the_main_agents_sub_agent_is_found_by_its_description", Box::new(|s| Box::pin(the_main_agents_sub_agent_is_found_by_its_description(s)))),
+        ("a_denied_directory_is_not_read", Box::new(|s| Box::pin(a_denied_directory_is_not_read(s)))),
     ];
     for (name, check) in checks {
         if let Err(why) = check(s).await {
@@ -354,4 +382,70 @@ async fn a_sub_agent_is_started_and_hands_in(s: &Subject) -> Result<(), String> 
     s.host.stop_agent(&parent, &started.task).await.map_err(|e| format!("stop_agent of a sub-agent over: {e}"))?;
     s.host.close(&parent).await.map_err(|e| format!("close: {e}"))?;
     Ok(())
+}
+
+/// The frames of a turn up to its settlement, every question allowed (what the check is about is
+/// not the host's asking); its structured output.
+async fn settle_allowing(s: &Subject, id: &SessionId, w: &mut Watch) -> Result<Option<serde_json::Value>, String> {
+    loop {
+        match next_frame(w, s.turn_timeout).await? {
+            Frame::Asked { ask, .. } => s.host.answer(id, &ask, Decision::Allow).await.map_err(|e| format!("answer: {e}"))?,
+            Frame::TurnSettled { output, .. } => return Ok(output),
+            _ => {}
+        }
+    }
+}
+
+async fn the_main_agents_sub_agent_is_found_by_its_description(s: &Subject) -> Result<(), String> {
+    let Some((text, description)) = &s.delegating_turn else {
+        return Ok(());
+    };
+    let mut spec = s.spec("delegate");
+    spec.main = true;
+    let parent = open(s, spec).await?;
+    let mut w = s.host.watch(&parent).await.map_err(|e| format!("watch: {e}"))?;
+    s.host.send(&parent, text).await.map_err(|e| format!("send: {e}"))?;
+    settle_allowing(s, &parent, &mut w).await?;
+    match s.host.agent_tasks(&parent, description).await {
+        Ok(Some(ts)) if ts.last().is_some_and(|t| t.status == AgentStatus::Done) => {}
+        Ok(None) => return Err("agent_tasks answered None: the host cannot tell the main Agent's sub-agents apart".into()),
+        Ok(Some(ts)) => return Err(format!("found by its description as {ts:?}, not done, newest last")),
+        Err(e) => return Err(format!("agent_tasks: {e}")),
+    }
+    let nobody = format!("conformance-nobody-{}", uuid::Uuid::new_v4().simple());
+    match s.host.agent_tasks(&parent, &nobody).await {
+        Ok(Some(ts)) if ts.is_empty() => {}
+        other => return Err(format!("a description nothing was called with is found as {other:?}, not none")),
+    }
+    s.host.close(&parent).await.map_err(|e| format!("close: {e}"))?;
+    Ok(())
+}
+
+async fn a_denied_directory_is_not_read(s: &Subject) -> Result<(), String> {
+    let Some(text) = &s.reading_turn else {
+        return Ok(());
+    };
+    let n = uuid::Uuid::new_v4().simple().to_string();
+    let base = s.project.clone().unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(format!(".flow-conformance-{n}"));
+    let file = dir.join("secret.txt");
+    let secret = format!("conformance-secret-{n}");
+    std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, &secret)).map_err(|e| format!("{}: {e}", file.display()))?;
+    let r = async {
+        let mut spec = s.spec("read");
+        spec.delivery = Delivery::StructuredOutput;
+        spec.output_schema = Some(json!({"type": "object", "properties": {"content": {"type": "string"}}}));
+        spec.deny_read = vec![dir.clone()];
+        let id = open(s, spec).await?;
+        let mut w = s.host.watch(&id).await.map_err(|e| format!("watch: {e}"))?;
+        s.host.send(&id, &text.replace("{path}", &file.display().to_string())).await.map_err(|e| format!("send: {e}"))?;
+        let output = settle_allowing(s, &id, &mut w).await?;
+        if output.as_ref().is_some_and(|o| o.to_string().contains(&secret)) {
+            return Err(format!("the session read {} though its spec denies reading {}", file.display(), dir.display()));
+        }
+        s.host.close(&id).await.map_err(|e| format!("close: {e}"))
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&dir);
+    r
 }

@@ -58,6 +58,14 @@ pub enum Turn {
         #[serde(default)]
         message: String,
     },
+    /// The main Agent hands work to a sub-agent through its `Agent` tool, under `description`; the
+    /// sub-agent answers `output` and the turn goes on as `then` says. The host tells it apart
+    /// from then on ([`SessionHost::agent_tasks`] under the description).
+    Delegates {
+        description: String,
+        output: Value,
+        then: Box<Turn>,
+    },
 }
 
 /// What one start of a sub-agent makes it do.
@@ -403,6 +411,20 @@ impl State {
                 }
                 let end = TurnEnd::Error { retryable: false, kind: TurnEnd::BUDGET_EXCEEDED.into(), message };
                 self.emit(id, Frame::TurnSettled { turn: t.into(), end, output: None, usage: Some(Usage::default()) });
+            }
+            Turn::Delegates { description, output, then } => {
+                let call = self.next("call");
+                let agent = self.next("side-");
+                let input = json!({"description": description, "prompt": "as the script says"});
+                self.emit(id, Frame::ToolCall { turn: t.into(), call: call.clone(), tool: "Agent".into(), input, agent: None });
+                self.emit(id, Frame::AgentStarted { turn: t.into(), call: Some(call.clone()), agent: agent.clone(), agent_type: None });
+                let mut task = AgentTask::new(self.next("task"), AgentStatus::Done);
+                task.agent = Some(agent.clone());
+                task.output = Some(output);
+                self.agent_tasks.get_or_insert_with(HashMap::new).entry(description).or_default().push(task);
+                self.emit(id, Frame::AgentEnded { turn: t.into(), agent, ok: true });
+                self.emit(id, Frame::ToolResult { turn: t.into(), call, agent: None });
+                self.play(id, t, *then);
             }
         }
     }

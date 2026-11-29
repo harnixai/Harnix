@@ -37,7 +37,7 @@
 /// The library's Rust interface — the traits a host implements, what they hand it, the names
 /// offered here, how the stores and packs are built (`tests/surface.rs`). It goes up by one with
 /// a change that breaks a host; additions leave it.
-pub const FLOW_API_VERSION: u32 = 1;
+pub const FLOW_API_VERSION: u32 = 3;
 
 /// The format a flow definition and its parts are read in: their optional `format:` (1 when
 /// absent). One written in a later format is refused whole.
