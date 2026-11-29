@@ -32,8 +32,6 @@ toml        = { workspace = true }
 # The module's tasks and timers.
 tokio       = { workspace = true }
 tracing     = { workspace = true }
-# The local date in an output directory's name (`localtime_r`).
-libc        = { workspace = true }
 # The module's tasks, tracked and told to stop.
 tokio-util  = { workspace = true }
 # A session task reads its session as a stream of frames.

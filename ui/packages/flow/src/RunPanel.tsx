@@ -648,7 +648,8 @@ function GateResults({ checks, view, station }: { checks: CheckRec[]; view: RunV
   return (
     <span className="hx-flow-task-gates">
       {checks.map((c, i) => {
-        const votes = c.kind === "confirm" && typeof c.cond === "number" ? votesFor(view, station, c.cond) : null;
+        // With one approver nothing is counted: the chip's status says it.
+        const votes = c.kind === "confirm" && typeof c.cond === "number" && !view.one_approver ? votesFor(view, station, c.cond) : null;
         const tone = c.status === "wait" ? "warn" : checkTone(c.status);
         return (
           <span key={i} className={`hx-flow-chip hx-flow-tone-${tone}`} data-testid="flow-gate-result" data-status={c.status} title={c.detail ?? undefined}>

@@ -672,7 +672,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "def",
-        "one flow: {name, project?} → {def, yaml, digest, origin, source?, valid, problems, writable, skills: {name: body}, protocol: {station: text}}; project: as a task of that project reads it",
+        "one flow: {name, project?} → {def, yaml, digest, origin, source?, valid, problems, writable, skills: {name: body}, protocol: {station: text}, one_approver: whether one confirmation by the user passes a confirm exit}; project: as a task of that project reads it",
         |sh, packs, _, p: DefIn| async move {
             let packs = match p.project.as_deref() {
                 Some(root) if !root.trim().is_empty() => sh.packs_in(Some(root)).await?,
@@ -1221,7 +1221,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "confirm",
-        "confirm (pass: true) or reject a station, as the person this Harnix serves (every device of theirs is one vote): {run, station, pass, reason?} → {run, station: its status, votes: [{cond, approvals, rejections, min}] (each confirm exit this round), voters: [{by, pass, at, reason?}] (this round's)}; a station confirmed only via mcp is its approval system's, refused here",
+        "confirm (pass: true) or reject a station, as the user (person:user, whichever device calls; with one approver, the default, that one confirmation passes the exit): {run, station, pass, reason?} → {run, station: its status, votes: [{cond, approvals, rejections, min}] (each confirm exit this round), voters: [{by, pass, at, reason?}] (this round's)}; a station confirmed only via mcp is its approval system's, refused here",
         |sh, _, _, p: ConfirmIn| async move {
             let engine = engine_of(&sh, &p.run).await?;
             let r = engine.confirm(&p.run, &p.station, p.pass, p.reason.as_deref(), super::person()).await;
@@ -1250,7 +1250,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "force",
-        "pass a station whose conditions are not met, as the person this Harnix serves (refused for a governed flow's run): {run, station, reason}",
+        "pass a station whose conditions are not met, as the user (person:user; refused for a governed flow's run): {run, station, reason}",
         |sh, _, _, p: ReasonIn| async move {
             let r = engine_of(&sh, &p.run)
                 .await?
@@ -1284,7 +1284,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "release",
-        "let a held station in, as the person this Harnix serves: {run, station}",
+        "let a held station in, as the user (person:user): {run, station}",
         |sh, _, _, p: StationIn| async move {
             let r = engine_of(&sh, &p.run)
                 .await?
@@ -1625,6 +1625,7 @@ fn def_info(engine: &Engine, packs: &dyn Packs, name: &str) -> Answer {
             "def": def, "yaml": yaml, "digest": digest, "origin": packs.origin(name),
             "valid": problems.is_empty(), "problems": problems, "writable": packs.writable(),
             "parts": used["parts"], "hooks": used["hooks"], "stations": stations, "protocol": proto,
+            "one_approver": engine.one_approver(),
         }),
         packs.source(name),
     ))

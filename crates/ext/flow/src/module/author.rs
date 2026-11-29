@@ -174,7 +174,8 @@ impl AuthorHost for HarnixAuthorHost {
     fn guide_notes(&self, topic: Option<&str>, zh: bool) -> Option<String> {
         let dir = self.sh.cx.get().map_or_else(|| harnix_ext::engine::PROJECT_DIR.to_string(), |cx| cx.product().project_dir().to_string());
         let command_gates = self.sh.runner.get().is_some_and(|rn| rn.config().command_gates);
-        guide_notes(topic, zh, &dir, command_gates)
+        let one = self.sh.engine.get().is_none_or(|e| e.one_approver());
+        guide_notes(topic, zh, &dir, command_gates, one)
     }
 
     /// What changes or runs a flow names it, and acts only if it is still the current one: the
@@ -337,8 +338,15 @@ impl Tool for AuthorTool {
 }
 
 /// What the guide leaves to "the application", as Harnix does it: where flows live, who confirms,
-/// whether commands run, what an outside approval needs. `dir`: a project's data directory.
-fn guide_notes(topic: Option<&str>, zh: bool, dir: &str, command_gates: bool) -> Option<String> {
+/// whether commands run, what an outside approval needs. `dir`: a project's data directory; `one`:
+/// one confirmation by the user passes (`FlowBuilder::one_approver`).
+fn guide_notes(topic: Option<&str>, zh: bool, dir: &str, command_gates: bool, one: bool) -> Option<String> {
+    let counting = match (one, zh) {
+        (true, false) => "One confirmation by the user passes a `confirm` exit: `min`, `distinct`, `reject`, `not` and `separate` are not counted here (keep them for an application that counts votes), and a `who` role names no one Harnix checks. `binds` and `timeout` hold. For approval by several people, use `via: mcp`.",
+        (false, false) => "Votes are counted as the exit says (`min`, `distinct`, `reject`, `not`, `separate`), every decision made here being the user's: the user's devices are one person, so a confirmation that counts distinct people counts them once. A `who` role names no one Harnix checks. For approval by several people, use `via: mcp`.",
+        (true, true) => "用户确认一次就过 `confirm` 出口：这里不计 `min`、`distinct`、`reject`、`not`、`separate`（留给要计票的应用），`who` 的角色 Harnix 不核对。`binds` 和 `timeout` 照样起作用。要多人审批，用 `via: mcp`。",
+        (false, true) => "照出口写的计票（`min`、`distinct`、`reject`、`not`、`separate`），这里做的每个决定都是用户的：用户的几台设备算一个人，按不同的人计票时只算一票。`who` 的角色 Harnix 不核对。要多人审批，用 `via: mcp`。",
+    };
     let commands = match (command_gates, zh) {
         (true, false) => "Commands are on here: a command gate, a plan's runs and a bundle's `flow.exec` run in the engine's sandbox — in a trusted project only, reading the project, writing nothing it does not declare (`writable`), off the network unless declared (`network`), never given the application's credentials.",
         (false, false) => "Commands are off here (the application's switch for every process a project or a bundle defines): a command gate is an error, a bundle's `flow.exec` throws — write `check` or `script` gates.",
@@ -370,14 +378,14 @@ fn guide_notes(topic: Option<&str>, zh: bool, dir: &str, command_gates: bool) ->
         ),
         (Some("confirm"), false) => format!(
             "## In Harnix\n\n\
-             - The one who confirms is the person this Harnix serves, on any device they paired: in the flow space. All their devices are one person — a confirmation that counts distinct people counts them once.\n\
-             - A `who` role is the people the project's `{dir}/roles.yaml` lists for it (`reviewer: [alice, bob]`, by the name of the account Harnix runs under); a role it does not list is anyone's. For people outside this Harnix, use `via: mcp`.\n\
+             - The one who confirms is the user, in the flow space, on any device they paired; it is recorded as the user (`person:user`).\n\
+             - {counting}\n\
              - A `via: mcp` station is decided by its approval system alone; nobody approves it in Harnix. Its `mcp.server` is an MCP server configured in Harnix's engine settings for the run's project (the project trusted, the server signed in); its tools are called through the engine."
         ),
         (Some("confirm"), true) => format!(
             "## 在 Harnix 里\n\n\
-             - 确认的人是这个 Harnix 服务的那个人，在他配对过的任何设备上、在流程 space 里确认。他的几台设备算一个人：按不同的人计票时只算一票。\n\
-             - `who` 的角色是项目 `{dir}/roles.yaml` 为它列的人（`reviewer: [alice, bob]`，按 Harnix 运行所用的账户名）；没列的角色谁都行。要这个 Harnix 之外的人批，用 `via: mcp`。\n\
+             - 确认的人是用户，在他配对过的任何设备上、在流程 space 里确认；记成用户（`person:user`）。\n\
+             - {counting}\n\
              - `via: mcp` 的站只由审批系统决定，在 Harnix 里谁都不能代批。它的 `mcp.server` 是 Harnix 引擎设置里给这个运行的项目配好的 MCP server（项目受信、已登录），工具经引擎调用。"
         ),
         _ => return None,
@@ -392,13 +400,15 @@ mod tests {
 
     #[test]
     fn the_guide_is_told_how_harnix_does_what_it_leaves_to_the_application() {
-        let n = guide_notes(None, false, ".harnix", false).unwrap();
+        let n = guide_notes(None, false, ".harnix", false, true).unwrap();
         assert!(n.contains(".harnix/flows/") && n.contains("flow space") && n.contains("Commands are off"), "{n}");
-        assert!(guide_notes(None, true, ".acme", true).unwrap().contains(".acme/flows/"));
-        assert!(guide_notes(Some("gates"), false, ".harnix", true).unwrap().contains("not read-only"));
-        let c = guide_notes(Some("confirm"), false, ".harnix", true).unwrap();
-        assert!(c.contains(".harnix/roles.yaml") && c.contains("MCP server") && c.contains("counts them once"), "{c}");
-        assert!(guide_notes(Some("deliver"), false, ".harnix", true).is_none());
+        assert!(guide_notes(None, true, ".acme", true, true).unwrap().contains(".acme/flows/"));
+        assert!(guide_notes(Some("gates"), false, ".harnix", true, true).unwrap().contains("not read-only"));
+        let c = guide_notes(Some("confirm"), false, ".harnix", true, true).unwrap();
+        assert!(c.contains("One confirmation by the user passes") && c.contains("MCP server") && !c.contains("roles.yaml"), "{c}");
+        let c = guide_notes(Some("confirm"), true, ".harnix", true, false).unwrap();
+        assert!(c.contains("照出口写的计票") && c.contains("只算一票"), "{c}");
+        assert!(guide_notes(Some("deliver"), false, ".harnix", true, true).is_none());
     }
 
     #[test]

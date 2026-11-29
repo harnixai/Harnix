@@ -7,7 +7,7 @@
 //! host.rs      HarnixSessionHost: the runner's sessions, through the hub
 //! exec.rs      HarnixExec: every process the library starts, in the engine's sandbox (`exec.run`)
 //! approvals.rs HarnixApprovals: a `via: mcp` confirmation's tools, through the engine (`mcp.callTool`)
-//! authorize.rs HarnixAuthorizer: who decides what a person decides; the person a device is
+//! authorize.rs HarnixAuthorizer: who decides what a person decides; the person a decision is (the user)
 //! plugin_packs.rs, plugin_gates.rs   what plugins bring: packs, gates, program steps
 //! hooks.rs     HarnixWebhooks: how a flow's webhooks go out
 //! scenes.rs    the scene wrappers: flow-* (flow_state, flow_submit, flow_propose, flow_command)
@@ -69,7 +69,7 @@ use crate::store::FileStore;
 pub use crate::kernel::protocol::matches_any;
 pub use crate::runner::DEFAULT_GUARDED;
 pub use author::{AUTHOR_PROMPT, AUTHOR_SCENE, AUTHOR_TOOLS, NO_FOCUS};
-pub use authorize::{owner, person, HarnixAuthorizer, ROLES_FILE};
+pub use authorize::{person, HarnixAuthorizer, USER};
 pub use exec::ENV_DENY;
 pub use hooks::HarnixWebhooks;
 pub use scenes::{SESSION_TOOLS, TOOL_COMMAND, TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
@@ -210,6 +210,8 @@ pub struct Flow {
     plugin_calls: Arc<plugin_gates::PluginCalls>,
     tools: Option<Arc<dyn Tools>>,
     auth: Option<Arc<dyn Authorizer>>,
+    /// One confirmation by the user passes ([`FlowBuilder::one_approver`]).
+    one_approver: bool,
     scenes: Vec<SceneLayer>,
     author: SceneLayer,
     templates: Vec<InstanceTemplate>,
@@ -254,6 +256,7 @@ pub struct FlowBuilder {
     /// The directory of artifacts: `None` the product's id, `Some(None)` none.
     artifacts_dir: Option<Option<String>>,
     auth: Option<Arc<dyn Authorizer>>,
+    one_approver: bool,
     space: String,
     guarded: Vec<String>,
     recording: Option<RecordingFn>,
@@ -285,6 +288,7 @@ impl Default for FlowBuilder {
             env_deny: ENV_DENY.iter().map(|s| s.to_string()).collect(),
             artifacts_dir: None,
             auth: None,
+            one_approver: true,
             space: "flow".into(),
             guarded: DEFAULT_GUARDED.iter().map(|s| s.to_string()).collect(),
             recording: None,
@@ -458,10 +462,21 @@ impl FlowBuilder {
         self
     }
 
-    /// Who may do what, in place of [`HarnixAuthorizer`]: a person's decisions from people only,
-    /// a role from the project's `roles.yaml`, an outside approval from its system.
+    /// Who may do what, in place of [`HarnixAuthorizer`] (a person's decisions from people only,
+    /// an outside approval from its system): an application that checks a confirmation's `who`
+    /// gives its own.
     pub fn authorizer(mut self, a: impl Authorizer + 'static) -> Self {
         self.auth = Some(Arc::new(a));
+        self
+    }
+
+    /// Whether one confirmation by the user passes a `confirm` exit (`Engine::with_one_approver`):
+    /// on by default — in Harnix the person who decides is the user, and `min`, `distinct`,
+    /// `reject`, `not` and `separate` are not counted. Off, they are, for an application whose
+    /// people vote (with an [`FlowBuilder::authorizer`] that tells them apart). Either way
+    /// approval by several people outside goes `via: mcp`.
+    pub fn one_approver(mut self, on: bool) -> Self {
+        self.one_approver = on;
         self
     }
 
@@ -607,6 +622,7 @@ impl FlowBuilder {
             plugin_calls,
             tools: self.tools,
             auth: self.auth,
+            one_approver: self.one_approver,
             scenes,
             author,
             templates: self.templates,
@@ -749,9 +765,9 @@ impl Extension for Flow {
         }
         let auth: Arc<dyn Authorizer> = match &self.auth {
             Some(a) => a.clone(),
-            None => Arc::new(HarnixAuthorizer::new(cx.product().project_dir())),
+            None => Arc::new(HarnixAuthorizer),
         };
-        engine = engine.with_authorizer(auth);
+        engine = engine.with_authorizer(auth).with_one_approver(self.one_approver);
         if let Some(t) = &self.tools {
             engine = engine.with_tools(t.clone());
         }
@@ -965,6 +981,14 @@ mod tests {
         let given = config(&Flow::builder().exec(mine.clone()).env_deny(["MINE_*"]).build());
         assert!(Arc::ptr_eq(&given.exec.unwrap(), &mine));
         assert_eq!(given.env_deny, ["MINE_*"]);
+    }
+
+    /// In Harnix one confirmation by the user passes a confirm exit, unless the application
+    /// counts votes.
+    #[test]
+    fn one_confirmation_by_the_user_passes_unless_the_application_counts_votes() {
+        assert!(Flow::builder().build().one_approver);
+        assert!(!Flow::builder().one_approver(false).build().one_approver);
     }
 
     #[test]

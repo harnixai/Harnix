@@ -342,7 +342,7 @@ function StationSummary({ def, s, info, picked, onPick }: { def: FlowDef; s: Sta
               className="hx-flow-chip"
               data-kind={c.kind}
               data-when={c.when ? "true" : undefined}
-              title={c.kind === "confirm" ? confirmRules(c).map((r) => t("flowui.confirm.rule." + r.key, r.vars)).join("\n") : undefined}
+              title={c.kind === "confirm" ? confirmRules(c, !!info?.one_approver).map((r) => t("flowui.confirm.rule." + r.key, r.vars)).join("\n") : undefined}
             >
               {t("flowui.exit." + c.kind)}
               {c.kind === "gate" ? ` ${c.gate}${gateTitle(c.gate, info) ? ` · ${gateTitle(c.gate, info)}` : ""}` : c.kind === "confirm" && c.who ? ` · ${c.who}` : ""}

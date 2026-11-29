@@ -2120,7 +2120,6 @@ dependencies = [
  "futures",
  "harnix-ext",
  "harnix-flow",
- "libc",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

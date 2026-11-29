@@ -630,14 +630,30 @@ function settingText(v: unknown): string {
   return typeof v === "string" ? v : String(v);
 }
 
-/** A `confirm` exit's rules in words: who decides, how many, how a rejection counts, who may not vote, what an approval binds. */
-export function confirmRules(c: ConfirmExit): RuleLine[] {
+/**
+ * A `confirm` exit's rules in words: who decides, how many, how a rejection counts, who may not
+ * vote, what an approval binds. With one approver (`oneApprover`: the module counts one
+ * confirmation by the user as passing) a person-decided exit says that in place of its counting
+ * fields, which do not apply.
+ */
+export function confirmRules(c: ConfirmExit, oneApprover = false): RuleLine[] {
   const out: RuleLine[] = [];
   if (c.via === "mcp") {
     out.push({ key: "mcp", vars: { server: c.mcp?.server ?? "" } });
     if (c.timeout) out.push({ key: "timeout", vars: { d: c.timeout } });
     return out;
   }
+  if (oneApprover) out.push({ key: "oneApprover" });
+  else countingRules(c, out);
+  if (c.binds === undefined || c.binds === null || c.binds === "deliverables") out.push({ key: "bindsDeliverables" });
+  else if (Array.isArray(c.binds) && !c.binds.length) out.push({ key: "bindsNone" });
+  else if (Array.isArray(c.binds)) out.push({ key: "binds", vars: { list: c.binds.join(", ") } });
+  if (c.timeout) out.push({ key: "timeout", vars: { d: c.timeout } });
+  return out;
+}
+
+/** How many approvals a person-decided exit needs, how a rejection counts, who may not vote. */
+function countingRules(c: ConfirmExit, out: RuleLine[]): void {
   if (c.min !== undefined && c.min !== null && c.min !== 1) out.push({ key: "min", vars: { n: settingText(c.min) } });
   if (c.distinct === false) out.push({ key: "notDistinct" });
   if (c.reject === "majority") out.push({ key: "rejectMajority" });
@@ -645,11 +661,6 @@ export function confirmRules(c: ConfirmExit): RuleLine[] {
   if (c.not?.length) out.push({ key: "not", vars: { list: c.not.join(", ") } });
   if (c.separate === true) out.push({ key: "separate" });
   else if (typeof c.separate === "string") out.push({ key: "separateSetting", vars: { v: c.separate } });
-  if (c.binds === undefined || c.binds === null || c.binds === "deliverables") out.push({ key: "bindsDeliverables" });
-  else if (Array.isArray(c.binds) && !c.binds.length) out.push({ key: "bindsNone" });
-  else if (Array.isArray(c.binds)) out.push({ key: "binds", vars: { list: c.binds.join(", ") } });
-  if (c.timeout) out.push({ key: "timeout", vars: { d: c.timeout } });
-  return out;
 }
 
 /** Whether a `confirm` exit keeps the author from voting: `not: [author]`, or `separate: true`. */
@@ -660,9 +671,15 @@ export function barsAuthor(c: ConfirmExit): boolean {
 /**
  * Who a `confirm` exit keeps from voting in this run, as far as the record says: with the author
  * barred, whoever started the run and every actor that handed work in; and the other words of its
- * `not` (a role, a `${settings.…}`), as written. Null when it bars no one.
+ * `not` (a role, a `${settings.…}`), as written. Null when it bars no one — always, with one
+ * approver (`oneApprover`), for a person-decided exit.
  */
-export function barredVoters(record: Pick<RunRecord, "created_by" | "stations">, c: ConfirmExit): { actors: { actor: Actor; why: "started" | "delivered" }[]; words: string[] } | null {
+export function barredVoters(
+  record: Pick<RunRecord, "created_by" | "stations">,
+  c: ConfirmExit,
+  oneApprover = false,
+): { actors: { actor: Actor; why: "started" | "delivered" }[]; words: string[] } | null {
+  if (oneApprover && isPersonConfirm(c)) return null;
   const words = (c.not ?? []).filter((w) => w !== "author");
   if (typeof c.separate === "string") words.push(c.separate);
   if (!barsAuthor(c)) return words.length ? { actors: [], words } : null;

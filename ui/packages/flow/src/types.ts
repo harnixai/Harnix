@@ -310,6 +310,8 @@ export interface DefInfo {
   problems?: (Problem | string)[] | null;
   /** Whether the packs can be written (the conversation's tools save there). */
   writable?: boolean | null;
+  /** One confirmation by the user passes a `confirm` exit (the module's switch; on in Harnix). */
+  one_approver?: boolean | null;
 }
 
 /** The `flow.focus {instance, session_id}` topic and the `focus` method's answer. */

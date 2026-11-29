@@ -82,7 +82,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "command",
-        "run a bundle's command as the person this Harnix serves: {command: bundle:name | name, bundle?, args?: [string], run?, project_root?} → {text, written: [paths relative to where it works]}; with run: the run's pinned command, writing the run's directory and the bundle's data; without: the bundle as the project (or the application) offers it now, writing the bundle's data only; args [\"help\"] says what it does without running it. A refusal or a failure is REFUSED with what it said",
+        "run a bundle's command as the user (person:user): {command: bundle:name | name, bundle?, args?: [string], run?, project_root?} → {text, written: [paths relative to where it works]}; with run: the run's pinned command, writing the run's directory and the bundle's data; without: the bundle as the project (or the application) offers it now, writing the bundle's data only; args [\"help\"] says what it does without running it. A refusal or a failure is REFUSED with what it said",
         |sh, _, _, p: CommandIn| async move { command(&sh, p).await },
     );
     method(
@@ -212,7 +212,7 @@ async fn command(sh: &Arc<Shared>, p: CommandIn) -> Answer {
         }
         None => None,
     };
-    let mut call = CommandCall::new(bundle, name, p.args, CommandBy::person(super::owner()));
+    let mut call = CommandCall::new(bundle, name, p.args, CommandBy::person(super::USER));
     call.run = p.run.clone();
     call.project_root = project_root;
     let reply = rn.run_command(call).await.map_err(refused)?;

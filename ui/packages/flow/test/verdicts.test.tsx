@@ -154,6 +154,27 @@ describe("votes and approvals", () => {
     expect((screen.getByTestId("flow-confirm") as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("with one approver no count and no one barred: who decided this round, else that one confirmation passes", () => {
+    const v = view({ sign: st("working") }, {}, { one_approver: true, votes: { sign: [{ cond: 0, approvals: 0, rejections: 0, min: 1 }] } });
+    panel(v, "sign");
+    const votes = screen.getByTestId("flow-votes-0");
+    expect(votes.dataset.oneApprover).toBe("true");
+    expect(votes.textContent).toContain("One confirmation by the user passes");
+    expect(votes.textContent).not.toContain("approvals");
+    expect(screen.queryByTestId("flow-barred-0")).toBeNull();
+    cleanup();
+    const decided = view(
+      { sign: st("unmet", { confirms: [{ by: { kind: "person", id: "user" }, at: 0, round: 1, pass: false, reason: "not yet" }] }) },
+      {},
+      { one_approver: true },
+    );
+    panel(decided, "sign");
+    expect(screen.getByTestId("flow-votes-0").textContent).toContain("Voted this round: person:user rejected (not yet)");
+    cleanup();
+    panel(view({}, {}, { one_approver: true }), "sign", "definition");
+    expect([...screen.getByTestId("flow-confirm-rules-0").querySelectorAll("[data-rule]")].map((x) => (x as HTMLElement).dataset.rule)).toEqual(["oneApprover", "bindsDeliverables"]);
+  });
+
   it("a device the module says may not vote: the vote disabled, and why", () => {
     panel(view({ sign: st("working") }, {}, { may: { sign: { confirm: false, why: "you handed work in" } } }), "sign");
     expect((screen.getByTestId("flow-confirm") as HTMLButtonElement).disabled).toBe(true);

@@ -137,6 +137,15 @@ describe("confirmations", () => {
     ]);
   });
 
+  it("with one approver a person's exit says one confirmation passes in place of its counting, and bars no one", () => {
+    expect(confirmRules(person!, true).map((r) => r.key)).toEqual(["oneApprover", "bindsDeliverables"]);
+    const settings: ConfirmExit = { kind: "confirm", min: 3, reject: "majority", distinct: false, separate: true, not: ["author"], binds: [], timeout: "3d" };
+    expect(confirmRules(settings, true).map((r) => r.key)).toEqual(["oneApprover", "bindsNone", "timeout"]);
+    expect(confirmRules(outside!, true).map((r) => r.key)).toEqual(["mcp"]);
+    expect(barredVoters(record({}), settings, true)).toBeNull();
+    expect(barredVoters(record({}), { ...outside!, not: ["author"] }, true)).not.toBeNull();
+  });
+
   it("with the author barred: whoever started the run and every actor that handed work in, once each", () => {
     const rec = record({
       draft: st("passed", { tasks: [{ id: "draft", status: "submitted", attempt: 1, delivery: { by: { kind: "session", id: "s1" }, at: 0, executor: "session" } }] }),

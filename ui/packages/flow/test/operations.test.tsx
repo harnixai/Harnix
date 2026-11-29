@@ -248,6 +248,17 @@ describe("the station's other hands", () => {
     expect(screen.getByTestId("flow-vote-answer").dataset.voters).toBe("1");
     expect(screen.getByTestId("flow-vote-answer-0").textContent).toContain("1");
     expect(screen.getByTestId("flow-vote-answer").textContent).toContain("ann");
+    cleanup();
+
+    // With one approver the answer counts nothing: who decided.
+    render(
+      <HostProvider host={fake.host}>
+        <StationPanel station="sign" def={DEF} view={{ ...v, one_approver: true }} module="flow" />
+      </HostProvider>,
+    );
+    await act(async () => fireEvent.click(screen.getByTestId("flow-confirm")));
+    expect(screen.queryByTestId("flow-vote-answer-0")).toBeNull();
+    expect(screen.getByTestId("flow-vote-answer").textContent).toContain("ann");
   });
 });
 

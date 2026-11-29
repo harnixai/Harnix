@@ -170,6 +170,8 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
   const specs: TaskSpec[] = s.tasks?.length ? s.tasks : s.executor ? [{ id: s.id, executor: s.executor, skill: s.skill ?? null }] : [];
   const skills = [...new Set(specs.map((x) => x.skill).filter((x): x is string => !!x))];
   const protocol = info?.protocol?.[s.id];
+  // One confirmation by the user passes: the run's view says so, else the definition's answer.
+  const oneApprover = !!(view?.one_approver ?? info?.one_approver);
   return (
     <div className="hx-flow-tab" data-testid="flow-definition">
       {s.description ? <p className="hx-flow-desc">{s.description}</p> : null}
@@ -229,7 +231,7 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
               {c.kind === "confirm" ? (
                 <div className="hx-flow-faint hx-flow-rules" data-testid={`flow-confirm-rules-${i}`}>
                   {/* Lines, not a list: the exits are the list's items. */}
-                  {confirmRules(c).map((r) => (
+                  {confirmRules(c, oneApprover).map((r) => (
                     <div key={r.key} data-rule={r.key}>
                       {t("flowui.confirm.rule." + r.key, r.vars)}
                     </div>
@@ -392,7 +394,7 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
           {went.text}
         </div>
       ) : null}
-      {voted ? <VoteAnswer answer={voted} station={s} /> : null}
+      {voted ? <VoteAnswer answer={voted} station={s} oneApprover={!!view.one_approver} /> : null}
       {may?.confirm === false && entered && confirms.some((c) => isPersonConfirm(c.exit)) ? (
         <div className="hx-flow-faint" data-testid="flow-may-not-confirm">
           {may.why ? t("flowui.act.mayNotConfirmWhy", { why: may.why }) : t("flowui.act.mayNotConfirm")}
@@ -856,12 +858,14 @@ function NotRequired({ rec }: { rec: StationRec }) {
 
 /**
  * How each `confirm` exit stands this round: a person-decided one's votes ("1 of 2 approvals,
- * 1 rejection") and who it keeps from voting, as far as the record says; an outside approval's
- * request — when it was sent, when last asked, its link — which nobody here decides.
+ * 1 rejection") and who it keeps from voting, as far as the record says — or, with one approver,
+ * no count: who decided this round, else that one confirmation by the user passes; an outside
+ * approval's request — when it was sent, when last asked, its link — which nobody here decides.
  */
 function Votes({ station: s, rec, view }: { station: Station; rec: StationRec; view: RunView }) {
   const t = useT();
   const run = view.record;
+  const one = !!view.one_approver;
   return (
     <Field label={t("flowui.run.votes")} testid="flow-votes">
       <ul className="hx-flow-list">
@@ -888,6 +892,19 @@ function Votes({ station: s, rec, view }: { station: Station; rec: StationRec; v
                 ) : asked?.link ? (
                   <code className="hx-flow-id"> {asked.link}</code>
                 ) : null}
+              </li>
+            );
+          }
+          if (one) {
+            const voters = (rec.confirms ?? []).filter((c) => c.round === rec.round && c.via !== "mcp" && (c.cond === undefined || c.cond === null || c.cond === cond));
+            return (
+              <li key={cond} data-testid={`flow-votes-${cond}`} data-one-approver="true" data-voters={voters.length}>
+                <strong>{name}</strong>{" "}
+                <span className="hx-flow-faint">
+                  {voters.length
+                    ? t("flowui.votes.voters", { list: voters.map((c) => voterText(t, c.by, c.pass, c.reason)).join(", ") })
+                    : t("flowui.confirm.rule.oneApprover")}
+                </span>
               </li>
             );
           }
@@ -922,9 +939,10 @@ function Votes({ station: s, rec, view }: { station: Station; rec: StationRec; v
  * What the module answered a vote, right after it: each confirm exit's approvals against what it
  * needs, and who has voted this round — the run's record follows a moment later.
  */
-function VoteAnswer({ answer, station: s }: { answer: ConfirmAnswer; station: Station }) {
+function VoteAnswer({ answer, station: s, oneApprover }: { answer: ConfirmAnswer; station: Station; oneApprover: boolean }) {
   const t = useT();
-  const votes = answer.votes ?? [];
+  // With one approver nothing is counted: who decided says it all.
+  const votes = oneApprover ? [] : (answer.votes ?? []);
   const voters = answer.voters ?? [];
   return (
     <div className="hx-flow-faint" data-testid="flow-vote-answer" data-voters={voters.length}>
@@ -937,12 +955,17 @@ function VoteAnswer({ answer, station: s }: { answer: ConfirmAnswer; station: St
       {voters.length ? (
         <div>
           {t("flowui.votes.voters", {
-            list: voters.map((v) => `${actorLabel(v.by)} ${t(v.pass ? "flowui.votes.approved" : "flowui.votes.rejected")}${v.reason ? ` (${v.reason})` : ""}`).join(", "),
+            list: voters.map((v) => voterText(t, v.by, v.pass, v.reason)).join(", "),
           })}
         </div>
       ) : null}
     </div>
   );
+}
+
+/** One voter of this round: who, approved or rejected, and why. */
+function voterText(t: ReturnType<typeof useT>, by: { kind?: string; id?: string }, pass: boolean, reason?: string | null): string {
+  return `${actorLabel(by)} ${t(pass ? "flowui.votes.approved" : "flowui.votes.rejected")}${reason ? ` (${reason})` : ""}`;
 }
 
 /** Who handed a task's output in, when, as which executor — and for a sub-agent task, the sub-agent's own task and session. */

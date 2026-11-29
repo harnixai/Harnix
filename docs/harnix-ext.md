@@ -1939,7 +1939,8 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | `.artifacts_dir(Option<…>)` | 项目里的制品目录：包的运行（`<目录>/runs/<run>/`）与包的数据（`<目录>/<包>/`）放这里；缺省产品 id（`harnix/`），`None` 不要。运行的提交以 `<产品名> run` 开头 |
 | `.hook_transport(Arc<dyn HookTransport>)` | 钩子的 webhook 怎么发出：缺省 `HarnixWebhooks`；应用自己的出网策略（只许哪些主机、代理、自己的队列，或者干脆不发）就是这里给的一个 transport |
 | `.guarded_tools(…)` | 受限工具：没有权限说话时由流程的执行语义 `guard` 定（`auto`，缺省：在项目里放行；`strict`：拒绝），缺省引擎的 shell、文件编辑、notebook、解释器 |
-| `.authorizer(impl Authorizer)` | 谁能做什么（确认、认领、交付、编辑流程……，以及 `flow-author` 的工具读流程、读运行、试运行），`who` 交给它解释 |
+| `.authorizer(impl Authorizer)` | 谁能做什么（确认、认领、交付、编辑流程……，以及 `flow-author` 的工具读流程、读运行、试运行），`who` 交给它解释。缺省 `HarnixAuthorizer`：确认、强制放行、放行只许人做，全是 `via: mcp` 的站只由审批系统定，`who` 不核对 |
+| `.one_approver(bool)` | 一人审批（缺省开，库的 `Engine::with_one_approver`）：用户确认一次就过 `confirm` 出口，`min`、`distinct`、`reject`、`not`、`separate` 不计；`binds`、`timeout` 照算。人的决定都记成 `Actor::person("user")`。关了就照出口计票，给分得清人的应用（配上自己的 `.authorizer`）；多人审批另走 `via: mcp` |
 | `.space(id)` | 流程会话所在的 space，缺省 `flow` |
 | `.recording(…)` / `.main_recording(…)` / `.conversation_recording(…)` | 回放时工作项的会话、主会话、流程会话用哪份录像（只在 `--replay-dir` 下有意义） |
 
