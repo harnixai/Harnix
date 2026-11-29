@@ -33,6 +33,10 @@ xforge 要在流程里看得到：
 这里写的是 `claude-sonnet-5-5` 与 `deepseek-chat`，**换成你在 Harnix 里配了的模型**；不写的线用缺省模型。检视线该与开发线不同
 （同一个模型检视自己写的不是另一双眼睛），相同也照跑，solid、major 的第一站记一条告警。
 
+下面「你确认」「你批」的都是你：在 Harnix 里确认的人就是用户，一次确认就过那道确认，驳回一次就驳回。包里确认出口写的
+`who: owner` 和治理文件的 `review.separate`（作者能不能批）是给按人计票的宿主的，Harnix 不核对是谁、也不数票。要多人审批，
+确认出口写 `via: mcp`，在外部审批系统里批。
+
 ## 走一遍 quick：给 textkit 加一个小函数
 
 在对话里说：「用 xforge 做一个变更：给 textkit 加 `truncate(text, n)`，把文本截到 n 个字符，标题 truncate，风险 low」。
@@ -80,10 +84,9 @@ major 在 solid 之上多一站**澄清**：开发线把会改变范围的问题
 
 ```
 .harnix/                    项目目录（Harnix 的；进 git 的是下面这些）
-  governance/xforge.yaml    开哪几条基线、确认要不要职责分离、检视点、三条线的模型、工作包能选的 verify 菜单；运行启动时钉住
+  governance/xforge.yaml    开哪几条基线、检视点、三条线的模型、工作包能选的 verify 菜单（以及按人计票的宿主里确认要不要职责分离）；运行启动时钉住
   governance/constitution.yaml  项目原则：设计站逐条对照、检视站逐条答
   governance/verify.sh      项目的验证：实施站、验证站的门禁跑它
-  roles.yaml                确认的角色（owner、reviewer），由宿主按它判
 harnix/                     制品目录（Harnix 缺省叫 harnix/；应用另配了，下面就在那个目录里）
   xforge/specs/textkit.md   规格基线（进 git，只有归档写）
   xforge/interfaces/textkit.yaml  接口基线（进 git，只有归档写）

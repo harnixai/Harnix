@@ -65,7 +65,8 @@ lines:                # 三条线的模型（§5.1）：缺省都不写，用实
   运行之外运行包命令（`xspec list`）读的是文件此刻的内容。
 - **`review.separate`**：每条路径的每个 `confirm`（批准破坏性改动、major 的范围定了、solid 与 major 的规格侧定了与两路对上了、验收）都写 `separate: "${settings.review.separate}"`。
   `true` 时这次运行里交付过、做过任务或发起运行的人不能确认（确认出口的 `not: [author]`），要别人批；缺省 `false`，
-  因为一个人用时作者就是批准人，强制了就走不通。
+  因为一个人用时作者就是批准人，强制了就走不通。宿主是一人审批的（`Engine::with_one_approver`，Harnix 缺省如此）时它不起作用：
+  确认的就是用户，一次确认就过；`who: owner` 也一样只是给按人分角色的宿主的。要多人审批，确认出口写 `via: mcp`。
 - **`review.solid`、`review.major`**：这条路径哪几个检视点由检视线检视（§5.2）。solid 只有设计环节的 `design`、`tests-design`，
   major 六个都有。检视站的 `when` 读它（引用的
   `settings` 根）：关着的站进站即跳过，不调模型。只有人改文件能打开，模型改不了：它在钉住的设置里，运行里谁都动不了。
@@ -308,7 +309,7 @@ major 先澄清、检视规格侧与两路的设计，全链条写 `review: {maj
 5. 两轮还没结清（自动打回用完了）：站停下等人（打回、写明理由强制放行，或改了再让门禁重判）。
 
 台账的历史里看得到这四步：`open（review-design）→ disputed（design）→ rejected（review-design）`。
-检视不替代人的批准：批准破坏性改动、影响面扩大、规格侧定了、两路对上了、验收，都照旧是主人的；major 的验收在 `review-verify` 之后（accept 站）。
+检视不替代人的批准：批准破坏性改动、影响面扩大、规格侧定了、两路对上了、验收，都照旧是人的（`who: owner`）；major 的验收在 `review-verify` 之后（accept 站）。
 
 **模型**：`lines` 在运行启动时钉住，检视站的子 Agent 被告知 `model: <lines.review.model>`。开着检视点时检视线与开发线是同一个模型
 （或检视线没写），第一站 `lines` 照过、带一条告警（§1）；自检报 `warn`（§7）。测试线与检视线可以是同一个模型（缺省就都是 DeepSeek）。

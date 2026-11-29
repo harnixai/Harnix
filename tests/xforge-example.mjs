@@ -2,7 +2,7 @@
 // (`crates/flow/tests/fixtures/xforge-textkit/`) are one project laid out for two hosts: the library's
 // tests name the project directory `.proj` and the directory of artifacts `xforge`, Harnix names them
 // `.harnix` and `harnix` (so the bundle's data is `harnix/xforge/`). File for file, past those names,
-// they are the same bytes; the demo has its README and roles besides. A change made to one and not
+// they are the same bytes; the demo has its README besides. A change made to one and not
 // the other is a red check, not a demo whose story the tests no longer tell.
 //
 //   node tests/xforge-example.mjs
@@ -38,7 +38,7 @@ const inExample = (path) =>
       : path.startsWith("xforge/")
         ? "harnix/" + path
         : path;
-const ONLY_IN_EXAMPLE = ["README.md", ".harnix/roles.yaml"];
+const ONLY_IN_EXAMPLE = ["README.md"];
 
 let failed = false;
 const fail = (m) => {

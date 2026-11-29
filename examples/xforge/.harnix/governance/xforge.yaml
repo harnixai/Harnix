@@ -4,7 +4,7 @@ governance:
   spec: true        # 规格基线：包的数据目录下的 specs/
   interface: true   # 接口基线：包的数据目录下的 interfaces/
 review:
-  separate: false   # 作者也能批；团队要分开（交付过的人不能确认）就改 true
+  separate: false   # 作者也能批；要分开（交付过的人不能确认）就改 true。只在按人计票的宿主里起作用：Harnix 里用户确认一次就过
   # 检视点：检视线（与开发线不同的模型）在哪几处检视。solid 只检视设计环节（两路的设计），缺省开；
   # major 缺省开 spec、design、tests-design，全链条检视要人手工开：major: {code: true, tests: true, verify: true}。
   major: {spec: true, design: true, tests-design: true, code: false, tests: false, verify: false}
