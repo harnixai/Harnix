@@ -6,7 +6,7 @@
 //! | `demo-linear` | program → session → confirm: the shortest run that touches each kind of work |
 //! | `demo-review` | a program; a `foreach` session station over its list (two tasks); a gate-only checkpoint in parallel, joined later; a station `when` skips (input `mode`, `manual` by default); a `confirm` by `reviewer`; a closing station with a session task and an `external` one; `rework_to`, `on_unmet` |
 //!
-//! | `demo-propose` | a session that tries a write its station does not allow (`guard: strict`), proposes a rework, hands in |
+//! | `demo-propose` | a session that tries a write its station does not allow (`guard: strict`), proposes a rework, hands in; the station waits for a confirmation with the proposal open |
 //! | `demo-shared` | two stations, one after the other, whose tasks share the run's session (`per_run`) |
 //! | `demo-placed` | xops-02: a station on an in-process template's instance in the `fleet` space with a model of its own, one on a spawned template's instance — both handing in by structured output — and a confirmation |
 //! | `demo-guarded` | xops-02: a session on a template's instance tries a write its station does not allow (`guard: strict`: refused by its permission rules), then hands in |
@@ -115,14 +115,17 @@ stations:
 pub const DEMO_PROPOSE: &str = r#"name: demo-propose
 title: "Demo: a session that proposes"
 guard: strict
-description: The session tries a write it may not make, proposes a rework, and hands in.
+description: The session tries a write it may not make, proposes a rework, and hands in; a person looks at it before it passes.
 stations:
   - id: propose
     title: Work, and propose
     executor: {kind: session, scene: flow-harnix}
     skill: analyze
     output: {type: object}
-    exit: [{kind: output}]
+    # Confirmed too: a station that passes leaves what its session proposed not taken, so the
+    # proposal stays open for the person while the station waits on them.
+    exit: [{kind: output}, {kind: confirm}]
+    rework_to: [propose]
   - id: approve
     title: Approve
     exit: [{kind: confirm}]

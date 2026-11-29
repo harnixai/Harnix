@@ -64,7 +64,7 @@ test("without a brand the state is ~/.harnix, and a product id that is not a nam
   await expect(startHarnix(launchFor("replay", { profile: '\n[brand]\nproduct_id = "../etc"\n' }))).rejects.toThrow(/product_id/);
 });
 
-test("a branded product keeps its own directory in each project: the engine's project tier and a task's runs in .<product_id>", BRAND, async () => {
+test("a branded product keeps its own directory in each project: the engine's project tier in .<product_id>, a task's runs in <product_id>", BRAND, async () => {
   const backend = await startTestApp({ profile: '\n[brand]\nname = "Acme"\nproduct_id = "acme"\n' });
   const project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-brand-")));
   try {
@@ -89,6 +89,9 @@ test("a branded product keeps its own directory in each project: the engine's pr
     expect(readFileSync(join(project, ".acme", "settings.json"), "utf8")).toContain("Bash(rm:*)");
 
     // A task's process directory, and the one line the flow adds to the directory's `.gitignore`.
+    // The project trusted first: the task's command gate runs only then.
+    const { workspace } = await api.call("harnix-app.workspaces.create", { path: project, title: "acme" });
+    expect((await api.call("harnix-app.projects.trust", { project_root: project, trusted: true })).trust).toBe("trusted");
     const { run } = await api.call("flow.start", { flow: "demo-task", subject: "repo", project_root: project });
     const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
     if (sub.value?.record?.status !== "finished") {
@@ -97,14 +100,16 @@ test("a branded product keeps its own directory in each project: the engine's pr
         { timeout: 60_000, describe: `${run} finishes` },
       );
     }
-    const task = JSON.parse(readFileSync(join(project, ".acme", "runs", run, "task.json"), "utf8"));
+    // The run's own directory is in the product's directory of artifacts, `acme/`, which ignores its `runs/`.
+    const task = JSON.parse(readFileSync(join(project, "acme", "runs", run, "_run", "task.json"), "utf8"));
     expect(task).toMatchObject({ run, flow: "demo-task", status: "finished" });
-    const ignored = readFileSync(join(project, ".acme", ".gitignore"), "utf8").split("\n");
-    expect(ignored).toContain("runs/");
-    // The engine's local data is in the product's directory too, under its `state/`.
-    expect(ignored).toContain("state/");
+    expect(readFileSync(join(project, "acme", ".gitignore"), "utf8").split("\n")).toContain("runs/");
+    // The engine's local data is in the product's data directory, under its `state/`.
+    expect(readFileSync(join(project, ".acme", ".gitignore"), "utf8").split("\n")).toContain("state/");
     // Nothing of Harnix's own name in the project.
-    expect(readdirSync(project).sort()).toEqual([".acme", "flows", "notes.txt"]);
+    expect(readdirSync(project).sort()).toEqual([".acme", "acme", "flows", "notes.txt"]);
+    await api.call("harnix-app.projects.trust", { project_root: project, trusted: false });
+    await api.call("harnix-app.workspaces.remove", { id: workspace.id });
     api.close();
   } finally {
     await backend.dispose();

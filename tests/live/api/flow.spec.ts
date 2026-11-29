@@ -238,9 +238,9 @@ test("a client that unsubscribes is told no more; one still subscribed is", TAGS
   }
 });
 
-test("a session's write no permission allows is refused, its proposal is accepted once", TAGS, async () => {
+test("a session's write no permission allows is refused; its proposal waits in the run for a person and is accepted once", TAGS, async () => {
   const run = await start("demo-propose");
-  const waiting = await until(run, status("approve", "working"), "approve waits");
+  const waiting = await until(run, (v) => station(v, "propose")?.tasks?.[0]?.status === "submitted" && v.record.proposals?.length > 0, "propose is handed in and waits");
   const task = station(waiting, "propose").tasks[0];
   expect(task.status).toBe("submitted");
   const [instance, session_id] = task.session.split("/");
@@ -248,20 +248,60 @@ test("a session's write no permission allows is refused, its proposal is accepte
   expect(history).toContain("Refused unless a permission allows them");
   expect(history).toContain("station propose of the flow does not allow TodoWrite");
 
-  const { entries } = await api.call("engine.session.entries", { instance, session_id });
-  const proposal = entries.find((e: any) => e.ns === "flow" && e.event === "proposal");
-  expect(proposal.payload).toMatchObject({ run, station: "propose", kind: "rework", to: "propose", session: { instance, session_id } });
-  const ref = { instance, session_id, entry: proposal.id };
-  expect((await api.call("flow.proposal", ref)).handled).toBeNull();
+  // The proposal is the run's, open for a person: the session proposed, it did not rework.
+  const [proposal] = waiting.record.proposals;
+  expect(proposal, JSON.stringify(waiting.record.proposals)).toMatchObject({
+    id: "p1", station: "propose", kind: "rework", to: "propose", status: "open", by: { kind: "agent", id: task.session },
+  });
+  // Handed in, the station waits for its confirmation: the proposal stays open until then.
+  expect(station(waiting, "propose")).toMatchObject({ round: 1, status: "working" });
+  expect(waiting.unmet.propose.map((c: any) => c.kind)).toEqual(["confirm"]);
 
-  await api.call("flow.rework", { run, to: "propose", reason: proposal.payload.reason, proposal: ref });
-  const again = await api.call("flow.rework", { run, to: "propose", reason: proposal.payload.reason, proposal: ref });
-  expect(again.already).toMatchObject({ entry: proposal.id, action: "rework", by: { kind: "device" } });
-  expect((await api.call("flow.proposal", ref)).handled).toMatchObject({ action: "rework" });
+  expect(await api.call("flow.proposal.accept", { run, id: proposal.id })).toEqual({ run, proposal: proposal.id, did: "rework" });
+  const again = await api.refused("flow.proposal.accept", { run, id: proposal.id });
+  expect(again?.code).toBe(INVALID);
+  expect(again?.message).toContain("already");
+  // Accepted by the device that called (a rework is not one of the person-only decisions): one
+  // rework, with the proposal's own reason.
+  const accepted = (await api.call("flow.get", { run })).record.proposals[0];
+  expect(accepted).toMatchObject({ id: proposal.id, status: "accepted", decided_by: { kind: "device" } });
   const hist = await api.call("flow.history", { run });
-  expect(hist.filter((h: any) => h.op === "rework")).toHaveLength(1);
-  // The second round runs in a new session and hands in again.
-  await until(run, (v) => station(v, "propose").round === 2 && station(v, "approve").status === "working", "the second round");
+  const reworks = hist.filter((h: any) => h.op === "rework");
+  expect(reworks).toHaveLength(1);
+  expect(reworks[0]).toMatchObject({ by: { kind: "device" }, detail: expect.objectContaining({ reason: proposal.reason }) });
+  // The second round runs in a new session, hands in and proposes again: a proposal of its own.
+  const second = await until(run, (v) => station(v, "propose").round === 2 && v.record.proposals.length === 2, "the second round");
+  expect(second.record.proposals[1]).toMatchObject({ id: "p2", round: 2, status: "open" });
+  expect(station(second, "propose").tasks[0].session).not.toBe(task.session);
+  await api.call("flow.cancel", { run, reason: "done" });
+  // Over, nothing proposed is open.
+  expect((await api.call("flow.get", { run })).record.proposals.map((p: any) => p.status)).toEqual(["accepted", "dismissed"]);
+});
+
+test("a proposal dismissed is not taken, once; a rework done from a proposal's card is recorded in its session, once", TAGS, async () => {
+  const run = await start("demo-propose");
+  const waiting = await until(run, (v) => v.record.proposals?.length > 0, "the session proposes");
+  const [proposal] = waiting.record.proposals;
+  const [instance, session_id] = station(waiting, "propose").tasks[0].session.split("/");
+
+  expect((await api.call("flow.proposal.dismiss", { run, id: proposal.id })).run).toBe(run);
+  const dismissed = (await api.call("flow.get", { run })).record.proposals[0];
+  expect(dismissed).toMatchObject({ id: proposal.id, status: "dismissed", decided_by: { kind: "device" } });
+  for (const method of ["flow.proposal.dismiss", "flow.proposal.accept"]) {
+    const e = await api.refused(method, { run, id: proposal.id });
+    expect(e?.code, method).toBe(INVALID);
+    expect(e?.message, method).toContain("already");
+  }
+  expect(station(await until(run, () => true, "the run as it stands"), "propose").round).toBe(1);
+
+  // A card in the session names the proposal by its own entry: acted on once, the session says so.
+  const ref = { instance, session_id, entry: "card-1" };
+  expect((await api.call("flow.proposal", ref)).handled).toBeNull();
+  await api.call("flow.rework", { run, to: "propose", reason: "from the card", proposal: ref });
+  const again = await api.call("flow.rework", { run, to: "propose", reason: "from the card", proposal: ref });
+  expect(again.already).toMatchObject({ entry: "card-1", action: "rework", by: { kind: "device" } });
+  expect((await api.call("flow.proposal", ref)).handled).toMatchObject({ action: "rework" });
+  expect((await api.call("flow.history", { run })).filter((h: any) => h.op === "rework")).toHaveLength(1);
   await api.call("flow.cancel", { run, reason: "done" });
 });
 
@@ -290,7 +330,8 @@ test("a linear run: a program, a session that hands in through flow_submit, a co
 
   await api.call("flow.confirm", { run, station: "approve", pass: true });
   const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
-  expect(station(done, "approve").confirms[0].by.kind).toBe("device");
+  // Confirmed by the user: whichever device called, the person this Harnix serves.
+  expect(station(done, "approve").confirms[0].by).toEqual({ kind: "person", id: "user" });
   const { runs } = { runs: (await api.call("harnix.topics.subscribe", { topic: "flow.runs" })).value };
   expect(runs.find((r: any) => r.id === run)?.status).toBe("finished");
 });
@@ -347,7 +388,7 @@ test("force and rework: a station passed without its confirmation, and work sent
   expect(missing?.data?.flow).toBe("invalid");
   await api.call("flow.force", { run, station: "review", reason: "the reviewer is away" });
   const forced = await until(run, status("review", "passed"), "review passes by force");
-  expect(station(forced, "review").forced).toMatchObject({ by: { kind: "device" }, reason: "the reviewer is away" });
+  expect(station(forced, "review").forced).toMatchObject({ by: { kind: "person", id: "user" }, reason: "the reviewer is away" });
   expect(station(forced, "review").forced.unmet.map((c: any) => c.kind)).toEqual(["confirm"]);
 
   await api.call("flow.cancel", { run, reason: "done looking" });
@@ -391,9 +432,9 @@ test("a task: a run in a project carries its root, workspace, output directory a
     // The template resolved and made at start, inside the project: the first of the day is `01`.
     expect(rec.output_dir).toMatch(new RegExp(`^${project}/flows/demo-review-\\d{8}01$`));
     expect(existsSync(rec.output_dir)).toBe(true);
-    // `runs/` is Harnix's one line (the engine adds its own local directories to the same file when
-    // its session there starts): the worktrees are out of the project, in the application's state.
-    const ignored = readFileSync(join(project, ".harnix", ".gitignore"), "utf8").split("\n");
+    // `runs/` is Harnix's one line, in the project's directory of artifacts: the worktrees are out
+    // of the project, in the application's state.
+    const ignored = readFileSync(join(project, "harnix", ".gitignore"), "utf8").split("\n");
     expect(ignored).toContain("runs/");
     expect(ignored).not.toContain("worktrees/");
     expect(ignored).not.toContain("flows/");
