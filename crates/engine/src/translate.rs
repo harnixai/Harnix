@@ -65,7 +65,6 @@ pub const EXEC_RUN: &str = "exec.run";
 /// What an engine says when the host may list and call its MCP servers' tools itself
 /// (`mcp.tools`, `mcp.callTool`, `mcp.cancel`): a build with its `mcp` module.
 pub const MCP_CALL: &str = "mcp_call";
-pub const MCP_TOOLS: &str = "mcp.tools";
 
 /// What an engine says (`daemon.ping`'s `capabilities`) when the host may run its own commands in
 /// its sandbox (`exec.run` / `exec.cancel`): only an engine in this process, on the connection it

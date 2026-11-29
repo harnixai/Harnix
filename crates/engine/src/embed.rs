@@ -507,7 +507,7 @@ mod tests {
         }
         assert!(has.contains(&json!(crate::MCP_CALL)), "{has:?}");
         let ops = here.link().ops();
-        let listed = ops.passthrough(crate::translate::MCP_TOOLS, json!({"project_root": dir.path()})).await.unwrap();
+        let listed = ops.passthrough("mcp.tools", json!({"project_root": dir.path()})).await.unwrap();
         assert_eq!(listed, json!({"servers": []}));
         let call = json!({"server": "nobody", "tool": "t", "project_root": dir.path()});
         let refused = ops.passthrough(crate::translate::MCP_CALL_TOOL, call).await.unwrap_err();
