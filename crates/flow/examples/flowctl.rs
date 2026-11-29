@@ -20,6 +20,10 @@
 //!     - runs: {}
 //! shared:
 //!   run: [{ends: {}}]         # sessions shared under a key
+//! agents:                     # the sub-agents the host starts for a station's tasks, one per start
+//!   analyze:                  #   (any here makes the host start them: the flow's `agent` stations
+//!     - hands: {output: {risk: low}}   # no longer take turns of the main session)
+//!     - fails: {error: out of luck}
 //! trust: [/path/to/project]   # projects the host says are trusted
 //! ```
 //!
@@ -36,7 +40,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use harnix_flow::dryrun::{SandboxConfig, StartIn};
-use harnix_flow::runner::{redact_url, CatalogPacks, HookTransport, Runner, RunnerConfig, ScriptedHost, Turn};
+use harnix_flow::runner::{redact_url, AgentScript, CatalogPacks, HookTransport, Runner, RunnerConfig, ScriptedHost, Turn};
 use harnix_flow::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -216,6 +220,8 @@ struct Script {
     stations: BTreeMap<String, Vec<Turn>>,
     #[serde(with = "serde_yaml::with::singleton_map_recursive")]
     shared: BTreeMap<String, Vec<Turn>>,
+    #[serde(with = "serde_yaml::with::singleton_map_recursive")]
+    agents: BTreeMap<String, Vec<AgentScript>>,
     trust: Vec<PathBuf>,
 }
 
@@ -233,6 +239,10 @@ async fn run(args: &[String]) -> i32 {
     }
     for (key, turns) in script.shared {
         host.shared(&key, turns);
+    }
+    let host_agents = !script.agents.is_empty();
+    for (station, starts) in script.agents {
+        host.agent(&station, starts);
     }
     for root in &script.trust {
         host.trust(root, true);
@@ -260,7 +270,8 @@ async fn run(args: &[String]) -> i32 {
             .with_main_scene(PROFILE)
             .with_guarded(cfg.guarded.clone())
             .with_workspaces(state.join("workspaces"))
-            .with_layout(layout),
+            .with_layout(layout)
+            .with_host_agents(host_agents),
     );
     let rn = Runner::new(engine.clone(), host, cfg);
     let mut events = rn.events();

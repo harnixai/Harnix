@@ -31,7 +31,10 @@ pub(crate) fn task_work(
     let (guarded, submit_scenes, main_scene) = (&eng.guarded, &eng.submit_scenes, eng.main_scene.as_deref());
     let workspace = eng.workspace_for(rec);
     let ctx = context_in(rec, item.as_ref(), Some(tid), workspace.as_ref().and_then(|p| p.to_str()));
+    // A sub-agent the host starts is no turn of the main session: it takes no session's lock.
+    let host_agent = eng.host_agents && matches!(spec.executor, Executor::Agent { .. });
     let session_key = match &spec.executor {
+        Executor::Agent { .. } if host_agent => None,
         Executor::Agent { .. } => Some(MAIN_SESSION_KEY.to_string()),
         e @ Executor::Session { .. } => match e.binding().unwrap_or(SessionBinding::New) {
             SessionBinding::Main => Some(MAIN_SESSION_KEY.to_string()),
@@ -68,6 +71,13 @@ pub(crate) fn task_work(
         _ => None,
     };
     let (placement, delivery, scene) = match &spec.executor {
+        // Started under the main session, on its scene; it hands in by structured output, the
+        // station's contract held by the engine.
+        Executor::Agent { model, provider, .. } if host_agent => {
+            let (_, scene) = main_placement(rec, main_scene, &ctx);
+            let placement = Placement { model: named(model, &ctx), provider: named(provider, &ctx), ..Default::default() };
+            (Some(placement), Some(Delivery::StructuredOutput), scene)
+        }
         e if e.in_main() => {
             let (placement, scene) = main_placement(rec, main_scene, &ctx);
             (Some(placement), Some(Delivery::FlowSubmit), scene)
@@ -102,11 +112,13 @@ pub(crate) fn task_work(
         _ => (None, None, None),
     };
     let commands: Vec<String> = rec.parts.commands.keys().cloned().collect();
-    // A sub-agent's model and type as the task is told them: what the run's settings name.
+    // A sub-agent's model, provider and type as the task is told them: what the run's settings
+    // name.
     let executor = match &spec.executor {
-        Executor::Agent { agent_type, model, description } => Executor::Agent {
+        Executor::Agent { agent_type, model, provider, description } => Executor::Agent {
             agent_type: named(agent_type, &ctx),
             model: named(model, &ctx),
+            provider: named(provider, &ctx),
             description: description.clone(),
         },
         e => e.clone(),

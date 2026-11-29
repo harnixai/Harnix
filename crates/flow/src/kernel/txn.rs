@@ -427,6 +427,7 @@ pub(crate) fn new_record(
         switched: vec![],
         proposals: vec![],
         deleting: None,
+        budget_paused_at: None,
         def,
     }
 }
@@ -571,6 +572,13 @@ impl<'a> M<'a> {
     }
 
     pub fn log(&mut self, op: &str, station: Option<&str>, task: Option<&str>, detail: Value) {
+        let by = self.by.clone();
+        self.log_by(by, op, station, task, detail);
+    }
+
+    /// [`M::log`], for a step taken by someone other than whoever the transaction is for:
+    /// the flow's budget pausing a run as a turn's tokens are counted, say.
+    pub fn log_by(&mut self, by: Actor, op: &str, station: Option<&str>, task: Option<&str>, detail: Value) {
         self.rec.seq += 1;
         let (mut turn, mut agent_task, mut agent_session) = (None, None, None);
         if let Some(k) = self.fx.keyed.as_ref().filter(|k| k.run == self.rec.id) {
@@ -585,7 +593,7 @@ impl<'a> M<'a> {
             run: self.rec.id.clone(),
             seq: self.rec.seq,
             at: self.fx.now,
-            by: self.by.clone(),
+            by,
             op: op.to_string(),
             station: station.map(String::from),
             task: task.map(String::from),
@@ -986,6 +994,15 @@ impl<'a> M<'a> {
 
     /// A task's attempt failed: back to ready while attempts remain, otherwise failed.
     pub fn task_failed(&mut self, sid: &str, tid: &str, error: String) {
+        self.fail_task(sid, tid, error, true);
+    }
+
+    /// A task failed with no attempt after this one, whatever its retries say.
+    pub fn task_failed_for_good(&mut self, sid: &str, tid: &str, error: String) {
+        self.fail_task(sid, tid, error, false);
+    }
+
+    fn fail_task(&mut self, sid: &str, tid: &str, error: String, may_retry: bool) {
         let attempts = self.spec(sid, tid).map_or(1, |s| s.attempts());
         let now = self.now();
         let retrying = {
@@ -995,7 +1012,7 @@ impl<'a> M<'a> {
             t.ended_at = Some(now);
             t.error = Some(error.clone());
             t.lease = None;
-            let retrying = t.attempt < attempts;
+            let retrying = may_retry && t.attempt < attempts;
             t.status = if retrying {
                 TaskStatus::Ready
             } else {

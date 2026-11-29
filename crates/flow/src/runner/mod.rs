@@ -14,7 +14,9 @@
 //! dispatch.rs  carrying out an Outcome: events, changes, hooks, and every work item handed on
 //! session.rs   a session task: opening (or finding) and binding its session, carrying the task
 //! turns.rs     a session task's turns: sending, judging, correcting, nudging, interrupting
+//! agent.rs     a sub-agent task the host starts: slots, starting, waiting, correcting, stopping
 //! main.rs      the run's main session, watched: questions answered, usage counted, sub-agents noted
+//!              and the news of those the runner started handed to their tasks
 //! gate.rs      a gate's work item; `command` gates
 //! exec.rs      starting a process for a project or a bundle: through the host's Exec, recorded
 //! doctor.rs    a bundle's self-check of a project, outside any run
@@ -36,6 +38,7 @@
 pub mod host;
 pub mod testing;
 
+mod agent;
 mod approvals;
 mod archive;
 mod checks;
@@ -84,13 +87,14 @@ use crate::kernel::run::{Actor, RunRecord, WorktreeEnd};
 use crate::packs::{MemPacks, ProjectPacks, ProjectTrust};
 
 pub use host::{
-    AgentTask, AgentTaskStatus, Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId, SessionInfo,
-    ToolSpec, TurnEnd, Watch,
+    AgentError, AgentSpec, AgentStarted, AgentStatus, AgentTask, Decision, Frame, HostError, Note, OpenSpec, Opened,
+    SessionHost, SessionId, SessionInfo, ToolSpec, TurnEnd, Watch,
 };
+pub use agent::AGENTS_PER_RUN;
 pub use delete::{Deleted, DeletedRun, Item};
 pub use hooks::{HookTransport, QUEUE_KEPT, TIMEOUT as HOOK_TIMEOUT};
 pub use state::{Binding, TaskKey};
-pub use testing::{ScriptedHost, Turn};
+pub use testing::{AgentScript, ScriptedHost, Turn};
 pub use hooks::redact_url;
 pub use commands::{split_command, ByKind, CommandBy, CommandCall, CommandReply};
 pub use exec::exec_record;
@@ -221,6 +225,8 @@ pub struct Runner {
     cancel: CancellationToken,
     tick: Mutex<Option<JoinHandle<()>>>,
     exec: Option<Arc<dyn crate::kernel::host::Exec>>,
+    /// How many sub-agents of one run the runner starts at once ([`Runner::set_agents_per_run`]).
+    agents_per_run: std::sync::atomic::AtomicUsize,
 }
 
 impl Runner {
@@ -243,6 +249,7 @@ impl Runner {
             cancel: CancellationToken::new(),
             tick: Mutex::new(None),
             exec,
+            agents_per_run: std::sync::atomic::AtomicUsize::new(AGENTS_PER_RUN),
         });
         let _ = rn.tools.set(FlowTools::new(Arc::downgrade(&rn)));
         rn
@@ -318,6 +325,19 @@ impl Runner {
     /// The host is told the runs changed.
     pub async fn delete_run(self: &Arc<Self>, run: &str, by: Actor) -> crate::Result<Deleted> {
         delete::delete(self, run, by).await
+    }
+
+    /// How many sub-agents of one run the runner has the host start at once
+    /// (`SessionHost::start_agent`); [`AGENTS_PER_RUN`] unless told otherwise. The others wait for
+    /// a slot, their claims renewed. Told before the runner starts: a run's slots are made when its
+    /// first sub-agent starts.
+    pub fn set_agents_per_run(&self, n: usize) {
+        self.agents_per_run.store(n.max(1), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// That number.
+    pub fn agents_per_run(&self) -> usize {
+        self.agents_per_run.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Open the run's main session if it has none (or the one it had is gone), and watch it.

@@ -20,7 +20,7 @@ use std::time::Duration;
 use futures::{Stream, StreamExt};
 use serde_json::Value;
 
-use super::dispatch::{apply, dispatcher, fail, fail_from, renew, renew_every, settle, settle_quiet};
+use super::dispatch::{apply, dispatcher, fail, fail_for_good_from, fail_from, renew, renew_every, settle, settle_quiet};
 use super::host::{Frame, SessionHost, SessionId, TurnEnd};
 use super::session::{standing, Standing};
 use super::steps::{wait_checked, Checked};
@@ -89,7 +89,7 @@ pub const NUDGE_STRUCTURED: &str = "Your flow task is not handed in yet. Call th
      above. If you cannot do the task, say why.";
 
 /// How many times an output the station still judges unmet is sent back to be fixed.
-const CORRECTIONS: u32 = 2;
+pub(crate) const CORRECTIONS: u32 = 2;
 
 /// How a turn ended, as the loop reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,18 +165,27 @@ where
             match wait_own_turn(rn, frames, key, token, &mut own).await {
                 Waited::Settled(s) => {
                     from = Correlation::turn(&s.turn);
-                    // A turn that failed and would fail again: the attempt is over now, not
-                    // after two more turns like it.
-                    if let TurnEnd::Error { retryable: false, message, .. } = &s.end {
-                        fail_from(rn, key, token, &format!("the session's turn failed: {message}"), &from).await;
-                        return false;
-                    }
-                    handed = s.output.filter(|v| !v.is_null());
-                    // A main session's turns are counted by its watch.
+                    // A main session's turns are counted by its watch; a turn that failed spent
+                    // what it spent too (one stopped at its budget, say).
                     if let (false, Some(u)) = (turns.main, s.usage) {
                         let r = engine.account_from(&key.run, Some((&key.station, &key.task)), u, &from).await;
                         settle_quiet(rn, &key.run, r).await;
                     }
+                    // A turn that failed and would fail again: the attempt is over now, not
+                    // after two more turns like it.
+                    // One stopped at the session's token budget: no attempt gets past that.
+                    if let TurnEnd::Error { retryable: false, kind, message } = &s.end {
+                        if standing(rn, key, token).await == Standing::Claimed {
+                            let why = format!("the session's turn failed: {message}");
+                            if kind == TurnEnd::BUDGET_EXCEEDED {
+                                fail_for_good_from(rn, key, token, &why, &from).await;
+                            } else {
+                                fail_from(rn, key, token, &why, &from).await;
+                            }
+                        }
+                        return false;
+                    }
+                    handed = s.output.filter(|v| !v.is_null());
                 }
                 Waited::Superseded => return true,
                 Waited::Gone => {
@@ -386,7 +395,7 @@ where
 
 /// The station's failed checks that are this task's output to fix: `None` when nothing failed
 /// that the session can fix (it waits for a gate, a person or other tasks, or it passed).
-async fn failed_checks(rn: &Runner, key: &TaskKey) -> Option<String> {
+pub(crate) async fn failed_checks(rn: &Runner, key: &TaskKey) -> Option<String> {
     let v = rn.engine().get(&key.run).await.ok()?;
     corrections_for(&v, &key.station, &key.task)
 }
@@ -447,6 +456,11 @@ mod tests {
         {id: a, executor: {kind: session, scene: harnix}, skill: do, output: {type: object}, exit: [{kind: output}, {kind: gate, gate: zero}]},\
         {id: b, exit: [{kind: confirm}]}]}";
 
+    /// The first, tried up to three times and held to a token budget.
+    const RETRIED: &str = "{name: retried, stations: [\
+        {id: a, executor: {kind: session, scene: harnix}, skill: do, retry: {max: 2}, token_budget: 1, output: {type: object, required: [n]}, exit: [{kind: output}]},\
+        {id: b, exit: [{kind: confirm}]}]}";
+
     fn packs() -> MemPacks {
         MemPacks::new()
             .scene("harnix")
@@ -456,6 +470,7 @@ mod tests {
             .flow(FLOW)
             .flow(COUNTED)
             .flow(CHECKED)
+            .flow(RETRIED)
     }
 
     /// The same, the tool judging each hand-in before it is taken (`task_exit`).
@@ -718,6 +733,25 @@ mod tests {
         t.carry(turns(Delivery::StructuredOutput)).await;
         assert_eq!(t.sent(), ["Do the task.", NUDGE_STRUCTURED]);
         assert_eq!(t.station().await, StationStatus::Passed);
+    }
+
+    /// A turn the engine stopped at the session's token budget fails the task with no attempt
+    /// after it, though none of its tokens were counted (the engine called no model); another
+    /// failure for good leaves the attempts the station allows.
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_stopped_at_its_budget_fails_the_task_with_no_attempt_after_it() {
+        let message = "this session's token budget of 1 is used up";
+        let mut t = start("retried", vec![Turn::Spent { message: message.into() }]).await;
+        t.carry(turns(Delivery::StructuredOutput)).await;
+        let task = t.task().await;
+        assert_eq!((task.status, task.attempt), (TaskStatus::Failed, 1));
+        assert_eq!(task.error.as_deref(), Some(format!("the session's turn failed: {message}").as_str()));
+        assert_eq!(t.station().await, StationStatus::Unmet);
+
+        let mut t = start("retried", vec![Turn::Errors { retryable: false, message: "no credentials for acme".into() }]).await;
+        t.carry(turns(Delivery::StructuredOutput)).await;
+        let task = t.task().await;
+        assert_eq!((task.status, task.attempt), (TaskStatus::Claimed, 2), "tried again");
     }
 
     /// The runner restarted: the work is rebuilt from the store under the same claim. A turn

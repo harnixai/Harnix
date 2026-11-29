@@ -5,7 +5,7 @@
 //! of claims that are over dropped), the hooks are told, and each work item is started on its own
 //! task — a caller answers without waiting for a session. A work item's own engine calls come
 //! back through [`apply`] again. A program keeps its claim alive while it runs; a session task is
-//! `session.rs`'s, a gate `gate.rs`'s.
+//! `session.rs`'s, a sub-agent task the host starts `agent.rs`'s, a gate `gate.rs`'s.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::agent::AgentJob;
 use super::session::{session_task, SessionJob};
 use super::state::TaskKey;
 use super::Runner;
@@ -43,6 +44,7 @@ pub(crate) async fn apply(rn: &Arc<Runner>, hint: Option<&str>, o: Outcome) {
     for e in &o.events {
         let _ = rn.events.send(e.clone());
         if matches!(e.kind.as_str(), "run.finished" | "run.cancelled") {
+            rn.state.drop_agent_slots(&e.run);
             let (rn2, run) = (rn.clone(), e.run.clone());
             rn.spawn(async move { rn2.host().run_over(&run).await });
         }
@@ -186,6 +188,31 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
             }
             match executor {
                 Executor::Program { step } => program_task(&rn, &key, &token, &step, item.as_ref()).await,
+                // No session key: the host starts its sub-agent (`Engine::with_host_agents`).
+                Executor::Agent { agent_type, description, .. } if session_key.is_none() => {
+                    // A write scope no reference could be expanded for is a failed task, not an open door.
+                    if let Some(e) = writes.as_ref().and_then(|w| w.error.clone()) {
+                        fail(&rn, &key, &token, &e).await;
+                        rn.state.end(&key, &token);
+                        return;
+                    }
+                    let job = AgentJob {
+                        key: key.clone(),
+                        token: token.clone(),
+                        skill,
+                        skill_digest,
+                        rules,
+                        permissions,
+                        writes,
+                        protocol: protocol.unwrap_or_default(),
+                        output_schema,
+                        placement: placement.unwrap_or_default(),
+                        agent_type,
+                        description,
+                        resume,
+                    };
+                    super::agent::agent_task(&rn, job).await
+                }
                 Executor::Command { command, args } => {
                     super::steps::command_task(&rn, &key, &token, &command, &args, item.as_ref()).await
                 }
@@ -319,6 +346,12 @@ pub(crate) async fn fail(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &s
 /// [`fail`], for an attempt `from` failed (a turn, a sub-agent).
 pub(crate) async fn fail_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
     let r = rn.engine().fail_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
+    settle(rn, &key.run, "fail", r).await;
+}
+
+/// [`fail_from`] with no attempt after this one, whatever the station's retries say.
+pub(crate) async fn fail_for_good_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
+    let r = rn.engine().fail_for_good_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
     settle(rn, &key.run, "fail", r).await;
 }
 

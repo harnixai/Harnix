@@ -287,6 +287,10 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
             spec.recording = job.recording.clone();
             spec.tools = rn.tools().specs().to_vec();
             spec.deny_read = super::fork::deny_read(rn.engine(), &rec).await;
+            // A session of the claim's own: its engine holds it to the station's budget too.
+            if job.session_key.is_none() {
+                spec.token_budget = rec.def.stations.iter().find(|s| s.id == key.station).and_then(|s| s.token_budget);
+            }
             match host.open(spec).await {
                 Ok(o) => o.id,
                 Err(e) => {
@@ -379,8 +383,23 @@ fn task_message_of(
     data_dir: Option<&str>,
     parent_output_dir: Option<&str>,
 ) -> String {
+    let skill = job.skill.as_ref().map(|s| (s.as_str(), job.skill_digest.as_deref()));
+    task_message_from(&job.protocol, &job.rules, skill, packs, output_dir, data_dir, parent_output_dir)
+}
+
+/// [`task_message_of`] from its parts: the protocol layer, the rules with their pinned digests,
+/// the skill with its own.
+pub(crate) fn task_message_from(
+    protocol: &str,
+    rules_pinned: &[(String, Option<String>)],
+    skill_pinned: Option<(&str, Option<&str>)>,
+    packs: &dyn crate::kernel::host::Packs,
+    output_dir: Option<&str>,
+    data_dir: Option<&str>,
+    parent_output_dir: Option<&str>,
+) -> String {
     let mut rules = vec![];
-    for (name, pinned) in &job.rules {
+    for (name, pinned) in rules_pinned {
         match packs.rule(name) {
             Some((text, digest)) => {
                 if pinned.as_ref().is_some_and(|d| *d != digest) {
@@ -392,14 +411,14 @@ fn task_message_of(
         }
     }
     let mut skill = None;
-    if let Some(name) = &job.skill {
+    if let Some((name, pinned)) = skill_pinned {
         match packs.skill(name) {
             Some((body, digest)) => {
-                if job.skill_digest.as_ref().is_some_and(|d| *d != digest) {
+                if pinned.is_some_and(|d| d != digest) {
                     tracing::warn!(skill = name, "the skill changed since the station was entered");
                 }
                 let body = skill_with_parent_output_dir(&skill_with_output_dir(&body, output_dir), parent_output_dir);
-                skill = Some((name.clone(), match data_dir {
+                skill = Some((name.to_string(), match data_dir {
                     Some(d) => body.replace("${data_dir}", d),
                     None => body,
                 }));
@@ -407,7 +426,7 @@ fn task_message_of(
             None => tracing::warn!(skill = name, "skill not found"),
         }
     }
-    task_message(&job.protocol, &rules, skill.as_ref().map(|(n, b)| (n.as_str(), b.as_str())))
+    task_message(protocol, &rules, skill.as_ref().map(|(n, b)| (n.as_str(), b.as_str())))
 }
 
 #[cfg(test)]

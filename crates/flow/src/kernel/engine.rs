@@ -160,6 +160,8 @@ pub struct Engine {
     pub(crate) submit_scenes: std::collections::BTreeSet<String>,
     /// The scene a run's main session is opened on when its flow's `main` names none.
     pub(crate) main_scene: Option<String>,
+    /// The host starts a sub-agent task's sub-agent itself (`SessionHost::start_agent`).
+    pub(crate) host_agents: bool,
     /// Where runs' workspaces are (`${workspace}` is `<root>/<run>`); none: `${workspace}` is null.
     pub(crate) workspaces: Option<std::path::PathBuf>,
     /// Where the host keeps what the library writes for a project; none: no worktrees, no
@@ -230,6 +232,7 @@ impl Engine {
             guarded: vec![],
             submit_scenes: Default::default(),
             main_scene: None,
+            host_agents: false,
             workspaces: None,
             layout: None,
         }
@@ -289,6 +292,22 @@ impl Engine {
     {
         self.submit_scenes = scenes.into_iter().map(Into::into).collect();
         self
+    }
+
+    /// Whether the host starts a `kind: agent` task's sub-agent itself, under the run's main
+    /// session (`SessionHost::start_agent`, which the runner then needs the host to offer). On, a
+    /// sub-agent task's work item has no session key, hands in by structured output with the
+    /// station's contract as the output schema, and its protocol layer is the sub-agent's own;
+    /// off (the default), the main Agent is told to hand it to a sub-agent of its own and hand
+    /// the result in with `flow_submit`, in a turn of the main session.
+    pub fn with_host_agents(mut self, on: bool) -> Self {
+        self.host_agents = on;
+        self
+    }
+
+    /// Whether the host starts sub-agents ([`Engine::with_host_agents`]).
+    pub fn host_agents(&self) -> bool {
+        self.host_agents
     }
 
     /// The scene a run's main session is opened on when its flow's `main` names none.
@@ -823,6 +842,10 @@ impl Engine {
     /// Count a turn's tokens (xops-03 §4): on the task it worked on, or — no task — on the
     /// run's other turns. No history: it is bookkeeping, not a step of the run. A task of
     /// another round or gone counts as the run's.
+    ///
+    /// The budgets are held here, softly (counted as [`super::run::Usage::budgeted`]): a task in
+    /// hand whose tokens reach its station's `token_budget` fails, with no attempt after it; a run
+    /// whose tokens reach its flow's is paused — once: resumed, it is not paused for it again.
     pub async fn account(
         &self,
         run: &str,
@@ -844,18 +867,46 @@ impl Engine {
             t.keyed(run, task, from);
             t.load(run).await?;
             let mut m = t.m(run);
+            let mut over = None;
             let counted = match task {
-                Some((sid, tid)) => match m.task_mut(sid, tid) {
-                    Some(tr) => {
-                        tr.usage.add(&usage);
-                        true
+                Some((sid, tid)) => {
+                    let budget = m.rec.def.stations.iter().find(|s| s.id == sid).and_then(|s| s.token_budget);
+                    match m.task_mut(sid, tid) {
+                        Some(tr) => {
+                            tr.usage.add(&usage);
+                            let used = tr.usage.budgeted();
+                            if let Some(b) = budget.filter(|b| used >= *b && tr.in_flight()) {
+                                over = Some((sid, tid, used, b));
+                            }
+                            true
+                        }
+                        None => false,
                     }
-                    None => false,
-                },
+                }
                 None => false,
             };
             if !counted {
                 m.rec.usage_other.add(&usage);
+            }
+            if let Some((sid, tid, used, b)) = over {
+                let why = format!("its token budget of {b} is used up ({used} spent)");
+                m.task_failed_for_good(sid, tid, why);
+            }
+            if let Some(b) = m.rec.def.token_budget {
+                let used = m.rec.usage().budgeted();
+                if used >= b && m.rec.budget_paused_at.is_none() && m.rec.is_active() && !m.rec.is_paused() {
+                    let at = m.fx.now;
+                    // The budget pauses it, not whoever's tokens were counted: the history says so as the record does.
+                    let by = Actor::flow("budget");
+                    m.rec.paused = Some(super::run::PauseRec { by: by.clone(), at });
+                    m.rec.budget_paused_at = Some(at);
+                    let data = json!({"reason": "budget", "used": used, "budget": b});
+                    m.emit("run.paused", None, None, data.clone());
+                    m.log_by(by, "pause", None, None, data);
+                }
+            }
+            if over.is_some() {
+                t.settle().await?;
             }
             Ok(json!({"run": run}))
         })
@@ -1192,11 +1243,14 @@ impl Engine {
         output: Value,
         by: Actor,
     ) -> Result<Outcome> {
-        self.submit_with(run, station, task, token, output, by, None, &Correlation::default()).await
+        self.submit_from(run, station, task, token, output, by, &Correlation::default()).await
     }
 
     /// [`Engine::submit`], handed in from `from` (a turn, the sub-agent the task was handed to):
-    /// the history says so.
+    /// the history says so. For a sub-agent task, the sub-agent `from` names is the one its output
+    /// came from, kept in the task's delivery ([`super::run::DeliveryRec::agent`]) — whether the
+    /// host started it (the runner hands its output in) or the main Agent did (`flow_submit` of
+    /// the main session, once the host saw it answer).
     #[allow(clippy::too_many_arguments)]
     pub async fn submit_from(
         &self,
@@ -1206,44 +1260,6 @@ impl Engine {
         token: &str,
         output: Value,
         by: Actor,
-        from: &Correlation,
-    ) -> Result<Outcome> {
-        self.submit_with(run, station, task, token, output, by, None, from).await
-    }
-
-    /// [`Engine::submit_from`] for a sub-agent task, with the sub-agent task the output came from
-    /// (`flow_submit`'s `agent_task`, as the host saw it end): kept in the task's delivery, and
-    /// named in the history as its sub-agent unless `from` names one.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn submit_from_agent(
-        &self,
-        run: &str,
-        station: &str,
-        task: &str,
-        token: &str,
-        output: Value,
-        by: Actor,
-        agent: super::run::AgentDelivery,
-        from: &Correlation,
-    ) -> Result<Outcome> {
-        let mut from = from.clone();
-        if from.agent_task.is_none() {
-            from.agent_task = Some(agent.task.clone());
-            from.agent_session = agent.session.clone();
-        }
-        self.submit_with(run, station, task, token, output, by, Some(agent), &from).await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn submit_with(
-        &self,
-        run: &str,
-        station: &str,
-        task: &str,
-        token: &str,
-        output: Value,
-        by: Actor,
-        agent: Option<super::run::AgentDelivery>,
         from: &Correlation,
     ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
@@ -1263,6 +1279,12 @@ impl Engine {
             let sdef = def.station(station).cloned();
             let executor = task_executor(def, station, task)?;
             hand_in_by(&executor, &by, station, task)?;
+            let agent = match (&executor, &from.agent_task) {
+                (super::def::Executor::Agent { .. }, Some(t)) => {
+                    Some(super::run::AgentDelivery { task: t.clone(), session: from.agent_session.clone() })
+                }
+                _ => None,
+            };
             let who = match &executor {
                 super::def::Executor::External { who } => who.clone(),
                 _ => None,
@@ -1281,7 +1303,7 @@ impl Engine {
                 FlowError::Contract(format!("output does not satisfy the contract: {e}"))
             })?;
             // Taken now, or held for the station's `task_exit` gates (`handin.rs`).
-            t.m(run).hand_in(station, task, output.clone(), agent.clone()).await;
+            t.m(run).hand_in(station, task, output.clone(), agent).await;
             t.settle().await?;
             let after = &t.get(run).stations[station];
             let checking = after.task(task).is_some_and(|x| x.checking());
@@ -1316,6 +1338,39 @@ impl Engine {
         by: Actor,
         from: &Correlation,
     ) -> Result<Outcome> {
+        self.fail_attempt(run, station, task, token, error, by, from, true).await
+    }
+
+    /// [`Engine::fail_from`] with no attempt after this one, whatever the station's retries say:
+    /// for an attempt that ran into what no other gets past — its session stopped at its token
+    /// budget, which an engine may do before the tokens counted reach it (Agix sends no call it
+    /// cannot pay for).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn fail_for_good_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        error: &str,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
+        self.fail_attempt(run, station, task, token, error, by, from, false).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn fail_attempt(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        error: &str,
+        by: Actor,
+        from: &Correlation,
+        may_retry: bool,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
             t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
@@ -1334,7 +1389,11 @@ impl Engine {
                 &by,
                 Some(rec),
             )?;
-            t.m(run).task_failed(station, task, error.to_string());
+            if may_retry {
+                t.m(run).task_failed(station, task, error.to_string());
+            } else {
+                t.m(run).task_failed_for_good(station, task, error.to_string());
+            }
             t.settle().await?;
             Ok(json!({"run": run}))
         })

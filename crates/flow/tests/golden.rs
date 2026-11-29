@@ -37,6 +37,10 @@ struct Script {
     subject: String,
     #[serde(default)]
     inputs: Value,
+    /// The host starts a sub-agent station's sub-agents (`Engine::with_host_agents`): a task has no
+    /// session key and its sub-agent's own session is bound to it.
+    #[serde(default)]
+    host_agents: bool,
     #[serde(with = "serde_yaml::with::singleton_map_recursive")]
     steps: Vec<Step>,
     /// What the run is once the steps are done.
@@ -111,7 +115,9 @@ async fn play(case: &Path) -> (Value, String) {
     };
     let packs = Arc::new(DirPacks::new([pack]).with_catalog(script.catalog.clone()));
     let clock = Arc::new(ManualClock::new(T0));
-    let eng = Engine::new(Arc::new(MemStore::new()), packs.clone()).with_clock(clock.clone());
+    let eng = Engine::new(Arc::new(MemStore::new()), packs.clone())
+        .with_clock(clock.clone())
+        .with_host_agents(script.host_agents);
     let flow = Packs::flow(packs.as_ref(), &script.flow).map(|(_, digest)| digest);
     assert!(flow.is_some(), "{}: the pack has no flow {}", case.display(), script.flow);
     let problems = validate(&Packs::flow(packs.as_ref(), &script.flow).unwrap().0, packs.as_ref());
@@ -137,7 +143,13 @@ async fn play(case: &Path) -> (Value, String) {
                         .await
                         .expect(&at);
                 }
-                eng.submit(&run, station, &task, &token, output.clone(), Actor::flow("dispatch")).await.expect(&at);
+                // A sub-agent the host started hands in as the runner has it: from its task and
+                // its own session.
+                let from = match opened_with.get("agent_task").and_then(Value::as_str) {
+                    Some(t) => Correlation::agent(t, session.clone()),
+                    None => Correlation::default(),
+                };
+                eng.submit_from(&run, station, &task, &token, output.clone(), Actor::flow("dispatch"), &from).await.expect(&at);
             }
             Step::Confirm { station, pass, reason } => {
                 eng.confirm(&run, station, *pass, reason.as_deref(), by()).await.expect(&at);

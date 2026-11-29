@@ -68,7 +68,7 @@ pub use dryrun::{Mocks, Sandbox};
 pub use kernel::def::{
     definition_schema, duration_ms, Assert, Binds, BindsWord, ConfirmVia, RejectRule, BINDS_DELIVERABLES, DecisionMap, Executor, ExitCond, ExitWhen, WhenAnswer, FlowResult, Foreach, ForeachScript, McpApproval, McpCall, FlowDef, Guard, InputDef, MainSession,
     OnUnmet, OrSetting, Pace, Require, RequireWord, Retry, SessionBinding, Station, TaskSpec, Work, DEFAULT_OUTPUT_DIR, DEFAULT_REWORK_LIMIT,
-    EFFORTS, MAIN_SESSION_KEY, MAX_REWORK_LIMIT,
+    EFFORTS, MAIN_SESSION_KEY, MAX_REWORK_LIMIT, MAX_TOKEN_BUDGET,
 };
 pub use kernel::engine::{
     view, worktree_may_end, CreateIn, Engine, Prepared, DEFAULT_LEASE_MS, DEFAULT_RETRIES, MAX_LEASE_MS, MAX_SUBFLOW_DEPTH,

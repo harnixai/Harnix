@@ -16,11 +16,11 @@ use std::sync::Weak;
 
 use serde_json::{json, Value};
 
-use super::host::{AgentTaskStatus, Note, SessionId, ToolSpec};
+use super::host::{AgentStatus, Note, SessionId, ToolSpec};
 use super::state::Binding;
 use super::Runner;
 use crate::kernel::def::Executor;
-use crate::kernel::run::{Actor, AgentDelivery, Correlation, ProposalKind};
+use crate::kernel::run::{Actor, Correlation, ProposalKind};
 use crate::kernel::FlowError;
 
 pub const TOOL_STATE: &str = "flow_state";
@@ -269,17 +269,13 @@ async fn state(rn: &Runner, b: &Binding) -> ToolReply {
 
 async fn submit(rn: &std::sync::Arc<Runner>, b: &Binding, session: &SessionId, turn: Option<&str>, input: Value) -> ToolReply {
     let output = input.get("output").cloned().unwrap_or(Value::Null);
-    let from = Correlation::default().in_turn(turn);
     let by = Actor::agent(session.clone());
-    let agent = match sub_agent(rn, b, session).await {
-        Ok(a) => a,
+    // The history names the turn, and for a sub-agent task the sub-agent its output came from.
+    let from = match sub_agent(rn, b, session).await {
+        Ok(a) => a.unwrap_or_default().in_turn(turn),
         Err(why) => return ToolReply::error(why),
     };
-    let result = match agent {
-        Some(a) => rn.engine().submit_from_agent(&b.run, &b.station, &b.task, &b.token, output, by, a, &from).await,
-        None => rn.engine().submit_from(&b.run, &b.station, &b.task, &b.token, output, by, &from).await,
-    };
-    match result {
+    match rn.engine().submit_from(&b.run, &b.station, &b.task, &b.token, output, by, &from).await {
         Ok(o) => {
             let mut status = o.value.get("station").cloned().unwrap_or(Value::Null);
             let checking = o.value.get("checking").and_then(Value::as_bool).unwrap_or(false);
@@ -322,10 +318,10 @@ async fn submit(rn: &std::sync::Arc<Runner>, b: &Binding, session: &SessionId, t
     }
 }
 
-/// For a sub-agent task: the sub-agent the output came from, which must have ended with an
-/// answer — otherwise the main session did the task itself, or hands in before it is done.
-/// `Ok(None)`: not a sub-agent task, or the host cannot tell.
-async fn sub_agent(rn: &Runner, b: &Binding, session: &SessionId) -> Result<Option<AgentDelivery>, String> {
+/// For a sub-agent task the main Agent hands to a sub-agent: the sub-agent the output came from,
+/// which must have ended with an answer — otherwise the main session did the task itself, or
+/// hands in before it is done. `Ok(None)`: not a sub-agent task, or the host cannot tell.
+async fn sub_agent(rn: &Runner, b: &Binding, session: &SessionId) -> Result<Option<Correlation>, String> {
     let rec = rn.engine().record(&b.run).await.map_err(|e| e.to_string())?;
     let is_agent = rec
         .def
@@ -347,16 +343,10 @@ async fn sub_agent(rn: &Runner, b: &Binding, session: &SessionId) -> Result<Opti
             Ok(None) => return Ok(None),
             Err(e) => return Err(format!("Not accepted: the sub-agent could not be looked up ({e}); try again.")),
         };
-        if let Some(t) = tasks.iter().rev().find(|t| t.status == AgentTaskStatus::Done) {
-            return Ok(Some(AgentDelivery {
-                task: t.id.clone(),
-                session: t.session.clone(),
-                status: t.status.as_str().into(),
-                verified: true,
-                usage: t.usage.clone(),
-            }));
+        if let Some(t) = tasks.iter().rev().find(|t| t.status == AgentStatus::Done) {
+            return Ok(Some(Correlation::agent(&t.task, t.agent.clone())));
         }
-        let running = tasks.iter().any(|t| t.status == AgentTaskStatus::Running);
+        let running = tasks.iter().any(|t| !t.status.is_over());
         seen = Some(running);
         if !running {
             break;
@@ -502,9 +492,10 @@ mod tests {
         {id: a, executor: {kind: agent}, skill: do, output: {type: object, required: [n]}, exit: [{kind: output}]},\
         {id: b, exit: [{kind: confirm}]}]}";
 
-    fn agent(id: &str, status: AgentTaskStatus) -> crate::runner::AgentTask {
-        let usage = crate::Usage { output_tokens: 7, ..Default::default() };
-        crate::runner::AgentTask { id: id.into(), session: Some(format!("side-{id}")), status, usage }
+    fn agent(id: &str, status: AgentStatus) -> crate::runner::AgentTask {
+        let mut t = crate::runner::AgentTask::new(id, status);
+        t.agent = Some(format!("side-{id}"));
+        t
     }
 
     #[tokio::test(start_paused = true)]
@@ -515,11 +506,11 @@ mod tests {
         // Done without a sub-agent: refused, told how.
         let out = rn.tools().call(&id, TOOL_SUBMIT, json!({"output": {"n": 1}})).await;
         assert!(out.is_error && out.text.contains(&format!("description: \"{tag}\"")), "{}", out.text);
-        host.agent_task(&tag, agent("t1", AgentTaskStatus::Failed));
-        host.agent_task(&tag, agent("t2", AgentTaskStatus::Running));
+        host.agent_task(&tag, agent("t1", AgentStatus::Failed));
+        host.agent_task(&tag, agent("t2", AgentStatus::Running));
         let out = rn.tools().call(&id, TOOL_SUBMIT, json!({"output": {"n": 1}})).await;
         assert!(out.is_error && out.text.contains("still working"), "{}", out.text);
-        host.agent_task(&tag, agent("t3", AgentTaskStatus::Done));
+        host.agent_task(&tag, agent("t3", AgentStatus::Done));
         let at = CallAt { turn: Some("turn-9".into()), ..Default::default() };
         let out = rn.tools().call_in(&id, TOOL_SUBMIT, json!({"output": {"n": 1}}), at).await;
         assert!(!out.is_error, "{}", out.text);
@@ -527,7 +518,8 @@ mod tests {
         let d = rec.stations["a"].task(&b.task).unwrap().delivery.clone().unwrap();
         assert_eq!(d.executor, "agent");
         let a = d.agent.unwrap();
-        assert_eq!((a.task.as_str(), a.session.as_deref(), a.verified, a.usage.output_tokens), ("t3", Some("side-t3"), true, 7));
+        assert_eq!((a.task.as_str(), a.session.as_deref()), ("t3", Some("side-t3")));
+        assert!(rec.sessions().contains(&"side-t3".to_string()), "the run's sessions name the sub-agent's own");
         // The history names the turn the call was made in, and on the task's own entries its
         // sub-agent; the run's other entries name the turn alone.
         let history = rn.engine().history(&b.run).await.unwrap();

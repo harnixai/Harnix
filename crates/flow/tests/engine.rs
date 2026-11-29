@@ -1509,3 +1509,62 @@ async fn the_history_names_the_turn_and_the_sub_agent_a_step_came_from() {
     let line = serde_json::to_value(&history[0]).unwrap();
     assert!(line.get("turn").is_none() && line.get("agent_task").is_none(), "{line}");
 }
+
+// ── token budgets ────────────────────────────────────────────────────────────
+
+const BUDGETED: &str = r#"
+name: budgeted
+token_budget: 1000
+stations:
+  - {id: a, executor: {kind: session, scene: harnix}, skill: analyze, retry: {max: 2}, token_budget: 300, output: {type: object}, exit: [{kind: output}]}
+  - {id: b, exit: [{kind: confirm}]}
+"#;
+
+/// A task in hand whose tokens reach its station's budget fails, with no attempt after it however
+/// many its retries allow; what was read from the cache does not count.
+#[tokio::test]
+async fn a_task_over_its_stations_budget_fails_for_good() {
+    let h = harness(all_packs().flow(BUDGETED));
+    let (run, o) = start(&h, "budgeted").await;
+    assert_eq!(stations_of(&o), ["a/a"]);
+    let spent = Usage { input_tokens: 200, output_tokens: 50, cache_read_input_tokens: 5000, ..Default::default() };
+    let o = h.eng.account(&run, Some(("a", "a")), spent).await.unwrap();
+    assert!(!has(&o, "task.failed:a/a"), "250 of 300");
+    assert_eq!(task(&h, &run, "a", "a").await.status, TaskStatus::Claimed);
+    let more = Usage { input_tokens: 40, output_tokens: 20, ..Default::default() };
+    let o = h.eng.account(&run, Some(("a", "a")), more).await.unwrap();
+    assert!(has(&o, "task.failed:a/a"), "{:?}", kinds(&o));
+    let failed = o.events.iter().find(|e| e.kind == "task.failed").unwrap();
+    assert_eq!(failed.data["retrying"], json!(false));
+    let t = task(&h, &run, "a", "a").await;
+    assert_eq!((t.status, t.attempt), (TaskStatus::Failed, 1), "no attempt after it");
+    assert!(t.error.as_deref().is_some_and(|e| e.contains("token budget of 300")), "{:?}", t.error);
+    assert_eq!(t.usage.budgeted(), 310);
+    assert!(h.eng.record(&run).await.unwrap().paused.is_none(), "310 of the run's 1000");
+}
+
+/// A run whose tokens reach its flow's budget is paused, once: resumed, it goes on, and spending
+/// more does not pause it again.
+#[tokio::test]
+async fn a_run_over_its_flows_budget_is_paused_once() {
+    let h = harness(all_packs().flow(BUDGETED));
+    let (run, _) = start(&h, "budgeted").await;
+    let o = h.eng.account(&run, Some(("a", "a")), Usage { input_tokens: 290, ..Default::default() }).await.unwrap();
+    assert!(!has(&o, "run.paused"));
+    let person = Usage { input_tokens: 600, output_tokens: 150, turns: 1, ..Default::default() };
+    let o = h.eng.account(&run, None, person.clone()).await.unwrap();
+    let paused = o.events.iter().find(|e| e.kind == "run.paused").expect("paused");
+    assert_eq!(paused.data, json!({"reason": "budget", "used": 1040, "budget": 1000}));
+    let rec = h.eng.record(&run).await.unwrap();
+    assert_eq!(rec.paused.as_ref().map(|p| p.by.clone()), Some(Actor::flow("budget")));
+    assert_eq!(rec.budget_paused_at, Some(T0));
+    let pause = h.eng.history(&run).await.unwrap().into_iter().find(|e| e.op == "pause").expect("in the history");
+    assert_eq!(pause.by, Actor::flow("budget"), "the history names the budget as the record does");
+    assert_eq!(task(&h, &run, "a", "a").await.status, TaskStatus::Claimed, "what is in hand goes on");
+
+    h.eng.resume(&run, me()).await.unwrap();
+    let o = h.eng.account(&run, None, person).await.unwrap();
+    assert!(!has(&o, "run.paused"), "paused for it once");
+    let rec = h.eng.record(&run).await.unwrap();
+    assert!(rec.paused.is_none() && rec.budget_paused_at == Some(T0));
+}

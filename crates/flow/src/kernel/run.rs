@@ -221,8 +221,10 @@ pub struct DeliveryRec {
     pub agent: Option<AgentDelivery>,
 }
 
-/// The sub-agent task a sub-agent station's output came from, as the host saw it end.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// The sub-agent a sub-agent task's output came from, which the host saw answer: one the runner
+/// had the host start, or one the main Agent started for it. What it spent is in the task's
+/// `usage`, counted there once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AgentDelivery {
     /// The engine's task id.
@@ -230,12 +232,6 @@ pub struct AgentDelivery {
     /// Its own session (the sub-agent's side chain), when the host knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
-    /// How it ended, as the host says (`done`…); `unknown` when the host cannot tell.
-    pub status: String,
-    /// Whether the host could check it: a host that cannot is taken at its word.
-    pub verified: bool,
-    #[serde(default, skip_serializing_if = "Usage::is_empty")]
-    pub usage: Usage,
 }
 
 /// A call held for a person (xops-04 §3).
@@ -374,6 +370,12 @@ impl Usage {
             + self.output_tokens
             + self.cache_read_input_tokens
             + self.cache_creation_input_tokens
+    }
+
+    /// What a token budget counts, as the engine counts its own: input, what was written to the
+    /// cache, and output — what was read from the cache is not.
+    pub fn budgeted(&self) -> u64 {
+        self.input_tokens + self.cache_creation_input_tokens + self.output_tokens
     }
 }
 
@@ -895,6 +897,10 @@ pub struct RunRecord {
     /// being taken away, and nothing else is done with it; the record goes last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleting: Option<DeleteRec>,
+    /// When the run was paused for reaching its flow's `token_budget`: it is paused for that
+    /// once, and goes on when resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_paused_at: Option<u64>,
 }
 
 /// Who asked for a run to be deleted, and when.
@@ -1383,7 +1389,10 @@ impl RunRecord {
     /// [`RunSummary::sessions`].
     pub fn sessions(&self) -> Vec<String> {
         let keyed = self.session_keys.values().map(|b| b.id.as_str());
-        let tasks = self.stations.values().flat_map(|s| &s.tasks).filter_map(|t| t.session.as_deref());
+        let tasks = self.stations.values().flat_map(|s| &s.tasks).flat_map(|t| {
+            let side = t.delivery.as_ref().and_then(|d| d.agent.as_ref()).and_then(|a| a.session.as_deref());
+            t.session.as_deref().into_iter().chain(side)
+        });
         let all: std::collections::BTreeSet<&str> = keyed.chain(tasks).filter(|s| !s.is_empty()).collect();
         all.into_iter().map(String::from).collect()
     }
@@ -1534,8 +1543,9 @@ pub struct RunSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleting: bool,
     /// The sessions its record names, sorted: those its session keys are bound to (its main
-    /// session among them) and each task's. What a ledger of turns and tasks is read by for the
-    /// run.
+    /// session among them), each task's, and the own session of each sub-agent a task's output
+    /// came from (`DeliveryRec::agent`; one the host started is its task's session already). What
+    /// a ledger of turns and tasks is read by for the run, and what goes when it is deleted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<String>,
 }

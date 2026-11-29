@@ -22,6 +22,11 @@
 //! - **`close`**: the streams of its watchers end; a `send` after it is `Gone`.
 //! - Only permission questions come as [`Frame::Asked`]: a question for words (the model's, an
 //!   MCP server's) is never the runner's to answer.
+//! - **Sub-agents the runner starts** ([`SessionHost::start_agent`], when
+//!   [`SessionHost::starts_agents`]) report on their parent session's frames as
+//!   [`Frame::AgentTask`] — started, changed, over — and their permission questions as
+//!   [`Frame::AgentAsked`]. Neither is part of any turn; a question the host cannot put down to its
+//!   sub-agent comes as no `AgentAsked` at all (a person answers it).
 
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -31,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::kernel::host::{Delivery, Placement};
+use crate::kernel::parts::WriteScope;
 use crate::kernel::run::Usage;
 
 /// A session as the host names it. The runner keeps it in run records and tells it back to the
@@ -85,6 +91,12 @@ pub struct OpenSpec {
     /// its fork commit. The host denies reading each, in its sandbox too, not only its file tools.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny_read: Vec<PathBuf>,
+    /// The tokens the session may spend, for an engine that holds a session to a limit: a task's
+    /// session of its own gets its station's `token_budget` (the same for each attempt, so a
+    /// session opened again is opened alike); the kernel holds the task to it across attempts
+    /// either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_budget: Option<u64>,
 }
 
 impl OpenSpec {
@@ -105,6 +117,7 @@ impl OpenSpec {
             recording: None,
             tools: vec![],
             deny_read: vec![],
+            token_budget: None,
         }
     }
 }
@@ -200,6 +213,26 @@ pub enum Frame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<Usage>,
     },
+    /// What became of a sub-agent the runner started ([`SessionHost::start_agent`]): when it
+    /// started, when its status changed, and when it is over (with its output, usage and
+    /// error). Part of no turn.
+    AgentTask(AgentTask),
+    /// A sub-agent the runner started asks a permission question on its parent session. The host
+    /// names the task when it knows it, else the sub-agent's own session (`agent`); one of the
+    /// two at least. Part of no turn; answered with [`SessionHost::answer`] on the parent session.
+    AgentAsked {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<SessionId>,
+        ask: String,
+        /// The sub-agent's tool call it is about, when the host knows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<String>,
+        tool: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<String>,
+    },
     /// Frames were dropped here (never a `TurnSettled`).
     Lagged,
 }
@@ -215,8 +248,159 @@ impl Frame {
             | Frame::AgentStarted { turn, .. }
             | Frame::AgentEnded { turn, .. }
             | Frame::TurnSettled { turn, .. } => Some(turn),
-            Frame::Lagged => None,
+            Frame::AgentTask(_) | Frame::AgentAsked { .. } | Frame::Lagged => None,
         }
+    }
+}
+
+/// A sub-agent for the runner to start under a run's main session ([`SessionHost::start_agent`]):
+/// a `kind: agent` task, which hands its output in by structured output.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AgentSpec {
+    pub run: String,
+    /// The session it is started under: the run's main session.
+    pub parent: SessionId,
+    /// What the host tags the sub-agent with, and finds it by again ([`SessionHost::agent_tasks`]):
+    /// `flow:<run>/<station>/<task>@<token>`, one for each claim. A sub-agent started again under
+    /// the same claim (to fix its output) has the same tag; the newest one is the claim's.
+    pub tag: String,
+    /// What it is told: the protocol layer, the rules, the skill.
+    pub prompt: String,
+    /// One line for people about what it does.
+    pub description: String,
+    /// A type in the engine's agent catalog; the engine's plain sub-agent when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// The station's output contract, which the engine holds the output to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
+    /// Tools it must not have (`flow_submit`: it hands in by structured output).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disallowed_tools: Vec<String>,
+    /// The tokens it may spend, when the station sets a limit: kept for a host whose engine takes
+    /// one; the kernel holds the task to it either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_budget: Option<u64>,
+    /// Directories it must not read, absolute, as [`OpenSpec::deny_read`]: the run's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_read: Vec<PathBuf>,
+    /// What it may write, the station's `writes` resolved for the task: the runner answers its
+    /// questions about writes by it (they come as [`Frame::AgentAsked`]), and a host that can hold
+    /// a sub-agent to it in its sandbox too does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writes: Option<WriteScope>,
+}
+
+impl AgentSpec {
+    /// A spec with what every sub-agent has; the rest is set field by field.
+    pub fn new(run: impl Into<String>, parent: impl Into<SessionId>, tag: impl Into<String>, prompt: impl Into<String>) -> Self {
+        Self {
+            run: run.into(),
+            parent: parent.into(),
+            tag: tag.into(),
+            prompt: prompt.into(),
+            description: String::new(),
+            agent_type: None,
+            model: None,
+            provider: None,
+            output_schema: None,
+            disallowed_tools: vec![],
+            token_budget: None,
+            deny_read: vec![],
+            writes: None,
+        }
+    }
+}
+
+/// What [`SessionHost::start_agent`] answers: the task the host knows the sub-agent by, and the
+/// sub-agent's own session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentStarted {
+    pub task: String,
+    pub agent: SessionId,
+}
+
+/// Why a sub-agent was not started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentError {
+    /// Too many sub-agents run under the session now: the runner tries again a little later, and
+    /// the attempt does not count as failed.
+    Busy(String),
+    Host(HostError),
+}
+
+impl std::fmt::Display for AgentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AgentError::Busy(m) => write!(f, "too many sub-agents now: {m}"),
+            AgentError::Host(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for AgentError {}
+
+impl From<HostError> for AgentError {
+    fn from(e: HostError) -> Self {
+        AgentError::Host(e)
+    }
+}
+
+/// Where a sub-agent the runner started is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStatus {
+    Running,
+    /// It waits for a question to be answered.
+    Waiting,
+    Done,
+    Failed,
+    Stopped,
+}
+
+impl AgentStatus {
+    /// Done, failed or stopped: nothing more comes of it.
+    pub fn is_over(self) -> bool {
+        matches!(self, AgentStatus::Done | AgentStatus::Failed | AgentStatus::Stopped)
+    }
+}
+
+/// A sub-agent under a session, as the host knows it: one the runner started
+/// ([`SessionHost::start_agent`]), reported on [`Frame::AgentTask`], or one the main Agent started
+/// for a sub-agent task ([`SessionHost::agent_tasks`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AgentTask {
+    /// The engine's task id ([`AgentStarted::task`] for one the runner started).
+    pub task: String,
+    /// The tag it was started with ([`AgentSpec::tag`]), when the host has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// Its own session, when the host has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<SessionId>,
+    pub status: AgentStatus,
+    /// What it handed in by structured output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<Value>,
+    /// What its own model calls spent (not those of sub-agents it started), by model when the host
+    /// can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl AgentTask {
+    /// Task `task` in `status`, nothing else known yet.
+    pub fn new(task: impl Into<String>, status: AgentStatus) -> Self {
+        Self { task: task.into(), tag: None, agent: None, status, output: None, usage: None, error: None }
     }
 }
 
@@ -229,6 +413,13 @@ pub enum TurnEnd {
     /// The turn failed: `retryable` when another may go through (a rate limit, an overload),
     /// not when nothing will change (no credentials).
     Error { retryable: bool, kind: String, message: String },
+}
+
+impl TurnEnd {
+    /// The `kind` of an error for a turn the engine stopped at the session's token budget: the
+    /// task fails with no attempt after it, however few of its tokens were counted (an engine may
+    /// stop before calling a model at all).
+    pub const BUDGET_EXCEEDED: &'static str = "budget_exceeded";
 }
 
 /// The runner's answer to a permission question.
@@ -272,36 +463,6 @@ impl std::fmt::Display for HostError {
 
 impl std::error::Error for HostError {}
 
-/// A sub-agent task the host saw in a session: what a sub-agent station's output is checked
-/// against before the main session's `flow_submit` of it is taken (guide `deliver`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgentTask {
-    /// The engine's task id.
-    pub id: String,
-    /// The sub-agent's own session (its side chain), when known.
-    pub session: Option<String>,
-    pub status: AgentTaskStatus,
-    pub usage: crate::kernel::run::Usage,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AgentTaskStatus {
-    Running,
-    Done,
-    /// Failed or stopped: no answer came of it.
-    Failed,
-}
-
-impl AgentTaskStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AgentTaskStatus::Running => "running",
-            AgentTaskStatus::Done => "done",
-            AgentTaskStatus::Failed => "failed",
-        }
-    }
-}
-
 /// The sessions a host provides to the runner.
 #[async_trait::async_trait]
 pub trait SessionHost: Send + Sync {
@@ -323,10 +484,15 @@ pub trait SessionHost: Send + Sync {
     async fn note(&self, id: &SessionId, note: Note) -> Result<(), HostError>;
     /// Whether the project at `root` is trusted (an `Err` counts as not).
     async fn project_trusted(&self, root: &Path) -> Result<bool, HostError>;
-    /// The sub-agent tasks of session `id` named `tag` ([`crate::agent_tag`], the `Agent` tool's
-    /// `description`), oldest first. `None`: the host cannot tell, and a sub-agent station's
-    /// submission is taken at the session's word (the default).
-    async fn agent_tasks(&self, _id: &SessionId, _tag: &str) -> Result<Option<Vec<AgentTask>>, HostError> {
+    /// The sub-agents under session `parent` tagged `tag`, as they are now, oldest first (the
+    /// newest is the one that counts). Two kinds are asked about: one the main Agent started for a
+    /// sub-agent task, tagged by the `Agent` tool's `description` ([`crate::agent_tag`]) — its
+    /// output is not taken from the main session's `flow_submit` before it has answered — and one
+    /// the runner had the host start ([`SessionHost::start_agent`]), tagged [`AgentSpec::tag`] —
+    /// found again after a restart, or after frames were dropped. `None`: the host cannot tell; a
+    /// sub-agent station's submission is then taken at the session's word, and a host that starts
+    /// sub-agents must tell (the default).
+    async fn agent_tasks(&self, _parent: &SessionId, _tag: &str) -> Result<Option<Vec<AgentTask>>, HostError> {
         Ok(None)
     }
     /// The run is over: whatever the host made for it alone can go. Nothing by default.
@@ -336,6 +502,21 @@ pub trait SessionHost: Send + Sync {
     /// for it alone. Asked again when a deletion that did not finish goes on, so a session gone
     /// already is not an error. Nothing by default.
     async fn run_deleted(&self, _run: &str, _sessions: &[SessionId]) -> Result<(), HostError> {
+        Ok(())
+    }
+    /// Whether the host starts sub-agents for `kind: agent` tasks itself ([`SessionHost::start_agent`]).
+    /// With `Engine::with_host_agents(true)` it must; otherwise those tasks are the main Agent's
+    /// to hand to a sub-agent. `false` by default.
+    fn starts_agents(&self) -> bool {
+        false
+    }
+    /// Start a sub-agent under `spec.parent`, at once: what becomes of it comes as
+    /// [`Frame::AgentTask`] on the parent's frames. Refused by default.
+    async fn start_agent(&self, _spec: AgentSpec) -> Result<AgentStarted, AgentError> {
+        Err(AgentError::Host(HostError::Refused("this host starts no sub-agents".into())))
+    }
+    /// Stop the sub-agent `task` under `parent`; one that is over already is `Ok`. Nothing by default.
+    async fn stop_agent(&self, _parent: &SessionId, _task: &str) -> Result<(), HostError> {
         Ok(())
     }
 }
@@ -369,5 +550,31 @@ mod tests {
             json!({"kind": "deny", "reason": "no"})
         );
         assert_eq!(HostError::Gone("s1".into()).to_string(), "the session is gone: s1");
+    }
+
+    #[test]
+    fn a_sub_agents_frames_are_part_of_no_turn() {
+        let mut t = AgentTask::new("task1", AgentStatus::Done);
+        t.tag = Some("flow:r/a/x@tok".into());
+        t.output = Some(json!({"n": 1}));
+        t.usage = Some(Usage { input_tokens: 3, output_tokens: 2, ..Default::default() });
+        let f = Frame::AgentTask(t);
+        let v = serde_json::to_value(&f).unwrap();
+        assert_eq!(
+            v,
+            json!({"kind": "agent_task", "task": "task1", "tag": "flow:r/a/x@tok", "status": "done", "output": {"n": 1},
+                   "usage": {"input_tokens": 3, "output_tokens": 2, "turns": 0}})
+        );
+        assert_eq!(serde_json::from_value::<Frame>(v).unwrap(), f);
+        assert_eq!(f.turn(), None);
+        let asked: Frame =
+            serde_json::from_value(json!({"kind": "agent_asked", "agent": "side-1", "ask": "p1", "tool": "Write"})).unwrap();
+        assert_eq!(
+            asked,
+            Frame::AgentAsked { task: None, agent: Some("side-1".into()), ask: "p1".into(), call: None, tool: "Write".into(), paths: vec![] }
+        );
+        assert_eq!(asked.turn(), None);
+        assert!(AgentStatus::Stopped.is_over() && !AgentStatus::Waiting.is_over());
+        assert_eq!(AgentError::Busy("6 running".into()).to_string(), "too many sub-agents now: 6 running");
     }
 }

@@ -45,6 +45,7 @@ fn record(id: &str, flow: &str, subject: &str, rev: u64, at: u64) -> RunRecord {
         switched: vec![],
         proposals: vec![],
         deleting: None,
+        budget_paused_at: None,
         def,
     }
 }
