@@ -148,6 +148,9 @@ const TASK_UPDATED: &str = "task_updated";
 const COMPACT: &str = "compact";
 const STEP_START: &str = "step_start";
 const STEP_END: &str = "step_end";
+const MEMORY_EXTRACTED: &str = "memory_extracted";
+/// What a memory extraction is recorded as: the kind of its task's record.
+const MEMORY_TASK: &str = "memory";
 const PROVIDER_SWITCHED: &str = "provider_switched";
 const TURN_COMPLETE: &str = "turn_complete";
 /// A host rewound the session (daemon protocol §6.3): `seq` is how many messages it has now.
@@ -924,6 +927,17 @@ fn session_event(mut params: Value) -> Option<EngineEvent> {
             }
             None => SessionEventKind::Other,
         },
+        // Between two turns, more often than not: the frame names no turn, the event the one it
+        // followed.
+        MEMORY_EXTRACTED => {
+            let served = |k: &str| event.get("served").and_then(|s| s.get(k)).and_then(Value::as_str).map(str::to_string);
+            SessionEventKind::MemoryExtracted {
+                id: format!("{MEMORY_TASK}:{}", field("turn_id")),
+                ended: TaskEnd::new(MEMORY_TASK, field("outcome"))
+                    .usage(event.get("usage").cloned().unwrap_or(Value::Null), None)
+                    .served(served("provider"), served("model")),
+            }
+        }
         PROVIDER_SWITCHED => {
             let named = |k: &str| event.get(k).and_then(Value::as_str).map(str::to_string);
             SessionEventKind::ProviderSwitched { from: named("from"), to: named("to"), task: named("task") }
@@ -1524,6 +1538,17 @@ mod tests {
             SessionEventKind::Compacted { tokens_before: Some(9000), tokens_after: Some(2000) }
         );
         assert_eq!(kind_of(json!({"kind": "assistant_message"})), SessionEventKind::Other);
+        let extracted = json!({"kind": "memory_extracted", "turn_id": "t7", "outcome": "saved", "saved": 2,
+            "usage": {"input_tokens": 900, "output_tokens": 40}, "served": {"provider": "p", "model": "m"}});
+        assert_eq!(
+            kind_of(extracted),
+            SessionEventKind::MemoryExtracted {
+                id: "memory:t7".into(),
+                ended: TaskEnd::new("memory", "saved")
+                    .usage(json!({"input_tokens": 900, "output_tokens": 40}), None)
+                    .served(Some("p".into()), Some("m".into())),
+            }
+        );
     }
 
     /// What a turn's record is made of, read off the frames that carry it.

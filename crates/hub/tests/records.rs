@@ -343,3 +343,17 @@ async fn a_finished_task_is_recorded() {
     assert_eq!((record.agent_session.as_deref(), record.tool_use_id.as_deref()), (Some("sub"), Some("tu1")));
     assert_eq!((record.ms, record.usage), (Some(1200), usage(8)));
 }
+
+/// A memory extraction after a turn is recorded as a task of its own: what it used is in no turn's
+/// record, and no tool call started it.
+#[tokio::test]
+async fn a_memory_extraction_is_recorded_as_a_task_no_turn_started() {
+    let mut rig = Rig::new().await;
+    let (_sink, _cx) = rig.watcher().await;
+    let end = TaskEnd::new("memory", "saved").usage(usage(5), None).served(Some("p".into()), Some("m".into()));
+    rig.link.say("", SessionEventKind::MemoryExtracted { id: "memory:t1".into(), ended: end }).await;
+    let SessionRecord::Task(record) = rig.record().await else { panic!("not a task's") };
+    assert_eq!((record.task_id.as_str(), record.kind.as_str(), record.status.as_str()), ("memory:t1", "memory", "saved"));
+    assert_eq!((record.tool_use_id, record.agent_session), (None, None));
+    assert_eq!((record.provider.as_deref(), record.model.as_deref(), record.usage), (Some("p"), Some("m"), usage(5)));
+}

@@ -515,6 +515,20 @@ mod tests {
         here.shutdown().await;
     }
 
+    /// A session may turn off drawing memory from its turns: the engine takes the setting from
+    /// the session's own layer, which can only narrow it.
+    #[tokio::test]
+    async fn a_session_turns_memory_extraction_off_in_its_own_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = started(dir.path()).await;
+        let ops = here.link().ops();
+        let created = ops.passthrough("session.create", json!({"options": {"settings": {"memory": {"extract": false}}}})).await.unwrap();
+        let session = created["session_id"].as_str().unwrap();
+        let explained = ops.passthrough("config.explain", json!({"key": "memory.extract", "session_id": session})).await.unwrap();
+        assert_eq!(explained["keys"][0]["value"], json!(false), "{explained}");
+        here.shutdown().await;
+    }
+
     /// An extension's agent package is written out under the data root and loaded as the host's
     /// own plugin; a start after it is gone leaves nothing of it behind.
     #[tokio::test]
