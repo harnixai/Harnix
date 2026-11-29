@@ -63,7 +63,7 @@ const status = (id: string, s: string) => (v: View) => station(v, id)?.status ==
 test("the module says what it offers: flows, a definition with its parts, the catalog, schemas", TAGS, async () => {
   const defs = await api.call("flow.defs");
   expect(defs.map((d: any) => d.name).sort()).toEqual([
-    "demo-agent", "demo-asked", "demo-bypassed", "demo-guarded", "demo-linear", "demo-main", "demo-misplaced", "demo-outside",
+    "demo-agent", "demo-asked", "demo-bypassed", "demo-guarded", "demo-linear", "demo-main", "demo-main-propose", "demo-misplaced", "demo-outside",
     "demo-outside-strict", "demo-placed", "demo-propose", "demo-reserved", "demo-review", "demo-shared", "demo-task",
   ]);
   // Where each comes from and whether it is valid: all built in here.

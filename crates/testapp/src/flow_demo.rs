@@ -13,6 +13,7 @@
 //! | `demo-misplaced` | xops-02: a station whose template does not exist; the task fails, saying why |
 //! | `demo-bypassed` | xops-02: like `demo-guarded`, on an instance (`bypass-box`) whose settings a LIVE suite sets to `bypassPermissions` — the session asks for a mode that keeps its rules |
 //! | `demo-main` | xops-03: an external task, then two session stations without a scene — turns of the run's main session; the first tries a write no permission allows (`guard: strict`), the second one its permission allows — then a confirmation |
+//! | `demo-main-propose` | a station of the run's main session that proposes a rework of itself and hands in; the station waits for a confirmation with the proposal open |
 //! | `demo-agent` | xops-03: a sub-agent station; the main session is on `flow-harnix` (it has the `Agent` tool), in a directory of the run's |
 //! | `demo-asked` | xops-04: a main-session station whose policy asks a person before the write; a rule; a tool gate and a command gate |
 //! | `demo-task` | a task in a project (`guard: auto`): a session writes `notes.txt` into the project with no one asked, then a command gate finds it there |
@@ -157,6 +158,19 @@ stations:
   - id: sign
     title: Sign
     exit: [{kind: confirm}]
+"#;
+
+pub const DEMO_MAIN_PROPOSE: &str = r#"name: demo-main-propose
+title: "Demo: the main Agent proposes"
+guard: strict
+stations:
+  - id: draft
+    title: Draft, in the main session, and propose
+    executor: {kind: session}
+    skill: analyze
+    output: {type: object}
+    exit: [{kind: output}, {kind: confirm}]
+    rework_to: [draft]
 "#;
 
 pub const DEMO_AGENT: &str = r#"name: demo-agent
@@ -420,6 +434,7 @@ pub fn module() -> Flow {
         })
         .main_recording(|rec: &RunRecord| match rec.flow.as_str() {
             "demo-main" => Some("flow-main".into()),
+            "demo-main-propose" => Some("flow-main-propose".into()),
             "demo-agent" => Some("flow-agent".into()),
             "demo-asked" => Some("flow-asked".into()),
             _ => None,
@@ -433,6 +448,7 @@ fn packs() -> MemPacks {
         .flow(DEMO_LINEAR)
         .flow(DEMO_REVIEW)
         .flow(DEMO_PROPOSE)
+        .flow(DEMO_MAIN_PROPOSE)
         .flow(DEMO_SHARED)
         .flow(DEMO_PLACED)
         .flow(DEMO_GUARDED)
@@ -531,6 +547,7 @@ mod tests {
             DEMO_MISPLACED,
             DEMO_BYPASSED,
             DEMO_MAIN,
+            DEMO_MAIN_PROPOSE,
             DEMO_AGENT,
             DEMO_ASKED,
             DEMO_TASK,
