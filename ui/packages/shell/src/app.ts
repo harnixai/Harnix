@@ -705,11 +705,35 @@ export class App {
     return this.state.hello?.defaults?.instance ?? MAIN_INSTANCE;
   }
 
+  /** Each instance's engine commands but `main`'s (hello's), asked once until a skill changes. */
+  private instanceCommands = new Map<string, Promise<unknown[]>>();
+
+  /**
+   * The engine commands of the instance a session is on: hello's for `main`, else what that
+   * instance's engine lists (a space instance's plugins add theirs), claimed by `space`. None when
+   * it cannot be asked; that is asked again next time.
+   */
+  commandsOf(instance: string | null | undefined, space = this.state.space): Promise<unknown[]> {
+    if (!instance || instance === MAIN_INSTANCE) return Promise.resolve(this.state.hello?.commands ?? []);
+    const known = this.instanceCommands.get(instance);
+    if (known) return known;
+    const asked = this.conn
+      .call("engine.commands.list", { instance, space: this.claim(space) })
+      .then((r) => (r as { commands?: unknown[] } | null)?.commands ?? [])
+      .catch(() => {
+        this.instanceCommands.delete(instance);
+        return [];
+      });
+    this.instanceCommands.set(instance, asked);
+    return asked;
+  }
+
   /* ── 服务端通知 ───────────────────────────────────────────────────── */
 
   private handle(method: string, params: Record<string, unknown>): void {
     if (method === "harnix.event" && (params.event as { kind?: string } | undefined)?.kind === "skills_changed") {
       // The command list is the engine's; a skill installed mid-session adds one.
+      this.instanceCommands.clear();
       void this.conn
         .call("engine.commands.list", {})
         .then((r) => {

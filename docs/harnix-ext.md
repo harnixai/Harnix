@@ -502,7 +502,7 @@ Agent 部分的第三方扩展可以是一个 Agix 插件，装到实例里，�
   （`EmbedConfig.plugins`；spawn 的 daemon 经 `--plugin`），列出时 `source: "host"`，不能经协议卸、停；改它要等实例下次启动。
   `r.engine().agent_package(..)` 只到 `main` 实例；space 自己的实例（`InstanceTemplate`）要在模板里给：
   `InstanceTemplate::contribute(|e| { e.agent_package(..); })`。范例 `examples/hello-app/agent/`（`greet` 命令与 `phrase` 函数，随 greeter 的模板进它 space 的实例）。
-- **已知缺口。** 输入框的 `/` 菜单在 space 自己的实例上不列插件的命令；整行打全（`/greet zh Ada`）照样会跑。
+- **输入框的 `/` 菜单**列的是打开的会话所在实例的命令：`main` 上的照 hello，space 自己的实例上的经 `engine.commands.list {instance}` 问那台实例（它的插件命令，如 `greet`，在里面），问过一次就记着，有 skill 变动再问。
 - **Agix 插件不调 Harnix。** 要用宿主的数据，由 B 经 `engine.plugin.call` 调它的函数（带或不带会话；算宿主的批准：会话要问的视同允许，deny 与 plan 照拦）。
 - **范围。** 作用于该实例的每个会话；收窄到扩展自己的 space 等 harnixai/Agix#100。
 - **界面模块。** Harnix 只读包里的 `[[x-harnix-ui]]` 段：贡献点 API 5 的界面模块是预编译好的 ES 模块，从页面的 import map 拿 `react` 和

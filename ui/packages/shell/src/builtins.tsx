@@ -8,7 +8,7 @@
  */
 
 import type { BlockOf } from "@harnix/core/state";
-import { Disclosure, STATUS_GLYPH, ToolDetails, t, toolArgs, toolDisplayName, TOOL_NAMES, useToolState, type ActionTarget, type DetailItem, Glyph } from "@harnix/react";
+import { Disclosure, STATUS_GLYPH, ToolDetails, t, toolArgs, toolDisplayName, TOOL_NAMES, useToolState, type ActionTarget, type CommandContext, type DetailItem, Glyph } from "@harnix/react";
 
 import type { App } from "./app.ts";
 import { startInline } from "./inline/index.tsx";
@@ -47,8 +47,9 @@ export function registerBuiltins(app: App): void {
     "command",
     {
       id: "builtin.commands",
-      complete(query: string) {
-        const commands = (app.snapshot.hello?.commands ?? []) as { name?: string; description?: string; source?: string }[];
+      // The engine's commands of the instance the composer's session is on; `main`'s without one.
+      async complete(query: string, ctx?: CommandContext) {
+        const commands = (await app.commandsOf(ctx?.session?.instance ?? app.defaultInstance(), ctx?.space)) as { name?: string; description?: string; source?: string }[];
         const q = query.toLowerCase();
         return commands
           .filter((c) => typeof c.name === "string" && c.name.toLowerCase().startsWith(q))
