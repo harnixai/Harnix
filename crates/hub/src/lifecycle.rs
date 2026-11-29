@@ -83,6 +83,12 @@ impl Hub {
                 Some((task_id.clone(), *live))
             }
             SessionEventKind::TaskChanged { task_id, live } => Some((task_id.clone(), *live)),
+            // Model work after a turn, in none: recorded as a finished task is, and not one of
+            // the session's tasks.
+            SessionEventKind::MemoryExtracted { id, ended } => {
+                finished = Some(task_record(&key, id, None, ended));
+                None
+            }
             _ => None,
         };
         let teams = matches!(kind, SessionEventKind::TeamProgress { .. });

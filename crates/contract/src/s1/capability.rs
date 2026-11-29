@@ -111,9 +111,16 @@ pub mod caps {
     /// Call the functions of the engine's plugins (`[[function]]`): each runs in a session's
     /// environment, through its whole tool pipeline, as the host's call.
     pub const ENGINE_FUNCTIONS: Capability = Capability::new("engine.functions");
+    /// Run the host's own commands in the engine's sandbox (`engine.exec.run`): no model, no
+    /// permission asked, no session. Only an engine built into this process can.
+    pub const ENGINE_EXEC: Capability = Capability::new("engine.exec");
     /// Export a session, and import a bundle as new sessions.
     pub const ENGINE_EXPORT: Capability = Capability::new("engine.export");
     pub const ENGINE_MCP: Capability = Capability::new("engine.mcp");
+    /// List and call the tools of the engine's MCP servers as the host (`engine.mcp.callTool`),
+    /// outside any turn: through the tool pipeline of a session, or of a pair (project, scene),
+    /// what a session would ask counting as answered.
+    pub const ENGINE_MCP_CALL: Capability = Capability::new("engine.mcp.call");
     pub const RECORDINGS_READ: Capability = Capability::new("recordings.read");
     /// Send a recorded call again to a real provider, its system blocks or messages edited, and be
     /// told how the answer differs: nothing is written, the session is not changed. A developer's,
@@ -144,8 +151,11 @@ pub mod caps {
         CapabilitySpec::new("engine.config.write", "写引擎设置与 provider，重读设置，交给继承它的实例"),
         CapabilitySpec::new("engine.plugins", "装、卸、启停、重读 Agix 插件"),
         CapabilitySpec::new("engine.functions", "调 Agix 插件的函数：在一个会话的环境里跑，走它整条工具管线，算宿主的调用"),
+        CapabilitySpec::new("engine.exec", "在引擎的沙箱里跑宿主自己的命令：不经模型、不问权限、不进会话；只读、不联网是缺省，可写的目录与联网由调用方声明")
+            .native_only(),
         CapabilitySpec::new("engine.export", "导出、导入会话"),
         CapabilitySpec::new("engine.mcp", "给引擎加、改 MCP 服务器，登录远端的"),
+        CapabilitySpec::new("engine.mcp.call", "以宿主的名义列出、调用引擎 MCP 服务器的工具：不在任何一轮里，走会话（或项目与场景）的工具管线，会话要问的视同允许"),
         CapabilitySpec::new("recordings.read", "读模型调用录像与用量"),
         CapabilitySpec::new("recordings.rerun", "把录像里的一次调用改过系统块或删过消息后重发给真实 provider，看新旧回答的差异：花 provider 的钱，不写录像、不改会话")
             .native_only(),
@@ -180,8 +190,10 @@ mod tests {
             caps::ENGINE_CONFIG_WRITE,
             caps::ENGINE_PLUGINS,
             caps::ENGINE_FUNCTIONS,
+            caps::ENGINE_EXEC,
             caps::ENGINE_EXPORT,
             caps::ENGINE_MCP,
+            caps::ENGINE_MCP_CALL,
             caps::RECORDINGS_READ,
             caps::RECORDINGS_RERUN,
             caps::TRANSCRIPTS_READ,

@@ -162,6 +162,13 @@ describe("归约", () => {
     expect(usageTotals(s.usage)).toEqual({ total: 116, cached: 101 });
   });
 
+  it("宿主工具结束的一轮（ended_by_tool）是正常结束：不说停止原因，宿主给的话照说", () => {
+    const quiet = run([{ kind: "text_delta", text: "x" }, { kind: "turn_complete", stop_reason: "ended_by_tool" }]);
+    expect(quiet.blocks.some((b) => b.kind === "note")).toBe(false);
+    const said = run([{ kind: "text_delta", text: "x" }, { kind: "turn_complete", stop_reason: "ended_by_tool", message: "已提交" }]);
+    expect(said.blocks.at(-1)).toMatchObject({ kind: "note", tone: "info", text: "已提交" });
+  });
+
   it("不认识的 kind 一律忽略", () => {
     const s0 = run([]);
     expect(run([{ kind: "something_new" }, { kind: "team_progress" }, { kind: "skills_changed" }], s0)).toBe(s0);

@@ -139,23 +139,44 @@ pub struct ToolOutput {
     text: String,
     structured: Option<Value>,
     is_error: bool,
+    end_turn: Option<EndTurn>,
+}
+
+/// A tool's answer that ends its turn: what the turn's end says, when it says something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EndTurn {
+    message: Option<String>,
 }
 
 impl ToolOutput {
     /// An answer: the text the model sees.
     pub fn text(text: impl Into<String>) -> Self {
-        Self { text: text.into(), structured: None, is_error: false }
+        Self { text: text.into(), structured: None, is_error: false, end_turn: None }
     }
 
     /// The tool ran and calls its answer a failure; the model sees the text.
     pub fn error(text: impl Into<String>) -> Self {
-        Self { text: text.into(), structured: None, is_error: true }
+        Self { text: text.into(), structured: None, is_error: true, end_turn: None }
     }
 
     /// A value: pretty-printed for the model, and kept as the result's structured content.
     pub fn json(value: Value) -> Self {
         let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
-        Self { text, structured: Some(value), is_error: false }
+        Self { text, structured: Some(value), is_error: false, end_turn: None }
+    }
+
+    /// The same answer, and the turn ends with it: once the calls made beside this one have
+    /// answered, the model is not called again, and the turn completes with `stop_reason`
+    /// `ended_by_tool` — a turn that ended well, counted, its turn-end hooks run. `message`, when
+    /// given, is what the turn's end says (its completion's `message`); a sub-agent that wrote no
+    /// answer of its own hands it to its parent.
+    ///
+    /// Only a call the model made in a turn ends it: one made from code (`RunCode`) or outside a
+    /// turn (a function or an MCP tool the host calls) answers as though this were not set. A
+    /// hook after the call that refuses its result keeps the turn going; a failure still ends it.
+    pub fn ending_turn(mut self, message: Option<String>) -> Self {
+        self.end_turn = Some(EndTurn { message });
+        self
     }
 
     /// The same answer, with structured content beside its text.
@@ -174,6 +195,16 @@ impl ToolOutput {
 
     pub fn is_error(&self) -> bool {
         self.is_error
+    }
+
+    /// The turn ends with this answer ([`ToolOutput::ending_turn`]).
+    pub fn ends_turn(&self) -> bool {
+        self.end_turn.is_some()
+    }
+
+    /// What the turn's end says, for an answer that ends it with words.
+    pub fn end_message(&self) -> Option<&str> {
+        self.end_turn.as_ref().and_then(|end| end.message.as_deref())
     }
 }
 

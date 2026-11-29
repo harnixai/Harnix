@@ -621,6 +621,11 @@ export function applyEvent(state: SessionState, event: EngineEvent, options: App
       const done = event as TurnCompleteEvent;
       let next = endStream(state, now);
       next = { ...next, usage: done.usage ?? next.usage, context: done.context ?? next.context };
+      // 宿主工具的回答结束了这一轮（ended_by_tool）：正常结束，不是异常的停止原因；宿主给了话就照说
+      if (done.stop_reason === "ended_by_tool") {
+        const said = typeof done.message === "string" ? done.message : "";
+        return said ? note(next, said, "info") : next;
+      }
       // 我们要求的中断：停止原因（cancelled）不另说，一轮结束时统一说"已中断"
       if (done.stop_reason && done.stop_reason !== "end_turn" && !options.interrupting) {
         // 别处（服务端代人）中断的：同样是"已中断"，不是"停止原因：cancelled"

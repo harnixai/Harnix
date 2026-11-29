@@ -660,7 +660,7 @@ provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）�
 Harnix 不读这些文件；它自己的指标账本是另一件事（下）。
 
 **用量记账**（第一方扩展 `metrics`，`standard()` 里有，授予 `sessions.observe`；界面是 `@harnix/observability` 的「用量记账」一节，产品有这个扩展才有）：
-中枢每一轮收尾、每件任务完成时记一条无内容的记录，`metrics` 拆成 `turn` / `step` / `tool` / `task` 行，追加到它自己数据目录下按 UTC 日一个的文件
+中枢每一轮收尾、每件任务完成时记一条无内容的记录（引擎在一轮结束后做的记忆提取也算一件任务，`kind` 为 `memory`：它的用量不在任何一轮里），`metrics` 拆成 `turn` / `step` / `tool` / `task` 行，追加到它自己数据目录下按 UTC 日一个的文件
 （`<状态目录>/ext/metrics/data/YYYY-MM-DD.jsonl`，在实例的状态目录下，**不进项目**）。行里只有名字、次数、token、耗时、模型与 provider、场景、
 发起方、项目路径（本机的路径，不出本机），没有提示词、消息文本和工具的输入输出。**缺省开**，留 90 天（`[ext.metrics] enabled`、`retention_days`；
 启动时与跨天时删掉更早的文件）。这一节能关掉它（关了不再记新的，已记的留到过期）、改保留天数（`metrics.configure`，人的选择写在同一目录的

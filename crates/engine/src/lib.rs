@@ -39,7 +39,7 @@ pub use host::{Chains, HostSide};
 pub use keys::{KeyLookup, KeyPlace, ProviderKeys};
 pub use replay_link::{Recorder, Recording, ReplayLink};
 pub use rows::PASSTHROUGH;
-pub use translate::REQUIRED_CAPABILITIES;
+pub use translate::{HOST_EXEC, MCP_CALL, REQUIRED_CAPABILITIES};
 
 /// The Agix this build links, as its manifest says (`build.rs`): for what asks before an engine
 /// is up. A running engine says it itself, in `daemon.ping`.

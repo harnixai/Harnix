@@ -296,6 +296,42 @@
       "access": {
         "consequential": false,
         "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [
+          "engine.exec"
+        ],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "engine.exec.cancel",
+      "owner": "engine"
+    },
+    {
+      "access": {
+        "consequential": true,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [
+          "engine.exec"
+        ],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "engine.exec.run",
+      "owner": "engine"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
         "extensions": [],
         "hub_owned": false,
         "refused": "config import runs outside the disclosure this layer is for",
@@ -412,6 +448,42 @@
     },
     {
       "access": {
+        "consequential": true,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [
+          "engine.mcp.call"
+        ],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "engine.mcp.callTool",
+      "owner": "engine"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [
+          "engine.mcp.call"
+        ],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "engine.mcp.cancel",
+      "owner": "engine"
+    },
+    {
+      "access": {
         "consequential": false,
         "device": false,
         "extensions": [
@@ -478,6 +550,24 @@
       },
       "kind": "method",
       "name": "engine.mcp.status",
+      "owner": "engine"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [
+          "engine.mcp.call"
+        ],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "engine.mcp.tools",
       "owner": "engine"
     },
     {
