@@ -1,6 +1,6 @@
 //! Flow bundles: read from a pack directory and a project, a
-//! run of one end to end — its own directory under the artifacts, its process directory `_run/` in
-//! it, a deliverable's skeleton put in place and judged, a command of the bundle writing only where
+//! run of one end to end — its own directory under the artifacts, its process directory in the
+//! project's data directory (or `_run/` in its own, where the host puts it), a deliverable's skeleton put in place and judged, a command of the bundle writing only where
 //! it may, and the archive with its record once the run finished.
 #![cfg(feature = "runner")]
 
@@ -30,7 +30,7 @@ fn write_bundle(dir: &Path) {
   const [sub, ...rest] = input.args;
   if (sub === "add") { flow.append.jsonl(`${input.data_dir}/notes.jsonl`, { text: rest.join(" ") }); flow.print("added"); return { count: (flow.read.jsonl(`${input.data_dir}/notes.jsonl`) || []).length }; }
   if (sub === "escape") { flow.write.text("outside.txt", "x"); }
-  if (sub === "process") { flow.write.text(`${input.output_dir}/_run/x.txt`, "x"); }
+  if (sub === "process") { flow.write.text(input.args[1], "x"); }
   return "usage: note add <text>";
 }
 "#,
@@ -44,6 +44,10 @@ fn write_bundle(dir: &Path) {
 }
 
 fn runner(host: Arc<ScriptedHost>, packs_dir: &Path, data: &Path) -> (Arc<Runner>, Arc<Engine>) {
+    runner_in(host, packs_dir, data, false)
+}
+
+fn runner_in(host: Arc<ScriptedHost>, packs_dir: &Path, data: &Path, process_in_artifacts: bool) -> (Arc<Runner>, Arc<Engine>) {
     let cfg = RunnerConfig {
         profiles: vec!["flow-harnix".into()],
         submit_profiles: ["flow-harnix".to_string()].into(),
@@ -53,7 +57,9 @@ fn runner(host: Arc<ScriptedHost>, packs_dir: &Path, data: &Path) -> (Arc<Runner
         ..Default::default()
     };
     let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([packs_dir])));
-    let layout = ProjectLayout::new(".app", data.join("worktrees"), "app/flow").with_artifacts_dir("work");
+    let layout = ProjectLayout::new(".app", data.join("worktrees"), "app/flow")
+        .with_artifacts_dir("work")
+        .with_process_in_artifacts(process_in_artifacts);
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
@@ -106,6 +112,8 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
     assert_eq!(rec.output_dir.as_deref().map(Path::new), Some(run_dir.as_path()));
     assert_eq!(rec.data_dir.as_deref().map(Path::new), Some(root.join("work/dev").as_path()));
     assert_eq!(std::fs::read_to_string(root.join("work/.gitignore")).unwrap(), "runs/\n");
+    assert_eq!(std::fs::read_to_string(root.join(".app/.gitignore")).unwrap(), "runs/\n");
+    let process = root.join(".app/runs").join(run.replace('.', "-"));
 
     // The task is sent: the skeleton is in place first, and the protocol names it and the command.
     let main = eventually("the main session opened", async || host.opened().into_iter().find(|s| s.main)).await;
@@ -115,9 +123,10 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
     for w in ["report.md", "报告", "skeleton", "`note`", "flow_command", "work/dev"] {
         assert!(sent.contains(w), "{w}: {sent}");
     }
-    assert!(run_dir.join("_run/task.json").is_file(), "the process directory is in the run's own");
+    assert!(process.join("task.json").is_file(), "the process directory is the project's data directory's");
+    assert!(!run_dir.join("_run").exists());
 
-    // The bundle's command: writes the bundle's data; not out of the run's places, not `_run/`.
+    // The bundle's command: writes the bundle's data; not out of the run's places.
     let call = |args: Value| rn.tools().call(&sid, TOOL_COMMAND, json!({"command": "note", "args": args}));
     let r = call(json!(["add", "第一条"])).await;
     assert!(!r.is_error && r.text.contains("added") && r.text.contains("\"count\": 1") && r.text.contains("notes.jsonl"), "{}", r.text);
@@ -125,7 +134,7 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
     let r = call(json!(["escape"])).await;
     assert!(r.is_error && r.text.contains("writes only"), "{}", r.text);
     assert!(!root.join("outside.txt").exists());
-    let r = call(json!(["process"])).await;
+    let r = call(json!(["process", process.join("x.txt").to_string_lossy()])).await;
     assert!(r.is_error && r.text.contains("process directory"), "{}", r.text);
     let r = rn.tools().call(&sid, TOOL_COMMAND, json!({"command": "nope"})).await;
     assert!(r.is_error && r.text.contains("`note`"), "{}", r.text);
@@ -165,8 +174,39 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
     assert_eq!(record["kept"], json!(["report.md"]));
     let text = record.to_string();
     assert!(!text.contains("\"lease\"") && !text.contains("\"token\"") && !text.contains(&run_dir.to_string_lossy().into_owned()), "no claims, paths beside the record: {text}");
-    assert!(run_dir.join("_run/archived.json").is_file());
+    assert!(process.join("archived.json").is_file());
     assert_eq!(rec.stations["write"].status, StationStatus::Passed);
+}
+
+/// Where the host puts every run's process directory in its own directory of artifacts, it is
+/// `_run/` there, the flow's and not a command's, and only the artifacts' `runs/` is ignored.
+#[tokio::test]
+async fn a_host_may_put_the_process_directory_in_the_runs_own() {
+    let (packs_dir, data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    write_bundle(packs_dir.path());
+    let host = ScriptedHost::new();
+    host.main(vec![Turn::Runs]);
+    let (rn, engine) = runner_in(host.clone(), packs_dir.path(), data.path(), true);
+    rn.start().await;
+    let root = project.path().canonicalize().unwrap();
+    let o = rn
+        .start_run(CreateIn { flow: "dev/work".into(), subject: "s".into(), project_root: Some(root.to_string_lossy().into()), ..Default::default() }, Actor::device("d"))
+        .await
+        .unwrap();
+    let run = o.value["run"].as_str().unwrap().to_string();
+    rn.apply(o).await;
+    let run_dir = root.join("work/runs").join(run.replace('.', "-"));
+    assert_eq!(engine.record(&run).await.unwrap().output_dir.as_deref().map(Path::new), Some(run_dir.as_path()));
+    assert_eq!(std::fs::read_to_string(root.join("work/.gitignore")).unwrap(), "runs/\n");
+    assert!(!root.join(".app").exists(), "the data directory is not written in");
+    let main = eventually("the main session opened", async || host.opened().into_iter().find(|s| s.main)).await;
+    let sid = eventually("the session got its key", async || host.session_of(&main.key)).await;
+    eventually("the process directory was written", async || run_dir.join("_run/task.json").is_file().then_some(())).await;
+    let r = rn
+        .tools()
+        .call(&sid, TOOL_COMMAND, json!({"command": "note", "args": ["process", run_dir.join("_run/x.txt").to_string_lossy()]}))
+        .await;
+    assert!(r.is_error && r.text.contains("process directory"), "{}", r.text);
 }
 
 #[test]

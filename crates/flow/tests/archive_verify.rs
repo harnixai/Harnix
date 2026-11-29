@@ -203,7 +203,8 @@ async fn an_archive_from_before_the_listing_is_unlisted_but_its_digests_are_stil
 async fn deleting_an_archived_run_takes_its_own_directory_and_leaves_its_archive() {
     let d = archived_run().await;
     let run_dir = d.root.join("work/runs").join(d.run.replace('.', "-"));
-    assert!(run_dir.join("_run/archived.json").is_file());
+    let process = d.root.join(".app/runs").join(d.run.replace('.', "-"));
+    assert!(process.join("archived.json").is_file());
     let before = std::fs::read(d.archive.join("record.json")).unwrap();
     let deleted = d.rn.delete_run(&d.run, Actor::device("d")).await.unwrap().runs.remove(0);
     assert!(deleted.deleted, "{deleted:?}");
@@ -211,7 +212,7 @@ async fn deleting_an_archived_run_takes_its_own_directory_and_leaves_its_archive
     assert_eq!(whats(&deleted.removed), ["sessions", "process_dir", "run_dir", "record", "history"], "{deleted:?}");
     assert_eq!(whats(&deleted.kept), ["archive"], "{deleted:?}");
     assert_eq!(deleted.kept[0].path.as_deref().map(Path::new), Some(d.archive.as_path()));
-    assert!(!run_dir.exists());
+    assert!(!run_dir.exists() && !process.exists());
     assert_eq!(std::fs::read(d.archive.join("record.json")).unwrap(), before, "the archive is untouched");
     assert!(d.archive.join("report.md").is_file());
     assert!(matches!(d.engine.get(&d.run).await, Err(FlowError::NotFound(_))));

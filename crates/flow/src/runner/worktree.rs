@@ -87,7 +87,7 @@ pub(crate) async fn make(engine: &Engine, root: &str, flow: &str, base: Option<&
     let layout = engine
         .layout()
         .ok_or_else(|| FlowError::Invalid("this host makes no worktrees".into()))?;
-    if let Err(e) = super::project::ensure_gitignore(&project, layout) {
+    if let Err(e) = super::project::ensure_gitignore(&project, layout, false) {
         tracing::warn!(root, error = %e, "the project's data directory's .gitignore not written");
     }
     if let Ok(rel) = layout.worktrees_root.strip_prefix(&project) {
@@ -594,7 +594,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(p.join("b.txt")).unwrap(), "b\n");
         assert!(!wt.exists());
         assert_eq!(git_out(p, &["branch", "--list", "harnix/*"]), "");
-        assert_eq!(git_out(p, &["log", "-1", "--format=%s"]), format!("Harnix task {run} (f): the subject"));
+        assert_eq!(git_out(p, &["log", "-1", "--format=%s"]), format!("Flow run {run} (f): the subject"));
         // Decided: nothing more to do.
         assert!(invalid(&end(&e, &run, WorktreeEnd::Discarded, by()).await.unwrap_err()));
         let history = e.history(&run).await.unwrap();

@@ -469,7 +469,7 @@ mod tests {
         let rec = e.record(&run).await.unwrap();
         let fork = rec.stations["dual"].fork.clone().unwrap();
         assert_eq!((fork.round, fork.commit.as_str()), (1, git_out(&wt, &["rev-parse", "HEAD"]).as_str()));
-        assert_eq!(git_out(&wt, &["log", "-1", "--format=%s"]), format!("Harnix task {run} (p): forked at dual"));
+        assert_eq!(git_out(&wt, &["log", "-1", "--format=%s"]), format!("Flow run {run} (p): forked at dual"));
         let held = git_out(&wt, &["show", "--name-only", "--format=", &fork.commit]);
         let rel_out = out.strip_prefix(&wt).unwrap().to_string_lossy().into_owned();
         assert!(held.contains("iface.txt") && held.contains(&format!("{rel_out}/spec.md")), "{held}");

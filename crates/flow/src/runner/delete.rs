@@ -156,13 +156,14 @@ async fn delete_one(rn: &Arc<Runner>, engine: &Arc<Engine>, id: &str) -> Deleted
     let holding = |dir: &Path| deliverables.as_deref().filter(|o| o.starts_with(dir) && !empty(o));
 
     // In the project (or a run of no project's own directory): `<runs>/<run>/`, or `_run/` in the
-    // run's own directory of artifacts, then that directory unless it holds the deliverables.
+    // run's own directory of artifacts when the host puts it there; then that directory unless it
+    // holds the deliverables.
     let base = rec.project_root.as_deref().map(PathBuf::from).or_else(|| engine.workspace(id));
     let own = base.as_deref().zip(engine.layout()).and_then(|(b, l)| l.run_dir(b, id));
     if let Some(dir) = &process {
         let parent = match &own {
-            Some(own) => Some(own.clone()),
-            None => base.as_deref().zip(engine.layout()).map(|(b, l)| l.runs_dir(b)),
+            Some(own) if dir.starts_with(own) => Some(own.clone()),
+            _ => base.as_deref().zip(engine.layout()).map(|(b, l)| l.runs_dir(b)),
         };
         remove_dir(&mut d, "process_dir", dir, parent.as_deref(), None);
     }
@@ -306,14 +307,17 @@ mod tests {
         let rec = engine.record(&run).await.unwrap();
         let (own, data_dir) = (PathBuf::from(rec.output_dir.unwrap()), PathBuf::from(rec.data_dir.unwrap()));
         assert_eq!(own, root.join("work/runs").join(run.replace('.', "-")));
-        std::fs::create_dir_all(own.join("_run")).unwrap();
+        // Its process directory is the project's data directory's, not in its own.
+        let process = root.join(".app/runs").join(run.replace('.', "-"));
+        std::fs::create_dir_all(&process).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
         std::fs::write(own.join("report.md"), "r\n").unwrap();
 
         let held = super::super::commands::data_lock(&data_dir).lock_owned().await;
         let d = rn.delete_run(&run, by()).await.unwrap().runs.remove(0);
         assert!(!d.deleted && d.removed.is_empty(), "{d:?}");
         assert_eq!(whats(&d.failed), ["data_dir"]);
-        assert!(engine.record(&run).await.unwrap().deleting.is_some() && own.join("_run").is_dir());
+        assert!(engine.record(&run).await.unwrap().deleting.is_some() && process.is_dir());
         drop(held);
 
         let d = rn.delete_run(&run, by()).await.unwrap().runs.remove(0);
@@ -321,6 +325,6 @@ mod tests {
         assert_eq!(whats(&d.removed), ["process_dir", "record", "history"]);
         assert_eq!(whats(&d.kept), ["run_dir", "output_dir"]);
         assert!(d.kept[0].why.as_deref().unwrap().contains("deliverables"));
-        assert!(own.join("report.md").is_file() && !own.join("_run").exists());
+        assert!(own.join("report.md").is_file() && !process.exists());
     }
 }
