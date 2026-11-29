@@ -1371,11 +1371,21 @@ pub(crate) fn registered_hooks(tool_hooks: bool, gates: bool) -> Vec<harnix_engi
 
 /// A tool's answer, as the engine reads it. A tool that failed, ran: only a call that could not
 /// be made is an `error`, which also stops the calls running beside it. Structured content has
-/// nowhere to go and is left out: a value's text is in the content already.
+/// nowhere to go and is left out: a value's text is in the content already. An answer that ends
+/// the turn says so (`end_turn`), with what the turn's end says when there is something.
 pub(crate) fn tool_answer(session: &str, call_id: &str, out: Result<ToolOutput, ToolError>) -> Value {
     let mut answer = json!({"session_id": session, "call_id": call_id});
     let (key, value) = match out {
-        Ok(out) => ("result", json!({"content": out.content(), "is_error": out.is_error()})),
+        Ok(out) => {
+            let mut result = json!({"content": out.content(), "is_error": out.is_error()});
+            if out.ends_turn() {
+                result["end_turn"] = json!(true);
+                if let Some(message) = out.end_message() {
+                    result["end_message"] = json!(message);
+                }
+            }
+            ("result", result)
+        }
         Err(ToolError::Failed(m)) => ("result", json!({"content": m, "is_error": true})),
         Err(ToolError::Cancelled) => ("error", json!({"message": "cancelled"})),
         Err(ToolError::NotFound(m)) => ("error", json!({"message": m})),
@@ -1957,6 +1967,19 @@ mod tests {
         assert_eq!(answer(Err(ToolError::Failed("f".into())))["result"], json!({"content": "f", "is_error": true}));
         assert_eq!(answer(Err(ToolError::Cancelled))["error"], json!({"message": "cancelled"}));
         assert_eq!(answer(Err(ToolError::NotFound("gone".into())))["error"], json!({"message": "gone"}));
+    }
+
+    /// An answer that ends the turn says so, with its words when it has some; an answer that
+    /// does not says nothing of it.
+    #[test]
+    fn an_answer_that_ends_the_turn_says_so() {
+        let answer = |out| tool_answer("s", "c", Ok(out))["result"].clone();
+        assert_eq!(
+            answer(ToolOutput::text("handed in").ending_turn(Some("Submitted".into()))),
+            json!({"content": "handed in", "is_error": false, "end_turn": true, "end_message": "Submitted"})
+        );
+        assert_eq!(answer(ToolOutput::error("no").ending_turn(None)), json!({"content": "no", "is_error": true, "end_turn": true}));
+        assert_eq!(answer(ToolOutput::text("ok")), json!({"content": "ok", "is_error": false}));
     }
 
     /// A call that times itself is waited for as long as it asked, at most the engine's most, and
