@@ -1,4 +1,4 @@
-//! A bundle's commands as an entry of their own (in Conix; docs/design/flows.md §7): declared
+//! A bundle's commands as an entry of their own: declared
 //! read-only subcommands, one namespace per bundle, running with and without a run, who may write
 //! outside a run, `flow_command` for a session that serves no task, `help`, and the data lock.
 #![cfg(feature = "runner")]
@@ -62,7 +62,7 @@ fn runner(packs_dir: &Path, data: &Path) -> (Arc<Runner>, Arc<Engine>) {
         ..Default::default()
     };
     let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([packs_dir])));
-    let layout = ProjectLayout::new(".conix", data.join("worktrees"), "conix/flow").with_artifacts_dir("conix");
+    let layout = ProjectLayout::new(".app", data.join("worktrees"), "app/flow").with_artifacts_dir("work");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
@@ -143,15 +143,15 @@ async fn outside_a_run_a_person_may_write_and_a_model_only_read() {
 
     // A person writes: into the bundle's data directory, with no run and no output directory.
     let r = rn.run_command(call(CommandBy::person("me"), &["add", "一条"], &root)).await.unwrap();
-    assert!(r.text.contains("\"kind\":\"person\"") && r.text.contains("\"run\":null") && r.text.contains("\"out\":null") && r.text.contains("\"data\":\"conix/dev\""), "{}", r.text);
-    assert!(r.text.ends_with("added") && r.written == ["conix/dev/notes.jsonl"], "{r:?}");
-    let notes = std::fs::read_to_string(root.join("conix/dev/notes.jsonl")).unwrap();
+    assert!(r.text.contains("\"kind\":\"person\"") && r.text.contains("\"run\":null") && r.text.contains("\"out\":null") && r.text.contains("\"data\":\"work/dev\""), "{}", r.text);
+    assert!(r.text.ends_with("added") && r.written == ["work/dev/notes.jsonl"], "{r:?}");
+    let notes = std::fs::read_to_string(root.join("work/dev/notes.jsonl")).unwrap();
     assert_eq!(notes, "{\"text\":\"一条\",\"by\":\"person\"}\n");
 
     // A model is refused what writes, told what it may do; what reads it may, and sees `by`.
     let refused = rn.run_command(call(CommandBy::model("s1"), &["add", "x"], &root)).await.unwrap_err();
     assert!(refused.contains("inside a flow run") && refused.contains("ask the person") && refused.contains("`list`"), "{refused}");
-    assert_eq!(std::fs::read_to_string(root.join("conix/dev/notes.jsonl")).unwrap(), notes, "nothing was written");
+    assert_eq!(std::fs::read_to_string(root.join("work/dev/notes.jsonl")).unwrap(), notes, "nothing was written");
     let listed = rn.run_command(call(CommandBy::model("s1"), &["list"], &root)).await.unwrap();
     assert!(listed.text.contains("\"kind\":\"model\"") && listed.text.contains("\"id\":\"s1\"") && listed.text.contains("一条"), "{}", listed.text);
 
@@ -160,7 +160,7 @@ async fn outside_a_run_a_person_may_write_and_a_model_only_read() {
         let e = rn.run_command(call(by, &["list", "sneak"], &root)).await.unwrap_err();
         assert!(e.contains("declared read-only"), "{e}");
     }
-    assert!(!root.join("conix/dev/sneak.txt").exists());
+    assert!(!root.join("work/dev/sneak.txt").exists());
 
     // Another bundle's name, an undeclared command, no project: told why.
     let mut c = call(CommandBy::person("me"), &["list"], &root);
@@ -248,7 +248,7 @@ async fn with_a_run_the_pinned_source_runs_and_the_run_must_be_the_bundles() {
     c.run = Some(run.clone());
     let r = rn.run_command(c.clone()).await.unwrap();
     assert!(r.text.contains("RAN") && !r.text.contains("edited") && r.text.contains(&format!("\"run\":\"{run}\"")), "{}", r.text);
-    assert!(r.text.contains("\"out\":\"conix/runs/"), "{}", r.text);
+    assert!(r.text.contains("\"out\":\"work/runs/"), "{}", r.text);
     // Without a run it is the current source.
     let mut now = c.clone();
     now.run = None;
@@ -280,7 +280,7 @@ async fn writes_to_one_data_directory_do_not_interleave_across_runs() {
     let slow = |who: &str| call(CommandBy::person("me"), &["slow", who], &root);
     let (a, b) = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(rn.run_command(slow("a")), rn.run_command(slow("b"))) }).await.unwrap();
     assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
-    let lines: Vec<Value> = std::fs::read_to_string(root.join("conix/dev/order.jsonl")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let lines: Vec<Value> = std::fs::read_to_string(root.join("work/dev/order.jsonl")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     let seq: Vec<String> = lines.iter().map(|l| format!("{}{}", l["at"].as_str().unwrap(), l["who"].as_str().unwrap())).collect();
     assert!(seq == ["starta", "enda", "startb", "endb"] || seq == ["startb", "endb", "starta", "enda"], "{seq:?}");
 }

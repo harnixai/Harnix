@@ -171,9 +171,9 @@ pub struct TaskContext<'a> {
     pub root: Option<&'a str>,
     /// Where the run's deliverables go, resolved.
     pub output_dir: Option<&'a str>,
-    /// The run's bundle's data directory (in Conix), when it is a bundle's.
+    /// The run's bundle's data directory, when it is a bundle's.
     pub data_dir: Option<&'a str>,
-    /// The commands of the run's bundle, by name (in Conix): run with `flow_command`.
+    /// The commands of the run's bundle, by name: run with `flow_command`.
     pub commands: &'a [String],
     /// Why this round started over, when a rework started it.
     pub reworked: Option<&'a super::run::ReworkRec>,

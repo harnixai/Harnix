@@ -1,6 +1,5 @@
 //! What a gate the library runs itself (`check`, `script`) may read: files under the run's
-//! workspace and nothing else, every one it reads recorded as evidence (docs/design/flows.md §2,
-//! in Conix).
+//! workspace and nothing else, every one it reads recorded as evidence (guide `gates`).
 //!
 //! The evidence is the reader's, not the gate's: whatever a script says it looked at, what goes
 //! into the record is what it actually read, with the hash of what it read.

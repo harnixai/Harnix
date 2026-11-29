@@ -1,4 +1,4 @@
-//! Which flow a start runs, and changing it once started (in Conix: its docs/design/flows.md):
+//! Which flow a start runs, and changing it once started:
 //! a start naming a bundle that has no flow of its own name is routed through the bundle's
 //! `start.route` — the first flow whose inputs accept the start's — or, when the inputs given
 //! cannot decide, handed to a model to judge by the bundle's `start.triage` skill. A run may

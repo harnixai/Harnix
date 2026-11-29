@@ -93,7 +93,7 @@ fn runner(host: Arc<ScriptedHost>, packs_dir: &Path, data: &Path) -> (Arc<Runner
         ..Default::default()
     };
     let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([packs_dir])));
-    let layout = ProjectLayout::new(".conix", data.join("worktrees"), "conix/flow").with_artifacts_dir("conix");
+    let layout = ProjectLayout::new(".app", data.join("worktrees"), "app/flow").with_artifacts_dir("work");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
@@ -153,7 +153,7 @@ async fn scripted_items_run_in_order_as_commands_each_judged_by_its_gate_and_a_s
     let c = plan.task("c").unwrap();
     assert_eq!((c.attempt, c.output.clone()), (2, Some(json!({"id": "c"}))), "sent back once by its gate, then taken");
     assert_eq!(c.task_exit.as_ref().unwrap().status, CheckStatus::Pass);
-    let log: Vec<Value> = std::fs::read_to_string(root.join("conix/pk/log.jsonl"))
+    let log: Vec<Value> = std::fs::read_to_string(root.join("work/pk/log.jsonl"))
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())

@@ -1,4 +1,4 @@
-//! Checking an archive later (docs/design/layout.md §3): `record.json` lists every other file of the
+//! Checking an archive later: `record.json` lists every other file of the
 //! archive directory with its digest, and the run's ledger (`RunRecord::archive`, which the model
 //! cannot write) holds the digest of `record.json` itself. Nothing is chained: an edit shows
 //! because the listing no longer matches the files, the evidence and confirmation digests no
@@ -22,8 +22,8 @@ pub const RECORD: &str = "record.json";
 /// The format `record.json` is written in; the first archives have none, and are read as before.
 pub const RECORD_FORMAT: u32 = 1;
 
-/// One file of an archive as `record.json` lists it: the same `{path, sha256, size}` as a package's
-/// MANIFEST (flows.md §7.12).
+/// One file of an archive as `record.json` lists it: `{path, sha256, size}`, the shape a host's
+/// package manifest can share.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEntry {
     /// Relative to the archive directory, `/` separated.

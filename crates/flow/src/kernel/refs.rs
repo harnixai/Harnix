@@ -2,8 +2,8 @@
 //!
 //! Both read the same thing: a JSON context built from the run —
 //! `{run, subject, inputs, stations: {<id>: {status, round, output}}, item, task, workspace,
-//! output_dir, settings}` — `settings` the bundle's settings the run pinned when it started (in
-//! Conix), so a station's `when` or a model may read the project's governance file, and an edit to
+//! output_dir, settings}` — `settings` the bundle's settings the run pinned when it started,
+//! so a station's `when` or a model may read the project's governance file, and an edit to
 //! that file mid-run changes neither.
 //! A reference names a path into it (`${stations.collect.output.modules}`); an
 //! assertion in `when` does too (`path: inputs.mode`). A `tool` exit's

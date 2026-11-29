@@ -1,4 +1,4 @@
-//! A run's archive (in Conix: its docs/design/layout.md §3): once a bundle's run is over, what it
+//! A run's archive: once a bundle's run is over, what it
 //! handed in is copied from the run's own directory (`<artifacts>/runs/<run>/`, not committed) to
 //! its bundle's (`<data_dir>/archive/<name>/`, committed), with a `record.json` of how it went.
 //!
@@ -188,7 +188,7 @@ mod place_tests {
         let (wt, project) = (PathBuf::from("/p/.wkts/r1"), PathBuf::from("/p"));
         let dir = wt.join("xforge/archive/1-x");
         assert_eq!(relative_to(&dir, [wt.clone(), project.clone()]), "xforge/archive/1-x");
-        assert_eq!(relative_to(Path::new("/p/conix/archive/2"), [wt, project]), "conix/archive/2");
+        assert_eq!(relative_to(Path::new("/p/work/archive/2"), [wt, project]), "work/archive/2");
         assert_eq!(relative_to(Path::new("/elsewhere/a"), [PathBuf::from("/p")]), "/elsewhere/a");
     }
 }

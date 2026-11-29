@@ -6,7 +6,7 @@
 //! | `flow_state` | the run as far as this task is concerned: the station, what is still unmet |
 //! | `flow_submit {output}` | hands the output in under the session's claim; problems come back to fix |
 //! | `flow_propose {kind, to?, reason}` | records a proposal on the run (and sends a `proposal` note); a person accepts it or not |
-//! | `flow_command {command, args, run?}` | runs a command of a bundle (in Conix): in a run's session the run's own; for the main conversation `bundle:command`. It writes only the run's directory and the bundle's data; outside a run a model only runs the read-only subcommands |
+//! | `flow_command {command, args, run?}` | runs a command of a bundle: in a run's session the run's own; for the main conversation `bundle:command`. It writes only the run's directory and the bundle's data; outside a run a model only runs the read-only subcommands |
 //!
 //! `flow_command` is the one tool here a session with no task may call ([`FlowTools::call_in`]);
 //! [`command_tool_spec`] is its spec alone, for a host that offers it to such a session next to

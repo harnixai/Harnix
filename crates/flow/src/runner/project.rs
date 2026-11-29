@@ -156,7 +156,7 @@ pub(crate) fn prepare(engine: &Engine, input: &mut CreateIn, worktree: Option<&W
         return Ok(None);
     };
     // A bundle's flow works in the run's own directory, known once the run has its id (the kernel
-    // sets it; in Conix: docs/design/layout.md §3).
+    // sets it).
     if def.bundle.is_some() && engine.layout().is_some_and(|l| l.artifacts.is_some()) {
         return Ok(None);
     }
@@ -203,10 +203,12 @@ pub(crate) fn prepare(engine: &Engine, input: &mut CreateIn, worktree: Option<&W
 }
 
 /// After a run was made: its output directory where it does not exist yet (a run of no project's),
-/// and the project's `<dir>/.gitignore`. Neither failing undoes the run.
+/// and the project's `<dir>/.gitignore`. Neither failing undoes the run. A directory still relative
+/// is one the run has no place for (no project, and the engine keeps no directories of runs' own):
+/// it is not made, since made here it would land wherever this process happens to be working.
 pub(crate) async fn made(engine: &Engine, run: &str) {
     let Ok(rec) = engine.record(run).await else { return };
-    if let Some(dir) = &rec.output_dir {
+    if let Some(dir) = rec.output_dir.as_deref().filter(|d| Path::new(d).is_absolute()) {
         if let Err(e) = std::fs::create_dir_all(dir) {
             tracing::warn!(run, dir, error = %e, "the run's output directory not made");
         }
@@ -317,8 +319,8 @@ fn inside(real_base: &Path, dir: &Path) -> Result<(), String> {
 /// is not written in, nor a `.gitignore` that is a link (a cloned repository may point either
 /// anywhere): the file is opened without following links.
 pub(crate) fn ensure_gitignore(project: &Path, layout: &ProjectLayout) -> std::io::Result<()> {
-    // With a directory of artifacts the runs are in it, and only its `runs/` is ignored (in Conix:
-    // docs/design/layout.md §1); the data directory is not written in.
+    // With a directory of artifacts the runs are in it, and only its `runs/` is ignored; the data
+    // directory is not written in.
     if let Some(a) = &layout.artifacts {
         let dir = project.join(a);
         std::fs::create_dir_all(&dir)?;

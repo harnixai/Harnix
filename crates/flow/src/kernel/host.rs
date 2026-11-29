@@ -176,7 +176,7 @@ pub trait Packs: Send + Sync {
         let (text, _) = self.part(PartKind::Gate, name)?;
         let mut g = super::def::parse_part::<GateDef>(&text, "gate").ok().filter(|g| crate::bundle::names_match(&g.name, name))?;
         g.name = name.to_string();
-        // A bundle's gate runs the bundle's script (Conix: docs/design/layout.md §2).
+        // A bundle's gate runs the bundle's script.
         if let Some((bundle, _)) = crate::bundle::split(name) {
             for script in g.script.iter_mut().chain(g.plan.iter_mut()) {
                 *script = crate::bundle::in_bundle(bundle, script);
@@ -208,7 +208,7 @@ pub trait Packs: Send + Sync {
     }
 
     /// A file of a bundle by its path in it (`templates/brief.md`, `commands/xspec.js`), from the
-    /// bundle of that name these packs offer (Conix: docs/design/layout.md §2). `None` when there
+    /// bundle of that name these packs offer. `None` when there
     /// is none, or these packs have no bundles.
     fn bundle_file(&self, _bundle: &str, _rel: &str) -> Option<String> {
         None
@@ -276,7 +276,7 @@ pub trait Packs: Send + Sync {
         vec![]
     }
     /// Whether the flow offered as `flow` is governed: a plugin's that its plugin declares so
-    /// (docs/design/flows.md §5, in Conix). A project's own of the same name does not hide it,
+    /// (guide `confirm`). A project's own of the same name does not hide it,
     /// none can be saved over it, and a run of it cannot be forced.
     fn governed(&self, _flow: &str) -> bool {
         false
@@ -503,7 +503,7 @@ impl Tools for NoTools {
     }
 }
 
-/// What a gate concluded (docs/design/flows.md §3, in Conix): the same shape from every kind of
+/// What a gate concluded (guide `gates`): the same shape from every kind of
 /// gate. `fail` is evidence that falls short — the station's to fix; `error` is a gate that did
 /// not get to a conclusion — a person's to look at, never reworked automatically.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -520,8 +520,8 @@ pub struct GateResult {
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
     pub metrics: serde_json::Map<String, Value>,
-    /// What the gate's code worked out about the run, for an exit's `when` to read (in Conix:
-    /// docs/design/flows.md §3): each a scalar or a list of scalars ([`facts_problem`]).
+    /// What the gate's code worked out about the run, for an exit's `when` to read (guide
+    /// `gates`): each a scalar or a list of scalars ([`facts_problem`]).
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub facts: serde_json::Map<String, Value>,
 }
@@ -651,7 +651,7 @@ pub trait Programs: Send + Sync {
         -> Result<Value, String>;
 }
 
-// ── running a process (in Conix: docs/design/flows.md §7.14) ────────────────
+// ── running a process ────────────────
 
 /// What a process started through [`Exec`] may touch. The caller's context decides it — a gate's
 /// script reads, a command that writes writes where its run may — never the code that asks for

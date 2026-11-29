@@ -1,4 +1,4 @@
-//! Confirmations that count votes (docs/design/flows.md §4, in Conix): `min`, `distinct`, `reject`,
+//! Confirmations that count votes (guide `confirm`): `min`, `distinct`, `reject`,
 //! `not: [author]`, and what the run view says of them. Binding files is in the runner's tests
 //! (`runner::checks`), where files are read.
 #![cfg(feature = "runner")]

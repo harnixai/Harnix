@@ -1,4 +1,4 @@
-//! One way processes start (in Conix; docs/design/flows.md §7.14): `flow.exec` in a bundle's JS,
+//! One way processes start: `flow.exec` in a bundle's JS,
 //! through the host's `Exec`, its profile fixed by where the script runs — a gate reads, a command
 //! step that writes writes where its run may — never by the script; argv only, `cwd` held to the
 //! workspace, output capped, time held to the script's, the bundle's `exec` declaring the network
@@ -113,7 +113,7 @@ fn setup(exec: &str, commands: bool, trusted: bool) -> Setup {
     };
     cfg.trust.set(&root.to_string_lossy(), trusted);
     let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([packs_dir.path()])));
-    let layout = ProjectLayout::new(".conix", data.path().join("worktrees"), "conix/flow").with_artifacts_dir("conix");
+    let layout = ProjectLayout::new(".app", data.path().join("worktrees"), "app/flow").with_artifacts_dir("work");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
@@ -194,7 +194,7 @@ async fn in_a_run_the_profile_is_the_callers_and_each_process_is_recorded() {
     let ExecProfile::Workspace { writable } = &seen[1].profile else { panic!("a step that writes: {:?}", seen[1].profile) };
     let canon = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
     assert!(writable.contains(&canon(rec.output_dir.as_deref().unwrap())), "{writable:?}");
-    assert!(writable.contains(&s.root.join("conix/rx")), "the bundle's data: {writable:?}");
+    assert!(writable.contains(&s.root.join("work/rx")), "the bundle's data: {writable:?}");
     assert!(writable.contains(&s.root.join("src/gen")) && writable.contains(&s.root.join("notes.md")), "the station's writes: {writable:?}");
     assert!(!writable.contains(&s.root), "not the whole project: {writable:?}");
     let names: Vec<String> = seen[1].env.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect();

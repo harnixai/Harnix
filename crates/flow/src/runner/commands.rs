@@ -1,4 +1,4 @@
-//! A bundle's commands as an entry of their own (in Conix; docs/design/flows.md §7): run by a
+//! A bundle's commands as an entry of their own: run by a
 //! station's session (`flow_command`), by the main conversation, or by a host for a person, with a
 //! run or without one.
 //!

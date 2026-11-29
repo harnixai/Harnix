@@ -431,3 +431,24 @@ async fn a_run_of_a_plugins_flow_outlives_the_plugin() {
     let done = settled(&engine, &run, RunStatus::Finished).await;
     assert_eq!(done.stations["review"].task("review").unwrap().output.as_ref().unwrap()["again"], true);
 }
+
+/// A run of no project's on an engine that keeps no directories of runs' own has nowhere to put
+/// its output directory: it stays a relative name and nothing is made for it — not under whatever
+/// directory this process works in.
+#[tokio::test(start_paused = true)]
+async fn a_run_with_no_place_of_its_own_makes_no_directory_where_the_process_works() {
+    let host = ScriptedHost::new();
+    let cfg = RunnerConfig { main_profile: Some("flow-harnix".into()), tick_ms: 1000, ..Default::default() };
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("packs/examples");
+    let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([examples])));
+    let engine = Arc::new(
+        Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
+            .with_clock(Arc::new(ManualClock::new(T0)))
+            .with_main_scene("flow-harnix"),
+    );
+    let rn = Runner::new(engine.clone(), host, cfg);
+    let run = start(&rn, "example-review", None).await;
+    let dir = engine.record(&run).await.unwrap().output_dir.expect("an output directory named");
+    assert!(Path::new(&dir).is_relative(), "{dir}");
+    assert!(!std::env::current_dir().unwrap().join(&dir).exists(), "{dir} made where the process works");
+}

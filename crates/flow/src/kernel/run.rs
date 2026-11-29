@@ -165,7 +165,7 @@ pub struct TaskRec {
     /// (xops-04 §3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asking: Option<AskRec>,
-    /// Who handed the output in, and as what (docs/design/flows.md §6.4, in Conix).
+    /// Who handed the output in, and as what (guide `deliver`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<DeliveryRec>,
     /// Its station's `task_exit` gates on its latest hand-in: waiting, taken, or sent back.
@@ -400,7 +400,7 @@ pub enum CheckStatus {
     Error,
 }
 
-/// A gate's conclusion (docs/design/flows.md §3, in Conix).
+/// A gate's conclusion (guide `gates`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -512,7 +512,7 @@ pub struct CheckRec {
     pub when: Option<WhenRec>,
 }
 
-/// How an exit's `when` came out (in Conix: docs/design/flows.md §4.2).
+/// How an exit's `when` came out (guide `confirm`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct WhenRec {
@@ -850,7 +850,7 @@ pub struct RunRecord {
     /// directory), resolved from its template when the run was started; `${output_dir}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_dir: Option<String>,
-    /// Its bundle's data directory (in Conix: docs/design/layout.md §3), absolute: where the
+    /// Its bundle's data directory, absolute: where the
     /// bundle's commands keep what lasts beyond a run, and its archive; `${data_dir}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_dir: Option<String>,
@@ -985,7 +985,7 @@ impl ProposalRec {
     }
 }
 
-/// An archive as the ledger records it (in Conix: docs/design/layout.md §3).
+/// An archive as the ledger records it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ArchiveRef {

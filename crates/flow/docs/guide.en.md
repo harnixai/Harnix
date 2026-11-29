@@ -145,7 +145,7 @@ else. Its flows are named `<bundle>/<flow>`, its parts `<bundle>/<name>`; saving
   is in the bundle's data directory (`${data_dir}`). Once it finished, what it handed in is archived with a `record.json` to
   `${data_dir}/archive/<name>/` (`archive: {name, keep, when}`).
 - A station declares the files it hands in, `deliverables: [{path, template, description}]`: told to its sessions, a skeleton put
-  in place on entry, and one more check (each there, not empty, the skeleton's `<!-- conix:template -->` gone). No gate is needed
+  in place on entry, and one more check (each there, not empty, the skeleton's `<!-- flow:template -->` gone). No gate is needed
   for "was it written".
 - Structured data (deltas, ledgers, lists) is the bundle's commands': `commands/<name>.js` is `export default function (input,
   flow)`, `input.args` its arguments, `flow` a gate script's plus `write`, `append`, `remove`, `print`, writing only the run's

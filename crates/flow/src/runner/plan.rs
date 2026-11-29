@@ -1,4 +1,4 @@
-//! A `command` gate's plan (docs/design/flows.md §2.2, in Conix): a bundle script picks what to
+//! A `command` gate's plan (guide `gates`): a bundle script picks what to
 //! run, the library runs it.
 //!
 //! Why not let the script hand back a command line, or build one from the work package: what

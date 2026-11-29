@@ -1,5 +1,5 @@
 //! `via: mcp` confirmations: ask an outside approval system, and poll it until it decides
-//! (docs/design/flows.md §4, in Conix).
+//! (guide `confirm`).
 //!
 //! The host calls the tools (`Approvals`): the library never talks MCP itself. The request is
 //! made once a round — what it gave back is in the run — so a restart polls the same request.

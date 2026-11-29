@@ -1,4 +1,4 @@
-//! A bundle's JavaScript (in Conix; docs/design/flows.md §2): scripts and commands import the bundle's
+//! A bundle's JavaScript (guide `gates`): scripts and commands import the bundle's
 //! own `lib/` files, pinned with the run; `flow.git` and `flow.runs` answer from the run's workspace
 //! and its project; the run records the commit it started from.
 #![cfg(feature = "runner")]
@@ -87,7 +87,7 @@ async fn a_bundles_scripts_and_commands_import_its_lib_pinned_and_reach_git_and_
         ..Default::default()
     };
     let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([packs_dir.path()])));
-    let layout = ProjectLayout::new(".conix", data.path().join("worktrees"), "conix/flow").with_artifacts_dir("conix");
+    let layout = ProjectLayout::new(".app", data.path().join("worktrees"), "app/flow").with_artifacts_dir("work");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
@@ -147,14 +147,14 @@ async fn a_bundles_scripts_and_commands_import_its_lib_pinned_and_reach_git_and_
     assert_eq!(u["filter"], json!(["a.js", "c.md"]));
 
     // `flow.git`: from the run's base; what was committed since, staged, changed and new; not the
-    // artifacts directory and not `.conix/`.
+    // artifacts directory and not `.app/`.
     let g = ok("gitq").await;
     assert_eq!((g["base"].as_str(), g["head"].as_str()), (Some(head.as_str()), Some(head.as_str())));
     assert_eq!(g["changed"], json!([]), "the run's own directory is not the work: {g}");
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::create_dir_all(root.join(".conix/state")).unwrap();
+    std::fs::create_dir_all(root.join(".app/state")).unwrap();
     std::fs::write(root.join("src/new.txt"), "n").unwrap();
-    std::fs::write(root.join(".conix/state/x"), "n").unwrap();
+    std::fs::write(root.join(".app/state/x"), "n").unwrap();
     std::fs::write(root.join("a.txt"), "two\n").unwrap();
     sh(&root, "git add a.txt && git commit -qm second && echo three > b.txt && git add b.txt && echo four >> a.txt");
     let g = ok("gitq").await;

@@ -76,7 +76,7 @@ pub struct FlowDef {
     /// output}}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<FlowResult>,
-    /// What is kept once a run is over, and under what name (in Conix: docs/design/layout.md §3).
+    /// What is kept once a run is over, and under what name.
     /// A bundle's flow is archived when this is absent too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive: Option<ArchiveDef>,
@@ -116,7 +116,7 @@ impl Pace {
     }
 }
 
-/// What a run leaves in its bundle's archive (in Conix: docs/design/layout.md §3).
+/// What a run leaves in its bundle's archive.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -147,7 +147,7 @@ pub enum ArchiveWhen {
 /// An archive's name when the flow says none: the date, a number, the flow's own name.
 pub const DEFAULT_ARCHIVE_NAME: &str = "${date}${seq}-${flow}";
 
-/// A file a station hands in (in Conix: docs/design/layout.md §4), in the run's directory.
+/// A file a station hands in, in the run's directory.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -363,7 +363,7 @@ pub struct Station {
     /// path-checked. Absent: no narrowing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writes: Vec<String>,
-    /// The files it hands in (in Conix): told to its sessions, and checked on exit — each there, not
+    /// The files it hands in: told to its sessions, and checked on exit — each there, not
     /// empty, its template's mark gone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deliverables: Vec<Deliverable>,
@@ -587,7 +587,7 @@ pub enum ExitCond {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         when: Option<ExitWhen>,
     },
-    /// Someone confirms. `who` is an opaque label handed to the authorizer (a role, in Conix).
+    /// Someone confirms. `who` is an opaque label handed to the authorizer (a role, say).
     /// `via: mcp` asks an outside approval system through MCP tools instead of a person here;
     /// `timeout` (`3d`, `8h`, `90m`) makes no decision by then a failure.
     Confirm {
@@ -614,7 +614,7 @@ pub enum ExitCond {
         /// An item may be `${settings.<path>}`, standing for a word or a list of words.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         not: Vec<String>,
-        /// `true` is `not: [author]` (in Conix): an on/off a governance file can hold as it is.
+        /// `true` is `not: [author]`: an on/off a governance file can hold as it is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         separate: Option<OrSetting<bool>>,
         /// What an approval is of: files whose digests are recorded when the exit passes, checked
@@ -635,7 +635,7 @@ pub enum ExitCond {
     },
 }
 
-/// When an exit condition is required at all (in Conix: docs/design/flows.md §4.2); absent, always.
+/// When an exit condition is required at all (guide `confirm`); absent, always.
 /// What it reads comes from code that gives the same answer on the same files — a fact a gate of
 /// the run computed (`gate` + `fact`), or what a command step returned (`step` + `path`) — never
 /// from what a model hands in: a condition read off a model's output is one the model can turn off.
@@ -739,7 +739,7 @@ impl ExitWhen {
     }
 }
 
-/// How many of a station's child runs must deliver (docs/design/flows.md §6.2, in Conix):
+/// How many of a station's child runs must deliver (guide `deliver`):
 /// `all`, `any`, or at least a number. Short of `all`, a child that failed is no failure of the
 /// station by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -773,7 +773,7 @@ impl Require {
     }
 }
 
-/// What a flow run as a child hands its parent task (docs/design/flows.md §6.1, in Conix):
+/// What a flow run as a child hands its parent task (guide `deliver`):
 /// `from` with its references resolved, checked against `schema`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -785,7 +785,7 @@ pub struct FlowResult {
     pub schema: Option<Value>,
 }
 
-/// A field written as its value or as `${settings.<path>}` (in Conix; docs/design/flows.md §4.1):
+/// A field written as its value or as `${settings.<path>}` (guide `confirm`):
 /// read from the settings the run pinned when it started, so a governance file decides it and an
 /// edit to that file mid-run does not. Only `confirm`'s counting fields take one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -848,7 +848,7 @@ pub enum ConfirmVia {
 }
 
 /// A confirmation asked of an outside approval system: `request` once, then `status` every
-/// `poll` until `decision` reads approved or rejected (docs/design/flows.md §4, in Conix).
+/// `poll` until `decision` reads approved or rejected (guide `confirm`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]

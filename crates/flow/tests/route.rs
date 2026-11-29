@@ -1,6 +1,5 @@
 //! Starting by a bundle's name (route, triage), switching a run to another flow of its bundle,
-//! stepping through stations, the rework points gates name, and what stations' sessions propose
-//! (in Conix: the flow refactor's §4 and §13).
+//! stepping through stations, the rework points gates name, and what stations' sessions propose.
 #![cfg(feature = "runner")]
 
 mod common;

@@ -93,7 +93,7 @@ pub fn validate(def: &FlowDef, packs: &dyn Packs) -> Vec<Problem> {
         c.flow(why);
         return c.out;
     }
-    // A bundle's flow is named `<bundle>/<flow>` (in Conix: docs/design/layout.md §2).
+    // A bundle's flow is named `<bundle>/<flow>`.
     let named = match crate::bundle::split(&def.name) {
         Some((b, f)) => def.bundle.as_deref() == Some(b) && is_name(b, &[]) && is_name(f, &[]),
         None => is_name(&def.name, &[]),
@@ -159,7 +159,7 @@ pub fn validate(def: &FlowDef, packs: &dyn Packs) -> Vec<Problem> {
             c.flow(format!("output_dir {t:?}: {m}"));
         }
     }
-    // In Conix (docs/design/layout.md §3): a bundle's flow works in the run's own directory.
+    // A bundle's flow works in the run's own directory.
     if def.bundle.is_some() && def.output_dir.is_some() {
         c.flow("output_dir: a bundle's flow works in the run's own directory; say where it is archived with archive.name".to_string());
     }
@@ -704,7 +704,7 @@ fn task_exit_problems(c: &mut Ctx, s: &Station) {
 }
 
 /// The commands a bundle declares in its `bundle.yaml`: a list of names, or a table by name (what
-/// each read-only subcommand is, in Conix); `None` when the file is not there or does not parse.
+/// each read-only subcommand is); `None` when the file is not there or does not parse.
 fn declared_commands(packs: &dyn Packs, bundle: &str) -> Option<Vec<String>> {
     let text = packs.bundle_file(bundle, crate::bundle::BUNDLE_FILE)?;
     let v: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
@@ -1128,12 +1128,12 @@ fn ref_problems(c: &mut Ctx, s: &Station, refs: &[String]) {
     }
 }
 
-/// The flow's bundle declares `settings` (in Conix): what `${settings.*}` reads.
+/// The flow's bundle declares `settings`: what `${settings.*}` reads.
 fn declares_settings(c: &Ctx) -> bool {
     c.def.bundle.as_deref().and_then(|b| crate::bundle::meta_of(c.packs, b)).is_some_and(|m| m.settings.is_some())
 }
 
-/// A model, provider or agent type written as a reference (in Conix): only one `${settings.<path>}`
+/// A model, provider or agent type written as a reference: only one `${settings.<path>}`
 /// — the project's governance file names the model, pinned with the run. Any other reference would
 /// let what a station handed in, a model's words, pick the model a later station runs on.
 fn named_problem(c: &Ctx, what: &str, v: &Option<String>) -> Option<String> {
@@ -1232,7 +1232,7 @@ pub fn permission_problems(p: &Permission) -> Vec<String> {
 
 /// A part's name, as a pack can store it: `[a-z][a-z0-9-]*` (skills may have `_`).
 pub fn is_part_name(kind: PartKind, name: &str) -> bool {
-    // A bundle's part: `<bundle>/<name>`, each a name (Conix: docs/design/layout.md §2).
+    // A bundle's part: `<bundle>/<name>`, each a name.
     if let Some((bundle, local)) = crate::bundle::split(name) {
         return is_name(bundle, &[]) && (crate::bundle::is_made(kind, local) || is_part_name(kind, local));
     }
@@ -1243,7 +1243,7 @@ pub fn is_part_name(kind: PartKind, name: &str) -> bool {
 }
 
 /// The problems in a bundle's one namespace (see [`crate::bundle::namespace_problems`]), read from
-/// the packs: its flows, the commands its `bundle.yaml` declares, their stations. In Conix.
+/// the packs: its flows, the commands its `bundle.yaml` declares, their stations.
 pub fn bundle_problems(bundle: &str, packs: &dyn Packs) -> Vec<String> {
     let meta = packs.bundle_file(bundle, crate::bundle::BUNDLE_FILE).and_then(|t| serde_yaml::from_str::<crate::bundle::BundleMeta>(&t).ok());
     let commands: Vec<&str> = meta.as_ref().map(|m| m.commands.names().collect()).unwrap_or_default();
@@ -1296,7 +1296,7 @@ pub fn part_problems(kind: PartKind, name: &str, text: &str, packs: &dyn Packs) 
             Ok(g) => {
                 named(&g.name, &mut out);
                 let mut g = g;
-                // A bundle's gate runs the bundle's script (in Conix: docs/design/layout.md §2).
+                // A bundle's gate runs the bundle's script.
                 if let Some((b, _)) = crate::bundle::split(name) {
                     for sc in g.script.iter_mut().chain(g.plan.iter_mut()) {
                         *sc = crate::bundle::in_bundle(b, sc);

@@ -1,4 +1,4 @@
-//! A bundle's settings (in Conix; docs/design/flows.md §7.1, §4.1, §7.7): `bundle.yaml`'s
+//! A bundle's settings: `bundle.yaml`'s
 //! `settings: {file, defaults}` read from the project when a run starts, merged over the defaults
 //! and pinned with the run; `${settings.*}` in a confirm exit's `min`, `reject`, `not` and
 //! `separate`, checked right after they are pinned; `flow.settings` in a run's scripts and in a
@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 const BUNDLE: &str = "name: gov
 settings:
-  file: .conix/governance/gov.yaml
+  file: .app/governance/gov.yaml
   defaults:
     governance: {spec: true, interface: false}
     review: {separate: false, min: 1, not: []}
@@ -74,7 +74,7 @@ async fn rig(flows: &[(&str, &str)]) -> Rig {
         ..Default::default()
     };
     let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([packs_dir.path()])));
-    let layout = ProjectLayout::new(".conix", data.path().join("worktrees"), "conix/flow").with_artifacts_dir("conix");
+    let layout = ProjectLayout::new(".app", data.path().join("worktrees"), "app/flow").with_artifacts_dir("work");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
@@ -91,7 +91,7 @@ async fn rig(flows: &[(&str, &str)]) -> Rig {
 
 impl Rig {
     fn governance(&self, yaml: &str) {
-        let f = self.root.join(".conix/governance/gov.yaml");
+        let f = self.root.join(".app/governance/gov.yaml");
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, yaml).unwrap();
     }
@@ -192,7 +192,7 @@ async fn a_file_that_does_not_read_refuses_the_start_and_a_run_of_no_project_has
     let r = rig(&[]).await;
     r.governance("review: [separate: true\n");
     let e = r.start("gov/review").await.unwrap_err().to_string();
-    assert!(e.contains("the settings of bundle gov") && e.contains(".conix/governance/gov.yaml"), "{e}");
+    assert!(e.contains("the settings of bundle gov") && e.contains(".app/governance/gov.yaml"), "{e}");
     assert!(r.engine.list(RunQuery::default()).await.unwrap().is_empty(), "nothing was started");
     r.governance("- a list\n");
     let e = r.start("gov/review").await.unwrap_err().to_string();

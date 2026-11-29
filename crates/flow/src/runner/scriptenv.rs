@@ -151,13 +151,12 @@ impl GitView {
 
     /// The same, for a host that has the project's layout but no engine (a bundle's doctor).
     pub fn in_layout(dir: PathBuf, base: Option<String>, layout: Option<&ProjectLayout>) -> Self {
+        // The host's and the run's own directories are what the layout names; with none, nothing
+        // is the host's.
         let mut exclude = vec![];
-        match layout {
-            Some(l) => {
-                exclude.push(l.dir.clone());
-                exclude.extend(l.artifacts.clone());
-            }
-            None => exclude.push(".conix".to_string()),
+        if let Some(l) = layout {
+            exclude.push(l.dir.clone());
+            exclude.extend(l.artifacts.clone());
         }
         Self { dir, base, exclude }
     }
@@ -188,7 +187,7 @@ pub(crate) struct Env {
     pub exec: Option<ExecScope>,
 }
 
-/// What `flow.exec` starts its processes with (docs/design/flows.md §7.14): all of it fixed by
+/// What `flow.exec` starts its processes with: all of it fixed by
 /// where the script runs — a gate's, a doctor's, a read-only call's script reads; a command that
 /// writes writes where its run may — and nothing of it by the script.
 #[derive(Clone)]
@@ -364,7 +363,7 @@ impl Env {
 }
 
 impl Env {
-    /// For a bundle's command run outside any run (in Conix): the bundle's files as the packs hold
+    /// For a bundle's command run outside any run: the bundle's files as the packs hold
     /// them now, git in the project with no base commit, and the project's runs when it says `runs`.
     pub async fn for_bundle(engine: &Engine, packs: &dyn Packs, bundle: &str, entry: String, text: &str, root: PathBuf) -> Self {
         let modules = Modules::from_packs(packs, bundle, entry, text);
@@ -375,7 +374,7 @@ impl Env {
 }
 
 impl Env {
-    /// For a bundle's doctor (in Conix): its files as the packs hold them now, git in the project
+    /// For a bundle's doctor: its files as the packs hold them now, git in the project
     /// with no base commit, the project's settings now. No runs: what a project has prepared does
     /// not depend on what is in flight, and the check must say the same twice in a row.
     pub fn for_doctor(packs: &dyn Packs, layout: Option<&ProjectLayout>, bundle: &str, entry: String, text: &str, root: PathBuf) -> Self {

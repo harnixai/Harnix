@@ -1,4 +1,4 @@
-//! Flow bundles (in Conix: its docs/design/layout.md): read from a pack directory and a project, a
+//! Flow bundles: read from a pack directory and a project, a
 //! run of one end to end — its own directory under the artifacts, its process directory `_run/` in
 //! it, a deliverable's skeleton put in place and judged, a command of the bundle writing only where
 //! it may, and the archive with its record once the run finished.
@@ -23,7 +23,7 @@ fn write_bundle(dir: &Path) {
             "name: work\nstations:\n  - id: write\n    executor: {kind: session}\n    skill: write\n    output: {type: object}\n    deliverables:\n      - {path: report.md, template: report.md, description: 报告}\n    exit: [{kind: output}]\n",
         ),
         ("skills/write/SKILL.md", "---\nname: write\n---\n写报告。\n"),
-        ("templates/report.md", "# 报告\n\n<!-- conix:template -->\n（在这里写）\n"),
+        ("templates/report.md", "# 报告\n\n<!-- flow:template -->\n（在这里写）\n"),
         (
             "commands/note.js",
             r#"export default function (input, flow) {
@@ -53,7 +53,7 @@ fn runner(host: Arc<ScriptedHost>, packs_dir: &Path, data: &Path) -> (Arc<Runner
         ..Default::default()
     };
     let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([packs_dir])));
-    let layout = ProjectLayout::new(".conix", data.join("worktrees"), "conix/flow").with_artifacts_dir("conix");
+    let layout = ProjectLayout::new(".app", data.join("worktrees"), "app/flow").with_artifacts_dir("work");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
@@ -102,17 +102,17 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
     // Where it works: its own directory under the artifacts; its bundle's data beside the runs.
     let rec = engine.record(&run).await.unwrap();
     // The id made a name (as a worktree's is).
-    let run_dir = root.join("conix/runs").join(run.replace('.', "-"));
+    let run_dir = root.join("work/runs").join(run.replace('.', "-"));
     assert_eq!(rec.output_dir.as_deref().map(Path::new), Some(run_dir.as_path()));
-    assert_eq!(rec.data_dir.as_deref().map(Path::new), Some(root.join("conix/dev").as_path()));
-    assert_eq!(std::fs::read_to_string(root.join("conix/.gitignore")).unwrap(), "runs/\n");
+    assert_eq!(rec.data_dir.as_deref().map(Path::new), Some(root.join("work/dev").as_path()));
+    assert_eq!(std::fs::read_to_string(root.join("work/.gitignore")).unwrap(), "runs/\n");
 
     // The task is sent: the skeleton is in place first, and the protocol names it and the command.
     let main = eventually("the main session opened", async || host.opened().into_iter().find(|s| s.main)).await;
     let sid = eventually("the session got its key", async || host.session_of(&main.key)).await;
     let sent = eventually("the task was sent", async || host.sent_to(&sid).into_iter().next()).await;
-    assert!(std::fs::read_to_string(run_dir.join("report.md")).unwrap().contains("conix:template"));
-    for w in ["report.md", "报告", "skeleton", "`note`", "flow_command", "conix/dev"] {
+    assert!(std::fs::read_to_string(run_dir.join("report.md")).unwrap().contains("flow:template"));
+    for w in ["report.md", "报告", "skeleton", "`note`", "flow_command", "work/dev"] {
         assert!(sent.contains(w), "{w}: {sent}");
     }
     assert!(run_dir.join("_run/task.json").is_file(), "the process directory is in the run's own");
@@ -121,7 +121,7 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
     let call = |args: Value| rn.tools().call(&sid, TOOL_COMMAND, json!({"command": "note", "args": args}));
     let r = call(json!(["add", "第一条"])).await;
     assert!(!r.is_error && r.text.contains("added") && r.text.contains("\"count\": 1") && r.text.contains("notes.jsonl"), "{}", r.text);
-    assert_eq!(std::fs::read_to_string(root.join("conix/dev/notes.jsonl")).unwrap(), "{\"text\":\"第一条\"}\n");
+    assert_eq!(std::fs::read_to_string(root.join("work/dev/notes.jsonl")).unwrap(), "{\"text\":\"第一条\"}\n");
     let r = call(json!(["escape"])).await;
     assert!(r.is_error && r.text.contains("writes only"), "{}", r.text);
     assert!(!root.join("outside.txt").exists());
@@ -140,7 +140,7 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
     })
     .await;
     assert_eq!(unmet.status, CheckStatus::Fail, "{unmet:?}");
-    assert!(unmet.explain().contains("conix:template"), "{}", unmet.explain());
+    assert!(unmet.explain().contains("flow:template"), "{}", unmet.explain());
 
     // Written, and the gates run again (as `flow_retry` does): it passes, the run finishes and is
     // archived.
@@ -153,7 +153,7 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
     })
     .await;
     let archive = eventually("the run was archived", async || {
-        let base = root.join("conix/dev/archive");
+        let base = root.join("work/dev/archive");
         std::fs::read_dir(&base).ok()?.flatten().map(|e| e.path()).find(|p| p.join("record.json").is_file())
     })
     .await;
@@ -173,9 +173,9 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
 fn a_project_bundle_stands_whole_for_one_offered_below_and_a_directory_without_bundle_yaml_only_adds() {
     let (base_dir, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     write_bundle(base_dir.path());
-    let layout = ProjectLayout::new(".conix", "/tmp/w", "conix/flow");
+    let layout = ProjectLayout::new(".app", "/tmp/w", "app/flow");
     let base: Arc<dyn Packs> = Arc::new(DirPacks::new([base_dir.path()]));
-    let own = project.path().join(".conix/flows");
+    let own = project.path().join(".app/flows");
 
     // Only a local.md: the bundle below, with the project's section after the skill.
     std::fs::create_dir_all(own.join("dev/skills/write")).unwrap();

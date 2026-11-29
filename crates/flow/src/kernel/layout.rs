@@ -42,7 +42,7 @@ pub struct ProjectLayout {
     /// Where runs' process directories go in the data directory, as a relative path (`runs`,
     /// [`RUNS_DIR`]; Codix: `state/codix/runs`): `<project>/<dir>/<runs>/<run>`.
     pub runs: String,
-    /// The project's directory of artifacts, by name (in Conix: `conix`; docs/design/layout.md):
+    /// The project's directory of artifacts, by name (`out`, say):
     /// when set, a run's own directory is `<project>/<artifacts>/runs/<run>/`, its process directory
     /// `_run/` in it, and a bundle's data `<project>/<artifacts>/<bundle>/`. Unset: as before.
     pub artifacts: Option<String>,
@@ -73,7 +73,7 @@ impl ProjectLayout {
         }
     }
 
-    /// What the library's commits for a run start with (in Conix: `Conix run`).
+    /// What the library's commits for a run start with: the host's own name, say (`Harnix task`).
     pub fn with_commit_word(mut self, word: impl Into<String>) -> Self {
         let word = word.into();
         let word = word.trim();
@@ -81,7 +81,7 @@ impl ProjectLayout {
         self
     }
 
-    /// The project's directory of artifacts (in Conix): one plain name, as `with_runs_dir` keeps it.
+    /// The project's directory of artifacts: one plain name, as `with_runs_dir` keeps it.
     pub fn with_artifacts_dir(mut self, dir: impl Into<String>) -> Self {
         let dir = dir.into();
         let names: Vec<&str> = dir.split(['/', '\\']).filter(|n| !n.is_empty() && *n != "." && *n != "..").collect();
@@ -179,9 +179,9 @@ mod tests {
 
     #[test]
     fn the_commits_word_is_the_hosts_and_a_blank_one_is_the_default() {
-        let l = ProjectLayout::new(".conix", "/w", "conix/flow");
+        let l = ProjectLayout::new(".app", "/w", "app/flow");
         assert_eq!(l.commit_word, DEFAULT_COMMIT_WORD);
-        assert_eq!(l.clone().with_commit_word(" Conix run ").commit_word, "Conix run");
+        assert_eq!(l.clone().with_commit_word(" App run ").commit_word, "App run");
         assert_eq!(l.with_commit_word("  ").commit_word, DEFAULT_COMMIT_WORD);
     }
 

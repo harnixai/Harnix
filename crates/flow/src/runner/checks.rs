@@ -1,4 +1,4 @@
-//! `check` gates: declared checks the library runs itself (docs/design/flows.md §2.1, in Conix).
+//! `check` gates: declared checks the library runs itself (guide `gates`).
 //!
 //! What a file says is the run's to fix (`fail`, with a finding each); a path out of the
 //! workspace or a file that cannot be read at all is not (`error`).

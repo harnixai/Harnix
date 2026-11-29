@@ -137,7 +137,7 @@ skill 写这一站怎么做好：读什么、按什么思路做，交付物的�
 - 包的流程不写 `output_dir`：运行在应用给的目录里（`${output_dir}`），流程的长期数据在包的数据目录（`${data_dir}`）。正常结束后
   留下的制品连同 `record.json` 归档进 `${data_dir}/archive/<名>/`（`archive: {name, keep, when}`）。
 - 站用 `deliverables: [{path, template, description}]` 声明它交的文件：协议列给会话，有骨架的进站时放好，隐含一道检查
-  （都在、不空、骨架里的 `<!-- conix:template -->` 已去掉）。"写没写"不用再单写门禁。
+  （都在、不空、骨架里的 `<!-- flow:template -->` 已去掉）。"写没写"不用再单写门禁。
 - 结构化的数据（增量、台账、清单）交给包的命令：`commands/<名>.js` 是 `export default function (input, flow)`，`input.args` 是参数，
   `flow` 比脚本门禁的多 `write`、`append`、`remove`、`print`，只写得了运行的目录和 `${data_dir}`。站里的会话用
   `flow_command {command, args}` 调；策略可以拒模型直接写这些文件，命令照样能写。

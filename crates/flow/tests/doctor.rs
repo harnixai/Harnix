@@ -1,4 +1,4 @@
-//! A bundle's doctor (in Conix; docs/design/flows.md §7.13): `bundle.yaml`'s `doctor` names a
+//! A bundle's doctor: `bundle.yaml`'s `doctor` names a
 //! script a host runs for a project outside any run. Without one the report is empty; what the
 //! script finds is passed through; a script that throws, answers in another shape or tries to
 //! write is one `error` naming it; it reads the project and its settings now, imports the bundle's
@@ -31,7 +31,7 @@ fn bench(extra: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, DirPacks, s
 }
 
 fn layout() -> ProjectLayout {
-    ProjectLayout::new(".conix", "/nowhere", "flow").with_artifacts_dir("out")
+    ProjectLayout::new(".app", "/nowhere", "flow").with_artifacts_dir("out")
 }
 
 async fn run(packs: &DirPacks, project: &Path) -> DoctorReport {

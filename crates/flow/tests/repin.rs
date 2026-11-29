@@ -1,6 +1,6 @@
 //! A run pinned afresh to its flow as the packs hold it now (`Engine::repin`): for developing a
-//! bundle — a long run resumed from a snapshot goes on under the edited bundle (in Conix: the LIVE
-//! tests' snapshots, `CONIX_DEV_REPIN`).
+//! bundle — a long run resumed from a snapshot goes on under the edited bundle (a LIVE test's
+//! snapshot, say).
 
 mod common;
 

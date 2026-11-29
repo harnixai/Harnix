@@ -635,7 +635,7 @@ const AUTHOR: &[(&str, &str)] = &[
     ("parts_used", "fnparts_used(packs:&dynPacks,def:&FlowDef)->Value"),
 ];
 
-/// A bundle's doctor (`src/runner/doctor.rs`, in Conix): the function a host calls, what it gets
+/// A bundle's doctor (`src/runner/doctor.rs`): the function a host calls, what it gets
 /// back, the report's own methods.
 const DOCTOR: &[(&str, &str)] = &[
     ("doctor", "asyncfndoctor(packs:&dynPacks,layout:Option<&ProjectLayout>,bundle:&str,project:&Path)->Result<DoctorReport,String>"),

@@ -1,5 +1,4 @@
-//! `script` gates: a script part run in the library's own QuickJS (docs/design/flows.md §2.3, in
-//! Conix).
+//! `script` gates: a script part run in the library's own QuickJS (guide `gates`).
 //!
 //! Not through the application's engine: a gate is read-only and deterministic, and a script run
 //! there would go through that engine's tool pipeline (permissions, hooks, middleware) and judge
@@ -111,7 +110,7 @@ const PRELUDE: &str = r#"(() => {
     head: () => { const s = n.gitHead(); return s == null ? null : s; },
     changed: (o) => JSON.parse(n.gitChanged(o && o.since != null ? String(o.since) : "")),
   });
-  // A process the caller's context allows (docs/design/flows.md §7.14): argv, never a command line.
+  // A process the caller's context allows: argv, never a command line.
   const exec = coded("exec", (o) => JSON.parse(n.exec(JSON.stringify(o === undefined ? null : o))));
   const runs = Object.freeze({
     list: (o) => JSON.parse(n.runsList(JSON.stringify(o || {}))),
@@ -538,7 +537,7 @@ fn install_with<'js>(
     ctx.eval::<JsValue, _>(PRELUDE)
 }
 
-// ── a bundle's commands (in Conix: docs/design/layout.md §2) ─────────────────
+// ── a bundle's commands ─────────────────
 
 /// Where a command may write: paths relative to the run's workspace, each inside one of `roots`
 /// (the run's own directory and its bundle's data directory), never inside `denied` (the run's

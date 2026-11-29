@@ -1,4 +1,4 @@
-//! Starting a process for a project or a bundle (in Conix; docs/design/flows.md §7.14): the one
+//! Starting a process for a project or a bundle: the one
 //! way the library does it. Command gates, the runs of a plan and `flow.exec` build an
 //! [`ExecRequest`] — the profile fixed by where the call comes from — and hand it to the host's
 //! [`Exec`] through [`run_audited`], which records what ran: a line of the run's history in a run,

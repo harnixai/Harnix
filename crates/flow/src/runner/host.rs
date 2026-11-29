@@ -273,8 +273,7 @@ impl std::fmt::Display for HostError {
 impl std::error::Error for HostError {}
 
 /// A sub-agent task the host saw in a session: what a sub-agent station's output is checked
-/// against before the main session's `flow_submit` of it is taken (docs/design/flows.md §6.4,
-/// in Conix).
+/// against before the main session's `flow_submit` of it is taken (guide `deliver`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentTask {
     /// The engine's task id.

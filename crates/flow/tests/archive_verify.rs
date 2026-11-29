@@ -67,7 +67,7 @@ async fn archived_run() -> Done {
         ..Default::default()
     };
     let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([packs_dir.path()])));
-    let layout = ProjectLayout::new(".conix", data.path().join("worktrees"), "conix/flow").with_artifacts_dir("conix");
+    let layout = ProjectLayout::new(".app", data.path().join("worktrees"), "app/flow").with_artifacts_dir("work");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
@@ -92,13 +92,13 @@ async fn archived_run() -> Done {
     let sid = eventually("the session got its key", async || host.session_of(&main.key)).await;
     eventually("the task was sent", async || host.sent_to(&sid).into_iter().next()).await;
 
-    let run_dir = root.join("conix/runs").join(run.replace('.', "-"));
+    let run_dir = root.join("work/runs").join(run.replace('.', "-"));
     std::fs::write(run_dir.join("report.md"), "# 报告\n\n结论：可以发布。\n").unwrap();
     std::fs::create_dir_all(run_dir.join("data")).unwrap();
     let r = rn.tools().call(&sid, TOOL_SUBMIT, json!({"output": {}})).await;
     assert!(!r.is_error, "{}", r.text);
     let archive = eventually("the run was archived", async || {
-        let base = root.join("conix/dev/archive");
+        let base = root.join("work/dev/archive");
         let a = std::fs::read_dir(&base).ok()?.flatten().map(|e| e.path()).find(|p| p.join("record.json").is_file())?;
         // The ledger is told after the archive is made.
         engine.record(&run).await.ok()?.archive.is_some().then_some(a)

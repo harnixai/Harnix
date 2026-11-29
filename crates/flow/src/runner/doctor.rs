@@ -1,4 +1,4 @@
-//! A bundle's self-check for a project (in Conix; docs/design/flows.md §7.13): `bundle.yaml`'s
+//! A bundle's self-check for a project: `bundle.yaml`'s
 //! `doctor` names a script of the bundle, and a host runs it outside any run to tell a person what
 //! the project has not prepared for the bundle — a settings file that does not read, a menu the
 //! bundle's commands would refuse, a file its gates look for.
@@ -15,7 +15,7 @@
 //! ```js
 //! // scripts/doctor.js; input: {bundle, project, data_dir, params: {}}
 //! export default function (input, flow) {
-//!   return { findings: [{ level: "warn", message: "…", path: ".conix/…", fix: "…" }] };
+//!   return { findings: [{ level: "warn", message: "…", path: ".harnix/…", fix: "…" }] };
 //! }
 //! ```
 
@@ -109,8 +109,7 @@ pub async fn doctor(packs: &dyn Packs, layout: Option<&ProjectLayout>, bundle: &
     doctor_with(packs, layout, bundle, project, None).await
 }
 
-/// What a doctor's `flow.exec` starts its processes with, as the host says (docs/design/flows.md
-/// §7.14): its backend, why no process may start for this project (the host's switch for what
+/// What a doctor's `flow.exec` starts its processes with, as the host says: its backend, why no process may start for this project (the host's switch for what
 /// projects run, the project's trust; `None`: they may), the variables never passed. The profile
 /// is `read` and the record goes to the log: a doctor only looks.
 #[derive(Clone)]

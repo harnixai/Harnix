@@ -420,7 +420,7 @@ async fn script_gate(
     result
 }
 
-/// What a gate's script is given as `input` (docs/design/flows.md §2.3, in Conix): a `script`
+/// What a gate's script is given as `input` (guide `gates`): a `script`
 /// gate's script, a `command` gate's plan.
 pub(crate) fn script_input(rec: &RunRecord, station: &str, round: u32, g: &crate::GateDef, ctx: &Value) -> Value {
     let outputs: serde_json::Map<String, Value> = rec
@@ -473,7 +473,7 @@ pub(crate) struct Trial {
     pub inputs: Value,
     pub outputs: serde_json::Map<String, Value>,
     pub output_dir: Option<String>,
-    /// The bundle's data directory the run would have had (in Conix).
+    /// The bundle's data directory the run would have had.
     pub data_dir: Option<String>,
     /// Why a command may not run here; `None`: it may.
     pub no_commands: Option<String>,

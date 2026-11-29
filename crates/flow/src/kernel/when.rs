@@ -1,4 +1,4 @@
-//! Exits required only in some cases (in Conix: docs/design/flows.md §4.2): an exit's `when` reads a
+//! Exits required only in some cases (guide `confirm`): an exit's `when` reads a
 //! fact a gate of the run worked out, or what a command step returned, and the exit is left out only
 //! when that says no for certain.
 //!

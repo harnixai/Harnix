@@ -612,8 +612,7 @@ impl Engine {
                     rec.output_dir = Some(base.join(d).to_string_lossy().into_owned());
                 }
             }
-            // A bundle's flow works in the run's own directory, and keeps what lasts in its bundle's
-            // (in Conix: docs/design/layout.md §3).
+            // A bundle's flow works in the run's own directory, and keeps what lasts in its bundle's.
             if let (Some(layout), Some(bundle), Some(base)) = (self.layout(), rec.def.bundle.clone(), self.workspace_for(&rec)) {
                 if let (Some(run_dir), Some(data)) = (layout.run_dir(&base, &id), layout.bundle_data_dir(&base, &bundle)) {
                     if rec.output_dir.is_none() {
@@ -847,7 +846,7 @@ impl Engine {
         })
     }
 
-    /// Record a process started for the run (in Conix; docs/design/flows.md §7.14): a command
+    /// Record a process started for the run: a command
     /// gate's, a plan's run, a `flow.exec` — what ran, where, under what, how it ended (`detail`).
     /// Whatever the run's status: a process started for it is the run's to account for. Not an
     /// event.
@@ -1781,7 +1780,7 @@ impl Engine {
     }
 }
 
-// ── starting by a bundle, switching flows, proposals (in Conix: docs/design/flows.md) ──────────
+// ── starting by a bundle, switching flows, proposals ──────────
 
 impl Engine {
     /// Where a start of `name` (a flow, or a bundle with no flow of its own name) with `inputs`
@@ -1885,7 +1884,7 @@ impl Engine {
     /// For developing a bundle only, never offered to a person or a model: pin `run` afresh to its
     /// flow as the packs hold it now — definition, gates, scripts, skills — keeping the settings it
     /// started under, what it wrote and every station's record. A host calls it when it is told to
-    /// (Conix: `CONIX_DEV_REPIN=1` at the instance's start), so a long run resumed from a snapshot
+    /// (a development switch at the instance's start), so a long run resumed from a snapshot
     /// goes on under the edited bundle instead of starting over. A station that has been entered must
     /// still be in the flow — its record would refer to nothing — else it is refused; stations new
     /// to the flow are added as not entered. An unchanged definition is left alone. `value`:
@@ -2255,7 +2254,7 @@ pub fn view(mut record: RunRecord) -> RunView {
 }
 
 /// What a run's id is made from: its flow's name, a bundle's `<bundle>/<flow>` as `<bundle>.<flow>`
-/// (an id names files and directories; Conix: docs/design/layout.md §2).
+/// (an id names files and directories).
 pub fn id_base(flow: &str) -> String {
     flow.replace('/', ".")
 }

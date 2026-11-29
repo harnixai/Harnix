@@ -1,5 +1,5 @@
 //! Confirmations that count votes, keep authors out when asked to, and bind what was approved
-//! (docs/design/flows.md §4, in Conix).
+//! (guide `confirm`).
 //!
 //! The votes are the station's `ConfirmRec`s of its current round, so a rework to the station starts
 //! counting afresh while the old votes stay on record. Recording what was approved, and checking it

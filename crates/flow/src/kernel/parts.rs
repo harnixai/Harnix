@@ -1064,11 +1064,11 @@ pub struct Pinned {
     /// not change how its gates judge.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scripts: BTreeMap<String, String>,
-    /// Command name → source, for a bundle's commands (in Conix; `flow_command`): pinned as scripts.
+    /// Command name → source, for a bundle's commands (`flow_command`): pinned as scripts.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub commands: BTreeMap<String, String>,
     /// Bundle-relative path (`lib/specs.js`) → source, for every file the pinned scripts and
-    /// commands import, followed to the end (in Conix): the loader reads only these, so a library
+    /// commands import, followed to the end: the loader reads only these, so a library
     /// edited while the run goes on does not change how its gates judge.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub libs: BTreeMap<String, String>,
@@ -1076,14 +1076,14 @@ pub struct Pinned {
     /// read): pinned with them, so a run's commands are judged by the declaration they were pinned under.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub command_decls: BTreeMap<String, crate::bundle::CommandDecl>,
-    /// The bundle's settings as they were when the run started (in Conix; `bundle.yaml`'s
+    /// The bundle's settings as they were when the run started (`bundle.yaml`'s
     /// `settings`): its file merged over its defaults. Pinned because they are rules — who may
     /// confirm, which baselines are owed — and rules changed mid-run would judge work already
     /// done by rules it was not done under. `None`: the bundle declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub settings: Option<Value>,
-    /// What `bundle.yaml` said of the bundle's processes when the run started (in Conix; `exec`):
+    /// What `bundle.yaml` said of the bundle's processes when the run started (`exec`):
     /// the network, the environment they may have. Pinned with the code that starts them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exec: Option<crate::bundle::ExecDecl>,

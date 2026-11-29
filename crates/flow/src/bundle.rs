@@ -1,4 +1,4 @@
-//! Flow bundles (in Conix; its docs/design/layout.md §2): a directory with a `bundle.yaml`, holding
+//! Flow bundles: a directory with a `bundle.yaml`, holding
 //! one or more flows — paths of one piece of work, `solid.yaml` and `quick.yaml` say — and every part
 //! they use. A bundle is self-contained: what its flows name (`skill: propose`, `gate: spec-delta`,
 //! `policies: [x]`, a subflow) is the bundle's, offered as `<bundle>/<name>`; nothing is looked up in
@@ -34,7 +34,7 @@ pub const BUNDLE_FILE: &str = "bundle.yaml";
 pub const MAIN_FLOW: &str = "flow";
 /// What marks a deliverable's skeleton as not written yet: a station with deliverables is not met
 /// while one still holds it.
-pub const TEMPLATE_MARK: &str = "<!-- conix:template -->";
+pub const TEMPLATE_MARK: &str = "<!-- flow:template -->";
 /// A skill's section a user adds, beside its `SKILL.md`.
 pub const LOCAL_SKILL: &str = "local.md";
 /// The gate a station with deliverables is judged by besides its own, made from what it declares:
@@ -72,24 +72,24 @@ pub struct BundleMeta {
     /// What running it needs of the host (checked when a package is imported).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<BundleRequires>,
-    /// Its self-check for a project (in Conix): a script of the bundle (`scripts/<name>.js`) a host
+    /// Its self-check for a project: a script of the bundle (`scripts/<name>.js`) a host
     /// runs outside any run to say what the project has not prepared ([`crate::runner::doctor`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doctor: Option<String>,
-    /// What the processes its JS starts (`flow.exec`) and its command gates may have (in Conix;
-    /// docs/design/flows.md §7.14): the network, environment variables beyond the basics.
+    /// What the processes its JS starts (`flow.exec`) and its command gates may have: the network,
+    /// environment variables beyond the basics.
     /// Absent: neither.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exec: Option<ExecDecl>,
-    /// Jobs the bundle suggests (in Conix; docs/design/flows.md §7.1): offered when it is installed
+    /// Jobs the bundle suggests: offered when it is installed
     /// into a project, added there disabled if a person says so. The library reads only their shape;
     /// the host that installs them checks the rest (the cron, its own fields).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<JobDecl>,
 }
 
-/// One job a bundle suggests: the shape of an entry of a Conix project's `.conix/jobs.json`, less
-/// what is the project's or the machine's (`project`, `enabled`, times).
+/// One job a bundle suggests: what a host's scheduler needs to add it, less what is the project's or
+/// the machine's (`project`, `enabled`, times).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobDecl {
@@ -101,14 +101,15 @@ pub struct JobDecl {
     pub kind: JobKindDecl,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub catch_up: bool,
-    /// A mapping of the host's guard settings; absent, the host's defaults.
+    /// A mapping of the host's guard settings (which keys it has is the host's to check);
+    /// absent, the host's defaults.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub guard: Value,
 }
 
-/// What a suggested job does when it fires: written `{simple: {…}}` or `{flow: {…}}`, as in
-/// `jobs.json`. Read through [`JobKindForm`]: serde_yaml takes an enum's variant from a YAML tag
-/// (`!simple`), which is not how the JSON this mirrors is written.
+/// What a suggested job does when it fires: written `{simple: {…}}` or `{flow: {…}}`. Read
+/// through [`JobKindForm`]: serde_yaml takes an enum's variant from a YAML tag
+/// (`!simple`), which is not how a host's JSON of a job is written.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "JobKindForm", into = "JobKindForm")]
 pub enum JobKindDecl {
@@ -168,10 +169,6 @@ impl From<JobKindDecl> for JobKindForm {
         }
     }
 }
-
-/// The guard keys a suggested job may set: a host's guard has these and no other, and a key it does
-/// not know would be dropped without a word.
-pub const JOB_GUARD_KEYS: [&str; 5] = ["timeout_ms", "max_tokens", "overlap", "disable_after", "network"];
 
 impl JobDecl {
     /// The full name of the flow a `flow` job of bundle `bundle` starts, given the stems of its
@@ -457,7 +454,8 @@ impl BundleMeta {
 
     /// What is wrong with its `jobs`, given the stems of its flows: ids unique and fit for a file
     /// name, a name, five cron fields, a prompt, a flow of this bundle, mappings where mappings go.
-    /// Whether the cron parses is the host's to say: the library has no cron parser.
+    /// Whether the cron parses, and which guard keys there are, is the host's to say: the library
+    /// has no scheduler.
     pub fn jobs_problems(&self, stems: &BTreeSet<String>) -> Vec<String> {
         let mut out = vec![];
         let mut ids = BTreeSet::new();
@@ -492,14 +490,8 @@ impl BundleMeta {
                     }
                 }
             }
-            match &j.guard {
-                Value::Null => {}
-                Value::Object(m) => {
-                    for k in m.keys().filter(|k| !JOB_GUARD_KEYS.contains(&k.as_str())) {
-                        out.push(format!("{at}: guard has no {k} ({})", JOB_GUARD_KEYS.join(", ")));
-                    }
-                }
-                _ => out.push(format!("{at}: guard is a mapping")),
+            if !(j.guard.is_null() || j.guard.is_object()) {
+                out.push(format!("{at}: guard is a mapping"));
             }
         }
         out
@@ -518,13 +510,13 @@ impl BundleMeta {
     }
 }
 
-/// A bundle's `settings` (in Conix; docs/design/flows.md §7.1): a file of the project, read when a
+/// A bundle's `settings`: a file of the project, read when a
 /// run starts and merged over `defaults`; the result is pinned with the run. A confirm exit refers
 /// to it as `${settings.<path>}`, its JS reads it as `flow.settings`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsDecl {
-    /// Relative to the project's root, inside it (`.conix/governance/xforge.yaml`).
+    /// Relative to the project's root, inside it (`.harnix/governance/xforge.yaml`).
     pub file: String,
     /// A mapping: what holds where the file says nothing, or where there is no file.
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -648,22 +640,44 @@ pub fn offered_stems(packs: &dyn crate::Packs, bundle: &str) -> BTreeSet<String>
         .collect()
 }
 
-/// What a bundle needs of the host that runs it.
+/// What a bundle needs of the host that runs it, in two layers: the application (whichever it
+/// is: the host says its name and version, [`BundleRequires::unmet`]) and the flow library's
+/// interface. `requires: {app: ">=0.4.8", flow_api: 3}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundleRequires {
-    /// The oldest Conix that runs it, `>=x.y.z`.
+    /// The oldest version of the application that runs it, `>=x.y.z`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conix: Option<String>,
+    pub app: Option<String>,
+    /// The oldest [`crate::FLOW_API_VERSION`] whose library runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_api: Option<u32>,
 }
 
-/// Names a bundle cannot have: they are the words of `conix flow export` / `import`, which a flow
-/// address (`/flow:export`) is told apart from a bundle by.
-pub const RESERVED_BUNDLES: [&str; 2] = ["export", "import"];
+impl BundleRequires {
+    /// What of it this host does not meet, said for a person: `app` and `version` are the
+    /// application's own (`Harnix`, `0.4.8-2026112501`). A version that does not read as `x.y.z`
+    /// meets no requirement, rather than every one.
+    pub fn unmet(&self, app: &str, version: &str) -> Vec<String> {
+        let mut out = vec![];
+        if let Some(req) = &self.app {
+            match (parse_requirement(req), parse_version(version)) {
+                (Err(e), _) => out.push(format!("requires.app: {e}")),
+                (Ok(need), Some(have)) if have >= need => {}
+                (Ok((x, y, z)), _) => out.push(format!("it needs {app} {x}.{y}.{z} or newer; this is {version}")),
+            }
+        }
+        if let Some(need) = self.flow_api.filter(|n| *n > crate::FLOW_API_VERSION) {
+            out.push(format!("it needs flow API {need}; {app} has {}", crate::FLOW_API_VERSION));
+        }
+        out
+    }
+}
 
-/// Whether a name may be a bundle's: `[a-z][a-z0-9-]*`, not a reserved one.
+/// Whether a name may be a bundle's: `[a-z][a-z0-9-]*`. A host whose own words share the space of
+/// bundle names (a command line's verbs) refuses those itself.
 pub fn is_bundle_name(s: &str) -> bool {
-    is_name(s) && !RESERVED_BUNDLES.contains(&s)
+    is_name(s)
 }
 
 /// A requirement `>=x.y.z`, as the version it names. Only this form: a bundle says the oldest
@@ -743,11 +757,8 @@ pub fn meta(dir: &Path) -> Result<BundleMeta, String> {
     if m.name != named {
         return Err(format!("{BUNDLE_FILE}: name {:?} is not the directory's ({named:?})", m.name));
     }
-    if RESERVED_BUNDLES.contains(&m.name.as_str()) {
-        return Err(format!("{BUNDLE_FILE}: name {:?} is reserved (it is a word of flow export / import)", m.name));
-    }
-    if let Some(c) = m.requires.as_ref().and_then(|r| r.conix.as_deref()) {
-        parse_requirement(c).map_err(|e| format!("{BUNDLE_FILE}: requires.conix: {e}"))?;
+    if let Some(c) = m.requires.as_ref().and_then(|r| r.app.as_deref()) {
+        parse_requirement(c).map_err(|e| format!("{BUNDLE_FILE}: requires.app: {e}"))?;
     }
     Ok(m)
 }
@@ -761,7 +772,7 @@ pub fn bundles_in(dir: &Path) -> Vec<(String, PathBuf)> {
         .filter(|p| p.is_dir() && is_bundle(p))
         .filter_map(|p| {
             let n = p.file_name()?.to_str()?.to_string();
-            (segment(&n) && is_name(&n) && !RESERVED_BUNDLES.contains(&n.as_str())).then_some((n, p))
+            (segment(&n) && is_name(&n)).then_some((n, p))
         })
         .collect();
     out.sort();
@@ -770,7 +781,7 @@ pub fn bundles_in(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// The bundle of that name in a pack directory.
 pub fn bundle_in(dir: &Path, name: &str) -> Option<PathBuf> {
-    if !segment(name) || RESERVED_BUNDLES.contains(&name) {
+    if !segment(name) {
         return None;
     }
     let d = dir.join(name);
@@ -1085,23 +1096,26 @@ mod tests {
     }
 
     #[test]
-    fn a_bundle_cannot_take_a_reserved_name_or_an_odd_requirement() {
+    fn a_bundles_requirements_are_written_one_way_and_checked_against_the_host() {
         let d = tempfile::tempdir().unwrap();
-        for n in RESERVED_BUNDLES {
-            let b = d.path().join(n);
-            std::fs::create_dir_all(&b).unwrap();
-            std::fs::write(b.join("bundle.yaml"), format!("name: {n}\n")).unwrap();
-            assert!(meta(&b).unwrap_err().contains("reserved"));
-        }
-        assert!(bundles_in(d.path()).is_empty() && bundle_in(d.path(), "export").is_none());
         let b = d.path().join("dev");
         std::fs::create_dir_all(&b).unwrap();
-        std::fs::write(b.join("bundle.yaml"), "name: dev\nrequires: {conix: \"^0.1\"}\n").unwrap();
+        std::fs::write(b.join("bundle.yaml"), "name: dev\nrequires: {app: \"^0.1\"}\n").unwrap();
         assert!(meta(&b).unwrap_err().contains(">=x.y.z"));
-        std::fs::write(b.join("bundle.yaml"), "name: dev\nrequires: {conix: \">=0.1.10\"}\n").unwrap();
-        assert_eq!(meta(&b).unwrap().requires.unwrap().conix.as_deref(), Some(">=0.1.10"));
+        std::fs::write(b.join("bundle.yaml"), "name: dev\nrequires: {app: \">=0.1.10\", flow_api: 1}\n").unwrap();
+        let r = meta(&b).unwrap().requires.unwrap();
+        assert_eq!((r.app.as_deref(), r.flow_api), (Some(">=0.1.10"), Some(1)));
         assert_eq!(parse_version("0.1.10-2026112502"), Some((0, 1, 10)));
         assert_eq!(parse_version("0.1"), None);
+        assert!(r.unmet("App", "0.1.10-2026112502").is_empty() && r.unmet("App", "0.2.0").is_empty());
+        assert_eq!(r.unmet("App", "0.1.9"), ["it needs App 0.1.10 or newer; this is 0.1.9"]);
+        assert_eq!(r.unmet("App", "dev").len(), 1, "a version that does not read meets nothing");
+        let later = BundleRequires { app: None, flow_api: Some(crate::FLOW_API_VERSION + 1) };
+        assert!(later.unmet("App", "1.0.0")[0].contains("flow API"));
+        // No name is the library's to keep from bundles: `export` is one like any other.
+        std::fs::create_dir_all(d.path().join("export")).unwrap();
+        std::fs::write(d.path().join("export/bundle.yaml"), "name: export\n").unwrap();
+        assert!(meta(&d.path().join("export")).is_ok() && bundle_in(d.path(), "export").is_some());
     }
 
     #[test]
@@ -1118,12 +1132,12 @@ mod tests {
             "name: dev\njobs:\n",
             "  - {id: ../x, name: a, cron: \"* * * * *\", kind: {simple: {prompt: x}}}\n",
             "  - {id: b, name: \" \", cron: \"* * * *\", kind: {simple: {prompt: \"\"}}}\n",
-            "  - {id: b, name: b, cron: \"* * * * *\", kind: {flow: {flow: other/quick}}, guard: {budget: 1}}\n",
+            "  - {id: b, name: b, cron: \"* * * * *\", kind: {flow: {flow: other/quick}}, guard: [budget]}\n",
             "  - {id: c, name: c, cron: \"* * * * *\", kind: {flow: {flow: dev, inputs: [1]}}}\n",
         ))
         .unwrap();
         let p = bad.jobs_problems(&stems).join("\n");
-        for want in ["jobs[0]: id", "jobs[1]: name is empty", "has 4 fields", "jobs[1]: prompt is empty", "jobs[2]: id b is given twice", "other/quick is not a flow", "guard has no budget", "jobs[3]: flow dev is not", "inputs is a mapping"] {
+        for want in ["jobs[0]: id", "jobs[1]: name is empty", "has 4 fields", "jobs[1]: prompt is empty", "jobs[2]: id b is given twice", "other/quick is not a flow", "jobs[2]: guard is a mapping", "jobs[3]: flow dev is not", "inputs is a mapping"] {
             assert!(p.contains(want), "{want}: {p}");
         }
         // The bundle's name alone is its one flow, or its own flow.yaml.

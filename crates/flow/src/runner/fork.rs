@@ -366,14 +366,15 @@ mod tests {
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     }
 
-    /// As Conix lays it out: the runs' worktrees flat in the repository's `.wkts/` (ignored).
+    /// The runs' worktrees flat in the repository's `.wkts/` (ignored), and the runs' directories
+    /// in the data directory's `state/`.
     fn setup(p: &Path) -> (Arc<Engine>, Arc<Runner>) {
         std::fs::write(p.join(".gitignore"), ".wkts/\n").unwrap();
-        std::fs::create_dir_all(p.join(".conix")).unwrap();
-        std::fs::write(p.join(".conix/.gitignore"), "state/\n").unwrap();
+        std::fs::create_dir_all(p.join(".app")).unwrap();
+        std::fs::write(p.join(".app/.gitignore"), "state/\n").unwrap();
         commit_all(p, "ignore the worktrees");
         let packs = MemPacks::new().flow(CHILD).flow(PARENT).flow(OPEN).flow(WAVES);
-        let layout = ProjectLayout::new(".conix", p.join(".wkts"), "conix/flow").with_runs_dir("state/conix/runs");
+        let layout = ProjectLayout::new(".app", p.join(".wkts"), "app/flow").with_runs_dir("state/app/runs");
         let e = Arc::new(
             Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
                 .with_clock(Arc::new(ManualClock::new(1_794_787_200_000)))
@@ -481,7 +482,7 @@ mod tests {
             let cw = c.worktree.clone().unwrap();
             // Flat beside the parent's, on a branch of its own from the fork commit.
             assert_eq!(PathBuf::from(&cw.path), p.join(".wkts").join(child));
-            assert_eq!(cw.branch, format!("conix/flow/{child}"));
+            assert_eq!(cw.branch, format!("app/flow/{child}"));
             assert_eq!((cw.base.as_str(), c.base_commit.as_deref()), (fork.commit.as_str(), Some(fork.commit.as_str())));
             assert_eq!(git_out(Path::new(&cw.path), &["rev-parse", "HEAD"]), fork.commit);
             assert_eq!(c.workspace, Workspace::Worktree);
@@ -538,7 +539,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(), "impl\n");
         assert_eq!(std::fs::read_to_string(wt.join(&rel_out).join("children/dual/impl/report.md")).unwrap(), "impl done\n");
         assert!(!w1.exists());
-        assert_eq!(git_out(p, &["branch", "--list", &format!("conix/flow/{one}")]), "");
+        assert_eq!(git_out(p, &["branch", "--list", &format!("app/flow/{one}")]), "");
         assert_eq!(git_out(&wt, &["status", "--porcelain"]), "", "the parent's own change committed before the merge");
         let rec = e.record(&run).await.unwrap();
         assert_eq!(task_of(&rec, "dual", "impl").0, TaskStatus::Submitted);
@@ -783,15 +784,15 @@ mod tests {
         let (status, error) = task_of(&rec, "dual", "tests");
         let error = error.unwrap();
         assert_eq!(status, TaskStatus::Failed);
-        assert!(error.contains("a.txt: changed on both sides") && error.contains(&format!("conix/flow/{two}")), "{error}");
+        assert!(error.contains("a.txt: changed on both sides") && error.contains(&format!("app/flow/{two}")), "{error}");
         // The parent's worktree as it was, the child's work on its branch, its worktree gone.
         assert_eq!(git_out(&wt, &["rev-parse", "HEAD"]), head);
         assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "one\nimpl\nthree\n");
         assert_eq!(git_out(&wt, &["status", "--porcelain"]), "");
         let o = e.record(&two).await.unwrap().worktree.unwrap().outcome.unwrap();
         assert_eq!(o.kind, WorktreeEnd::Kept);
-        assert_eq!(o.commit.unwrap(), git_out(p, &["rev-parse", &format!("conix/flow/{two}")]));
-        assert_eq!(git_out(p, &["show", &format!("conix/flow/{two}:a.txt")]), "one\ntests\nthree");
+        assert_eq!(o.commit.unwrap(), git_out(p, &["rev-parse", &format!("app/flow/{two}")]));
+        assert_eq!(git_out(p, &["show", &format!("app/flow/{two}:a.txt")]), "one\ntests\nthree");
         assert!(!w2.exists());
         let history = e.history(&two).await.unwrap();
         assert!(history.iter().any(|h| h.op == "worktree" && h.detail["failed"].as_str().is_some_and(|f| f.contains("a.txt"))));
@@ -825,7 +826,7 @@ mod tests {
         let o = e.record(&one).await.unwrap().worktree.unwrap().outcome.unwrap();
         assert_eq!(o.kind, WorktreeEnd::Kept);
         assert!(!w1.exists());
-        assert_eq!(git_out(p, &["show", &format!("conix/flow/{one}:half.txt")]), "half done");
+        assert_eq!(git_out(p, &["show", &format!("app/flow/{one}:half.txt")]), "half done");
         assert!(!wt.join("half.txt").exists());
     }
 
@@ -887,7 +888,7 @@ mod tests {
         assert!(!p.join(".wkts").exists());
     }
 
-    /// A directory of runs git ignores (Conix's `conix/runs/`): what the parent wrote there is
+    /// A directory of runs git ignores (`<artifacts>/runs/`): what the parent wrote there is
     /// copied into the child's worktree at the fork, what the child wrote copied back.
     #[tokio::test]
     async fn an_output_directory_git_ignores_is_copied_in_and_back() {

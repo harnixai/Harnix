@@ -158,7 +158,7 @@ pub struct RunnerConfig {
     /// ([`CatalogPacks`]), so a project's own flows are read only while it is.
     pub trust: Arc<ProjectTrust>,
     /// How processes are started for projects and bundles: command gates, a plan's runs,
-    /// `flow.exec` (docs/design/flows.md §7.14). [`PlainExec`] when none is given.
+    /// `flow.exec`. [`PlainExec`] when none is given.
     pub exec: Option<Arc<dyn crate::kernel::host::Exec>>,
 }
 
@@ -357,7 +357,7 @@ impl Runner {
 
     /// Why a project's (or a bundle's) process may not start for a run in `project` (`None`: no
     /// project), or `None` when it may: command gates turned on, the project trusted. One rule
-    /// for every process a project or a bundle asks for (docs/design/flows.md §7.14).
+    /// for every process a project or a bundle asks for.
     pub(crate) fn exec_refused(&self, project: Option<&str>) -> Option<String> {
         if !self.cfg.command_gates {
             return Some("commands are not turned on here (the host's switch for every command a project or a bundle runs)".into());

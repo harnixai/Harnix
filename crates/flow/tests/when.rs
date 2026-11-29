@@ -1,4 +1,4 @@
-//! Exits required only in some cases (docs/design/flows.md §4.2, in Conix): a `when` that reads a
+//! Exits required only in some cases (guide `confirm`): a `when` that reads a
 //! gate's facts or a command step's output. A definite yes requires the exit, a definite no leaves it
 //! out and says so on the station; everything else — no result, a gate that errored, a fact not
 //! there or of another kind — requires it. A rework that changes the fact changes the requirement.
