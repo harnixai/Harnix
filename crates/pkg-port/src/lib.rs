@@ -231,10 +231,6 @@ pub struct SessionTurn {
     pub session_id: String,
 }
 
-/// [`SessionTurn`]'s old name, for code written against it; new code says `SessionTurn`.
-#[doc(hidden)]
-pub type TurnRef = SessionTurn;
-
 /// The calls a session's running turn is on behalf of, outermost first: what its tool calls carry
 /// as their chain. Empty when no turn runs, or one runs on behalf of no extension.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
