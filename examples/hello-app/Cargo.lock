@@ -1990,6 +1990,7 @@ dependencies = [
  "anyhow",
  "harnix",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2108,7 +2109,6 @@ dependencies = [
  "futures",
  "harnix-ext",
  "harnix-flow",
- "libc",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2232,9 +2232,12 @@ version = "0.4.8-2026112501"
 dependencies = [
  "async-trait",
  "futures",
+ "harnix-flow",
  "jsonschema",
  "libc",
  "quote",
+ "regex",
+ "rquickjs",
  "schemars",
  "serde",
  "serde_json",
