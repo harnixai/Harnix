@@ -877,6 +877,7 @@ test('关注组列表 @feature:watchlist @layer:api', async ({ api }) => {
 | 观测（`observability`） | 不链它或 `[extensions] off` 时方法一起撤 | 它读录像与会话的上下文，能看到完整的系统提示词；只对设备声称的 space 的会话 |
 | `cross_space()` | **不是**，只防 bug | 第一方里只有开发用的 `devtools` 声明它；你自己的调试面要跨 space，权力在授予它的 `engine.inspect`、`engine.control` |
 | 密钥 | — | 只在 profile 里写引用，值走 `Credentials`（§17.5） |
+| 引擎跑的命令（`Bash`、`Monitor`、命令 hook、MCP 的 stdio server）的环境 | **不是**，只扣下引擎认得的 | 引擎缺省（`sandbox.env.mode: inherit`）继承产品进程的环境，只扣下 `ANTHROPIC_*`、`AGIX_DAEMON_TOKEN` 和设置里点名的变量（provider 的 `api_key_env`、MCP 配置读的）；默认 `Credentials` 读的 `HARNIX_CREDENTIAL_*` 不在其中，模型的 `Bash` 能读到。Agix 0.4.6 的 `sandbox.env` 只有 `inherit` / `allowlist` 与 `allow`，没有按名字或前缀拒的名单，嵌入方也没有登记「这个变量是密钥」的入口，所以 Harnix 没有替你扣。要扣下：换一个不读环境的 `Credentials`（钥匙串、vault），或在实例的设置里写 `sandbox.env.mode: "allowlist"`（只给 shell 必需的变量，其余经 `allow` 点名）。provider 的密钥不在环境里，在产品的密钥库（§17.3） |
 
 ## 14. 迁移现有代码
 
