@@ -1,8 +1,8 @@
 # xforge 流程包的治理开关（包的 README.md §1）：哪几条基线由这个项目治理。
 # 整个文件在运行启动时读一次、钉进运行：改了只管之后启动的运行，在跑的照旧。
 governance:
-  spec: true        # 规格基线：xforge/specs/
-  interface: true   # 接口基线：xforge/interfaces/
+  spec: true        # 规格基线：包的数据目录下的 specs/
+  interface: true   # 接口基线：包的数据目录下的 interfaces/
 review:
   separate: false   # 作者也能批；团队要分开（交付过的人不能确认）就改 true
   # 检视点：检视线（与开发线不同的模型）在哪几处检视。solid 只检视设计环节（两路的设计），缺省开；

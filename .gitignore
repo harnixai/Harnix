@@ -5,6 +5,11 @@
 # What the engine and Harnix write in a project they run in (an engine a test starts in a crate's
 # directory among them).
 .harnix/
+# The xforge demo's project directory carries its scaffolding (governance, roles), nothing the engine writes.
+!/examples/xforge/.harnix/
+/examples/xforge/.harnix/*
+!/examples/xforge/.harnix/governance/
+!/examples/xforge/.harnix/roles.yaml
 /3rds
 # Version migration notes (docs/migrations/<x.y.z>.md): kept locally, not in the repository.
 /docs/migrations/
