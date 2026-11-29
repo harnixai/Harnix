@@ -76,6 +76,7 @@ pub(crate) struct Shared {
     /// The project a device's call through an authoring tool is made for (`flow.gate_try`), by
     /// the name the call goes under: no conversation holds it.
     method_projects: Mutex<HashMap<String, String>>,
+    method_seq: std::sync::atomic::AtomicU64,
 }
 
 /// How many conversations' focus is remembered.
@@ -108,7 +109,23 @@ impl Shared {
             plugin_seen: Default::default(),
             plugin_map: Default::default(),
             method_projects: Mutex::new(HashMap::new()),
+            method_seq: std::sync::atomic::AtomicU64::new(1),
         }
+    }
+
+    /// A name for one device's call through an authoring tool, working in `project`: what the
+    /// authoring host answers for it until the call is over ([`Shared::end_method_call`]).
+    pub fn method_call(&self, project: Option<String>) -> String {
+        let n = self.method_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("{METHOD_CALL}{n}");
+        if let Some(root) = project {
+            lock(&self.method_projects).insert(name.clone(), root);
+        }
+        name
+    }
+
+    pub fn end_method_call(&self, name: &str) {
+        lock(&self.method_projects).remove(name);
     }
 
     /// The project a device's call is made for, if `session` names one.

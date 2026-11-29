@@ -1337,6 +1337,48 @@
         "scope": "open"
       },
       "kind": "method",
+      "name": "flow.archive.list",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.archive.verify",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.bundles",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
       "name": "flow.cancel",
       "owner": "ext:flow"
     },
@@ -1366,6 +1408,20 @@
       },
       "kind": "method",
       "name": "flow.claim",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.command",
       "owner": "ext:flow"
     },
     {
@@ -1422,6 +1478,20 @@
       },
       "kind": "method",
       "name": "flow.delete",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.doctor",
       "owner": "ext:flow"
     },
     {
@@ -1526,6 +1596,20 @@
       "access": {
         "consequential": false,
         "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.gate_try",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
         "extensions": [
           "schedule"
         ],
@@ -1536,6 +1620,20 @@
       },
       "kind": "method",
       "name": "flow.get",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.goto",
       "owner": "ext:flow"
     },
     {
@@ -1703,7 +1801,49 @@
         "scope": "open"
       },
       "kind": "method",
+      "name": "flow.proposal.accept",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.proposal.dismiss",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
       "name": "flow.release",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.rerun",
       "owner": "ext:flow"
     },
     {
@@ -1860,6 +2000,20 @@
       },
       "kind": "method",
       "name": "flow.submit",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.switch",
       "owner": "ext:flow"
     },
     {

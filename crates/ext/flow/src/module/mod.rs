@@ -12,7 +12,8 @@
 //! hooks.rs     HarnixWebhooks: how a flow's webhooks go out
 //! scenes.rs    the scene wrappers: flow-* (flow_state, flow_submit, flow_propose, flow_command)
 //! author.rs    flow-author: the library's authoring tools in a scene, a conversation's focus
-//! methods.rs   flow.* — the device methods
+//! methods.rs   flow.* — the device methods; bundles.rs their bundles' (commands, doctor, archives)
+//! goto.rs      what "go to this station" does
 //! publish.rs   the topics: `run`, `runs`, `defs`, `focus`, `dry_runs`
 //! ```
 //!
@@ -38,7 +39,9 @@
 mod approvals;
 mod author;
 mod authorize;
+mod bundles;
 mod exec;
+mod goto;
 mod hooks;
 mod host;
 mod methods;

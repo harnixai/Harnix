@@ -1592,7 +1592,8 @@ reason?: Withheld,
 inputs: Record<string, unknown>, };
 
 /**
- * `flow.start`'s params.
+ * `flow.start`'s params. `flow` is a flow, or a bundle whose start routes the inputs to one of its
+ * flows; when they do not decide, nothing starts and the answer carries the bundle's triage.
  */
 export type StartParams = { flow: string, subject: string, inputs?: Record<string, unknown>, title?: string, 
 /**
@@ -1625,7 +1626,17 @@ shown_in?: string,
  * run is written there (an entry `task_started`), and the conversation stays what it was.
  * Absent: written nowhere.
  */
-from_session?: StartedFrom, };
+from_session?: StartedFrom, 
+/**
+ * How its stations are gone through, over what its flow or bundle says: `step` holds each one
+ * for a person to release.
+ */
+pace?: Pace, 
+/**
+ * Why this flow, or these inputs, when `flow` names a bundle and its triage was done: recorded
+ * as how the run was routed.
+ */
+reason?: string, };
 
 /**
  * How a start says it came about. Who started it by hand is the caller, never what it claims.
