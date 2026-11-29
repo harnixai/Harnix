@@ -186,7 +186,7 @@ impl Kernel for FakePlatform {
     async fn fetch(&self, _: CallMeta, f: Fetch) -> Result<Fetched, RpcError> {
         Err(RpcError::refused(format!("this product makes no request for `{}`", f.url)))
     }
-    async fn turn_chain(&self, _: CallMeta, t: TurnRef) -> Result<TurnChain, RpcError> {
+    async fn turn_chain(&self, _: CallMeta, t: SessionTurn) -> Result<TurnChain, RpcError> {
         Ok(TurnChain { instance: t.instance, session_id: t.session_id, chain: Vec::new() })
     }
     fn progress(&self, p: Progress) {

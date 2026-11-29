@@ -27,7 +27,7 @@ use harnix_pkg::signature::{sha256, Trust};
 use harnix_pkg_port::{
     Agent, CallMeta, ChainLink, Control, HookCall, HookReply, Kernel, MethodCall, MethodDecl, Offer,
     Place, Placement, Progress, Registration, RpcError, SettledTurn, SpaceDecl, Start, Started, Stop, ToolCall,
-    ToolDef, ToolReply, TopicValue, TurnChain, TurnRef, Unplace,
+    ToolDef, ToolReply, TopicValue, TurnChain, SessionTurn, Unplace,
 };
 use harnix_contract::sync::{lock, read, write};
 use harnix_pkg_vm::{
@@ -904,7 +904,7 @@ impl Control for Host {
         lock(&self.turns).insert((turn.instance, turn.session_id), turn.chain);
     }
 
-    fn turn_settled(&self, turn: TurnRef) {
+    fn turn_settled(&self, turn: SessionTurn) {
         lock(&self.turns).remove(&(turn.instance, turn.session_id));
     }
 

@@ -27,7 +27,7 @@ use harnix_pkg::acquire::{internal, refused};
 use harnix_pkg::egress::{self, Egress, Request};
 use harnix_pkg_port::{
     CallAs, CallFunction, Control, Fetch, Fetched, Kernel, MethodCall, Progress, Publish, Registration, Subscription, TopicValue, TurnChain,
-    TurnRef,
+    SessionTurn,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -316,7 +316,7 @@ impl Kernel for CarrierKernel {
     }
 
     /// Every engine of this process reads its turns' chains itself.
-    async fn turn_chain(&self, _meta: CallMeta, t: TurnRef) -> Result<TurnChain, RpcError> {
+    async fn turn_chain(&self, _meta: CallMeta, t: SessionTurn) -> Result<TurnChain, RpcError> {
         Ok(TurnChain { instance: t.instance, session_id: t.session_id, chain: Vec::new() })
     }
 

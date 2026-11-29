@@ -753,7 +753,7 @@ mod tests {
         async fn fetch(&self, _: CallMeta, _: harnix_pkg_port::Fetch) -> Result<harnix_pkg_port::Fetched, RpcError> {
             unreachable!()
         }
-        async fn turn_chain(&self, _: CallMeta, _: harnix_pkg_port::TurnRef) -> Result<harnix_pkg_port::TurnChain, RpcError> {
+        async fn turn_chain(&self, _: CallMeta, _: harnix_pkg_port::SessionTurn) -> Result<harnix_pkg_port::TurnChain, RpcError> {
             unreachable!()
         }
         fn progress(&self, _: harnix_pkg_port::Progress) {
@@ -795,7 +795,7 @@ mod tests {
         async fn fetch(&self, _: CallMeta, _: harnix_pkg_port::Fetch) -> Result<harnix_pkg_port::Fetched, RpcError> {
             unreachable!()
         }
-        async fn turn_chain(&self, _: CallMeta, _: harnix_pkg_port::TurnRef) -> Result<harnix_pkg_port::TurnChain, RpcError> {
+        async fn turn_chain(&self, _: CallMeta, _: harnix_pkg_port::SessionTurn) -> Result<harnix_pkg_port::TurnChain, RpcError> {
             unreachable!()
         }
         async fn call_function(&self, meta: CallMeta, call: CallFunction) -> Result<Value, RpcError> {
