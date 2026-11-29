@@ -331,6 +331,13 @@ pub trait SessionHost: Send + Sync {
     }
     /// The run is over: whatever the host made for it alone can go. Nothing by default.
     async fn run_over(&self, _run: &str) {}
+    /// The run is being deleted (`Runner::delete_run`): its sessions — the main one, those its
+    /// tasks had of their own and those shared by key — can go, with whatever else the host keeps
+    /// for it alone. Asked again when a deletion that did not finish goes on, so a session gone
+    /// already is not an error. Nothing by default.
+    async fn run_deleted(&self, _run: &str, _sessions: &[SessionId]) -> Result<(), HostError> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

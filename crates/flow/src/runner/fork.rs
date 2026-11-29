@@ -830,6 +830,52 @@ mod tests {
         assert!(!wt.join("half.txt").exists());
     }
 
+    /// Deleted with its parent, a child's branch its end kept stays — it holds work the project
+    /// lacks — and one merged back is gone already; the parent's worktree, holding the merged
+    /// work, stays too. The records go, children first.
+    #[tokio::test]
+    async fn deleting_a_parent_keeps_the_branches_its_children_kept() {
+        if !have_git() {
+            return;
+        }
+        let r = repo();
+        let p = r.path();
+        let (e, rn) = setup(p);
+        let run = started(&rn, "p", p, None).await;
+        let rec = e.record(&run).await.unwrap();
+        let (wt, out) = (PathBuf::from(&rec.worktree.unwrap().path), PathBuf::from(rec.output_dir.unwrap()));
+        forked(&e, &rn, &run, &wt, &out).await;
+        let rec = e.record(&run).await.unwrap();
+        let (one, two) = (child_of(&rec, "dual", "impl"), child_of(&rec, "dual", "tests"));
+        let w1 = worktree_of(&e, &one).await;
+        std::fs::write(w1.join("half.txt"), "half done\n").unwrap();
+        for w in e.cancel(&one, "not needed", by()).await.unwrap().work {
+            if let WorkItem::Join { run, station, task, child } = w {
+                run_join(&rn, run, station, task, child).await;
+            }
+        }
+        delivered(&e, &rn, &two).await;
+        let kept = format!("app/flow/{one}");
+        assert!(!git_out(p, &["branch", "--list", &kept]).is_empty());
+        assert!(git_out(p, &["branch", "--list", &format!("app/flow/{two}")]).is_empty(), "merged back, gone");
+        e.cancel(&run, "done with it", by()).await.unwrap();
+
+        let deleted = rn.delete_run(&run, by()).await.unwrap();
+        let order: Vec<&str> = deleted.runs.iter().map(|d| d.run.as_str()).collect();
+        assert_eq!(order, [one.as_str(), two.as_str(), run.as_str()]);
+        assert!(deleted.runs.iter().all(|d| d.deleted && d.failed.is_empty()), "{deleted:#?}");
+        let of = |id: &str| deleted.runs.iter().find(|d| d.run == id).unwrap().clone();
+        let branch = of(&one).kept.into_iter().find(|i| i.what == "branch").expect("the kept branch stays");
+        assert_eq!((branch.branch.as_deref(), branch.why.as_deref()), (Some(kept.as_str()), Some("2 commit(s) not merged")));
+        assert!(of(&two).kept.iter().chain(&of(&two).removed).all(|i| i.what != "branch" && i.what != "worktree"));
+        assert!(of(&run).kept.iter().any(|i| i.what == "worktree"), "{:?}", of(&run));
+        assert_eq!(git_out(p, &["show", &format!("{kept}:half.txt")]), "half done");
+        assert!(wt.is_dir());
+        for id in [&one, &two, &run] {
+            assert!(e.record(id).await.is_err());
+        }
+    }
+
     #[tokio::test]
     async fn after_a_restart_what_was_not_carried_out_is_handed_out_again() {
         if !have_git() {

@@ -23,6 +23,7 @@ const TRAITS: &[(&str, &str)] = &[
     ("RunStore::list", "asyncfnlist(&self,q:&RunQuery)->Result<Vec<RunSummary>,StoreError>"),
     ("RunStore::commit", "asyncfncommit(&self,cs:&ChangeSet)->Result<(),StoreError>"),
     ("RunStore::history", "asyncfnhistory(&self,run:&str)->Result<Vec<History>,StoreError>"),
+    ("RunStore::delete", "asyncfndelete(&self,_run:&str,_rev:u64)->Result<(),StoreError> = default"),
     ("Packs", "pubtraitPacks:Send+Sync"),
     ("Packs::flows", "fnflows(&self)->Vec<String>"),
     ("Packs::flow", "fnflow(&self,name:&str)->Option<(FlowDef,String)>"),
@@ -127,6 +128,7 @@ const TYPES: &[(&str, &str)] = &[
     ("Op::Switch", "{from:String,to:String}"),
     ("Op::Propose", "{station:String,kind:String,to:Option<String>}"),
     ("Op::DismissProposal", "{id:String}"),
+    ("Op::DeleteRun", ""),
     ("Origin", "#[non_exhaustive]"),
     ("Origin::Builtin", ""),
     ("Origin::Override", ""),
@@ -290,6 +292,7 @@ const EXPORTS: &[(&str, &str)] = &[
     ("CheckStatus", "kernel::run"),
     ("ConfirmRec", "kernel::run"),
     ("Correlation", "kernel::run"),
+    ("DeleteRec", "kernel::run"),
     ("ForcedRec", "kernel::run"),
     ("ForkPoint", "kernel::run"),
     ("ForkRec", "kernel::run"),
@@ -460,6 +463,7 @@ const SESSION_HOST: &[(&str, &str)] = &[
     ("SessionHost::project_trusted", "asyncfnproject_trusted(&self,root:&Path)->Result<bool,HostError>"),
     ("SessionHost::agent_tasks", "asyncfnagent_tasks(&self,_id:&SessionId,_tag:&str)->Result<Option<Vec<AgentTask>>,HostError> = default"),
     ("SessionHost::run_over", "asyncfnrun_over(&self,_run:&str) = default"),
+    ("SessionHost::run_deleted", "asyncfnrun_deleted(&self,_run:&str,_sessions:&[SessionId])->Result<(),HostError> = default"),
     ("SessionId", "type=String"),
     ("OpenSpec", "#[non_exhaustive]"),
     ("OpenSpec.key", "String"),
@@ -519,6 +523,7 @@ const RUNNER: &[(&str, &str)] = &[
     ("Runner::settle", "asyncfnsettle(self:&Arc<Self>,result:crate::Result<Outcome>)->crate::Result<Value>"),
     ("Runner::start_run", "asyncfnstart_run(self:&Arc<Self>,input:CreateIn,by:Actor)->crate::Result<Outcome>"),
     ("Runner::end_worktree", "asyncfnend_worktree(&self,run:&str,how:WorktreeEnd,by:Actor)->Result<Outcome,EndError>"),
+    ("Runner::delete_run", "asyncfndelete_run(self:&Arc<Self>,run:&str,by:Actor)->crate::Result<Deleted>"),
     ("Runner::ensure_main", "asyncfnensure_main(self:&Arc<Self>,run:&str)->Result<SessionId,String>"),
     ("Runner::events", "fnevents(&self)->broadcast::Receiver<Event>"),
     ("Runner::changes", "fnchanges(&self)->broadcast::Receiver<Changed>"),
@@ -561,6 +566,7 @@ const RUNNER: &[(&str, &str)] = &[
     ("ScriptedHost::interrupts", "fninterrupts(&self)->Vec<SessionId>"),
     ("ScriptedHost::notes", "fnnotes(&self)->Vec<(SessionId,Note)>"),
     ("ScriptedHost::over", "fnover(&self)->Vec<String>"),
+    ("ScriptedHost::deleted", "fndeleted(&self)->Vec<(String,Vec<SessionId>)>"),
     ("ScriptedHost::session_of", "fnsession_of(&self,key:&str)->Option<SessionId>"),
     ("ScriptedHost::running", "fnrunning(&self,id:&str)->bool"),
     ("ScriptedHost::push", "fnpush(&self,id:&str,frame:Frame)"),
@@ -594,6 +600,19 @@ const RUNNER: &[(&str, &str)] = &[
     ("EndError::Conflict", "{files:Vec<String>,branch:String,worktree:String}"),
     ("EndError::Git", "{message:String,branch:String}"),
     ("EndError::Lost", "(String)"),
+    ("Deleted", "#[non_exhaustive]"),
+    ("Deleted.runs", "Vec<DeletedRun>"),
+    ("DeletedRun", "#[non_exhaustive]"),
+    ("DeletedRun.run", "String"),
+    ("DeletedRun.deleted", "bool"),
+    ("DeletedRun.removed", "Vec<Item>"),
+    ("DeletedRun.kept", "Vec<Item>"),
+    ("DeletedRun.failed", "Vec<Item>"),
+    ("Item", "#[non_exhaustive]"),
+    ("Item.what", "String"),
+    ("Item.path", "Option<String>"),
+    ("Item.branch", "Option<String>"),
+    ("Item.why", "Option<String>"),
 ];
 
 /// The authoring tools (`src/author.rs`): `AuthorHost`'s methods, `Notice`, what `AuthorTools`
@@ -846,6 +865,7 @@ fn runner() -> Vec<(String, String)> {
     out.extend(types_in("src/runner/tools.rs", &["ToolReply"]));
     out.extend(types_in("src/runner/testing.rs", &["Turn"]));
     out.extend(types_in("src/runner/worktree.rs", &["EndError"]));
+    out.extend(types_in("src/runner/delete.rs", &["Deleted", "DeletedRun", "Item"]));
     out
 }
 

@@ -78,6 +78,7 @@ struct State {
     interrupts: Vec<SessionId>,
     notes: Vec<(SessionId, Note)>,
     over: Vec<String>,
+    deleted: Vec<(String, Vec<SessionId>)>,
     trust: HashMap<PathBuf, bool>,
     seq: u64,
     on_send: Option<OnSend>,
@@ -196,6 +197,11 @@ impl ScriptedHost {
     /// The runs told over, in order.
     pub fn over(&self) -> Vec<String> {
         self.lock().over.clone()
+    }
+
+    /// The runs told deleted, in order, each with the sessions it named.
+    pub fn deleted(&self) -> Vec<(String, Vec<SessionId>)> {
+        self.lock().deleted.clone()
     }
 
     /// The session a key is open as.
@@ -445,6 +451,23 @@ impl SessionHost for ScriptedHost {
 
     async fn run_over(&self, run: &str) {
         self.lock().over.push(run.to_string());
+    }
+
+    async fn run_deleted(&self, run: &str, sessions: &[SessionId]) -> Result<(), HostError> {
+        let mut g = self.lock();
+        if g.unavailable {
+            return Err(HostError::Unavailable("the scripted host is away".into()));
+        }
+        g.deleted.push((run.to_string(), sessions.to_vec()));
+        for id in sessions {
+            if let Some(s) = g.sessions.get_mut(id) {
+                s.closed = true;
+                s.running = None;
+                s.asked = None;
+                s.watchers.clear();
+            }
+        }
+        Ok(())
     }
 }
 

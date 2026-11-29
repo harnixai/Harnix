@@ -20,7 +20,7 @@ use super::host::{
     SystemClock, Tools,
 };
 use super::run::{
-    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, Correlation, ForcedRec, History, ParentRef, RunQuery, RunRecord,
+    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, Correlation, DeleteRec, ForcedRec, History, ParentRef, RunQuery, RunRecord,
     RunStatus, RunSummary, RunView, StationStatus, TaskStatus, Trigger, Workspace, WorktreeOutcome,
     WorktreeRec,
 };
@@ -660,6 +660,108 @@ impl Engine {
             t.settle().await?;
             Ok(json!({"run": run}))
         })
+    }
+
+    /// The run and every run under it, children before their parents — those being deleted too.
+    async fn with_descendants(&self, run: &str) -> Result<Vec<String>> {
+        let mut order = vec![];
+        let mut seen = std::collections::BTreeSet::new();
+        self.descend(run, &mut seen, &mut order).await?;
+        Ok(order)
+    }
+
+    fn descend<'a>(
+        &'a self,
+        run: &'a str,
+        seen: &'a mut std::collections::BTreeSet<String>,
+        order: &'a mut Vec<String>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if !seen.insert(run.to_string()) {
+                return Ok(());
+            }
+            for child in self.children(run).await? {
+                self.descend(&child, seen, order).await?;
+            }
+            order.push(run.to_string());
+            Ok(())
+        })
+    }
+
+    /// The runs whose parent is `run`, being deleted or not, oldest first.
+    async fn children(&self, run: &str) -> Result<Vec<String>> {
+        let mut out = vec![];
+        for deleting in [false, true] {
+            let q = RunQuery { parent: Some(run.to_string()), deleting, ..Default::default() };
+            out.extend(self.store.list(&q).await?);
+        }
+        out.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+        Ok(out.into_iter().map(|s| s.id).collect())
+    }
+
+    /// Mark a run that is over, and every run under it, as being deleted — in one commit, before
+    /// the host takes away what they left; [`Engine::forget`] takes each record once that is done.
+    /// Refused when the run or any run under it is still going (the message names it and its
+    /// phase). A marked run is refused by every other operation and left out of a list unless it
+    /// asks for them; marking one again answers the same runs, for a deletion that did not finish
+    /// to go on. `value`: `{run, runs}`, children before their parents.
+    pub async fn mark_deleted(&self, run: &str, by: Actor) -> Result<Outcome> {
+        let order = self.with_descendants(run).await?;
+        transact!(self, by.clone(), |t| {
+            t.deleting = true;
+            for id in &order {
+                t.load(id).await?;
+            }
+            for id in &order {
+                let rec = t.get(id);
+                if rec.is_active() {
+                    let phase = rec.phase();
+                    let reason = phase.reason.as_deref().map(|r| format!(", {r}")).unwrap_or_default();
+                    let whose = if id == run { String::new() } else { format!(" (under run {run})") };
+                    return invalid(format!(
+                        "run {id}{whose} is active (phase: {}{reason}): a run is deleted once it is over",
+                        phase.state
+                    ));
+                }
+            }
+            for id in &order {
+                self.authorize(&Op::DeleteRun, &by, Some(t.get(id)))?;
+            }
+            let at = t.fx.now;
+            for id in &order {
+                let mut m = t.m(id);
+                if m.rec.deleting.is_none() {
+                    m.rec.deleting = Some(DeleteRec { by: by.clone(), at });
+                    let detail = if id == run { Value::Null } else { json!({"with": run}) };
+                    m.log("delete", None, None, detail);
+                }
+            }
+            Ok(json!({"run": run, "runs": order}))
+        })
+    }
+
+    /// Take away the record and history of a run being deleted ([`Engine::mark_deleted`]), once
+    /// what it left is gone: through [`RunStore::delete`]. Its child runs go first: one still
+    /// there is refused. Event `run.deleted`. `value`: `{run}`.
+    pub async fn forget(&self, run: &str) -> Result<Outcome> {
+        let rec = self.record(run).await?;
+        if rec.deleting.is_none() {
+            return invalid(format!("run {run} is not being deleted"));
+        }
+        let left = self.children(run).await?;
+        if !left.is_empty() {
+            return invalid(format!("run {run} still has child runs: {}", left.join(", ")));
+        }
+        self.store.delete(run, rec.rev).await?;
+        let event = super::host::Event {
+            kind: "run.deleted".into(),
+            run: run.to_string(),
+            at: self.clock.now_ms(),
+            station: None,
+            task: None,
+            data: Value::Null,
+        };
+        Ok(Outcome { value: json!({"run": run}), events: vec![event], ..Default::default() })
     }
 
     /// Pause a run (xops-03 §3): what is in hand runs to its end and is recorded, and its

@@ -45,6 +45,7 @@ async fn eventually<T>(what: &str, mut f: impl AsyncFnMut() -> Option<T>) -> T {
 }
 
 struct Done {
+    rn: Arc<Runner>,
     engine: Arc<Engine>,
     root: PathBuf,
     archive: PathBuf,
@@ -104,7 +105,7 @@ async fn archived_run() -> Done {
         engine.record(&run).await.ok()?.archive.is_some().then_some(a)
     })
     .await;
-    Done { engine, root, archive, run, _keep: vec![packs_dir, data, project] }
+    Done { rn, engine, root, archive, run, _keep: vec![packs_dir, data, project] }
 }
 
 async fn report(d: &Done) -> harnix_flow::archive::ArchiveReport {
@@ -194,4 +195,24 @@ async fn an_archive_from_before_the_listing_is_unlisted_but_its_digests_are_stil
     std::fs::write(d.archive.join("report.md"), "changed").unwrap();
     let r = verify(&d.archive, None);
     assert!(!r.ok && r.unlisted && r.evidence.len() == 1 && r.evidence[0].by == "check write/deliverables", "{r:?}");
+}
+
+/// Deleting an archived run takes its own directory away — the archive holds what it delivered —
+/// and leaves the archive, and the rest of the bundle's data directory, as they are.
+#[tokio::test]
+async fn deleting_an_archived_run_takes_its_own_directory_and_leaves_its_archive() {
+    let d = archived_run().await;
+    let run_dir = d.root.join("work/runs").join(d.run.replace('.', "-"));
+    assert!(run_dir.join("_run/archived.json").is_file());
+    let before = std::fs::read(d.archive.join("record.json")).unwrap();
+    let deleted = d.rn.delete_run(&d.run, Actor::device("d")).await.unwrap().runs.remove(0);
+    assert!(deleted.deleted, "{deleted:?}");
+    let whats = |items: &[runner::Item]| items.iter().map(|i| i.what.clone()).collect::<Vec<_>>();
+    assert_eq!(whats(&deleted.removed), ["sessions", "process_dir", "run_dir", "record", "history"], "{deleted:?}");
+    assert_eq!(whats(&deleted.kept), ["archive"], "{deleted:?}");
+    assert_eq!(deleted.kept[0].path.as_deref().map(Path::new), Some(d.archive.as_path()));
+    assert!(!run_dir.exists());
+    assert_eq!(std::fs::read(d.archive.join("record.json")).unwrap(), before, "the archive is untouched");
+    assert!(d.archive.join("report.md").is_file());
+    assert!(matches!(d.engine.get(&d.run).await, Err(FlowError::NotFound(_))));
 }

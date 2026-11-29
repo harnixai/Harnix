@@ -21,6 +21,7 @@
 //! hooks.rs     webhooks: queues, retries, signatures; the transport a host may replace
 //! project.rs   a run's output directory and process directory in its project; starting a run
 //! worktree.rs  a run in a worktree of its project: made at start, merged, kept or discarded after
+//! delete.rs    deleting a run that is over, with what it left: sessions, directories, worktree
 //! git.rs       the git command line worktree.rs works through
 //! trust.rs     a project's own packs: whether the project is trusted, as the host says
 //! tools.rs     the flow's three tools: flow_state, flow_submit, flow_propose
@@ -39,6 +40,7 @@ mod approvals;
 mod archive;
 mod checks;
 pub(crate) mod commands;
+mod delete;
 mod dispatch;
 #[cfg(feature = "script")]
 mod doctor;
@@ -85,6 +87,7 @@ pub use host::{
     AgentTask, AgentTaskStatus, Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId, SessionInfo,
     ToolSpec, TurnEnd, Watch,
 };
+pub use delete::{Deleted, DeletedRun, Item};
 pub use hooks::{HookTransport, QUEUE_KEPT, TIMEOUT as HOOK_TIMEOUT};
 pub use state::{Binding, TaskKey};
 pub use testing::{ScriptedHost, Turn};
@@ -304,6 +307,19 @@ impl Runner {
         worktree::end(&self.engine, run, how, by).await
     }
 
+    /// Delete a run that is over, and every run under it (children first): refused while any of
+    /// them is still going. Each is marked first, then what it left is taken away — its sessions
+    /// (`SessionHost::run_deleted`), its process directory, its own directory in the project's
+    /// directory of artifacts, its own directory when it had no project, its worktree and branch
+    /// unless they hold work not merged into the project's `HEAD` — and its record last. Output
+    /// directories are kept, but a run's own directory once the run is archived; archives are
+    /// never touched. Not while the bundle's data directory is being written. What could not be
+    /// taken away leaves the run marked, said in `failed`; deleting it again goes on from there.
+    /// The host is told the runs changed.
+    pub async fn delete_run(self: &Arc<Self>, run: &str, by: Actor) -> crate::Result<Deleted> {
+        delete::delete(self, run, by).await
+    }
+
     /// Open the run's main session if it has none (or the one it had is gone), and watch it.
     pub async fn ensure_main(self: &Arc<Self>, run: &str) -> Result<SessionId, String> {
         main::ensure_main(self, run).await
@@ -425,13 +441,18 @@ impl Runner {
         for run in &runs {
             if let Ok(rec) = self.engine.record(run).await {
                 self.state.prune_bindings(run, |b| state::binding_current(&rec, b));
-                if substantive {
+                // A run being deleted has its process directory taken away, not written again.
+                if substantive && rec.deleting.is_none() {
                     // Archiving writes into the bundle's data directory, as its commands do: one
                     // at a time (`commands::data_lock`).
                     let _held = match rec.data_dir.as_deref() {
                         Some(d) if rec.def.bundle.is_some() => Some(commands::data_lock(std::path::Path::new(d)).lock_owned().await),
                         _ => None,
                     };
+                    // Marked while the lock was waited for: a deletion takes it away, not this.
+                    if _held.is_some() && !self.engine.record(run).await.is_ok_and(|r| r.deleting.is_none()) {
+                        continue;
+                    }
                     if let Some(a) = project::project_run(&self.engine, &rec) {
                         // Not applied: no one is told of it, and applying would judge the run again.
                         if let Err(e) = self.engine.note_archive(run, a).await {

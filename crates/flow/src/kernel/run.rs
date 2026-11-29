@@ -891,6 +891,18 @@ pub struct RunRecord {
     /// first (`Engine::propose`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proposals: Vec<ProposalRec>,
+    /// Set once someone asked for the run to be deleted (`Engine::mark_deleted`): what it left is
+    /// being taken away, and nothing else is done with it; the record goes last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleting: Option<DeleteRec>,
+}
+
+/// Who asked for a run to be deleted, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DeleteRec {
+    pub by: Actor,
+    pub at: u64,
 }
 
 /// How a run's flow was chosen.
@@ -1363,7 +1375,17 @@ impl RunRecord {
             trigger: self.trigger.clone(),
             shown_in: self.shown_in.clone(),
             worktree: self.worktree.clone(),
+            deleting: self.deleting.is_some(),
+            sessions: self.sessions(),
         }
+    }
+
+    /// [`RunSummary::sessions`].
+    pub fn sessions(&self) -> Vec<String> {
+        let keyed = self.session_keys.values().map(|b| b.id.as_str());
+        let tasks = self.stations.values().flat_map(|s| &s.tasks).filter_map(|t| t.session.as_deref());
+        let all: std::collections::BTreeSet<&str> = keyed.chain(tasks).filter(|s| !s.is_empty()).collect();
+        all.into_iter().map(String::from).collect()
     }
 }
 
@@ -1507,6 +1529,15 @@ pub struct RunSummary {
     /// Its worktree, branch and what became of them (`RunRecord::worktree`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeRec>,
+    /// Being deleted (`RunRecord::deleting`): what it left is being taken away. A list leaves it
+    /// out unless asked ([`RunQuery::deleting`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleting: bool,
+    /// The sessions its record names, sorted: those its session keys are bound to (its main
+    /// session among them) and each task's. What a ledger of turns and tasks is read by for the
+    /// run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
 }
 
 /// Which runs to list. Every field set must match.
@@ -1521,6 +1552,12 @@ pub struct RunQuery {
     pub parent: Option<String>,
     /// Runs of this project (`project_root`, as the run was given it; a trailing `/` aside).
     pub project: Option<String>,
+    /// Runs that ended before this instant (epoch ms): finished or cancelled earlier. A run that
+    /// has not ended does not match.
+    pub ended_before: Option<u64>,
+    /// Runs being deleted, instead of the others: a list leaves them out unless this says so —
+    /// for a host taking up a deletion that did not finish.
+    pub deleting: bool,
     /// The newest `limit` runs.
     pub limit: Option<usize>,
 }
@@ -1539,6 +1576,10 @@ impl RunQuery {
                     .as_deref()
                     .is_some_and(|r| same_root(r, p))
             })
+            && self
+                .ended_before
+                .is_none_or(|t| s.finished_at.is_some_and(|f| f < t))
+            && self.deleting == s.deleting
     }
 
     /// Filter, order newest first, and cut to `limit` — what a store returns.

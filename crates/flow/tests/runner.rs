@@ -466,3 +466,110 @@ async fn a_run_with_no_place_of_its_own_makes_no_directory_where_the_process_wor
     assert!(Path::new(&dir).is_relative(), "{dir}");
     assert!(!std::env::current_dir().unwrap().join(&dir).exists(), "{dir} made where the process works");
 }
+
+/// The main session's id, once the runner opened it.
+async fn main_of(engine: &Engine, run: &str) -> String {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(s) = engine.record(run).await.unwrap().main_session() {
+                return s.to_string();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the main session was opened")
+}
+
+fn whats(items: &[runner::Item]) -> Vec<&str> {
+    items.iter().map(|i| i.what.as_str()).collect()
+}
+
+/// A task that is over is deleted with what it left but its deliverables. A step that fails —
+/// its process directory cannot be removed — leaves the run marked and says so; deleting it again
+/// goes on from there.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_deletion_that_fails_half_way_goes_on_when_asked_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    let plain = MemPacks::new().flow("name: plain\nstations: [{id: a, exit: [{kind: confirm}]}]");
+    let (rn, engine) = runner(host.clone(), Some(plain), data.path());
+    rn.start().await;
+    let run = start(&rn, "plain", Some(project.path())).await;
+    let main = main_of(&engine, &run).await;
+
+    // Still going: refused, nothing done.
+    let e = rn.delete_run(&run, Actor::device("d")).await.unwrap_err();
+    assert!(e.to_string().contains("is active"), "{e}");
+    assert!(host.deleted().is_empty());
+
+    rn.settle(engine.cancel(&run, "not needed", Actor::device("d")).await).await.unwrap();
+    let rec = engine.record(&run).await.unwrap();
+    let runs = project.path().join(".harnix/runs");
+    let process = runs.join(&run);
+    let output = std::path::PathBuf::from(rec.output_dir.clone().unwrap());
+    assert!(process.join("task.json").is_file() && output.is_dir());
+
+    std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let first = rn.delete_run(&run, Actor::device("d")).await.unwrap();
+    std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(first.runs.len(), 1);
+    let d = &first.runs[0];
+    assert_eq!((d.run.as_str(), d.deleted), (run.as_str(), false));
+    assert_eq!(whats(&d.removed), ["sessions"]);
+    assert_eq!(whats(&d.failed), ["process_dir"]);
+    assert_eq!(whats(&d.kept), ["output_dir"]);
+    assert_eq!(host.deleted(), [(run.clone(), vec![main.clone()])]);
+    // Marked: out of the list, still read, nothing else done with it.
+    assert!(engine.list(RunQuery::default()).await.unwrap().is_empty());
+    assert!(engine.record(&run).await.unwrap().deleting.is_some());
+
+    let mut events = rn.events();
+    let again = rn.delete_run(&run, Actor::device("d")).await.unwrap();
+    let d = &again.runs[0];
+    assert!(d.deleted && d.failed.is_empty(), "{d:?}");
+    assert_eq!(whats(&d.removed), ["sessions", "process_dir", "record", "history"]);
+    assert_eq!(d.kept[0].path.as_deref(), Some(output.to_str().unwrap()));
+    assert_eq!(d.kept[0].why.as_deref(), Some("deliverables are kept"));
+    assert!(!process.exists() && output.is_dir(), "the deliverables stay in the project");
+    assert!(matches!(engine.get(&run).await, Err(FlowError::NotFound(_))));
+    assert_eq!(events.recv().await.unwrap().kind, "run.deleted");
+    let v = serde_json::to_value(&again).unwrap();
+    assert_eq!(v["runs"][0]["removed"][1], json!({"what": "process_dir", "path": process.to_string_lossy()}));
+}
+
+/// A run of no project works in a directory of its own: taken away with it, unless its
+/// deliverables are in there.
+#[tokio::test(start_paused = true)]
+async fn a_run_of_no_projects_own_directory_goes_unless_it_holds_its_deliverables() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    let plain = MemPacks::new().flow("name: plain\nstations: [{id: a, exit: [{kind: confirm}]}]");
+    let (rn, engine) = runner(host.clone(), Some(plain), data.path());
+    rn.start().await;
+    let by = || Actor::device("d");
+
+    let empty = start(&rn, "plain", None).await;
+    main_of(&engine, &empty).await;
+    rn.settle(engine.cancel(&empty, "x", by()).await).await.unwrap();
+    let ws = engine.workspace(&empty).unwrap();
+    assert!(ws.join(".harnix/runs").join(&empty).is_dir());
+    let d = rn.delete_run(&empty, by()).await.unwrap().runs.remove(0);
+    assert!(d.deleted, "{d:?}");
+    assert_eq!(whats(&d.removed), ["sessions", "process_dir", "workspace", "record", "history"]);
+    assert!(d.kept.is_empty() && !ws.exists());
+
+    let full = start(&rn, "plain", None).await;
+    main_of(&engine, &full).await;
+    rn.settle(engine.cancel(&full, "x", by()).await).await.unwrap();
+    let out = std::path::PathBuf::from(engine.record(&full).await.unwrap().output_dir.unwrap());
+    std::fs::write(out.join("report.md"), "done\n").unwrap();
+    let d = rn.delete_run(&full, by()).await.unwrap().runs.remove(0);
+    assert!(d.deleted, "{d:?}");
+    assert_eq!(whats(&d.kept), ["workspace", "output_dir"]);
+    assert!(d.kept[0].why.as_deref().unwrap().contains("deliverables"));
+    assert!(out.join("report.md").is_file());
+}

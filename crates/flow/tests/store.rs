@@ -44,6 +44,7 @@ fn record(id: &str, flow: &str, subject: &str, rev: u64, at: u64) -> RunRecord {
         routed: None,
         switched: vec![],
         proposals: vec![],
+        deleting: None,
         def,
     }
 }
@@ -125,6 +126,7 @@ async fn contract(s: &dyn RunStore) {
     let mut a4 = a2.clone();
     a4.rev = 3;
     a4.status = RunStatus::Finished;
+    a4.finished_at = Some(25);
     s.commit(&ChangeSet {
         records: vec![(b.clone(), None), (a4, Some(2))],
         history: vec![hist("demo-2", 1, "create"), hist("demo-1", 3, "finish")],
@@ -168,6 +170,38 @@ async fn contract(s: &dyn RunStore) {
         ..Default::default()
     };
     assert_eq!(ids(s.list(&q).await.unwrap()), ["other-1"]);
+    // Ended before an instant: a run still going never matches.
+    let ended = |t| RunQuery { ended_before: Some(t), ..Default::default() };
+    assert_eq!(ids(s.list(&ended(26)).await.unwrap()), ["demo-1"]);
+    assert!(s.list(&ended(25)).await.unwrap().is_empty());
+    // Nothing is being deleted: asking for those lists none.
+    let deleting = RunQuery { deleting: true, ..Default::default() };
+    assert!(s.list(&deleting).await.unwrap().is_empty());
+
+    // One marked as being deleted is listed only when asked for.
+    let mut marked = s.load("demo-2").await.unwrap().unwrap();
+    marked.rev = 2;
+    marked.deleting = Some(DeleteRec { by: Actor::new("user", "u"), at: 40 });
+    s.commit(&ChangeSet { records: vec![(marked, Some(1))], history: vec![hist("demo-2", 2, "delete")] })
+        .await
+        .unwrap();
+    assert_eq!(ids(s.list(&RunQuery::default()).await.unwrap()), ["other-1", "demo-1"]);
+    let listed = s.list(&deleting).await.unwrap();
+    assert_eq!((listed.len(), listed[0].id.as_str(), listed[0].deleting), (1, "demo-2", true));
+
+    // delete: only at the stored rev; a run not there conflicts; record and history both go.
+    let stale = s.delete("demo-2", 1).await;
+    assert!(matches!(stale, Err(StoreError::Conflict(_))), "{stale:?}");
+    assert!(s.load("demo-2").await.unwrap().is_some());
+    s.delete("demo-2", 2).await.unwrap();
+    assert_eq!(s.load("demo-2").await.unwrap(), None);
+    assert!(s.history("demo-2").await.unwrap().is_empty());
+    assert!(s.list(&deleting).await.unwrap().is_empty());
+    assert_eq!(ids(s.list(&RunQuery::default()).await.unwrap()), ["other-1", "demo-1"]);
+    let gone = s.delete("demo-2", 2).await;
+    assert!(matches!(gone, Err(StoreError::Conflict(_))), "{gone:?}");
+    // Its id is not handed out again.
+    assert_eq!(s.alloc_id("demo").await.unwrap(), "demo-3");
 }
 
 #[tokio::test]
@@ -213,7 +247,11 @@ async fn file_store_meets_the_contract() {
     contract(&FileStore::new(dir.path().join("runs"))).await;
     // and a second store on the same directory sees the same thing
     let again = FileStore::new(dir.path().join("runs"));
-    assert_eq!(again.alloc_id("demo").await.unwrap(), "demo-3");
+    assert_eq!(again.alloc_id("demo").await.unwrap(), "demo-4");
+    // The deleted run's files are gone from the directory.
+    assert!(!dir.path().join("runs/demo-2.json").exists());
+    assert!(!dir.path().join("runs/demo-2.history.jsonl").exists());
+    assert!(again.load("demo-2").await.unwrap().is_none());
     assert_eq!(
         again.load("demo-1").await.unwrap().unwrap().status,
         RunStatus::Finished
@@ -262,6 +300,15 @@ async fn engine_on_a_file_store() {
         eng.get(&j.run).await.unwrap().record.status,
         RunStatus::Finished
     );
+    // Deleted: marked, then forgotten; its files go and its id stays taken.
+    eng.mark_deleted(&j.run, common::me()).await.unwrap();
+    assert!(eng.list(RunQuery::default()).await.unwrap().is_empty());
+    let o = eng.forget(&j.run).await.unwrap();
+    assert!(common::has(&o, "run.deleted"), "{:?}", common::kinds(&o));
+    assert!(!dir.path().join(format!("{}.json", j.run)).exists());
+    assert!(!dir.path().join(format!("{}.history.jsonl", j.run)).exists());
+    assert!(matches!(eng.get(&j.run).await, Err(FlowError::NotFound(_))));
+    assert_eq!(eng.store().alloc_id("seq").await.unwrap(), "seq-2");
 }
 
 #[tokio::test]

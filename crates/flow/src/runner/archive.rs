@@ -26,6 +26,12 @@ use super::project::{claim, local_date};
 /// What the process directory keeps once the run is archived.
 const ARCHIVED: &str = "archived.json";
 
+/// Where the run whose process directory is `process` was archived, as that directory notes it.
+pub(crate) fn archived_to(process: &Path) -> Option<PathBuf> {
+    let note: Value = serde_json::from_str(&std::fs::read_to_string(process.join(ARCHIVED)).ok()?).ok()?;
+    note.get("to").and_then(Value::as_str).map(PathBuf::from)
+}
+
 /// Archive `rec` if it is a bundle's (or says `archive:`), is over as its flow wants, and was not
 /// archived yet; `process` is its process directory. What the ledger is to record of it is
 /// returned: the caller commits it, this is not async.

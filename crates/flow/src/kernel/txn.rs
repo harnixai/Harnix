@@ -81,6 +81,8 @@ pub(crate) struct Txn<'e> {
     pub by: Actor,
     slots: BTreeMap<String, Slot>,
     pub fx: Fx,
+    /// Whether a run being deleted may be loaded: only marking runs deleted does.
+    pub deleting: bool,
 }
 
 impl<'e> Txn<'e> {
@@ -99,6 +101,7 @@ impl<'e> Txn<'e> {
                 cross: VecDeque::new(),
                 keyed: None,
             },
+            deleting: false,
         }
     }
 
@@ -123,6 +126,10 @@ impl<'e> Txn<'e> {
             .load(id)
             .await?
             .ok_or_else(|| FlowError::NotFound(format!("run {id}")))?;
+        // A run being deleted is done with: nothing more happens to it.
+        if rec.deleting.is_some() && !self.deleting {
+            return Err(FlowError::Invalid(format!("run {id} is being deleted")));
+        }
         self.slots.insert(
             id.to_string(),
             Slot {
@@ -419,6 +426,7 @@ pub(crate) fn new_record(
         routed: None,
         switched: vec![],
         proposals: vec![],
+        deleting: None,
         def,
     }
 }
