@@ -98,8 +98,8 @@ fn transport_does_not_know_what_a_session_is() {
             "harnix-instance",
             "harnix-module",
             "harnix-assembly",
-            "daemon",
-            "base",
+            "agixd",
+            "agix-base",
         ],
         "it carries channel semantics and nothing about what they contain",
     );
@@ -118,7 +118,7 @@ fn authorization_does_not_know_what_a_frame_looks_like() {
             "harnix-transport",
             "harnix-hub",
             "harnix-instance",
-            "daemon",
+            "agixd",
         ],
         "it sees an authenticated subject and a method name, and nothing else",
     );
@@ -145,7 +145,7 @@ fn the_hub_does_not_know_about_connections() {
     // (`harnix_engine_link::ops::codes`).
     assert_ignorant_of(
         "hub",
-        &["daemon"],
+        &["agixd"],
         "an instance is an `EngineLink` to the hub, whichever carrier is behind it",
     );
 }
@@ -266,7 +266,7 @@ fn the_flow_extension_uses_only_the_extension_interface() {
             );
         }
         assert!(
-            !["daemon", "base", "scene", "runtime", "model", "history", "telemetry", "axum"]
+            !["agixd", "agix-base", "agix-scene", "agix-runtime", "agix-model", "agix-history", "agix-telemetry", "axum"]
                 .contains(&name.as_str()),
             "`flow` depends on `{name}`; it reaches the engine through `harnix-engine-api` alone"
         );
@@ -358,7 +358,7 @@ fn the_client_knows_only_the_contract() {
             "`client` depends on `{name}`; it may know the contract and nothing of the server"
         );
         assert!(
-            !["daemon", "base", "runtime", "axum", "hyper", "reqwest"].contains(&name.as_str()),
+            !["agixd", "agix-base", "agix-runtime", "axum", "hyper", "reqwest"].contains(&name.as_str()),
             "`client` depends on `{name}`; it is meant to cost its users almost nothing"
         );
     }
@@ -596,7 +596,7 @@ fn the_wasm_runtime_depends_on_no_harnix_crate_and_nothing_of_agix() {
             "`wasm` depends on `{name}`; it is a leaf the host plugs services into"
         );
         assert!(
-            !["daemon", "base", "model", "history", "scene", "telemetry", "runtime", "plugin"]
+            !["agixd", "agix-base", "agix-model", "agix-history", "agix-scene", "agix-telemetry", "agix-runtime", "agix-packages"]
                 .contains(&name.as_str()),
             "`wasm` depends on `{name}`; a package's VM knows nothing of the engine"
         );
@@ -614,7 +614,13 @@ fn normal_dependencies(crate_dir: &str) -> std::collections::BTreeMap<String, bo
 }
 
 /// Agix's crates, by the names Harnix's crates know them by.
-const AGIX: &[&str] = &["agix", "daemon", "base", "model", "history", "scene", "telemetry", "runtime", "plugin"];
+const AGIX: &[&str] = &["agix", "agixd", "agix-base", "agix-model", "agix-history", "agix-scene", "agix-telemetry", "agix-runtime", "agix-packages"];
+
+/// Whether a dependency is one of Agix's crates: since Agix 0.4.4 they are published as `agix`,
+/// `agixd` and `agix-*`, so a crate Agix adds later is caught too.
+fn is_agix(name: &str) -> bool {
+    AGIX.contains(&name) || name.starts_with("agix-")
+}
 
 /// Extension packages are four layers, and each knows only those below it:
 ///
@@ -1419,7 +1425,7 @@ mod rules {
         assert!(!member_names().iter().all(|n| n != ENGINE), "`{ENGINE}` does not exist (yet)");
         for name in member_names() {
             for (dep, _) in normal(&name) {
-                if AGIX.contains(&dep.as_str()) {
+                if is_agix(&dep) {
                     assert_eq!(name, ENGINE, "`{name}` depends on Agix's `{dep}`; only `{ENGINE}` does");
                 }
             }
@@ -1429,7 +1435,7 @@ mod rules {
     #[test]
     fn l25_only_the_facade_is_named_and_only_the_embedding_file_writes_it() {
         // Declared: the one dependency on Agix is the facade (`l09_engine` bars the rest).
-        let agix: Vec<String> = normal(ENGINE).into_iter().map(|(d, _)| d).filter(|d| AGIX.contains(&d.as_str())).collect();
+        let agix: Vec<String> = normal(ENGINE).into_iter().map(|(d, _)| d).filter(|d| is_agix(d)).collect();
         assert_eq!(agix, ["agix"], "`{ENGINE}` names Agix's crates by the facade alone");
         // Written: `agix::` is `embed.rs`'s alone.
         let mut offenders = Vec::new();
