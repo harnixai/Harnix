@@ -65,6 +65,7 @@ fn what_is_kept_in_the_timeline_is_what_changes_the_process_or_reads_a_sessions_
         "engine.config.set", "engine.config.update", "engine.config.setProvider", "engine.config.reload",
         "engine.project.trust",
         "engine.plugin.call",
+        "engine.exec.run",
         "engine.session.startAgent",
         "metrics.configure", "metrics.clear",
     ]

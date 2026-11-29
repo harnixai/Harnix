@@ -132,7 +132,9 @@ impl Drop for Taken {
 /// answers in milliseconds and the slowest (an install that fetches a package) in seconds, so a
 /// call past this is a daemon that stopped answering or a reader stuck behind a hub that stopped
 /// reading — and from here the two look the same. Either way the caller is told the instance is
-/// unavailable rather than left waiting for good. A turn is the exception ([`LASTS_A_TURN`]).
+/// unavailable rather than left waiting for good. A turn is the exception ([`LASTS_A_TURN`]), and
+/// a call that carries its own time limit — a command run in the sandbox, a plugin's function, an
+/// MCP tool — is waited for as long as it may run (`translate::own_deadline`).
 const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 /// Calls that last as long as the turn they run: no link-level timeout. A turn that ends is
 /// reported on the event stream too, and a link that is lost drains them with the rest.
@@ -463,6 +465,7 @@ impl Wire {
     }
 
     async fn send_call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        let wait = translate::own_deadline(method, &params).map_or(self.call_timeout, |own| own.max(self.call_timeout));
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         lock(&self.pending).insert(id, tx);
@@ -483,14 +486,14 @@ impl Wire {
         if LASTS_A_TURN.contains(&method) {
             return rx.await.unwrap_or_else(|_| Err(self.status.borrow().unavailable()));
         }
-        match tokio::time::timeout(self.call_timeout, rx).await {
+        match tokio::time::timeout(wait, rx).await {
             Ok(reply) => reply.unwrap_or_else(|_| Err(self.status.borrow().unavailable())),
             Err(_) => {
                 lock(&self.pending).remove(&id);
                 tracing::warn!(daemon = %self.label, method, "the daemon did not answer in time");
                 Err(RpcError::new(
                     codes::INSTANCE_UNAVAILABLE,
-                    format!("the instance did not answer `{method}` within {}s", self.call_timeout.as_secs()),
+                    format!("the instance did not answer `{method}` within {}s", wait.as_secs()),
                 ))
             }
         }
@@ -774,6 +777,33 @@ mod tests {
         assert!(unavailable(&answer), "{answer:?}");
         assert!(fake.request().await.is_some(), "the call went out");
         assert!(link.status().borrow().is_ready(), "a slow answer is not a lost link");
+    }
+
+    /// A call that carries its own time limit is waited for past the link's: a command in the
+    /// sandbox may run for half an hour.
+    #[tokio::test]
+    async fn a_call_with_its_own_time_limit_outlasts_the_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let (link, listener, socket) = pair(dir.path(), Duration::from_millis(100)).await;
+        let endpoint = Endpoint::Unix(socket);
+        let (taken, mut fake) = tokio::join!(
+            async { link.take(Connection::open(&endpoint).await.unwrap(), None).await },
+            async {
+                let mut fake = Fake::accept(&listener).await;
+                fake.greet().await;
+                fake
+            }
+        );
+        let _taken = taken.map_err(|r| format!("{r:?}")).unwrap();
+        let call = {
+            let link = link.clone();
+            tokio::spawn(async move { link.ops().passthrough(translate::EXEC_RUN, json!({"argv": ["true"], "timeout_ms": 1})).await })
+        };
+        let (id, method) = fake.request().await.unwrap();
+        assert_eq!(method, translate::EXEC_RUN);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        fake.answer(id, json!({"code": 0})).await;
+        assert_eq!(call.await.unwrap().unwrap(), json!({"code": 0}));
     }
 
     #[tokio::test]

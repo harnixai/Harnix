@@ -1079,6 +1079,7 @@ pub trait Extension: Send + Sync + 'static {
 | `engine.config.read` / `engine.config.write` | 读 / 写引擎设置与 provider；后者含 `engine.config.reload`、`harnix.instances.inheritProviders`、宿主服务 `ProviderKeyStore` 与 `SettingsTiers`（§17.8） | ✔ | | settings、packages（写，可选） |
 | `engine.plugins` | Agix 插件的装、卸、启停、重读；往实例里放 skill | ✔ | | plugins、packages |
 | `engine.functions` | 调 Agix 插件的函数（`engine.plugin.call` / `cancel`）：在一个会话的环境里跑、走它整条工具管线，算宿主的调用（会话要问的视同允许，deny 与 plan 照拦）；每次调用都记进时间线。列出函数（`engine.plugin.functions`）不要它 | ✔ | | packages、flow（命令门禁）、devtools |
+| `engine.exec` | 在引擎的沙箱里跑宿主自己的命令（`engine.exec.run` / `cancel`）：不经模型、不问权限、不进会话，与 `Bash` 同一套沙箱（缺省只读、断网、最小环境；可写的目录、联网、追加的拒读由调用方声明），时限至多 30 分钟；每次运行都记进时间线。只有产品自己在进程内起的引擎有它（引擎的自述 `capabilities` 里有 `host_exec`）；派生或连上的 daemon、扩展进程自己的引擎答没有这个方法 | ✔ | | —（标准装配里谁都没有） |
 | `sessions.observe` | 收到每个会话每一轮结束、每件任务完成时中枢的记录（`ExtensionContext::turns()`，§17.5）：工具名、次数、用量、耗时、模型与 provider、项目路径，**不含说了什么** | ✔ | | metrics、packages（告诉包自己 space 的一轮怎么结束）、devtools |
 | `engine.export` | `engine.session.export`、`harnix.session.import` | ✔ | | harnix-app |
 | `engine.mcp` | 引擎的 MCP 服务器与登录：`engine.mcp.addServer`、`updateServer`、`removeServer`、`setEnabled`（写 `tier` 指的那一层）、`reconnect`、`auth.start / complete / cancel / logout` | ✔ | | settings（可选） |
@@ -1424,6 +1425,7 @@ cookie。一帧最大 16 MiB（`MAX_FRAME_BYTES`），一次上传最大 32 MiB�
 | 　 | `engine.session.stopTask / messageTask / startAgent / dropMessages / editMessage / compact / clear / setModel / setPermissionMode / rename / setGoal / updateGoal` | `engine.control` |
 | 　 | `engine.session.rerunCall {session_id, index, generation?, edits?, provider?, model?}`（录像里的一次调用改了重发，答 `{…, response, diff}`；Agix 的 `session.rerunCall`） | `recordings.rerun`（设备永远不能） |
 | 　 | `engine.plugin.functions`（引擎里各插件的 `[[function]]`） · `engine.plugin.call / cancel`（调一个，§6.3） | 设备、扩展 · `engine.functions`（设备永远不能） |
+| 　 | `engine.exec.run {instance?, argv, cwd, profile?, writable?, network?, env?, deny_read?, stdin?, timeout_ms?, max_output_bytes?, allow_unconfined?, run_id?}`（宿主的命令在引擎的沙箱里跑，答 `{code, signal, stdout, stderr, truncated, timed_out, cancelled, ms, enforcement, unmet}`；Agix 的 `exec.run`，引擎的自述没有 `host_exec` 时答 -32601） · `engine.exec.cancel {instance?, run_id}` | `engine.exec`（设备永远不能） |
 | 　 | `engine.project.status / trust`（项目信任；信任记在引擎的全局设置里，所以扩展的引擎上同它的设置一样拒绝） | `engine.control` |
 | 　 | `engine.schedule.list` · `engine.schedule.delete`（引擎自己的定时：模型建的，按会话、按 UTC；经这里只能读、删，建不了） | `engine.inspect` · `engine.control` |
 | 　 | `engine.session.export` · `engine.config.get / getProvider / explain`（`explain`：一个设置键的值从哪一层来、为什么） · `engine.config.set / setProvider / update / reload` · `engine.plugin.install / uninstall / enable / disable / reload` · `engine.mcp.addServer / updateServer / auth.start / auth.complete / auth.cancel / auth.logout` | `engine.export` · `engine.config.read` · `engine.config.write`（设备永远不能） · `engine.plugins` · `engine.mcp`（设备永远不能；扩展的引擎上同它的设置一样拒绝） |

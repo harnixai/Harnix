@@ -100,6 +100,13 @@ pub const PASSTHROUGH: &[PassthroughRow] = &[
     PassthroughRow::new("engine.plugin.functions", Device(RowScope::Open)),
     PassthroughRow::new("engine.plugin.call", Cap(caps::ENGINE_FUNCTIONS, RowScope::Open)).audited(),
     PassthroughRow::new("engine.plugin.cancel", Cap(caps::ENGINE_FUNCTIONS, RowScope::Open)),
+    // The host's own command run in the engine's sandbox — a gate's tests, a report's `git log` —
+    // with no model, no permission asked and no session: what runs is the caller's to decide, so
+    // it takes the capability, and every run is kept in the timeline. Only an engine in this
+    // process serving its embedder has it (its identity says `host_exec`); another answers that
+    // there is no such method.
+    PassthroughRow::new("engine.exec.run", Cap(caps::ENGINE_EXEC, RowScope::Open)).audited(),
+    PassthroughRow::new("engine.exec.cancel", Cap(caps::ENGINE_EXEC, RowScope::Open)),
     // A project's trust: whether its own hooks, MCP servers, looser settings, agent types and
     // skills are in force (`docs/harnix-app.md` §3). Read and written by an extension holding
     // `engine.control` — a device decides through the projects space's own methods, which say what
@@ -227,7 +234,8 @@ mod tests {
     }
 
     /// The rows an allow of is put in the timeline: the engine's settings and plugins written, a
-    /// project trusted, and a sub-agent started by the host — never a read.
+    /// project trusted, a sub-agent started, a function called and a command run by the host —
+    /// never a read.
     #[test]
     fn only_what_changes_settings_plugins_or_trust_is_audited() {
         let audited: BTreeSet<_> = PASSTHROUGH.iter().filter(|r| r.audited).map(|r| r.name).collect();
@@ -242,6 +250,7 @@ mod tests {
             "engine.plugin.disable",
             "engine.plugin.reload",
             "engine.plugin.call",
+            "engine.exec.run",
             "engine.project.trust",
             "engine.session.startAgent",
         ]

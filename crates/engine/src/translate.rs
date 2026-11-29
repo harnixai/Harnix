@@ -58,6 +58,32 @@ pub const COMMANDS_LIST: &str = "commands.list";
 pub const CONFIG_GET_PROVIDER: &str = "config.getProvider";
 pub const PROJECT_STATUS: &str = "project.status";
 pub const PLUGIN_LIST: &str = "plugin.list";
+pub const PLUGIN_CALL: &str = "plugin.call";
+pub const MCP_CALL_TOOL: &str = "mcp.callTool";
+pub const EXEC_RUN: &str = "exec.run";
+
+/// What an engine says (`daemon.ping`'s `capabilities`) when the host may run its own commands in
+/// its sandbox (`exec.run` / `exec.cancel`): only an engine in this process, on the connection it
+/// serves its embedder, and only when it was started so. Not required of a link — a spawned or
+/// attached daemon never has it — so whoever needs it reads it in the engine's identity.
+pub const HOST_EXEC: &str = "host_exec";
+
+/// The calls that carry their own time limit (`timeout_ms`), with the engine's default and the
+/// most it takes: a link waits for their reply as long as the call may run, and a little more.
+const OWN_TIMEOUTS: &[(&str, u64, u64)] = &[(EXEC_RUN, 60_000, 1_800_000), (PLUGIN_CALL, 120_000, 600_000), (MCP_CALL_TOOL, 120_000, 600_000)];
+
+/// What a call that times itself is given past its own limit: the reply's way back, and a call
+/// that is stopped at its limit finishing.
+const OWN_TIMEOUT_MARGIN: u64 = 30_000;
+
+/// How long a reply to `method` with `params` may take when the call carries its own time limit:
+/// its `timeout_ms` (the engine's default when it gives none, at most the engine's most) and a
+/// margin. `None` for a call that does not.
+pub(crate) fn own_deadline(method: &str, params: &Value) -> Option<std::time::Duration> {
+    let (_, default, most) = OWN_TIMEOUTS.iter().find(|(name, ..)| *name == method)?;
+    let asked = params.get("timeout_ms").and_then(Value::as_u64).unwrap_or(*default);
+    Some(std::time::Duration::from_millis(asked.min(*most) + OWN_TIMEOUT_MARGIN))
+}
 
 /// What a daemon must say it has (`daemon.ping`'s `capabilities`) for a link to take it: the
 /// tools and hooks a connection registers, a session's own `attended`, `skill_dirs` and settings
@@ -1926,6 +1952,19 @@ mod tests {
         assert_eq!(answer(Err(ToolError::Failed("f".into())))["result"], json!({"content": "f", "is_error": true}));
         assert_eq!(answer(Err(ToolError::Cancelled))["error"], json!({"message": "cancelled"}));
         assert_eq!(answer(Err(ToolError::NotFound("gone".into())))["error"], json!({"message": "gone"}));
+    }
+
+    /// A call that times itself is waited for as long as it asked, at most the engine's most, and
+    /// a margin; one that gives no limit, the engine's default.
+    #[test]
+    fn a_call_that_times_itself_is_waited_for_its_own_limit() {
+        use std::time::Duration;
+        assert_eq!(own_deadline(EXEC_RUN, &json!({"timeout_ms": 1_500_000})), Some(Duration::from_millis(1_530_000)));
+        assert_eq!(own_deadline(EXEC_RUN, &json!({})), Some(Duration::from_millis(90_000)));
+        assert_eq!(own_deadline(PLUGIN_CALL, &json!({"timeout_ms": 9_000_000})), Some(Duration::from_millis(630_000)));
+        assert_eq!(own_deadline(MCP_CALL_TOOL, &json!({"timeout_ms": "soon"})), Some(Duration::from_millis(150_000)));
+        assert_eq!(own_deadline(SESSION_GET, &json!({"timeout_ms": 1})), None);
+        assert!(!REQUIRED_CAPABILITIES.contains(&HOST_EXEC), "a spawned or attached daemon never has it");
     }
 
     #[test]

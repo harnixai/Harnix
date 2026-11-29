@@ -111,6 +111,9 @@ pub mod caps {
     /// Call the functions of the engine's plugins (`[[function]]`): each runs in a session's
     /// environment, through its whole tool pipeline, as the host's call.
     pub const ENGINE_FUNCTIONS: Capability = Capability::new("engine.functions");
+    /// Run the host's own commands in the engine's sandbox (`engine.exec.run`): no model, no
+    /// permission asked, no session. Only an engine built into this process can.
+    pub const ENGINE_EXEC: Capability = Capability::new("engine.exec");
     /// Export a session, and import a bundle as new sessions.
     pub const ENGINE_EXPORT: Capability = Capability::new("engine.export");
     pub const ENGINE_MCP: Capability = Capability::new("engine.mcp");
@@ -144,6 +147,8 @@ pub mod caps {
         CapabilitySpec::new("engine.config.write", "写引擎设置与 provider，重读设置，交给继承它的实例"),
         CapabilitySpec::new("engine.plugins", "装、卸、启停、重读 Agix 插件"),
         CapabilitySpec::new("engine.functions", "调 Agix 插件的函数：在一个会话的环境里跑，走它整条工具管线，算宿主的调用"),
+        CapabilitySpec::new("engine.exec", "在引擎的沙箱里跑宿主自己的命令：不经模型、不问权限、不进会话；只读、不联网是缺省，可写的目录与联网由调用方声明")
+            .native_only(),
         CapabilitySpec::new("engine.export", "导出、导入会话"),
         CapabilitySpec::new("engine.mcp", "给引擎加、改 MCP 服务器，登录远端的"),
         CapabilitySpec::new("recordings.read", "读模型调用录像与用量"),
@@ -180,6 +185,7 @@ mod tests {
             caps::ENGINE_CONFIG_WRITE,
             caps::ENGINE_PLUGINS,
             caps::ENGINE_FUNCTIONS,
+            caps::ENGINE_EXEC,
             caps::ENGINE_EXPORT,
             caps::ENGINE_MCP,
             caps::RECORDINGS_READ,

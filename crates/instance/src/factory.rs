@@ -174,6 +174,8 @@ impl Factory {
         let mut config = EngineConfig::from_profile(&profile, &data_root).named(&self.names);
         config.keys = self.keys.clone().map(|keys| keys as Arc<dyn harnix_engine::KeyLookup>);
         config.plugins = harnix_engine::write_agent_packages(&data_root, contrib.agent_packages())?;
+        // The product's own engine runs the product's commands too (`engine.exec.*`).
+        config.host_exec = true;
         let engine = Engine::start(config).await?;
         let facts = Facts::from(&engine);
         let here = InProcessEngine::start(engine, id, host).await?;
