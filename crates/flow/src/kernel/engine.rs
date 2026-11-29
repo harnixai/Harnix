@@ -207,6 +207,18 @@ pub(crate) async fn back_off(tries: usize) {
     }
 }
 
+/// A decision only a person makes — confirming, forcing, releasing a station — refused to anyone
+/// else, whatever the host's [`Authorizer`] would allow: a model that may call it would pass its
+/// own work. Who among the people may is still the host's (`who`, [`Op`]).
+fn person_only(by: &Actor, what: &str) -> Result<()> {
+    if by.is_person() {
+        return Ok(());
+    }
+    Err(FlowError::Denied(format!(
+        "{by} is not a person: only a person {what} — ask the user to do it"
+    )))
+}
+
 fn invalid<T>(m: impl Into<String>) -> Result<T> {
     Err(FlowError::Invalid(m.into()))
 }
@@ -1732,7 +1744,9 @@ impl Engine {
 
     // ── stations ─────────────────────────────────────────────────────────────
 
-    /// Confirm (`pass`) or reject a station with a `confirm` exit, once its tasks are in.
+    /// Confirm (`pass`) or reject a station with a `confirm` exit, once its tasks are in. A
+    /// person's alone ([`Actor::is_person`]); a confirmation `via: mcp` is the approval system's
+    /// ([`Engine::approval_decided`]), and no one's vote here counts for it.
     pub async fn confirm(
         &self,
         run: &str,
@@ -1741,16 +1755,21 @@ impl Engine {
         reason: Option<&str>,
         by: Actor,
     ) -> Result<Outcome> {
+        person_only(&by, "confirms or rejects a station")?;
         transact!(self, by.clone(), |t| {
             t.load(run).await?;
             let rec = t.get(run);
             let (def, st) = open_station(rec, station)?;
             let sdef = def.station(station).cloned();
-            if !sdef
-                .as_ref()
-                .is_some_and(|s| s.exit.iter().any(|e| matches!(e, ExitCond::Confirm { .. })))
-            {
+            let confirms: Vec<&ExitCond> =
+                sdef.iter().flat_map(|s| s.exit.iter()).filter(|e| matches!(e, ExitCond::Confirm { .. })).collect();
+            if confirms.is_empty() {
                 return invalid(format!("station {station} has no confirm exit"));
+            }
+            if confirms.iter().all(|e| matches!(e, ExitCond::Confirm { via: Some(super::def::ConfirmVia::Mcp), .. })) {
+                return Err(FlowError::Denied(format!(
+                    "station {station} is confirmed in an outside approval system (via: mcp), not here"
+                )));
             }
             if !matches!(st.status, StationStatus::Working | StationStatus::Unmet)
                 || !st.tasks_settled()
@@ -1797,7 +1816,7 @@ impl Engine {
     }
 
     /// Pass a station whose conditions are not met. A reason is required; the conditions
-    /// not met at the time are recorded with it.
+    /// not met at the time are recorded with it. A person's alone ([`Actor::is_person`]).
     pub async fn force(
         &self,
         run: &str,
@@ -1805,6 +1824,7 @@ impl Engine {
         reason: &str,
         by: Actor,
     ) -> Result<Outcome> {
+        person_only(&by, "forces a station")?;
         transact!(self, by.clone(), |t| {
             if reason.trim().is_empty() {
                 return invalid("forcing a station needs a reason");
@@ -1916,8 +1936,9 @@ impl Engine {
         })
     }
 
-    /// Release a held station: its tasks are dispatched.
+    /// Release a held station: its tasks are dispatched. A person's alone ([`Actor::is_person`]).
     pub async fn release(&self, run: &str, station: &str, by: Actor) -> Result<Outcome> {
+        person_only(&by, "releases a station")?;
         transact!(self, by.clone(), |t| {
             t.load(run).await?;
             let rec = t.get(run);

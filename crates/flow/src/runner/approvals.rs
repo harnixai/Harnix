@@ -250,19 +250,28 @@ mod tests {
         assert!(o.work.iter().any(|w| matches!(w, WorkItem::Approval { .. })), "{:?}", o.work);
     }
 
-    /// An outside decision is one vote; a person's adds to it.
+    /// An outside approval is decided there alone: a person's vote here neither adds to it nor
+    /// stands in for it, and a station confirmed only that way takes none.
     #[tokio::test(start_paused = true)]
-    async fn an_outside_approval_is_one_vote_of_several() {
-        let desk = Desk { calls: Mutex::new(vec![]), pending: Mutex::new(0), decide: "APPROVED", fail_request: false };
-        let flow = FLOW.replace("kind: confirm, via: mcp", "kind: confirm, min: 2, via: mcp");
-        let (rn, engine, run, work, _) = setup_with(&flow, desk, Actor::device("d")).await;
+    async fn an_outside_approval_is_decided_there_alone() {
+        let desk = || Desk { calls: Mutex::new(vec![]), pending: Mutex::new(0), decide: "APPROVED", fail_request: false };
+        let (rn, engine, run, work, _) = setup(desk()).await;
+        let e = engine.confirm(&run, "ok", true, None, Actor::person("bob")).await.unwrap_err();
+        assert!(matches!(&e, crate::FlowError::Denied(m) if m.contains("via: mcp")), "{e}");
         let WorkItem::Approval { station, round, cond, .. } = work else { unreachable!() };
         run_approval(&rn, run.clone(), station, round, cond).await;
+        assert_eq!(engine.record(&run).await.unwrap().stations["ok"].status, StationStatus::Passed);
+
+        // A person's exit beside it: their vote meets theirs, and the station still waits for the desk.
+        let flow = FLOW.replace("exit: [{kind: confirm, via: mcp", "exit: [{kind: confirm}, {kind: confirm, via: mcp");
+        let (rn, engine, run, work, _) = setup_with(&flow, desk(), Actor::device("d")).await;
+        engine.confirm(&run, "ok", true, None, Actor::person("bob")).await.unwrap();
         let v = engine.get(&run).await.unwrap();
         assert_eq!(v.record.stations["ok"].status, StationStatus::Working);
-        assert_eq!((v.votes["ok"][0].approvals, v.votes["ok"][0].min), (1, 2));
-        assert_eq!(v.unmet["ok"][0].detail, "awaiting confirmation (1 of 2 approvals)");
-        engine.confirm(&run, "ok", true, None, Actor::new("person", "bob")).await.unwrap();
+        assert_eq!(v.unmet["ok"].len(), 1, "{:?}", v.unmet);
+        let WorkItem::Approval { station, round, cond, .. } = work else { unreachable!() };
+        assert_eq!(cond, 1);
+        run_approval(&rn, run.clone(), station, round, cond).await;
         assert_eq!(engine.record(&run).await.unwrap().stations["ok"].status, StationStatus::Passed);
     }
 

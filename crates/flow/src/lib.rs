@@ -91,7 +91,7 @@ pub use kernel::run::{
     run_schema, Actor, AgentDelivery, ApprovalRec, BoundSession, CheckRec, CheckStatus, ConfirmRec, Correlation, DeleteRec, Evidence, Finding, ForcedRec, ForkPoint, ForkRec, GateVerdict, History, Lease, ParentRef, Severity,
     ArchiveRef, AskRec, DeliveryRec, PauseRec, Phase, ReworkRec, RunQuery, RunRecord, RunStatus, RunSummary, RunView, StationRec,
     StationStatus, TaskExitRec, TaskRec, TaskStatus, Tokens, Trigger, Usage, Votes, NotRequiredRec, WhenRec, Workspace, WorktreeEnd, WorktreeOutcome,
-    WorktreeRec, AGENT_KIND, DEVICE_KIND, FLOW_KIND,
+    WorktreeRec, AGENT_KIND, DEVICE_KIND, FLOW_KIND, PERSON_KIND, PERSON_KINDS,
 };
 pub use kernel::route::{Route, RouteCandidate};
 pub use kernel::run::{ProposalKind, ProposalRec, ProposalStatus, RoutedBy, RoutedRec, SwitchRec};

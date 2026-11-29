@@ -45,6 +45,19 @@ impl Actor {
     pub fn device(device: impl Into<String>) -> Self {
         Self::new(DEVICE_KIND, device)
     }
+
+    /// A person, as the host names them (`id`: a user, an account).
+    pub fn person(id: impl Into<String>) -> Self {
+        Self::new(PERSON_KIND, id)
+    }
+
+    /// Whether a person acts: the kind is one of [`PERSON_KINDS`] (`person`, `device`). A
+    /// conversation acting for one (`conversation`), a session (`agent`), the kernel (`flow`) and
+    /// every other kind are not. Confirming, forcing and releasing a station are a person's alone
+    /// ([`crate::Engine::confirm`]): a model may not do them, whatever a host lets it call.
+    pub fn is_person(&self) -> bool {
+        PERSON_KINDS.contains(&self.kind.as_str())
+    }
 }
 
 /// The kind of [`Actor::flow`]: the kernel and the host's dispatcher acting for it.
@@ -53,6 +66,11 @@ pub const FLOW_KIND: &str = "flow";
 pub const AGENT_KIND: &str = "agent";
 /// The kind of [`Actor::device`]: a person, through the device that called.
 pub const DEVICE_KIND: &str = "device";
+/// The kind of [`Actor::person`]: a person, as the host names them.
+pub const PERSON_KIND: &str = "person";
+/// The kinds that are a person ([`Actor::is_person`]). A host that knows its people some other way
+/// records them as [`Actor::person`].
+pub const PERSON_KINDS: [&str; 2] = [PERSON_KIND, DEVICE_KIND];
 
 impl std::fmt::Display for Actor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

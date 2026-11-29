@@ -39,6 +39,8 @@ pub(crate) struct Rule {
     pub reject_at: u32,
     pub not_author: bool,
     pub binds: Binds,
+    /// `via: mcp`: only the approval system's decision counts, not a person's vote here.
+    pub mcp: bool,
 }
 
 impl Rule {
@@ -51,7 +53,7 @@ impl Rule {
 
     /// [`Rule::of`], saying in `errs` what of the settings did not read.
     fn read(e: &ExitCond, settings: Option<&Value>, errs: &mut Vec<String>) -> Option<Rule> {
-        let ExitCond::Confirm { min, distinct, reject, not, separate, binds, .. } = e else { return None };
+        let ExitCond::Confirm { min, distinct, reject, not, separate, binds, via, .. } = e else { return None };
         let min = field("min", min, settings, errs, |n| *n >= 1, "a number of approvals, at least 1").unwrap_or(1).max(1);
         let reject = field("reject", reject, settings, errs, |_| true, "any or majority").unwrap_or_default();
         let mut not_author = field("separate", separate, settings, errs, |_| true, "true or false").unwrap_or(false);
@@ -80,15 +82,19 @@ impl Rule {
                 }
             }
         }
+        let mcp = *via == Some(super::def::ConfirmVia::Mcp);
         Some(Rule {
-            min,
+            // One decision decides an exit the approval system answers.
+            min: if mcp { 1 } else { min },
             distinct: distinct.unwrap_or(true),
             reject_at: match reject {
+                _ if mcp => 1,
                 RejectRule::Any => 1,
                 RejectRule::Majority => min,
             },
             not_author,
             binds: binds.clone().unwrap_or(Binds::Word(BindsWord::Deliverables)),
+            mcp,
         })
     }
 }
@@ -172,6 +178,10 @@ pub(crate) fn tally<'a>(rule: &Rule, confirms: &'a [ConfirmRec], round: u32, con
     let mut counted: Vec<usize> = vec![];
     for (i, c) in confirms.iter().enumerate() {
         if c.round != round || c.cond.is_some_and(|k| k != cond) {
+            continue;
+        }
+        // An exit the approval system decides takes its decision only.
+        if rule.mcp && c.via != Some(super::def::ConfirmVia::Mcp) {
             continue;
         }
         if rule.distinct {
@@ -536,10 +546,18 @@ pub(crate) fn votes(rec: &RunRecord) -> BTreeMap<String, Vec<Votes>> {
 /// What is wrong with a `confirm` exit's counting and binding fields. What `${settings.*}` stands
 /// for is known only once a run pinned its settings ([`settings_problems`]); here only its form.
 pub(crate) fn problems(e: &ExitCond) -> Vec<String> {
-    let ExitCond::Confirm { min, reject, not, separate, binds, .. } = e else { return vec![] };
+    let ExitCond::Confirm { min, reject, not, separate, binds, via, .. } = e else { return vec![] };
     let mut out = vec![];
     if *min == Some(OrSetting::Value(0)) {
         out.push("confirm min: at least 1 approval".to_string());
+    }
+    // The approval system decides once a round, and nothing here adds to it.
+    if *via == Some(super::def::ConfirmVia::Mcp) && matches!(min, Some(OrSetting::Value(n)) if *n > 1) {
+        out.push(
+            "confirm min: a confirm via mcp is the one decision of its approval system — several approvers \
+             are the system's to ask; for a person's vote besides, add a confirm exit of its own"
+                .to_string(),
+        );
     }
     let refs = [("min", min.as_ref().and_then(written_ref)), ("reject", reject.as_ref().and_then(written_ref)), ("separate", separate.as_ref().and_then(written_ref))];
     for (name, r) in refs {

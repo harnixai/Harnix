@@ -135,7 +135,7 @@ fn the_specs_are_the_tables() {
     let b = bench(false, &[]);
     assert_eq!(b.tools.specs(), tool_specs().as_slice());
     let names: Vec<&str> = b.tools.specs().iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names.len(), 24);
+    assert_eq!(names.len(), 21);
     assert!(RUN_TOOLS.iter().all(|t| names.contains(t)));
     assert_eq!(names[0], TOOL_LIST);
 }
@@ -285,11 +285,20 @@ async fn working_a_run_from_the_conversation() {
     let phase = |v: &Value| v["phase"]["state"].as_str().map(String::from);
     assert_eq!(phase(&b.ok("s1", TOOL_PAUSE, json!({"run": run})).await).as_deref(), Some("paused"));
     assert_eq!(phase(&b.ok("s1", TOOL_RESUME, json!({"run": run})).await).as_deref(), Some("waiting"));
-    b.ok("s1", TOOL_CONFIRM, json!({"run": run, "station": "a", "pass": true})).await;
+    // Confirming, forcing and releasing are a person's: no tool does them, and the engine refuses
+    // them to the conversation however they are asked.
+    for tool in ["flow_confirm", "flow_force", "flow_release"] {
+        assert!(b.err("s1", tool, json!({"run": run, "station": "a", "pass": true, "reason": "x"})).await.contains("no authoring tool"));
+    }
+    let e = b.engine.confirm(&run, "a", true, None, me()).await.unwrap_err();
+    assert!(matches!(&e, FlowError::Denied(m) if m.contains("not a person")), "{e}");
+    assert!(matches!(b.engine.force(&run, "a", "fine", me()).await, Err(FlowError::Denied(_))));
+    assert!(matches!(b.engine.release(&run, "a", me()).await, Err(FlowError::Denied(_))));
+    let person = Actor::device("d1");
+    b.engine.confirm(&run, "a", true, None, person.clone()).await.unwrap();
     b.ok("s1", TOOL_REWORK, json!({"run": run, "to": "a", "reason": "again"})).await;
-    b.ok("s1", TOOL_FORCE, json!({"run": run, "station": "a", "reason": "fine"})).await;
+    b.engine.force(&run, "a", "fine", person).await.unwrap();
     assert!(b.err("s1", TOOL_RETRY, json!({"run": run, "station": "b", "task": "b"})).await.starts_with("not done: "));
-    assert!(b.err("s1", TOOL_RELEASE, json!({"run": run, "station": "b"})).await.starts_with("not done: "));
     b.ok("in-run", TOOL_CANCEL, json!({"reason": "enough"})).await;
     let rec = b.engine.record(&run).await.unwrap();
     assert_eq!(rec.status, RunStatus::Cancelled);

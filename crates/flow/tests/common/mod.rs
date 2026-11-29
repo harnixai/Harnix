@@ -82,7 +82,7 @@ pub fn harness_on(packs: MemPacks, store: Arc<MemStore>) -> H {
 }
 
 pub fn me() -> Actor {
-    Actor::new("user", "alice")
+    Actor::person("alice")
 }
 
 /// A dispatched task, as the module would see it.

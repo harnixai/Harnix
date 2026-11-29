@@ -559,7 +559,7 @@ async fn expired_lease_rejects_the_old_token_and_allows_a_new_claim() {
     let h = h();
     let (run, o) = start(&h, "ext").await;
     assert!(jobs(&o).is_empty() && has(&o, "task.ready:sign/sign"));
-    let bob = Actor::new("user", "bob");
+    let bob = Actor::person("bob");
     let c = h
         .eng
         .claim(&run, "sign", "sign", bob.clone(), 1000)
@@ -1129,7 +1129,7 @@ async fn the_authorizer_can_say_no() {
     let r = eng.force(&run, "a", "because", me()).await;
     assert!(matches!(r, Err(FlowError::Denied(_))), "{r:?}");
     let o = eng
-        .confirm(&run, "a", true, None, Actor::new("user", "carol"))
+        .confirm(&run, "a", true, None, Actor::person("carol"))
         .await
         .unwrap();
     assert!(has(&o, "run.finished"));

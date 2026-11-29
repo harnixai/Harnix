@@ -118,4 +118,41 @@ async fn the_new_fields_are_validated() {
     assert!(problems("{kind: confirm, binds: ['${inputs.dir}/x']}")[0].contains("output_dir, data_dir and workspace"));
     // an unknown word is a parse error, not a silent default
     assert!(!problems("{kind: confirm, reject: all}").is_empty());
+    // an outside approval is one decision
+    let mcp = "via: mcp, mcp: {server: desk, request: {tool: open}, status: {tool: get}, decision: {path: s, approved: [Y], rejected: [N]}}";
+    assert_eq!(problems(&format!("{{kind: confirm, {mcp}}}")), Vec::<String>::new());
+    assert!(problems(&format!("{{kind: confirm, min: 2, {mcp}}}"))[0].contains("one decision"));
+}
+
+/// Confirming, forcing and releasing are a person's alone: `person` and `device` are one, and no
+/// other kind is — a conversation acting for one, a session, the kernel, a host's own.
+#[tokio::test]
+async fn only_a_person_confirms_forces_or_releases() {
+    assert!(Actor::person("ann").is_person() && Actor::device("d1").is_person());
+    let not_people = [
+        Actor::new("conversation", "main/s1"),
+        Actor::agent("s1"),
+        Actor::flow("auto"),
+        Actor::new("extension", "schedule"),
+        Actor::new("user", "ann"),
+    ];
+    let h = harness(flows().flow("name: held\nstations: [{id: a, hold: true, exit: [{kind: confirm}]}]"));
+    let (run, _) = start(&h, "two").await;
+    let (held, _) = start(&h, "held").await;
+    for by in &not_people {
+        assert!(!by.is_person(), "{by}");
+        for e in [
+            h.eng.confirm(&run, "a", true, None, by.clone()).await.unwrap_err(),
+            h.eng.force(&run, "a", "in a hurry", by.clone()).await.unwrap_err(),
+            h.eng.release(&held, "a", by.clone()).await.unwrap_err(),
+        ] {
+            assert!(matches!(&e, FlowError::Denied(m) if m.contains("not a person")), "{by}: {e}");
+        }
+    }
+    assert_eq!(votes(&h, &run).await, (0, 0, 2));
+    assert_eq!(status(&h, &held, "a").await, StationStatus::Held);
+    h.eng.release(&held, "a", Actor::device("d1")).await.unwrap();
+    h.eng.confirm(&run, "a", true, None, Actor::device("d1")).await.unwrap();
+    h.eng.force(&run, "a", "in a hurry", Actor::person("ann")).await.unwrap();
+    assert_eq!(status(&h, &run, "a").await, StationStatus::Passed);
 }

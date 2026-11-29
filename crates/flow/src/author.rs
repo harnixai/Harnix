@@ -22,7 +22,7 @@
 //! | `flow_start {flow?, subject, inputs?, title?}` | no | start a flow for real |
 //! | `flow_guide {topic?, lang?}` | yes | the flow guide, or one chapter of it (`gates`, `confirm`, `deliver`) |
 //! | `flow_runs {flow?}` / `flow_run {run?, flow?}` | yes | a flow's runs; one run |
-//! | `flow_pause` … `flow_release` `{run?, flow?, …}` | no | act on a run |
+//! | `flow_pause`, `flow_resume`, `flow_cancel`, `flow_rework`, `flow_retry`, `flow_switch` `{run?, flow?, …}` | no | act on a run |
 //!
 //! **Targets.** A tool acting on a flow takes it in `flow`; one acting on a run, in `run`. Absent,
 //! the host's current one ([`AuthorHost::current`], [`AuthorHost::current_run`]); neither, the
@@ -32,7 +32,9 @@
 //!
 //! No tool asks a person: a change is checked, not approved — a definition with problems is not
 //! saved. A run tool acts only when the user asks for it (each one's description says so), and the
-//! run's history records who acted as the host said.
+//! run's history records who acted as the host said. What only a person decides — confirming,
+//! forcing, releasing a station — has no tool here: the engine refuses it to anyone who is not one
+//! ([`Actor::is_person`]), and `flow_run` tells the conversation to ask the user.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
@@ -69,17 +71,16 @@ pub const TOOL_RUN: &str = "flow_run";
 pub const TOOL_PAUSE: &str = "flow_pause";
 pub const TOOL_RESUME: &str = "flow_resume";
 pub const TOOL_CANCEL: &str = "flow_cancel";
-pub const TOOL_CONFIRM: &str = "flow_confirm";
-pub const TOOL_FORCE: &str = "flow_force";
 pub const TOOL_REWORK: &str = "flow_rework";
 pub const TOOL_RETRY: &str = "flow_retry";
-pub const TOOL_RELEASE: &str = "flow_release";
 pub const TOOL_SWITCH: &str = "flow_switch";
 
 /// The tools that act on a run: what a host records under a conversation's own name, if it tells
 /// them apart.
-pub const RUN_TOOLS: [&str; 9] =
-    [TOOL_PAUSE, TOOL_RESUME, TOOL_CANCEL, TOOL_CONFIRM, TOOL_FORCE, TOOL_REWORK, TOOL_RETRY, TOOL_RELEASE, TOOL_SWITCH];
+///
+/// Confirming, forcing and releasing a station are not among them: they are a person's alone
+/// ([`Actor::is_person`]), which no tool a model calls is.
+pub const RUN_TOOLS: [&str; 6] = [TOOL_PAUSE, TOOL_RESUME, TOOL_CANCEL, TOOL_REWORK, TOOL_RETRY, TOOL_SWITCH];
 
 /// The kind of an [`Actor`] that is a conversation acting for the person in it.
 pub const CONVERSATION_KIND: &str = "conversation";
@@ -183,11 +184,8 @@ enum Act {
     Pause,
     Resume,
     Cancel,
-    Confirm,
-    Force,
     Rework,
     Retry,
-    Release,
     Switch,
 }
 
@@ -346,7 +344,7 @@ const TOOLS: &[Row] = &[
     },
     Row {
         name: TOOL_RUN,
-        description: "One run, named in `run` (with `flow`, it must be a run of that flow): each station's status, time and tokens, what it waits for, its tasks.",
+        description: "One run, named in `run` (with `flow`, it must be a run of that flow): each station's status, time and tokens, what it waits for, its tasks. A station waiting for a confirmation, a held station, or one that only forcing would pass is the user's to decide, in the application, not yours: tell them, no tool here does it.",
         schema: || run_input(&[], json!({})),
         read_only: true,
         does: Does::Run,
@@ -373,20 +371,6 @@ const TOOLS: &[Row] = &[
         does: Does::Act(Act::Cancel),
     },
     Row {
-        name: TOOL_CONFIRM,
-        description: "Confirm a station of a run (`pass`: true passes, false rejects), with an optional reason. Only when the user asks for it.",
-        schema: || run_input(&["station", "pass"], json!({"station": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"}})),
-        read_only: false,
-        does: Does::Act(Act::Confirm),
-    },
-    Row {
-        name: TOOL_FORCE,
-        description: "Pass a station of a run by force, with a reason, whatever is not met. Only when the user asks.",
-        schema: || run_input(&["station", "reason"], json!({"station": {"type": "string"}, "reason": {"type": "string"}})),
-        read_only: false,
-        does: Does::Act(Act::Force),
-    },
-    Row {
         name: TOOL_REWORK,
         description: "Send a run back to station `to` (optionally only `tasks`), with a reason. Only when the user asks.",
         schema: || run_input(&["to", "reason"], json!({"to": {"type": "string"}, "tasks": {"type": "array", "items": {"type": "string"}}, "reason": {"type": "string"}})),
@@ -399,13 +383,6 @@ const TOOLS: &[Row] = &[
         schema: || run_input(&["station"], json!({"station": {"type": "string"}, "task": {"type": "string"}})),
         read_only: false,
         does: Does::Act(Act::Retry),
-    },
-    Row {
-        name: TOOL_RELEASE,
-        description: "Release a held station of a run. Only when the user asks.",
-        schema: || run_input(&["station"], json!({"station": {"type": "string"}})),
-        read_only: false,
-        does: Does::Act(Act::Release),
     },
     Row {
         name: TOOL_SWITCH,
@@ -925,13 +902,6 @@ impl Cx<'_> {
             Act::Pause => engine.pause(&run, who).await,
             Act::Resume => engine.resume(&run, who).await,
             Act::Cancel => engine.cancel(&run, reason.as_deref().unwrap_or("cancelled in conversation"), who).await,
-            Act::Confirm => {
-                let pass = input.get("pass").and_then(Value::as_bool).unwrap_or(true);
-                engine.confirm(&run, &station, pass, reason.as_deref(), who).await
-            }
-            Act::Force => {
-                engine.force(&run, &station, reason.as_deref().unwrap_or("forced in conversation"), who).await
-            }
             Act::Rework => {
                 let to = str_of(input, "to").unwrap_or_default();
                 let tasks: Option<Vec<String>> = input
@@ -944,7 +914,6 @@ impl Cx<'_> {
                 Some(task) => engine.retry(&run, &station, task, who).await,
                 None => engine.rerun_gates(&run, &station, who).await,
             },
-            Act::Release => engine.release(&run, &station, who).await,
             Act::Switch => {
                 let to = str_of(input, "to").unwrap_or_default();
                 let reason = reason.as_deref().unwrap_or_default();
@@ -1258,10 +1227,10 @@ mod tests {
         );
         let acts: Vec<&str> = TOOLS.iter().filter(|t| matches!(t.does, Does::Act(_))).map(|t| t.name).collect();
         assert_eq!(acts, RUN_TOOLS, "the run tools are the ones that act on a run");
-        assert_eq!(names.len(), 24);
+        assert_eq!(names.len(), 21);
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 24, "no name twice");
+        assert_eq!(names.len(), 21, "no name twice");
         for t in &specs {
             assert!(t.name.starts_with("flow_") && !t.description.is_empty(), "{}", t.name);
             assert_eq!(t.input_schema["type"], "object", "{}", t.name);
