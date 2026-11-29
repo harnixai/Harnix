@@ -963,7 +963,7 @@ Harnix 自己的二进制 `harnix` 链了它，并开箱带两个流程包（xfo
 `flow` space：流程 space，入口在左栏底部（[Harnix app](harnix-app.md) §11）。
 
 流程也在项目里跑：带 `project_root` 的运行是**项目任务**（界面上叫「任务」），主会话在项目（或它的一个 worktree）里干活，
-交付物落在项目的**输出目录**，软件用的过程落在项目的**制品目录**（缺省 `<项目>/harnix/`）里运行自己的 `runs/<运行>/_run/`，包的数据与归档也在制品目录里。它从项目的「新任务」、项目里对话的 `/flow`、或一条定时起；
+交付物落在项目的**输出目录**，软件用的过程落在项目数据目录的 `.harnix/runs/<运行>/`（被 ignore）；包的运行在项目的**制品目录**（缺省 `<项目>/harnix/`）里有自己的 `runs/<运行>/`、在里面干活，包的数据与归档也在制品目录里。它从项目的「新任务」、项目里对话的 `/flow`、或一条定时起；
 `flow` 拥有主会话，把它**展示**给发起的 space（§5.4），项目 space 在自己的中区打开它，右栏的「流程」页签跟着它走到哪一站。
 项目还可以带自己的流程（`<项目>/.harnix/flows/`，项目受信才读）；Agix 插件也可以带流程包（`[x-harnix-flows]`，§4.7）。见 [Harnix app](harnix-app.md) §3.2。
 
@@ -1395,8 +1395,8 @@ profile 的 `[brand]`：`name`（页面标题、左栏产品名）、`icon`（SV
 | 其余路径 | 是什么 |
 |---|---|
 | `~/Documents/`（`--data-dir` / `HARNIX_DATA_DIR`） | **只放项目**。选项目从这里开始，新建项目建在这里；里面没有隐藏目录 |
-| `<项目>/.harnix/`（带品牌的应用 `.<product_id>/`） | 项目数据目录：项目自己的数据与配置，**一律**放这里，不另开：引擎的项目层（设置、agents、hooks、rules；本机数据在其中的 `state/`：记忆、scratchpad、遥测）与 Harnix 写的（项目的 `flows/`，不要制品目录的应用另有流程的 `runs/`，与 `state/` 平级）同在一处。它是工具的，不是任务的：流程任务的会话写它算写项目之外，引擎沙箱让会话写的 `state/scratchpad/`、`state/memory/` 除外；引擎往它的 `.gitignore` 里加本机的条目（`state/`、`settings.local.json`、`mcp.local.json`），流程只加 `runs/`（有制品目录时不写这里）。引擎的 worktree 不在这里，在仓库根的 `.wkts/` |
-| `<项目>/harnix/`（带品牌的应用 `<product_id>/`） | 流程的制品目录：每个任务自己的目录 `runs/<运行>/`（过程在其中的 `_run/`，`runs/` 由这个目录的 `.gitignore` 挡掉），包的数据、基线与归档 `<包>/`。它是用户能看、能提交的东西，所以不在工具的 `.harnix/` 里；应用可以改名或不要（`FlowBuilder::artifacts_dir`） |
+| `<项目>/.harnix/`（带品牌的应用 `.<product_id>/`） | 项目数据目录：项目自己的数据与配置，**一律**放这里，不另开：引擎的项目层（设置、agents、hooks、rules；本机数据在其中的 `state/`：记忆、scratchpad、遥测）与 Harnix 写的（项目的 `flows/`、流程的过程目录 `runs/`，与 `state/` 平级）同在一处。它是工具的，不是任务的：流程任务的会话写它算写项目之外，引擎沙箱让会话写的 `state/scratchpad/`、`state/memory/` 除外；引擎往它的 `.gitignore` 里加本机的条目（`state/`、`settings.local.json`、`mcp.local.json`），流程只加 `runs/`。引擎的 worktree 不在这里，在仓库根的 `.wkts/` |
+| `<项目>/harnix/`（带品牌的应用 `<product_id>/`） | 流程包的制品目录：包的运行自己的目录 `runs/<运行>/`（`runs/` 由这个目录的 `.gitignore` 挡掉），包的数据、基线与归档 `<包>/`；第一个包的运行时才建。它是用户能看、能提交的东西，所以不在工具的 `.harnix/` 里；应用可以改名或不要（`FlowBuilder::artifacts_dir`） |
 
 为什么这样分：状态目录按产品 id 命名，同一台机器上装两个产品不会抢令牌和账本；每一处一个所有者，一个扩展停用或卸载时清掉的就是它自己那一处；
 Documents 是用户的，不该藏着程序的东西；项目里只有一个属于工具的目录，引擎与 Harnix 共用它（引擎启动时带 `project_dir = ".harnix"`、`product_name = "Harnix"`；带品牌的应用带 `.<product_id>` 与它的名字，二开的产品在用户的项目里留下的是自己的名字，不是 Harnix 的）。流程的 worktree 不在项目里：引擎会清掉它的 worktree 目录（仓库根的 `.wkts/`）下它不认识的目录，所以它们在流程扩展的数据目录里。Harnix 只认这一种布局，不读、不迁移别的布局留下的文件。

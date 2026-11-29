@@ -271,8 +271,8 @@ r.register("harnix-app.project.items", {
 **在 worktree 里跑**：对话框先问 `flow.workspace_info {project_root}`：答 `{git: true, branch, prefix}` 时开关可用，起始状态照流程的 `workspace`；
 答 `{git: false, reason, detail}`（`reason` 是 `not_a_repository`、`bare`、`no_commit`、`no_git`）时开关不可用，下面写原因；流程本身要求 worktree 的，
 再提示「在这里启动会被拒绝」。开关动过才带 `workspace`（`worktree` 或 `project`），没动过由流程定。任务在项目之外的 worktree（流程扩展数据目录下的 `worktrees/<运行>`）、
-分支 `harnix/flow/<运行>` 上跑（运行记录和 `flow.runs` 的行里有 `worktree: {path, prefix?, branch, base, outcome?}`），过程目录仍在项目里
-（`harnix/runs/<运行>/_run/`，§11「制品目录与归档」）。运行结束后右栏「流程」页签的 worktree 一行给出三个操作：**合回**（`flow.worktree.merge {run}`，按钮写「合回 <当前分支>」，先确认）、
+分支 `harnix/flow/<运行>` 上跑（运行记录和 `flow.runs` 的行里有 `worktree: {path, prefix?, branch, base, outcome?}`），过程目录仍在项目自己的
+`.harnix/runs/<运行>/`。运行结束后右栏「流程」页签的 worktree 一行给出三个操作：**合回**（`flow.worktree.merge {run}`，按钮写「合回 <当前分支>」，先确认）、
 **保留分支**（`flow.worktree.keep {run}`，缺省，不用确认）、**丢弃**（`flow.worktree.discard {run}`，确认、标成危险操作）；合回有冲突时答 `CONFLICT`，
 `data.files` 是冲突的文件，项目里什么都不变，页签照实写出来。做过的决定记在运行上（`worktree.outcome: {kind: merged|kept|discarded, at, by, into?, commit?, how?}`），
 保留之后还可以合回或丢弃。细节见[流程指南](../crates/flow/docs/guide.zh-CN.md)第二节。
@@ -615,7 +615,7 @@ product_id = "harnix"     # 程序自己的目录 ~/.<product_id>，也是项目
 ```
 
 带品牌的应用（写了 `product_id`）在每个项目里用 `.<product_id>/`，不用 `.harnix/`：本文说到 `<项目>/.harnix/` 的地方（项目层的设置、
-项目自带的流程 `flows/`）在它那里都是这个目录；流程的制品目录是 `<项目>/<product_id>/`，不是 `harnix/`。引擎在提示词、请求的 User-Agent、worktree 分支里也用它的名字，
+项目自带的流程 `flows/`、任务的过程目录 `runs/`）在它那里都是这个目录；流程的制品目录是 `<项目>/<product_id>/`，不是 `harnix/`。引擎在提示词、请求的 User-Agent、worktree 分支里也用它的名字，
 流程 worktree 的分支是 `<名字的小写>/flow/<运行>`，运行的提交以 `<产品名> run` 开头。
 
 Harnix app 的项目在项目根 `projects_dir`（`--data-dir`，缺省 `$HARNIX_DATA_DIR`，再缺省 `~/Documents`）里，工作区登记、归档、偏好在 `~/.<product_id>/ext/harnix-app/data/state.json`，会话标题在引擎里，
@@ -968,8 +968,7 @@ findings 表（严重度、rule、`path:line`、内容，超过 10 条折叠）�
 `separate` 与 `who` 都不计（留给按人计票的宿主），`binds`、`timeout` 照算。站面板上人决定的出口不显示票数与谁不能投，只写「用户确认一次就过」
 或这一轮谁做了什么决定，规则行里也不列计票的那几条；多人审批走外部审批系统（`via: mcp`）。应用关了一人审批
 （`.one_approver(false)`）时才照出口计票：每个 `confirm` 出口的票数（`RunView.votes`），按记录推出谁不能投（`not: [author]` / `separate`：
-发起运行的、交付过的）。外部审批只显示发出与最近一次查询的时间和单的链接，站上的出口全是外部审批时没有确认按钮；受管运行不能强制放行；
-`RunView.may` 有这一站时（模块说这台设备不能投）确认按钮置灰并写原因。
+发起运行的、交付过的）。外部审批只显示发出与最近一次查询的时间和单的链接，站上的出口全是外部审批时没有确认按钮；受管运行不能强制放行。
 工作项上有谁、以什么交付（`delivery`，子 Agent 的任务与会话）与 `task_exit` 的检查；站上有这一轮为什么重来（`reworked`）和子运行分出的提交（`fork`）。
 运行模式的图上 rework 边标出打回过几次，门禁没得出结论的站描虚的红边。「运行」页签、左栏与项目的任务列表里，子运行缩在父运行下面，计数只算人起的。
 
@@ -978,7 +977,7 @@ findings 表（严重度、rule、`path:line`、内容，超过 10 条折叠）�
 | 在哪 | 操作 | 方法 |
 |---|---|---|
 | 站面板 | 「重跑门禁」：站开着、它的门禁有 `error`（没得出结论）或 `fail` 时才有 | `flow.retry {run, station}`（不带 `task`） |
-| 站面板 | 「推进这一站…」（理由可选）：做什么由模块按站的现状定——放行、重试失败的工作项、重跑门禁、退回到它，或什么都不做并说在等什么；按钮下照录模块的 `text` | `flow.goto {run, station, reason?}` |
+| 站面板 | 「推进这一站…」（理由可选）：做什么由模块按站的现状定——放行、重试失败的工作项、重跑门禁、退回到它，或什么都不做并说在等什么。表单一打开先问一次 `dry`，写出它会做什么（什么都不会做时提交按钮置灰），提交后按钮下照录模块的 `text` | `flow.goto {run, station, reason?, dry?}`（`dry: true` 只答会做什么，什么都不改） |
 | 站面板 | 确认 / 驳回之后，按模块的回答列出这一轮谁投了什么（计票时还有每个确认出口的票数），运行记录随后跟上 | `flow.confirm` 的 `{votes, voters}` |
 | `RunHead` | 「换流程…」：运行属于某个包、还在跑、第一站没通过时才有；从包的其余流程里选，理由必填 | `flow.switch {run, to, reason}` |
 | `RunHead` | 「再跑一次」：已结束、不是子运行、不是试运行；新运行在流程 space 里选中，别处在横幅里报它的 id | `flow.rerun {run}` |
@@ -989,8 +988,15 @@ findings 表（严重度、rule、`path:line`、内容，超过 10 条折叠）�
 | 流程详情 | 「件」里的每个门禁有「试跑」：像运行那样对工作目录判一次，不留记录，结论照站面板的检查画，带它判的是什么与日志末尾 | `flow.gate_try {gate}` |
 
 流程详情另有：流程属于包时一节「包」——标题、版本、来源与插件、受管、要求（`requires`）与本应用不满足的、设置文件与缺省值、
-用包名启动时怎么挑流程（`start.route`、分诊 skill）、步调、进程的网络与环境变量、命令，和对一个项目的自检（下面）；
+用包名启动时怎么挑流程（`start.route`、分诊 skill）、步调、进程的网络与环境变量、命令、建议的作业，和对一个项目的自检（下面）；
+建议的作业（`bundle.yaml` 的 `jobs`，`flow.bundles` 的行里的 `jobs`）逐条列出名字、cron 与流程，应用有定时（`schedule` 扩展）、又是在项目里看的包时，
+一条起包里流程的作业可以「加成定时（停用）」：按 `flow.bundles {project}` 给的 `schedule` 参数调 `schedule.create`，加进去是停用的，人到定时里看过再打开；
+别的作业（`simple`）只列出来，要的话到定时里手动加。`flow.defs` 的行带 `bundle`（它是哪个包的流程）；
 流程用了命令门禁（`kind: command`）时一行字：只在受信任的项目里、且应用打开了命令时才跑（`flow.catalog` 说没打开时写明不会跑）。
+命令经引擎的 `exec.run` 跑，一个进程至多 30 分钟：门禁的 `timeout_seconds` 要得更长（库许到 3600）就照 1800 跑，结论里多一条
+warning（规则 `timeout_seconds`）写明要了多少、给了多少。站或流程的 `main` 用的模型、provider 来自包的设置（xforge 的
+`${settings.lines.<线>.model}`）而这个 Harnix 没有配置它时，工作项的失败原因后面写明是哪一项设置（如「the model `x` is the bundle's
+setting lines.build.model」），改设置文件或在设置页配上那个模型。
 
 **新任务对话框**（项目的「+」、概况里的任务块、`/flow`）：可以选包（`flow.bundles {project}`）或流程。选包时表单是它各流程输入的并集、都不必填，
 由包的 `start` 挑流程；勾「一站一站来」带 `pace: step`。包的输入定不了时什么都没起，模块答它的分诊，对话框里列出候选流程——点一个就按名字起它
@@ -1000,7 +1006,8 @@ findings 表（严重度、rule、`path:line`、内容，超过 10 条折叠）�
 
 **流程包自检**：设置 → 诊断里的一块「流程包」（`settings.section`，`within: "diagnostics"`），包详情里也有一份只看这个包的。
 选一个项目（运行记得的项目，或填一个绝对路径），`flow.doctor {project_root, bundle?}` 逐包列出发现：级别、内容、路径、怎么修（`fix`），
-和包自检脚本的日志。只看，不改。
+和包自检脚本的日志。只看，不改。Harnix 自己查的有项目的信任、命令开关、包对 Harnix 的要求、它流程的问题，还有项目的 git 没忽略的、运行会写的地方
+（`.harnix/runs/` 写过东西还没被忽略是 warn，`fix` 说往哪个 `.gitignore` 加哪一行；还没写过是 info：第一个运行会写那一行；包的运行自己的目录 `harnix/runs/` 同样）。
 
 **内置的包**：Harnix app 开箱带流程库随带的两个包（feature `harnix/flow-bundles`）——**xforge**（规格驱动的变更：quick、solid、major 三条路径，
 按风险由包的 `start` 选，选不了时照分诊 skill 判）与 **xreport**（一段时间里的提交历史报告）。每次启动它们写到流程扩展数据目录的 `bundles/`，
@@ -1009,9 +1016,10 @@ findings 表（严重度、rule、`path:line`、内容，超过 10 条折叠）�
 `<项目>/.harnix/flows/<包>/skills/<站>/local.md`（目录里不放 `bundle.yaml`）接在那一站的 skill 后面。什么都没准备的项目也能跑 xforge 的 quick；
 缺什么（治理文件、验证脚本、verify 菜单）由「流程包自检」说清，带引导的演示在 `examples/xforge/`。
 
-**制品目录与归档**：项目的制品目录缺省是 `<项目>/harnix/`（带品牌的应用 `<product_id>/`，`FlowBuilder::artifacts_dir`）。项目里的每个任务在其中
-有自己的目录 `runs/<运行>/`，过程目录是里面的 `_run/`；`harnix/.gitignore` 只挡 `runs/`，第一个任务时写。包的运行就在这个目录里干活（它的
-`${output_dir}`），正常结束后制品连同 `record.json` 归档进包的数据目录 `harnix/<包>/archive/<名>/`（进不进版本库由项目定）；删除运行时，它自己的目录归档过才删，归档从来不动。
+**制品目录与归档**：项目的制品目录缺省是 `<项目>/harnix/`（带品牌的应用 `<product_id>/`，`FlowBuilder::artifacts_dir`），只给包用：
+包的运行在其中有自己的目录 `runs/<运行>/`，包的数据在 `<包>/`；别的流程的任务不在这里建任何东西，第一个包的运行启动时才建它，
+`harnix/.gitignore` 只挡 `runs/`。每个任务的过程目录都在 `.harnix/runs/<运行>/`（`.harnix/.gitignore` 挡 `runs/`，第一个任务时写）。
+包的运行就在它自己的目录里干活（它的 `${output_dir}`），正常结束后制品连同 `record.json` 归档进包的数据目录 `harnix/<包>/archive/<名>/`（进不进版本库由项目定）；删除运行时，它自己的目录归档过才删，归档从来不动。
 别的流程的交付物照旧在输出目录。运行在 worktree 里的提交（分叉、交付、合回）以 `Harnix run` 开头（带品牌的应用是 `<产品名> run`）。
 「核对归档」（`flow.archive.verify`）对着记录与运行的账本查归档，什么都不改。
 

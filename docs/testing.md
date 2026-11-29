@@ -34,7 +34,7 @@ scripts/prune.sh                 # 清构建缓存：增量缓存全删，超过
 | `frontend` | 各包的 typecheck（含 `tests/live`，与各包一样 `strict`）与 Vitest；协议类型对着 Rust 重新生成再比；覆盖表 `--check`；扩展包带的 SDK 与 ui-kit 是否最新（`tests/app-ui-vendored.mjs`） | — |
 | `api` | LIVE 的 `api` project，回放，两种拓扑；`HARNIX_COVERAGE_GATE=1`（§7）；真录的录像在其中严格回放（`strict-replay.spec.ts`，§3）；扩展包的套件在 `--carrier process` 下再跑一遍（`single_duplex`，§3）；方法表快照（§2.1） | — |
 | `template` | `tests/app-template.mjs`：用 `scripts/new-app.mjs` 从 `templates/app` 建一个新应用（`--link-harnix --offline-lock`），离线构建，查 `--version` 的每一行（`target/template`） | — |
-| `live` | `api` project 连真模型，两种拓扑 | `.env` 里有模型凭据 |
+| `live` | `api` project 连真模型，两种拓扑 | 模型环境（`.env` 或 `../Agix/.env`）里有主 provider 的凭据 |
 | `browser` | LIVE 的 `ui` project，两种拓扑（后端只给这一种，页面得自己走过去）；扩展包的套件在 `--carrier process` 下再跑一遍（`single_duplex`） | chromium（`pnpm install:browser`） |
 | `interface` | 起一个同时给两种拓扑的后端，`tests/topology-parity.mjs` 逐条比两边的答 | 模型 |
 | `remote` | 绑非回环、带 TLS，`tests/remote-smoke.mjs` 走配对 | `--with-remote` 与模型 |
@@ -94,7 +94,7 @@ pnpm live --project api                # 只跑 API
 pnpm live --project api --topology split_streams   # API 套件走分离流
 pnpm live --project ui --topology split_streams    # 界面：后端只给分离流，页面得自己回退过去
 pnpm -r run test                       # 前端各包的 Vitest（会话状态、组件、注册表、i18n、外壳）
-pnpm live --live                       # 连 .env 里的真模型
+pnpm live --live                       # 连真模型：主 provider 是 HARNIX_LIVE_PRIMARY（缺省 cc），凭据见「模型环境」
 pnpm live --no-model                   # 不碰模型：要模型的套件跳过（只给没有录像的机器用）
 pnpm live --strict                     # 严格回放：请求与录像不一致的那次调用失败
 pnpm live --carrier process            # 只跑扩展包的套件，每个包在自己的进程里（模式 3，开着沙箱）
@@ -134,7 +134,7 @@ testkit 的 `carrier()` 读它，套件的 profile 里用 `onCarrier()` 把 `[ex
 | 模式 | 用途 | 怎么选 |
 |---|---|---|
 | **回放**（默认） | 确定、离线、不花钱。引擎按位置重放 `tests/live/fixtures/recordings/` 里的调用 | 不加参数 |
-| live | 刷新录像、冒烟 | `--live`（`HARNIX_MODEL=live`），读 `.env` |
+| live | 刷新录像、冒烟 | `--live`（`HARNIX_MODEL=live`），读模型环境（下面「模型环境」） |
 | 无模型 | 没有录像的机器 | `--no-model`。它看着像回放模式，覆盖却少得多，别误用 |
 
 回放缺省按位置、非严格：请求与录下的不一样照样放回去，只在后端日志里记一行 `diverges from recording`。严格回放
@@ -162,16 +162,28 @@ testkit 的 `carrier()` 读它，套件的 profile 里用 `onCarrier()` 把 `[ex
 调同一个工具，对着真模型就成了另一个同名的测试。标着 `needsLiveModel` 的只在 `--live` 下跑
 （`turns` 要真实耗时的轮，`recordings` 要的是录像**被写下**，回放的会话不写）。
 
+### 模型环境
+
+模型的凭据从一个文件读：`HARNIX_LIVE_ENV` 点名的那个；没点名就用这个检出里的 `.env`（里面有模型的 key 时）；再没有就用旁边的
+`../Agix/.env`——引擎自己的 LIVE 层读的那份，变量相同（DeepSeek 是 `ANTHROPIC_*`，Claude 是 `CLAUDE_*`）。只有 `ANTHROPIC_*`、
+`CLAUDE_*`、`HARNIX_*` 交给后端：和别的检出共用的文件里可能有后端用不着的 token。
+
+**主 provider** 是 `HARNIX_LIVE_PRIMARY`（环境变量或文件里写都行）：缺省 `cc`——Claude 的端点（`CLAUDE_BASE_URL`，官方地址就不写；
+`CLAUDE_API_KEY`），引擎用它自己的缺省模型（Sonnet）；`ds` 是 DeepSeek（文件里的 `ANTHROPIC_*` 照原样）。live 模式下后端的引擎
+缺省用主 provider，`record-fixture.mjs` 也用它录；另一个是下面多模型用例的第二个 provider。不论哪个是主的，DeepSeek 的变量都另存一份
+`HARNIX_LIVE_DS_BASE_URL`、`HARNIX_LIVE_DS_API_KEY`、`HARNIX_LIVE_DS_MODEL`，Claude 的留在 `CLAUDE_*`。这些都由 testkit 的 `loadEnv`
+（`ui/packages/testkit/src/env.ts`）做，套件和 `scripts/check.sh` 用的是同一个：`check.sh` 的 `has_model` 问它主 provider 有没有 key。
+
 ### 多模型
 
-跨厂商的用例用两个 provider，都从 `.env` 读（`tests/live/api/models.ts` 的 `liveProviders()`）：
+跨厂商的用例用两个 provider，都从模型环境读（`tests/live/api/models.ts` 的 `liveProviders()`）：
 
 | id | 厂商 | 端点与 key | 模型 |
 |---|---|---|---|
-| `ds` | DeepSeek，走它的 Anthropic 兼容端点（`api "anthropic"`） | `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` | `ANTHROPIC_MODEL`（flash），`tiers {strong: 它}` |
+| `ds` | DeepSeek，走它的 Anthropic 兼容端点（`api "anthropic"`） | 文件里的 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`（后端环境里是 `HARNIX_LIVE_DS_*`） | `ANTHROPIC_MODEL`（flash），`tiers {strong: 它}` |
 | `cc` | Claude 官方端点（`vendor "anthropic"`） | `CLAUDE_BASE_URL`（官方地址就不写）、`CLAUDE_API_KEY` | `HARNIX_LIVE_CC_MODEL`，没设就 `claude-sonnet-5-5`，`tiers {strong: 它}` |
 
-key 不写进设置：provider 的 `api_key_env` 指向后端环境里的变量，`--live` 把整个 `.env` 交给后端。变量缺哪个，`liveProviders()` 里那一项就是 `null`。
+key 不写进设置：provider 的 `api_key_env` 指向后端环境里的变量，`--live` 把模型环境交给后端。变量缺哪个，`liveProviders()` 里那一项就是 `null`。
 
 - `provideModels(api, ids, { order })`：用 `settings.setProvider` 写这几个 provider，`model.order` 设成 `order`（第一个是缺省），
   等到引擎报出它们；某个 id 的变量缺了就 `test.skip` 并说缺哪个。
@@ -179,7 +191,7 @@ key 不写进设置：provider 的 `api_key_env` 指向后端环境里的变量�
   用例据此 `skip`，不失败，也不悄悄通过；端点不列模型（`MODELS_UNSUPPORTED`）不说明 key 有问题，算能用。每个 worker 只问一次。
   `CLAUDE_API_KEY` 过期或被拒时（`authentication_error`）只有用 `cc` 的用例跳过，所以凡是用 `cc` 的用例都先 `requireUsable`，其余只用 `ds` 的照跑。
   把用 `cc` 的用例单独写成一个 `test(...)`，别和 `ds` 的混在一个里。
-- `scripts/check.sh` 的 live 层的 `has_model` 只看 DS 的变量；没有 `CLAUDE_API_KEY` 或它被拒时，`cc` 的用例自己跳过，不影响这一层的结果。
+- `scripts/check.sh` 的 live 层的 `has_model` 只看主 provider 的 key；第二个 provider 的 key 没有或被拒时，用它的用例自己跳过，不影响这一层的结果。
 
 路由（Agix 0.4.2）：会话的调用从它的路由头部发出（流程里自己有会话的任务、run 的主会话各自点名 provider）；子 Agent 只写档位
 （`model: strong`）时用主会话那家的同一档，写了 `provider` 时从那家起，其余照主会话的路由回退。子 Agent 点名的 provider
@@ -296,10 +308,10 @@ Playwright 会把这些用例的位置记成 `suite.ts`（`test()` 在那里调�
 ## 6. 录像
 
 ```sh
-node tests/live/record-fixture.mjs <名字>                            # 需要 .env；api/recorded.ts 里的一份，照它写的录
-node tests/live/record-fixture.mjs <名字> "<提示词>"                 # 需要 .env；harnix 场景
+node tests/live/record-fixture.mjs <名字>                            # 需要模型环境；api/recorded.ts 里的一份，照它写的录
+node tests/live/record-fixture.mjs <名字> "<提示词>"                 # 需要模型环境；harnix 场景
 node tests/live/record-fixture.mjs --scene code <名字> "<提示词>"    # 别的场景
-node tests/live/record-fixture.mjs --check                              # 已有的录像文件形状对不对（不要 .env）
+node tests/live/record-fixture.mjs --check                              # 已有的录像文件形状对不对（不要模型）
 ```
 
 用套件自己的 `startHarnix` 与 `connect` 起后端（同一个二进制、`HARNIX_BIN`、同样的参数与目录布局），在

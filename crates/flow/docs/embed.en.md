@@ -210,6 +210,10 @@ killed whole when time is up, nothing confined; `run_plain(req, enforced)` is th
 that wraps the request (a sandbox's command line) and starts it itself. Harnix gives an `Exec` over
 its engine's `exec.run`, in the engine's sandbox.
 
+A backend that lets one process run only so long says so in `Exec::max_timeout` (none by default):
+a gate whose `timeout_seconds` asks for more runs that long, and its result carries a `warn` finding
+(rule `timeout_seconds`) naming both. Harnix's says the engine's 1800 s.
+
 ### Outside approvals: `Approvals`
 
 A `confirm` exit `via: mcp` names an MCP server and the tools that open an approval request and
@@ -376,11 +380,12 @@ the main Agent's `Agent` call; `agent_task(tag, task)` and `tells_agent_tasks()`
 
 The library has no name of its own for a project's data directory, and no place for worktrees: the
 host says, with `ProjectLayout { dir, worktrees_root, branch_prefix, agent_dirs, runs, artifacts,
-commit_word }` (`Engine::with_layout`; there is no default; built with `ProjectLayout::new` and the
-`with_*` methods). Harnix gives `.harnix`, its flow extension's data directory's `worktrees`,
-`harnix/flow`, and the directories of `.harnix/` its engine's sandbox lets a session write
-(`with_agent_dirs`), the directory of artifacts `harnix` (`with_artifacts_dir`, so a run's process
-directory is `harnix/runs/<run>/_run/`) and the commit word `Harnix run`; a branded application
+process_in_artifacts, commit_word }` (`Engine::with_layout`; there is no default; built with
+`ProjectLayout::new` and the `with_*` methods). Harnix gives `.harnix`, its flow extension's data
+directory's `worktrees`, `harnix/flow`, and the directories of `.harnix/` its engine's sandbox lets a
+session write (`with_agent_dirs`), keeps the default `runs` for process directories, the directory of
+artifacts `harnix` (`with_artifacts_dir`: a bundle's run's own directory and its data) and the
+commit word `Harnix run`; a branded application
 built on Harnix gives its own `.<product_id>`, `<name>/flow`, `<product_id>` and `<name> run`. Codix gives
 `ProjectLayout::new(".codix", <repository root>/.wkts, "codix/flow").with_agent_dirs(["state/scratchpad", "state/memory"]).with_runs_dir("state/codix/runs")`.
 
@@ -390,15 +395,22 @@ built on Harnix gives its own `.<product_id>`, `<name>/flow`, `<product_id>` and
 <project>/<dir>/<runs>/<run>/   a run's process directory (<runs>: `runs` unless `with_runs_dir`
                                 says, relative to the data directory)
 <project>/<artifacts>/runs/<run>/  with `with_artifacts_dir`: a bundle's run's own directory
-                                (its `${output_dir}`), its process projection in `_run/` there
+                                (its `${output_dir}`), made with the run; every run's process
+                                directory in `_run/` there instead with `with_process_in_artifacts`
 <project>/<artifacts>/<bundle>/ a bundle's data directory (`${data_dir}`), its archives in
                                 `archive/`
 <worktrees_root>/<run>/         a run's worktree, on <branch_prefix>/<run>: in the host's state, or
                                 in the project where git ignores it
 ```
 
-`with_commit_word(word)` is the word a run's commits start with (`DEFAULT_COMMIT_WORD` otherwise):
-fork, delivery and merge commits land in the user's history, so the host names itself.
+`with_commit_word(word)` is the word a run's commits start with (`DEFAULT_COMMIT_WORD`, `Flow run`,
+otherwise): fork, delivery and merge commits land in the user's history, so the host names itself.
+
+The directory of artifacts is a bundle's: a run of another flow makes nothing there, and it is made
+(with its `.gitignore`) when a bundle's run starts. `with_process_in_artifacts(true)` puts every
+run's process directory in its own directory there (`<artifacts>/runs/<run>/_run/`), for a host that
+wants all a run left in one place; the data directory is then not written in.
+`ProjectLayout::process_dir(base, run)` says where a run's is.
 
 The data directory may be shared with others — Harnix shares `.harnix` with its engine, which keeps
 its settings, memory and its own worktrees there — so the library uses `flows/` and the runs
@@ -409,8 +421,11 @@ before its worktree is made) the library asks git whether the repository's rules
 directory already (`git check-ignore`, on `<dir>/<runs>/`): if they do — it is under the engine's
 `state/`, say — nothing is written; if they do not, or git cannot say (not installed, no
 repository), `<dir>/.gitignore` gets one line, the runs directory's relative path (`runs/` by
-default), the rest of the file untouched. With an artifacts directory the line (`runs/`) goes in
-that directory's `.gitignore` instead. The file comes with a cloned repository, so: a `<dir>`
+default), the rest of the file untouched. A bundle's run's own directory is kept out the same way
+when the run starts: `<artifacts>/.gitignore` gets `runs/` (the only line there with
+`with_process_in_artifacts`). `runner::ignored_places(project, layout)` asks git about each of
+these places, for a host's checkup to tell a person of one that is not ignored. The file comes with
+a cloned repository, so: a `<dir>`
 that is a symbolic link, or resolves out of the project, is not written in; the `.gitignore` is
 opened with `O_NOFOLLOW`, and one that is a link is left alone, as is what it points at. What cannot
 be written is logged; the run goes on.
@@ -467,7 +482,7 @@ session. `opened_with` is the host's own JSON; the kernel only keeps it.
   `run.deleted`), children first. The kernel touches no file: a runner host calls
   `Runner::delete_run(run, by)`, which does both and in between, run by run, takes away what the
   run left — what the runner holds for it, its sessions (`SessionHost::run_deleted`), its process
-  directory, its own directory in the artifacts directory (`<artifacts>/runs/<run>/`, its `_run/`
+  directory, its own directory in the artifacts directory (`<artifacts>/runs/<run>/`, a `_run/` in it
   first), a run of no project's own directory, its worktree and branch (a child's of its own, and
   the branch a child's end kept, among them). A worktree holding uncommitted changes (or files git
   ignores in its output directory), or a branch with commits the project's `HEAD` lacks, is kept,
@@ -896,6 +911,14 @@ bundle's run works in its output directory as any run), no bundles in its packs.
   checks `the_main_agents_sub_agent_is_found_by_its_description` and
   `a_denied_directory_is_not_read`.
 - `DEFAULT_RETRIES` is 10 (was 5), a transaction pausing a little before each try.
+- `Exec::max_timeout` (§2): a backend's own limit, a gate asking for more cut to it and warned of.
+- `ProjectLayout::{process_in_artifacts, with_process_in_artifacts, process_dir}` (§2): process
+  directories stay in the data directory unless the host puts them with the artifacts;
+  `runner::ignored_places`, what a project's git must ignore and whether it does.
+- `runner::route_start`: where a start of a flow name goes, after the project's trust is heard (a
+  host that asks before it starts, as a bundle's triage does).
+- `DefRow::bundle`: the bundle a listed flow is of.
+- A task failing over a model or provider a bundle's setting chose says which setting.
 
 ### `FLOW_API_VERSION = 2`
 

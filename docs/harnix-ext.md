@@ -1371,7 +1371,7 @@ quote_api_key = { credential = "helm/quote-api" }
 | 　`ext/<id>/run/{data,kv,engine,work,home,tmp}` | 扩展包的数据、kv、（模式 3）它自己 Agix 的根、它的会话的项目目录、`HOME`、`TMPDIR`（载体拥有） |
 | `~/Documents/` | 只放项目：选项目从这里开始，新建项目建在这里（`projects_dir`，`--data-dir` 能改）。Documents 里不放隐藏目录 |
 | `<项目>/.harnix/`（带品牌的应用：`.<product_id>/`） | 项目数据目录：项目自己的数据与配置**一律**放这里（引擎的项目层也在这），不另开（§5.4） |
-| `<项目>/harnix/`（带品牌的应用：`<product_id>/`；`FlowBuilder::artifacts_dir` 可改、可不要） | 流程包的制品目录：包的数据、基线与归档（`<包>/`，进版本库与否由项目定）、每个项目任务自己的目录（`runs/<运行>/`，过程投影在其中的 `_run/`，包的运行在里面干活；被 ignore）（§23） |
+| `<项目>/harnix/`（带品牌的应用：`<product_id>/`；`FlowBuilder::artifacts_dir` 可改、可不要） | 流程包的制品目录：包的数据、基线与归档（`<包>/`，进版本库与否由项目定）、包的运行自己的目录（`runs/<运行>/`，它在里面干活；被 ignore）；第一个包的运行时才建，别的流程的任务不碰它。每个任务的过程目录在 `<项目>/.harnix/runs/<运行>/`（§23） |
 
 扩展的数据（`cx.data_dir()`）随产品 id 走；同一台机器上装 Helm 和 IPDrun 不会抢令牌和账本。
 
@@ -1940,10 +1940,10 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | `.programs(impl Programs)` / `.tools(impl Tools)` / `.gates(impl Gates)` | 应用的程序（`kind: program`）、只读工具（`tool` 门禁）、检查（`host` 门禁与脚本门禁的 `function:`，名字也要进目录）。目录没列、只有插件带来的（`[x-harnix-flows.gates]`、`.steps`，见下）经插件的函数；目录列了的总是应用的 |
 | `.approvals(Arc<dyn Approvals>)` | `via: mcp` 的确认怎么到外部审批系统（建单、查单）；缺省经引擎的 `mcp.callTool`（`engine.mcp.callTool`，能力 `engine.mcp.call`），用引擎配好的 MCP 服务器，算宿主的调用、不在哪一轮里，走运行主会话那一对项目与场景的工具管线。扩展自己不连 MCP 服务器 |
 | `.lease_ms(ms)` / `.tick_ms(ms)` | 扩展自己执行工作项时持的租约（干活时续），缺省 600000、至少 1000；多久找一次过期的租约，缺省 1000、至少 50 |
-| `.command_gates(bool)` | 让项目与包定义的进程跑（缺省关）：`command` 门禁、`plan` 的 run、包脚本的 `flow.exec`。每个都经引擎的 `exec.run`（`engine.exec.run`，`HarnixExec`）在引擎的沙箱里跑：不经模型、不问权限、不进会话；档位由库定（缺省只读、断网，门禁声明了 `writable`、`network` 才放开），环境是引擎的最小环境加请求点名的变量，至多 30 分钟（门禁的 `timeout_seconds` 库许到 3600，经引擎的截到 1800）。项目没受信时一个都不跑 |
+| `.command_gates(bool)` | 让项目与包定义的进程跑（缺省关）：`command` 门禁、`plan` 的 run、包脚本的 `flow.exec`。每个都经引擎的 `exec.run`（`engine.exec.run`，`HarnixExec`）在引擎的沙箱里跑：不经模型、不问权限、不进会话；档位由库定（缺省只读、断网，门禁声明了 `writable`、`network` 才放开），环境是引擎的最小环境加请求点名的变量，至多 30 分钟（门禁的 `timeout_seconds` 库许到 3600，经引擎的照 1800 跑，结论里多一条 warning 说要了多少、给了多少：`HarnixExec` 的 `Exec::max_timeout`）。项目没受信时一个都不跑 |
 | `.exec(Arc<dyn Exec>)` / `.exec_unconfined(bool)` | 换掉起进程的地方（应用自己的隔离、测试）；沙箱在这台机器上兜不住时（Linux 没有 `bwrap`）照样在沙箱外跑，缺省拒绝 |
 | `.env_deny(…)` | 不论门禁、包点名什么，都不给进程的变量；缺省 `ENV_DENY`（`*_API_KEY`、`*_AUTH_TOKEN`、`ANTHROPIC_*`、`CLAUDE_*`、`HARNIX_CREDENTIAL_*` 等）。`*` 结尾是前缀，`*` 开头是后缀 |
-| `.artifacts_dir(Option<…>)` | 项目里的制品目录：每个运行自己的目录（`<目录>/runs/<run>/`，过程在其中的 `_run/`；包的运行在里面干活）与包的数据（`<目录>/<包>/`）放这里；缺省产品 id（`harnix/`），`None` 不要（过程回到 `<项目>/.harnix/runs/`，包的运行像别的运行一样在输出目录里干活）。运行的提交以 `<产品名> run` 开头 |
+| `.artifacts_dir(Option<…>)` | 项目里的制品目录：包的运行自己的目录（`<目录>/runs/<run>/`，包的运行在里面干活）与包的数据（`<目录>/<包>/`）放这里，第一个包的运行时才建；缺省产品 id（`harnix/`），`None` 不要（包的运行像别的运行一样在输出目录里干活）。过程目录不在这里，总在 `<项目>/.harnix/runs/<运行>/`。运行的提交以 `<产品名> run` 开头 |
 | `.hook_transport(Arc<dyn HookTransport>)` | 钩子的 webhook 怎么发出：缺省 `HarnixWebhooks`；应用自己的出网策略（只许哪些主机、代理、自己的队列，或者干脆不发）就是这里给的一个 transport |
 | `.guarded_tools(…)` | 受限工具：没有权限说话时由流程的执行语义 `guard` 定（`auto`，缺省：在项目里放行；`strict`：拒绝），缺省引擎的 shell、文件编辑、notebook、解释器 |
 | `.authorizer(impl Authorizer)` | 谁能做什么（确认、认领、交付、编辑流程……，以及 `flow-author` 的工具读流程、读运行、试运行），`who` 交给它解释。缺省 `HarnixAuthorizer`：确认、强制放行、放行只许人做，全是 `via: mcp` 的站只由审批系统定，`who` 不核对 |
@@ -1983,9 +1983,9 @@ publish = { function = "acme.publish", timeout = "5m" }
 （已在跑的运行照库的规则钉着定义继续）。这些流程的来源是 `Origin::Plugin`，流程空间里显示「插件：<名>」。
 
 运行在哪干活（引用 `${workspace}`）：带 `project_root` 的运行是项目任务，在项目里干活，`workspace: worktree` 的在项目之外的 worktree（扩展数据目录下 `worktrees/<运行>`，分支 `harnix/flow/<运行>`；扩展把这些作为 `ProjectLayout` 交给库，见库的[嵌入指南](../crates/flow/docs/embed.zh-CN.md) §2）；
-交付物在它的输出目录（`${output_dir}`）。项目里有制品目录（`.artifacts_dir`，缺省产品 id，即 `<项目>/harnix/`）时，每个运行在其中有自己的目录
-`runs/<运行>/`，过程投影在里面的 `_run/`，`runs/` 由制品目录自己的 `.gitignore` 挡在版本库外；包的运行就在这个目录里干活（它的 `${output_dir}`），
-包的数据与归档在 `<项目>/harnix/<包>/`。不要制品目录（`.artifacts_dir(None)`）时过程在 `<项目>/.harnix/runs/<运行>/`（流程指南「执行与运行」一节）。
+交付物在它的输出目录（`${output_dir}`），过程目录在 `<项目>/.harnix/runs/<运行>/`（`.harnix/.gitignore` 挡 `runs/`；流程指南「执行与运行」一节）。
+项目里有制品目录（`.artifacts_dir`，缺省产品 id，即 `<项目>/harnix/`）时，包的运行在其中有自己的目录 `runs/<运行>/` 并在里面干活（它的
+`${output_dir}`），`runs/` 由制品目录自己的 `.gitignore` 挡在版本库外，包的数据与归档在 `<项目>/harnix/<包>/`；别的流程的运行不碰制品目录。
 运行的提交以 `<产品名> run` 开头（`Harnix run`，带品牌的应用是它的名字）。不带项目的运行，主会话的 scene 需要项目时，
 扩展给它建工作目录（扩展数据目录下 `workspaces/<run>`），不往里写任何东西。`start` 的 `shown_in` 让扩展把主会话展示到那个 space（`cx.sessions().expose`，可对话，§17.6）：项目 space 的「新任务」传它列会话的 space，
 任务就在项目 space 里打开；扩展不认识任何 space 的名字，展示失败只记日志，运行照跑。记录与 `flow.runs` 的行带 `shown_in`；记录的 `session_keys` 是会话键 → `{id, opened_with}`（会话、开它时用的场景、模型、推理强度、放哪），按键共享的工作项开得不一样就不进那个会话。

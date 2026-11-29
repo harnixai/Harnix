@@ -166,6 +166,9 @@ network, unmet }` 里说它守住了什么；不隔离的说 `Enforcement::none`
 什么都不隔离；`run_plain(req, enforced)` 做的就是这个，给把请求包一层（沙箱的命令行）再自己起的后端用。Harnix 给的 `Exec`
 走引擎的 `exec.run`，在引擎的沙箱里。
 
+一个进程只让跑那么久的后端，在 `Exec::max_timeout` 里说（缺省没有）：门禁的 `timeout_seconds` 要得更长时就跑这么久，
+它的结果带一条 `warn` 发现（规则 `timeout_seconds`），两个数都写上。Harnix 的说引擎的 1800 秒。
+
 ### 外部审批：`Approvals`
 
 `via: mcp` 的 `confirm` 出口点名一个 MCP server，以及建审批单、读审批单的工具。内核交出 `WorkItem::Approval`；派工器调
@@ -283,9 +286,10 @@ paths, agent }`、`AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: Turn
 ### 它在项目里写在哪：`ProjectLayout`
 
 库没有自己的项目数据目录名，也不知道 worktree 放哪：由宿主给，`ProjectLayout { dir, worktrees_root, branch_prefix,
-agent_dirs, runs, artifacts, commit_word }`（`Engine::with_layout`；没有缺省值；用 `ProjectLayout::new` 和 `with_*` 建）。
-Harnix 给的是 `.harnix`、流程扩展数据目录下的 `worktrees`、`harnix/flow`，以及引擎沙箱允许会话写的 `.harnix/` 子目录
-（`with_agent_dirs`）、制品目录 `harnix`（`with_artifacts_dir`，所以运行的过程目录是 `harnix/runs/<运行>/_run/`）和提交词 `Harnix run`；
+agent_dirs, runs, artifacts, process_in_artifacts, commit_word }`（`Engine::with_layout`；没有缺省值；用 `ProjectLayout::new`
+和 `with_*` 建）。Harnix 给的是 `.harnix`、流程扩展数据目录下的 `worktrees`、`harnix/flow`，以及引擎沙箱允许会话写的 `.harnix/`
+子目录（`with_agent_dirs`），过程目录用缺省的 `runs`，制品目录 `harnix`（`with_artifacts_dir`：包的运行自己的目录和包的数据），
+提交词 `Harnix run`；
 在 Harnix 上做的带品牌的应用给的是它自己的 `.<product_id>`、`<name>/flow`、`<product_id>` 与 `<name> run`。
 Codix 给的是
 `ProjectLayout::new(".codix", <repository root>/.wkts, "codix/flow").with_agent_dirs(["state/scratchpad", "state/memory"]).with_runs_dir("state/codix/runs")`。
@@ -296,23 +300,29 @@ Codix 给的是
 <project>/<dir>/<runs>/<run>/   运行的过程目录（<runs>：缺省 `runs`，`with_runs_dir` 改；
                                 相对数据目录）
 <project>/<artifacts>/runs/<run>/  有 `with_artifacts_dir` 时：包的运行自己的目录
-                                （它的 `${output_dir}`），过程投影在其中的 `_run/`
+                                （它的 `${output_dir}`），随运行建；有 `with_process_in_artifacts`
+                                时每个运行的过程目录改在其中的 `_run/`
 <project>/<artifacts>/<bundle>/ 包的数据目录（`${data_dir}`），归档在
                                 `archive/`
 <worktrees_root>/<run>/         运行的 worktree，分支 <branch_prefix>/<run>：在宿主的状态目录里，
                                 或在项目里（git 忽略它时）
 ```
 
-`with_commit_word(word)` 是运行的提交开头的词（不给就是 `DEFAULT_COMMIT_WORD`）：分叉、交付、合回的提交落在用户的历史里，
-所以宿主写自己的名字。
+`with_commit_word(word)` 是运行的提交开头的词（不给就是 `DEFAULT_COMMIT_WORD`，`Flow run`）：分叉、交付、合回的提交落在
+用户的历史里，所以宿主写自己的名字。
+
+制品目录是包的：别的流程的运行在那里什么都不建，包的运行启动时才建它（连同它的 `.gitignore`）。`with_process_in_artifacts(true)`
+把每个运行的过程目录放进它在那里自己的目录（`<artifacts>/runs/<run>/_run/`），给想让一个运行留下的东西都在一处的宿主；这时
+不往数据目录里写。`ProjectLayout::process_dir(base, run)` 说一个运行的在哪。
 
 项目数据目录可以和别人共用——Harnix 的 `.harnix` 与它的引擎共用，引擎在那里放设置、记忆和它自己的 worktree——所以库在里面
 只用 `flows/` 和过程目录，别的不碰，`.gitignore` 只加自己那一行。
 
 **过程目录不进仓库。** 第一个任务启动时（worktree 运行在建 worktree 之前），库先问 git 过程目录是否已被仓库的规则忽略
 （`git check-ignore`，对着 `<dir>/<runs>/`）：已忽略的——比如落在引擎的 `state/` 下——什么都不写；没被忽略、或者问不了 git
-（没装、不是仓库）时，往 `<dir>/.gitignore` 补一行过程目录的相对路径（缺省就是 `runs/`），文件里别的行不动。有制品目录时，
-这一行（`runs/`）改写在那个目录的 `.gitignore` 里。这个文件来自克隆的仓库，所以：`<dir>` 本身是符号链接、或解析到项目外的，
+（没装、不是仓库）时，往 `<dir>/.gitignore` 补一行过程目录的相对路径（缺省就是 `runs/`），文件里别的行不动。包的运行自己的
+目录照样不进仓库：运行启动时 `<artifacts>/.gitignore` 补一行 `runs/`（有 `with_process_in_artifacts` 时只有这一行）。
+`runner::ignored_places(project, layout)` 逐个问 git 这些地方，给宿主的自检告诉人哪个没被忽略。这个文件来自克隆的仓库，所以：`<dir>` 本身是符号链接、或解析到项目外的，
 不写；`.gitignore` 用 `O_NOFOLLOW` 打开，是符号链接的不动，也不碰它指向的文件。写不了只记日志，运行照常。
 
 **worktree 可以放在项目里**（`<repository root>/.wkts/<run>`，和引擎自己的 worktree 放一起）：仓库要忽略那个目录（Agix 把
@@ -351,7 +361,7 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
   `RunQuery::deleting` 只要它们。之后 `Engine::forget(run)` 删掉记录与历史（`RunStore::delete`，事件 `run.deleted`），先子
   后父。内核不碰文件：用派工器的宿主调 `Runner::delete_run(run, by)`，它做这两步，中间一个运行一个运行地收拾它留下的东西——
   派工器为它记着的、它的会话（`SessionHost::run_deleted`）、过程目录、它在制品目录里自己的目录（`<artifacts>/runs/<run>/`，
-  先删其中的 `_run/`）、没有项目的运行自己的目录、它的 worktree 与分支（子运行自己的，以及子运行结束时留下的分支，都在其中）。
+  其中有 `_run/` 就先删它）、没有项目的运行自己的目录、它的 worktree 与分支（子运行自己的，以及子运行结束时留下的分支，都在其中）。
   worktree 有没提交的改动（或输出目录里有 git 忽略的文件）、分支上有项目 `HEAD` 里没有的提交，就留下；没有项目的运行的目录里
   有交付物或包的数据目录，也留下；输出目录从来不删——只有流程包运行自己的目录，在运行归档之后删：归档里有它交付的东西，归档从来不碰。
   包的数据目录正在被写（命令、归档）时什么都不删：那是 `failed: data_dir`。交回
@@ -653,6 +663,12 @@ cargo run -p harnix-flow --features plain-exec --example flowctl -- show <state-
   `Subject::delegating_turn`、`reading_turn`，检查 `the_main_agents_sub_agent_is_found_by_its_description` 与
   `a_denied_directory_is_not_read`。
 - `DEFAULT_RETRIES` 是 10（原来是 5），事务每次重试之前停一下。
+- `Exec::max_timeout`（§2）：后端自己的时限，门禁要得更长就截到它并告警。
+- `ProjectLayout::{process_in_artifacts, with_process_in_artifacts, process_dir}`（§2）：过程目录留在数据目录，宿主要的话才
+  放到制品目录里；`runner::ignored_places`：项目的 git 该忽略的地方，以及忽略了没有。
+- `runner::route_start`：在听过项目的信任之后，一个流程名的启动落到哪里（启动之前先问的宿主用，包的分诊就是这样）。
+- `DefRow::bundle`：列出的流程是哪个包的。
+- 工作项因为包的设置选的模型或 provider 失败时，说出是哪一项设置。
 
 ### `FLOW_API_VERSION = 2`
 
