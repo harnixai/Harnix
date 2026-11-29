@@ -302,8 +302,8 @@ export function workLabel(s: Station): string {
 export const PART_KINDS: readonly PartKind[] = ["skill", "rule", "policy", "gate", "hook"];
 
 /** A part kind's directory in a pack, the key `flow.def`'s `parts` uses. */
-export function partDir(kind: PartKind): "skills" | "rules" | "policies" | "gates" | "hooks" {
-  return ({ skill: "skills", rule: "rules", policy: "policies", gate: "gates", hook: "hooks" } as const)[kind];
+export function partDir(kind: PartKind): "skills" | "rules" | "policies" | "gates" | "hooks" | "scripts" {
+  return ({ skill: "skills", rule: "rules", policy: "policies", gate: "gates", hook: "hooks", script: "scripts" } as const)[kind];
 }
 
 /** The rules a station works under: the flow's, then its own, each once (the kernel's order). */

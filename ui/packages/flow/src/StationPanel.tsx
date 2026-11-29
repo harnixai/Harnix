@@ -170,7 +170,7 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
           <ul className="hx-flow-list">
             {s.foreach ? (
               <li>
-                {t("flowui.def.foreach")} <code>{s.foreach}</code>
+                {t("flowui.def.foreach")} <code>{typeof s.foreach === "string" ? s.foreach : `script: ${s.foreach.script}`}</code>
                 {s.max_parallel ? ` · ${t("flowui.def.maxParallel", { n: s.max_parallel })}` : ""}
               </li>
             ) : null}

@@ -230,7 +230,16 @@ fn packages(cfg: &Config) -> Generated {
 fn flow(cfg: &Config) -> Generated {
     use harnix_ext_flow::wire::{StartParams, StartTrigger, StartedFrom};
     use harnix_flow::dryrun::{DryRunSummary, Progress, Stepped};
-    use harnix_flow::kernel::run::RunQuery;
+    use harnix_flow::bundle::{CommandDecl, ExecDecl};
+    use harnix_flow::kernel::def::{
+        ArchiveDef, ArchiveWhen, Binds, BindsWord, ConfirmVia, DecisionMap, Deliverable, ExitWhen, FlowResult, Foreach,
+        ForeachScript, McpApproval, McpCall, OrSetting, Pace, RejectRule, Require, RequireWord,
+    };
+    use harnix_flow::kernel::parts::{CheckKind, CommandResult, ReadAs};
+    use harnix_flow::kernel::run::{
+        AgentDelivery, ApprovalRec, ArchiveRef, DeliveryRec, Evidence, Finding, ForkPoint, ForkRec, NotRequiredRec, ReworkRec, RunQuery,
+        Severity, TaskExitRec, Tokens, Votes, WhenRec,
+    };
     use harnix_flow::wire::DefRow;
     use harnix_flow::*;
     Generated {
@@ -240,13 +249,17 @@ fn flow(cfg: &Config) -> Generated {
             declarations![cfg;
                 // The definition, as written in YAML.
                 FlowDef, Guard, MainSession, InputDef, Station, TaskSpec, Executor, SessionBinding, Retry, OnUnmet,
-                ExitCond, Assert,
+                ExitCond, Assert, ExitWhen, Foreach, ForeachScript, Pace, ConfirmVia, McpApproval, McpCall, DecisionMap,
+                OrSetting<u32>, RejectRule, Binds, BindsWord, Require, RequireWord, FlowResult, Deliverable, ArchiveDef, ArchiveWhen,
                 // The parts of a pack: permissions, policies, gates, hooks.
-                PartKind, Effect, Permission, Granted, PolicyDef, GateKind, GateDef, HookKind, HookDef, Pinned,
+                PartKind, Effect, Permission, Granted, PolicyDef, GateKind, GateDef, CheckKind, ReadAs, CommandResult, HookKind,
+                HookDef, Pinned, CommandDecl, ExecDecl,
                 // The run record, its summary and view, its history.
                 Actor, RunStatus, StationStatus, TaskStatus, Lease, AskRec, Usage, TaskRec, PauseRec, DeleteRec, CheckStatus,
                 CheckRec, ConfirmRec, ForcedRec, StationRec, ParentRef, Workspace, Trigger, WorktreeEnd, WorktreeOutcome,
-                WorktreeRec, BoundSession, RunRecord, Phase,
+                WorktreeRec, BoundSession, RunRecord, Phase, Tokens, DeliveryRec, Finding, Severity, Evidence, Votes, WhenRec,
+                NotRequiredRec, ApprovalRec, ReworkRec, TaskExitRec, ForkPoint, ForkRec, RoutedRec, RoutedBy, SwitchRec, ProposalRec,
+                ProposalKind, ProposalStatus, AgentDelivery, ArchiveRef,
                 History, RunSummary, RunQuery, RunView,
                 // The module's rows and params.
                 Origin, Withheld, Delivery, Problem, DefRow, StartParams, StartTrigger, StartedFrom, DryRunSummary, Stepped, Progress,

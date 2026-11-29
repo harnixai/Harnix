@@ -63,7 +63,27 @@ output_dir?: string | null,
  * worktree of the project's git repository, on a branch of the run's). A start may say
  * otherwise; a run of no project works in its own directory whatever this says.
  */
-workspace?: Workspace | null, stations: Array<Station>, };
+workspace?: Workspace | null, 
+/**
+ * What a run of it as a child hands its parent task; absent: `{run, stations: {<id>:
+ * output}}`.
+ */
+result?: FlowResult | null, 
+/**
+ * What is kept once a run is over, and under what name.
+ * A bundle's flow is archived when this is absent too.
+ */
+archive?: ArchiveDef | null, 
+/**
+ * How a run of it goes from station to station: `auto` (the default) enters each as soon as
+ * it can, `step` holds every station on entry for a person to release. A bundle's flow takes
+ * its bundle's `pace` when it says none; a start may say otherwise.
+ */
+pace?: Pace | null, 
+/**
+ * The bundle the flow was read from: set when it is read (`crate::bundle`), not written.
+ */
+bundle?: string | null, stations: Array<Station>, };
 
 /**
  * How a flow's tool calls are judged where no permission speaks for them. An explicit `ask`, a
@@ -117,9 +137,11 @@ executor?: Executor | null,
  */
 tasks?: Array<TaskSpec> | null, 
 /**
- * A reference to a list; one task per item.
+ * The list of items, one task each: a reference (`${stations.<id>.output.<list>}`), or a
+ * bundle's script that gives it (`{script: <name>}`), evaluated on entry. An item that is an
+ * object may say `after: [<id>…]`: other items' `id`s whose tasks must be done first.
  */
-foreach?: string | null, 
+foreach?: Foreach | null, 
 /**
  * With `foreach`: how many tasks may be in flight at once.
  */
@@ -148,6 +170,12 @@ output?: Record<string, unknown>,
  */
 exit: Array<ExitCond>, 
 /**
+ * Gates each task's hand-in must pass before it is taken (only `gate` conditions), judged with
+ * that task's context (`${item}`, `${task}`). One that does not pass sends the hand-in back to
+ * the task to fix; the station's own `exit` is judged only over hand-ins taken.
+ */
+task_exit?: Array<ExitCond>, 
+/**
  * Stations (this one or an ancestor) a rework from here may go back to.
  */
 rework_to?: Array<string>, 
@@ -170,7 +198,20 @@ policies?: Array<string>,
 /**
  * Permissions this station works under besides the flow's.
  */
-permissions?: Array<Permission>, };
+permissions?: Array<Permission>, 
+/**
+ * Where its tasks may write inside the project: globs (references allowed; a relative one
+ * is taken under the workspace). An entry that is exactly a reference to an array
+ * (`${item.paths}`) expands to its elements, per task. A Write/Edit/NotebookEdit to a project
+ * path matching none is refused; the run's own directory is always writable. Bash is not
+ * path-checked. Absent: no narrowing.
+ */
+writes?: Array<string>, 
+/**
+ * The files it hands in: told to its sessions, and checked on exit — each there, not
+ * empty, its template's mark gone.
+ */
+deliverables?: Array<Deliverable>, };
 
 /**
  * One task of a static `tasks` list.
@@ -228,7 +269,14 @@ provider?: string | null,
 /**
  * One line for people about what the sub-agent does.
  */
-description?: string, } | { "kind": "program", step: string, } | { "kind": "external", who?: string | null, } | { "kind": "subflow", flow: string, inputs?: unknown, };
+description?: string, } | { "kind": "program", step: string, } | { "kind": "command", command: string, args?: Array<string>, } | { "kind": "external", who?: string | null, } | { "kind": "subflow", flow: string, inputs?: unknown, 
+/**
+ * Where the child works: absent, where its parent does (its worktree too); `worktree`, a
+ * worktree of its own, branched from its parent's at a fork commit and merged back into
+ * it when the child delivers (`runner/fork.rs`). Only for a parent that works in a
+ * worktree: the fork commit is made on its branch, never on the project's own.
+ */
+workspace?: Workspace | null, };
 
 /**
  * Which session a session task runs in.
@@ -248,7 +296,33 @@ export type OnUnmet = { rework_to: string, max: number, };
 /**
  * A condition for leaving a station.
  */
-export type ExitCond = { "kind": "output", label?: string | null, } | { "kind": "gate", gate: string, label?: string | null, } | { "kind": "confirm", who?: string | null, label?: string | null, } | { "kind": "children", label?: string | null, };
+export type ExitCond = { "kind": "output", label?: string | null, when?: ExitWhen | null, } | { "kind": "gate", gate: string, label?: string | null, rework_to?: string | null, when?: ExitWhen | null, } | { "kind": "confirm", who?: string | null, label?: string | null, via?: ConfirmVia | null, mcp?: McpApproval | null, timeout?: string | null, 
+/**
+ * Approvals needed to pass (1 when absent); each decision is one vote of the round.
+ */
+min?: OrSetting<number> | null, 
+/**
+ * One vote per actor, a later vote replacing an earlier one (true when absent).
+ */
+distinct?: boolean | null, 
+/**
+ * When rejections make the exit not met (`any` when absent).
+ */
+reject?: OrSetting<RejectRule> | null, 
+/**
+ * Who may not vote: `author`, the actors that delivered in this run and whoever started it.
+ * An item may be `${settings.<path>}`, standing for a word or a list of words.
+ */
+not?: Array<string>, 
+/**
+ * `true` is `not: [author]`: an on/off a governance file can hold as it is.
+ */
+separate?: OrSetting<boolean> | null, 
+/**
+ * What an approval is of: files whose digests are recorded when the exit passes, checked
+ * again before every later station passes (`deliverables` when absent).
+ */
+binds?: Binds | null, when?: ExitWhen | null, } | { "kind": "children", label?: string | null, require?: Require | null, when?: ExitWhen | null, };
 
 /**
  * An assertion on a JSON value: `path` selects, exactly one of the operators compares.
@@ -269,9 +343,173 @@ len?: number | null, min_len?: number | null,
 exists?: boolean | null, label?: string | null, };
 
 /**
+ * When an exit condition is required at all (guide `confirm`); absent, always.
+ * What it reads comes from code that gives the same answer on the same files — a fact a gate of
+ * the run computed (`gate` + `fact`), or what a command step returned (`step` + `path`) — never
+ * from what a model hands in: a condition read off a model's output is one the model can turn off.
+ * Without `equals` or `in` the value must be `true`. Whatever gives no definite answer (no result
+ * yet, a gate that errored, nothing there, a value of another kind) makes the condition required:
+ * only a definite no lets the station go without it.
+ */
+export type ExitWhen = { 
+/**
+ * A gate that is an exit of this station or of a station it needs: its latest result's `facts`.
+ */
+gate?: string | null, 
+/**
+ * With `gate`: the key in its `facts`.
+ */
+fact?: string | null, 
+/**
+ * A station whose work is one command step (`executor: {kind: command}`), this one or one it
+ * needs: its output.
+ */
+step?: string | null, 
+/**
+ * With `step`: a dotted path into its output.
+ */
+path?: string | null, 
+/**
+ * Required when the value is this one (a list: when it holds this one).
+ */
+equals?: string | number | boolean, 
+/**
+ * Required when the value is one of these (a list: when it holds one of them).
+ */
+in?: Array<string | number | boolean>, };
+
+/**
+ * Where a `foreach` station's items come from.
+ */
+export type Foreach = string | ForeachScript;
+
+/**
+ * `foreach: {script: <name>}`: `scripts/<name>.js`, read-only as a gate script is, given the run
+ * (`inputs`, the stations' `outputs`, `run`, `output_dir`, `data_dir`) and returning the items.
+ */
+export type ForeachScript = { script: string, };
+
+/**
+ * How a run goes from station to station.
+ */
+export type Pace = "auto" | "step";
+
+/**
+ * Who decides a confirmation.
+ */
+export type ConfirmVia = "person" | "mcp";
+
+/**
+ * A confirmation asked of an outside approval system: `request` once, then `status` every
+ * `poll` until `decision` reads approved or rejected (guide `confirm`).
+ */
+export type McpApproval = { server: string, 
+/**
+ * Opens the request. Its arguments may say `${run}`, `${station}`, `${inputs.k}`…
+ */
+request: McpCall, 
+/**
+ * Reads where it stands. Its arguments may also say `${request.<path>}`: what `request` gave.
+ */
+status: McpCall, decision: DecisionMap, 
+/**
+ * Where in the status result the decider's name is.
+ */
+by?: string | null, 
+/**
+ * Where in the request's or the status' result a link to the request is.
+ */
+link?: string | null, 
+/**
+ * How often `status` is called (`5m` when absent, `30s` at least).
+ */
+poll?: string | null, };
+
+export type McpCall = { tool: string, arguments?: unknown, };
+
+/**
+ * How a status result reads as a decision: the value at `path`, one of `approved` or of
+ * `rejected`; anything else is still waiting.
+ */
+export type DecisionMap = { path: string, approved: Array<string>, rejected: Array<string>, };
+
+/**
+ * A field written as its value or as `${settings.<path>}` (guide `confirm`):
+ * read from the settings the run pinned when it started, so a governance file decides it and an
+ * edit to that file mid-run does not. Only `confirm`'s counting fields take one.
+ */
+export type OrSetting<T> = T | string;
+
+/**
+ * When rejections make a `confirm` exit not met: one is enough (`any`), or as many as the
+ * approvals it needs (`majority`).
+ */
+export type RejectRule = "any" | "majority";
+
+/**
+ * What a `confirm` exit's approval binds: `deliverables` (those of the station and of the
+ * stations it needs, in the run's directory), or a list of paths and globs, where the word
+ * `deliverables` may stand among them. `[]` binds nothing.
+ */
+export type Binds = BindsWord | Array<string>;
+
+export type BindsWord = "deliverables";
+
+/**
+ * How many of a station's child runs must deliver (guide `deliver`):
+ * `all`, `any`, or at least a number. Short of `all`, a child that failed is no failure of the
+ * station by itself.
+ */
+export type Require = number | RequireWord;
+
+export type RequireWord = "all" | "any";
+
+/**
+ * What a flow run as a child hands its parent task (guide `deliver`):
+ * `from` with its references resolved, checked against `schema`.
+ */
+export type FlowResult = { from: unknown, schema?: unknown, };
+
+/**
+ * A file a station hands in, in the run's directory.
+ */
+export type Deliverable = { 
+/**
+ * Relative to the run's directory (`${output_dir}`).
+ */
+path: string, 
+/**
+ * A file of the bundle's `templates/` the deliverable starts from, put there when the station
+ * is entered (not over one already there).
+ */
+template?: string | null, description?: string, };
+
+/**
+ * What a run leaves in its bundle's archive.
+ */
+export type ArchiveDef = { 
+/**
+ * The archive's directory name: a template as `output_dir`'s; absent [`DEFAULT_ARCHIVE_NAME`].
+ */
+name?: string | null, 
+/**
+ * Paths or globs in the run's directory kept; absent: the stations' deliverables, or all.
+ */
+keep?: Array<string>, 
+/**
+ * When a run is archived; absent: when it finished.
+ */
+when?: ArchiveWhen | null, };
+
+/**
+ * When a run is archived.
+ */
+export type ArchiveWhen = "finished" | "always";
+
+/**
  * The kinds of part a pack holds besides flows.
  */
-export type PartKind = "skill" | "rule" | "policy" | "gate" | "hook";
+export type PartKind = "skill" | "rule" | "policy" | "gate" | "hook" | "script";
 
 export type Effect = "allow" | "ask" | "deny";
 
@@ -321,7 +559,7 @@ export type PolicyDef = {
  */
 format?: number, name: string, title?: string, description?: string, permissions: Array<Permission>, };
 
-export type GateKind = "tool" | "command" | "host";
+export type GateKind = "check" | "command" | "script" | "tool" | "host";
 
 /**
  * A gate: a named deterministic check a `gate` exit refers to.
@@ -349,13 +587,115 @@ assert?: Array<Assert>,
  */
 command?: string | null, 
 /**
+ * `command`: instead of `command`, a script part (`scripts/<name>.js`) that plans what to
+ * run: it returns a gate result, or `{runs: [{name, argv, cwd?, timeout_seconds?}], summary?}`,
+ * each run then started by its `argv` with no shell. The script picks from what people
+ * declared; what models wrote never reaches a command line.
+ */
+plan?: string | null, 
+/**
  * `command`: where it runs; the run's workspace when absent.
  */
 cwd?: string | null, 
 /**
- * `command`: how long it may run (default 600, at most 600: the longest a call to Harnix's engine takes).
+ * `command`, `script`: how long it may run (a command: default 600, at most 3600; a
+ * script: default 30, at most 600).
  */
-timeout_seconds?: number | null, };
+timeout_seconds?: number | null, 
+/**
+ * `command`: the environment variables it is given besides the basics; a name may end in `*`.
+ * None by default. The application's own deny list wins over it (`RunnerConfig::env_deny`).
+ */
+env?: Array<string>, 
+/**
+ * `command`: directories its processes may write besides a temporary one of their own —
+ * relative to where the run works, each one git-ignored there (a build's `target/`, a cache):
+ * a gate judges the work and may not change what it judges. The list, or one
+ * `${settings.<path>}` (the project's governance file declares them). None by default.
+ */
+writable?: OrSetting<Array<string>> | null, 
+/**
+ * `command`: whether its processes may reach the network; the bundle's `exec.network` when
+ * absent. A value or one `${settings.<path>}`.
+ */
+network?: OrSetting<boolean> | null, 
+/**
+ * `command`: how its result is read (`exit_code` when absent).
+ */
+result?: CommandResult | null, 
+/**
+ * `check`: which check.
+ */
+check?: CheckKind | null, 
+/**
+ * `check: files`: paths or globs (references resolved); each must match a file.
+ */
+paths?: Array<string>, 
+/**
+ * `check: files`: an empty file (whitespace only) does not count; true when absent.
+ */
+non_empty?: boolean | null, 
+/**
+ * `check: files`: a file holding any of these (a template's marker, say) does not count.
+ */
+not_containing?: Array<string>, 
+/**
+ * `check: schema | text`: a path or glob (references resolved); every file it matches is checked.
+ */
+file?: string | null, 
+/**
+ * `check: schema`: how its files are read; by extension when absent.
+ */
+as?: ReadAs | null, 
+/**
+ * `check: schema | output`: the JSON Schema to satisfy.
+ */
+schema?: Record<string, unknown>, 
+/**
+ * `check: text`: regular expressions every file must match.
+ */
+matches?: Array<string>, 
+/**
+ * `check: text`: regular expressions no file may match.
+ */
+not_matches?: Array<string>, 
+/**
+ * `check: output`: the value to check — a reference (`${stations.a.output}`) or a value
+ * holding references; the whole run context when absent.
+ */
+value?: unknown, 
+/**
+ * `script`: the script part (`scripts/<name>.js`) to run.
+ */
+script?: string | null, 
+/**
+ * `script`: instead of a script, the application's own code by this name (`Gates`).
+ */
+function?: string | null, 
+/**
+ * `script`, `command` with `plan`: what the script is given as `input.params` (references resolved).
+ */
+params?: unknown, 
+/**
+ * `warn`: a passing result with a warning in it does not pass. Only the verdict counts when
+ * absent.
+ */
+fail_on?: Severity | null, };
+
+/**
+ * What a `check` gate checks.
+ */
+export type CheckKind = "files" | "schema" | "text" | "output" | "sealed";
+
+/**
+ * How a `schema` check reads its files.
+ */
+export type ReadAs = "json" | "yaml" | "jsonl" | "frontmatter";
+
+/**
+ * How a command gate's result is read.
+ */
+export type CommandResult = "exit_code" | "json";
 
 /**
  * How a hook tells.
@@ -394,7 +734,65 @@ secret_env?: string | null, };
  * judging a call or a station reads only what the run holds. (Skills and rules, read only when
  * a task is sent, are pinned by digest when their station is entered.)
  */
-export type Pinned = { policies?: { [key in string]: PolicyDef }, gates?: { [key in string]: GateDef }, };
+export type Pinned = { policies?: { [key in string]: PolicyDef }, gates?: { [key in string]: GateDef }, 
+/**
+ * Script name → source, for the `script` gates: a script edited while the run goes on does
+ * not change how its gates judge.
+ */
+scripts?: { [key in string]: string }, 
+/**
+ * Command name → source, for a bundle's commands (`flow_command`): pinned as scripts.
+ */
+commands?: { [key in string]: string }, 
+/**
+ * Bundle-relative path (`lib/specs.js`) → source, for every file the pinned scripts and
+ * commands import, followed to the end: the loader reads only these, so a library
+ * edited while the run goes on does not change how its gates judge.
+ */
+libs?: { [key in string]: string }, 
+/**
+ * What `bundle.yaml` said of those commands when the run started (which subcommands only
+ * read): pinned with them, so a run's commands are judged by the declaration they were pinned under.
+ */
+command_decls?: { [key in string]: CommandDecl }, 
+/**
+ * The bundle's settings as they were when the run started (`bundle.yaml`'s
+ * `settings`): its file merged over its defaults. Pinned because they are rules — who may
+ * confirm, which baselines are owed — and rules changed mid-run would judge work already
+ * done by rules it was not done under. `None`: the bundle declares none.
+ */
+settings?: unknown, 
+/**
+ * What `bundle.yaml` said of the bundle's processes when the run started (`exec`):
+ * the network, the environment they may have. Pinned with the code that starts them.
+ */
+exec?: ExecDecl | null, };
+
+/**
+ * What `bundle.yaml` says of one command.
+ */
+export type CommandDecl = { 
+/**
+ * The first arguments that only read (`list`, `get`, `help`): a call with one of them gets no
+ * writer, so it cannot change anything whoever runs it. Every other call counts as writing.
+ */
+read_only?: Array<string>, description?: string, };
+
+/**
+ * What `bundle.yaml` says of the processes the bundle starts (`exec`): declared, so that what a
+ * bundle's code may reach is read in its contract rather than found in its scripts.
+ */
+export type ExecDecl = { 
+/**
+ * Whether they may reach the network. Recorded and handed to the host's backend; a plain
+ * backend cannot hold a process to `false`, and its records say so.
+ */
+network?: boolean, 
+/**
+ * The variables of the host's environment they are given besides the basics (a name, or a
+ * prefix ending in `*`), less those the host denies whatever is said here.
+ */
+env?: Array<string>, };
 
 /**
  * Whoever did something. The kernel records it and never interprets it.
@@ -431,7 +829,15 @@ export type Usage = { input_tokens: number, output_tokens: number, cache_read_in
 /**
  * How many turns were counted.
  */
-turns: number, };
+turns: number, 
+/**
+ * Of these, what each model the calls actually went to spent (the engine's `served`, after
+ * routing): a session's turn is the session's own calls and its sub-agents', often on other
+ * models, and a provider out of quota hands the call to the next. What no call names — side
+ * calls (compaction, memory), a sub-agent still running when the turn ended — is the rest:
+ * the sum here can be less than the whole, never more.
+ */
+by_model?: { [key in string]: Tokens }, };
 
 /**
  * One task of a station.
@@ -473,7 +879,15 @@ usage?: Usage,
  * Set while its session waits for a person to answer a call an `ask` permission holds
  * (xops-04 §3).
  */
-asking?: AskRec | null, };
+asking?: AskRec | null, 
+/**
+ * Who handed the output in, and as what (guide `deliver`).
+ */
+delivery?: DeliveryRec | null, 
+/**
+ * Its station's `task_exit` gates on its latest hand-in: waiting, taken, or sent back.
+ */
+task_exit?: TaskExitRec | null, };
 
 /**
  * A pause: who asked and when (xops-03 §3).
@@ -485,7 +899,7 @@ export type PauseRec = { by: Actor, at: number, };
  */
 export type DeleteRec = { by: Actor, at: number, };
 
-export type CheckStatus = "pass" | "fail" | "wait";
+export type CheckStatus = "pass" | "fail" | "wait" | "error";
 
 /**
  * The latest result of one exit condition (or of the tasks, `cond: None`).
@@ -494,9 +908,39 @@ export type CheckRec = {
 /**
  * Index into the station's `exit`; `None` for the station's tasks themselves.
  */
-cond?: number | null, kind: string, label: string, round: number, status: CheckStatus, detail?: string, at: number, };
+cond?: number | null, kind: string, label: string, round: number, status: CheckStatus, detail?: string, at: number, 
+/**
+ * A gate's findings, evidence and metrics (`GateResult`), kept with its conclusion.
+ */
+findings?: Array<Finding>, evidence?: Array<Evidence>, metrics?: Record<string, unknown>, 
+/**
+ * A gate's facts (`GateResult::facts`), what a later `when` reads.
+ */
+facts?: Record<string, unknown>, 
+/**
+ * An exit with a `when`: whether it was required in this judgement, and why.
+ */
+when?: WhenRec | null, };
 
-export type ConfirmRec = { by: Actor, at: number, round: number, pass: boolean, reason?: string | null, };
+export type ConfirmRec = { by: Actor, at: number, round: number, pass: boolean, reason?: string | null, 
+/**
+ * How it was decided: `person` (absent) or `mcp`.
+ */
+via?: ConfirmVia | null, 
+/**
+ * The outside request it was decided in: its link, else its id.
+ */
+ref?: string | null, 
+/**
+ * The `confirm` exit it is a vote for, when it is one exit's alone (an outside approval's);
+ * `None` counts for every `confirm` exit of the station.
+ */
+cond?: number | null, 
+/**
+ * On the vote that passed the exit: what was approved, path (relative to the workspace) →
+ * sha256, as it was then. `None` until recorded; empty when the exit binds no file.
+ */
+binds?: { [key in string]: string } | null, };
 
 /**
  * A station passed by force: who, why, and what was not met at the time.
@@ -523,11 +967,29 @@ skill_digest?: { [key in string]: string },
 /**
  * Rule name → content digest, pinned on entry (xops-04 §2).
  */
-rule_digest?: { [key in string]: string }, tasks?: Array<TaskRec>, checks?: Array<CheckRec>, confirms?: Array<ConfirmRec>, forced?: ForcedRec | null, entered_at?: number | null, left_at?: number | null, 
+rule_digest?: { [key in string]: string }, tasks?: Array<TaskRec>, checks?: Array<CheckRec>, 
+/**
+ * The exits its latest judgement found not required (`when`), with what said so.
+ */
+not_required?: Array<NotRequiredRec>, confirms?: Array<ConfirmRec>, forced?: ForcedRec | null, entered_at?: number | null, left_at?: number | null, 
 /**
  * Tokens of tasks a later round no longer has (a skip, other items), still spent.
  */
-spent?: Usage, };
+spent?: Usage, 
+/**
+ * Why this round started over, when a rework started it: what the session doing it again is
+ * told first.
+ */
+reworked?: ReworkRec | null, 
+/**
+ * The outside approvals asked for (`via: mcp` confirmations).
+ */
+approvals?: Array<ApprovalRec>, 
+/**
+ * Where its subflow tasks in worktrees of their own branched from (`runner/fork.rs`): the
+ * fork commit of the round, made once for every child of that round.
+ */
+fork?: ForkPoint | null, };
 
 /**
  * The task of a parent run a child run serves.
@@ -593,7 +1055,12 @@ base: string,
 /**
  * What became of it, once someone decided; absent while nobody has.
  */
-outcome?: WorktreeOutcome | null, };
+outcome?: WorktreeOutcome | null, 
+/**
+ * A child run's worktree of its own: what it forked from and merges back into. Absent for a
+ * run's own worktree, and for a child holding its parent's.
+ */
+fork?: ForkRec | null, };
 
 /**
  * A session bound to a run's session key: the tasks of that key take their turns in it.
@@ -667,6 +1134,11 @@ workspace: Workspace,
  */
 output_dir?: string | null, 
 /**
+ * Its bundle's data directory, absolute: where the
+ * bundle's commands keep what lasts beyond a run, and its archive; `${data_dir}`.
+ */
+data_dir?: string | null, 
+/**
  * How it came to be started.
  */
 trigger: Trigger, 
@@ -680,6 +1152,39 @@ shown_in?: string | null,
  * start, and what became of it once the run was over. A child run holds its parent's.
  */
 worktree?: WorktreeRec | null, 
+/**
+ * The commit the run's workspace stood at when it started (its worktree's `HEAD`, else the
+ * project's): what `${base_commit}` and `flow.git` measure changes against. A record, not a
+ * lookup, because the branch moves on while the run goes. Absent: the project is no git
+ * repository (or the run has no project). A child run holds its parent's.
+ */
+base_commit?: string | null, 
+/**
+ * Started from a governed flow (`Packs::governed`): it cannot be forced past a station.
+ */
+governed?: boolean, 
+/**
+ * Where the run was archived and the digest of the archive's `record.json` then. Written by
+ * the library, so a `record.json` edited afterwards no longer matches (`archive::verify`).
+ */
+archive?: ArchiveRef | null, 
+/**
+ * How it goes from station to station: `step` holds every station on entry.
+ */
+pace?: Pace, 
+/**
+ * How its flow was chosen, when it was started by name (a child run's is its parent's word).
+ */
+routed?: RoutedRec | null, 
+/**
+ * Each switch to another flow of its bundle, oldest first (`Engine::switch`).
+ */
+switched?: Array<SwitchRec>, 
+/**
+ * What its stations' sessions proposed (a rework, a cancel) for a person to decide, oldest
+ * first (`Engine::propose`).
+ */
+proposals?: Array<ProposalRec>, 
 /**
  * Set once someone asked for the run to be deleted (`Engine::mark_deleted`): what it left is
  * being taken away, and nothing else is done with it; the record goes last.
@@ -704,6 +1209,223 @@ export type Phase = { state: "running" | "waiting" | "pausing" | "paused" | "fin
 stations?: Array<string>, };
 
 /**
+ * One model's tokens.
+ */
+export type Tokens = { input_tokens: number, output_tokens: number, cache_read_input_tokens?: number, cache_creation_input_tokens?: number, };
+
+/**
+ * How a task's output came in: who handed it in, when, as which kind of executor — and for a
+ * sub-agent task, the sub-agent's own task it came from.
+ */
+export type DeliveryRec = { by: Actor, at: number, 
+/**
+ * The executor's kind (`session`, `agent`, `program`, `external`, `subflow`).
+ */
+executor: string, agent?: AgentDelivery | null, };
+
+/**
+ * One thing a gate found wrong.
+ */
+export type Finding = { rule?: string, severity: Severity, path?: string | null, line?: number | null, message: string, };
+
+export type Severity = "error" | "warn";
+
+/**
+ * A file a gate's conclusion rests on, as it was when the gate read it.
+ */
+export type Evidence = { 
+/**
+ * Relative to the run's workspace.
+ */
+path: string, sha256: string, size: number, };
+
+/**
+ * How one `confirm` exit's votes stand in the station's current round.
+ */
+export type Votes = { 
+/**
+ * Index into the station's `exit`.
+ */
+cond: number, approvals: number, rejections: number, 
+/**
+ * Approvals needed.
+ */
+min: number, };
+
+/**
+ * How an exit's `when` came out (guide `confirm`).
+ */
+export type WhenRec = { 
+/**
+ * `true`: required — the value said so, or gave no definite answer (`why` says which);
+ * `false`: not required, the value said so; absent: not known yet — the gate of this station it
+ * reads is still running, so the exit waits with it and asks for nothing meanwhile.
+ */
+required?: boolean | null, why: string, 
+/**
+ * The value read, when there was one.
+ */
+value?: unknown, };
+
+/**
+ * An exit its `when` made not required this round: kept on the station, so that an exit left out
+ * shows as left out, with what said so.
+ */
+export type NotRequiredRec = { 
+/**
+ * Index into the station's `exit`.
+ */
+cond: number, label: string, round: number, when: ExitWhen, value: unknown, };
+
+/**
+ * A confirmation asked of an outside approval system (`via: mcp`): what the request gave back,
+ * so that a restart polls the same request and does not open another.
+ */
+export type ApprovalRec = { 
+/**
+ * Index into the station's `exit`.
+ */
+cond: number, round: number, requested_at: number, 
+/**
+ * The request tool's result.
+ */
+request: unknown, link?: string | null, polled_at?: number | null, };
+
+/**
+ * A round started by a rework: by whom, why, and — sent back by a station left unmet — what
+ * was not met there.
+ */
+export type ReworkRec = { by: Actor, at: number, reason: string, 
+/**
+ * The station whose unmet checks sent it back (`on_unmet`); `None` for a rework asked for.
+ */
+from?: string | null, unmet?: Array<CheckRec>, };
+
+/**
+ * A hand-in judged by its station's `task_exit` gates. While they run the task stays claimed (its
+ * lease does not run out: the wait is the flow's, not the worker's) and the output waits here;
+ * taken, it becomes the task's output; sent back, it stays here with what was found.
+ */
+export type TaskExitRec = { 
+/**
+ * Which hand-in of the task's this is (from 1): a result for another one is not this one's.
+ */
+seq: number, 
+/**
+ * `wait` while a gate runs; `pass` taken; `fail` or `error` sent back.
+ */
+status: CheckStatus, 
+/**
+ * One per `task_exit` condition, `cond` its index.
+ */
+checks?: Array<CheckRec>, 
+/**
+ * What was handed in, until it is taken.
+ */
+output?: unknown, by: Actor, at: number, agent?: AgentDelivery | null, };
+
+/**
+ * The commit a station's children in worktrees of their own branch from: everything the
+ * parent's worktree held when the first of them was dispatched in `round`, committed on the
+ * parent's branch.
+ */
+export type ForkPoint = { round: number, commit: string, at: number, 
+/**
+ * The id taken for the child of each task that forks this round, task by task, when the
+ * commit was made: its worktree is `<worktrees_root>/<id>`, known before it is made, so the
+ * children forked first are kept from reading the ones forked after (`ForkRec::siblings`).
+ */
+children?: { [key in string]: string }, };
+
+/**
+ * Where a child run's worktree came from (`executor: {kind: subflow, workspace: worktree}`):
+ * made from its parent's fork commit (its `base`), merged back into its parent's branch in its
+ * parent's worktree when it delivers — by the runner, with no person to decide.
+ */
+export type ForkRec = { 
+/**
+ * The parent's worktree, absolute: what the child's sessions are kept from reading.
+ */
+parent_path: string, 
+/**
+ * The parent's branch: what the child merges into.
+ */
+parent_branch: string, 
+/**
+ * The parent's output directory as this worktree holds it, as of the fork:
+ * `${parent.output_dir}`.
+ */
+parent_output_dir?: string | null, 
+/**
+ * The worktrees of its siblings, absolute, fixed when it forked: those its station's round
+ * took ids for (`ForkPoint::children`, made yet or not) and those of its siblings still going
+ * then. Kept from reading with its parent's. `None` in a record from before it was kept: the
+ * siblings are then looked up as the session opens.
+ */
+siblings?: Array<string> | null, };
+
+/**
+ * How a run's flow was chosen, and why.
+ */
+export type RoutedRec = { by: RoutedBy, reason?: string | null, };
+
+/**
+ * How a run's flow was chosen.
+ */
+export type RoutedBy = "named" | "route" | "triage";
+
+/**
+ * A run switched to another flow of its bundle before its first station passed.
+ */
+export type SwitchRec = { from: string, to: string, by: Actor, at: number, reason: string, };
+
+/**
+ * What a station's session proposed for a person to decide.
+ */
+export type ProposalRec = { 
+/**
+ * `p1`, `p2`, … within the run.
+ */
+id: string, station: string, round: number, task: string, kind: ProposalKind, 
+/**
+ * With `rework`: the station to go back to, one of the proposing station's rework points.
+ */
+to?: string | null, reason: string, by: Actor, at: number, status: ProposalStatus, decided_by?: Actor | null, decided_at?: number | null, };
+
+export type ProposalKind = "rework" | "cancel";
+
+export type ProposalStatus = "open" | "accepted" | "dismissed";
+
+/**
+ * The sub-agent a sub-agent task's output came from, which the host saw answer: one the runner
+ * had the host start, or one the main Agent started for it. What it spent is in the task's
+ * `usage`, counted there once.
+ */
+export type AgentDelivery = { 
+/**
+ * The engine's task id.
+ */
+task: string, 
+/**
+ * Its own session (the sub-agent's side chain), when the host knows it.
+ */
+session?: string | null, };
+
+/**
+ * An archive as the ledger records it.
+ */
+export type ArchiveRef = { 
+/**
+ * The archive directory, relative to the project (the worktree's place in it, for a run that
+ * worked in a worktree); absolute when it is under neither.
+ */
+dir: string, 
+/**
+ * sha256 of its `record.json` as written.
+ */
+record_sha256: string, };
+
+/**
  * One line of a run's history. Appended, never changed.
  */
 export type History = { run: string, 
@@ -718,7 +1440,7 @@ seq: number, at: number, by: Actor, op: string, station?: string | null, task?: 
  */
 turn?: string | null, 
 /**
- * The host's task of the sub-agent it started for the entry's task (`SessionHost::start_agent`).
+ * The host's task of the sub-agent the entry's task was handed to.
  */
 agent_task?: string | null, 
 /**
@@ -765,8 +1487,9 @@ worktree?: WorktreeRec | null,
 deleting?: boolean, 
 /**
  * The sessions its record names, sorted: those its session keys are bound to (its main
- * session among them) and each task's (a sub-agent the host started is its task's). What a
- * ledger of turns and tasks is read by for the run.
+ * session among them), each task's, and the own session of each sub-agent a task's output
+ * came from (`DeliveryRec::agent`; one the host started is its task's session already). What
+ * a ledger of turns and tasks is read by for the run, and what goes when it is deleted.
  */
 sessions?: Array<string>, };
 
@@ -787,7 +1510,7 @@ ended_before?: number,
  * Runs being deleted, instead of the others: a list leaves them out unless this says so —
  * for a host taking up a deletion that did not finish.
  */
-deleting?: boolean, 
+deleting: boolean, 
 /**
  * The newest `limit` runs.
  */
@@ -805,7 +1528,15 @@ unmet: { [key in string]: Array<CheckRec> },
 /**
  * What the run is doing (`RunRecord::phase`, xops-03 §3).
  */
-phase?: Phase | null, };
+phase?: Phase | null, 
+/**
+ * Station id → how each of its `confirm` exits stands this round ("1 of 2 approvals").
+ */
+votes?: { [key in string]: Array<Votes> }, 
+/**
+ * The proposals still waiting for a person (every one, decided or not, is in the record).
+ */
+proposals?: Array<ProposalRec>, };
 
 /**
  * Where the flow a pack offers under a name comes from. One word on the wire; which plugin a
@@ -816,7 +1547,7 @@ export type Origin = "builtin" | "override" | "user" | "project" | "plugin";
 /**
  * Why a flow the packs have is not offered (`Packs::withheld_flows`). More may come.
  */
-export type Withheld = "untrusted" | "unreadable" | "shadowed";
+export type Withheld = "untrusted" | "unreadable" | "shadowed" | "governed";
 
 /**
  * How a session task hands in its output.

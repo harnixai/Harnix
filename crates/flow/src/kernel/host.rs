@@ -598,6 +598,7 @@ impl Tools for NoTools {
 /// gate. `fail` is evidence that falls short — the station's to fix; `error` is a gate that did
 /// not get to a conclusion — a person's to look at, never reworked automatically.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GateResult {
     pub verdict: GateVerdict,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -614,6 +615,7 @@ pub struct GateResult {
     /// What the gate's code worked out about the run, for an exit's `when` to read (guide
     /// `gates`): each a scalar or a list of scalars ([`facts_problem`]).
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
     pub facts: serde_json::Map<String, Value>,
 }
 
