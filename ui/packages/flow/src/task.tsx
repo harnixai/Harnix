@@ -28,12 +28,12 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { t, useT, type HostApi, type HostSessionRef as SessionRef, type MenuItem, type Registry } from "@harnix/react";
 
-import { useDefs, useRunView } from "./hooks";
+import { errorText, useDefs, useRunView } from "./hooks";
 import { confirmExits, isDryRun, isPersonConfirm, mainSessionOf, methodName, nestRuns, phaseOf, proposalsOf, runLive, runsOf, runTopic, runsTopic, sameRoot } from "./model";
-import { newTaskDialog } from "./NewTask";
+import { newTaskDialog, type NewTaskOptions } from "./NewTask";
 import { TaskBadges } from "./points";
 import { PhaseBadge, taskStep } from "./RunPanel";
-import { authorMenuItem } from "./slash";
+import { authorMenuItem, triageInProject } from "./slash";
 import type { FlowSpace } from "./space";
 import type { RunSummary, RunView } from "./types";
 
@@ -426,6 +426,23 @@ async function openMain(host: HostApi, main: SessionRef, run: string): Promise<v
 export function registerTaskItems(r: Registry, host: HostApi, module: string, space: () => FlowSpace | null, owner: string): ProjectTasks {
   const tasks = new ProjectTasks(host, module, r);
   const flowOf = (row: ItemRow) => (row.data as RunSummary | undefined)?.flow ?? "";
+  // The new-task dialog for a project: its trust (what will not run), and a bundle's triage taken to the flows' conversation there.
+  const taskOptions = (context: ItemContext): NewTaskOptions => ({
+    root: context.root,
+    space: context.space,
+    runs: () => tasks.all(),
+    registry: r,
+    trust: context.trust,
+    onTriage: async (triage, draft) => {
+      const view = space();
+      if (!view) return;
+      try {
+        await triageInProject(host, r, view, context.root, triage, draft);
+      } catch (e) {
+        host.shell.notice(errorText(e), "error");
+      }
+    },
+  });
   r.register(
     PROJECT_ITEMS,
     {
@@ -456,7 +473,7 @@ export function registerTaskItems(r: Registry, host: HostApi, module: string, sp
         label: () => t("flowui.task.new"),
         icon: "fork",
         run: (context: ItemContext) =>
-          newTaskDialog(host, module, { root: context.root, space: context.space, runs: () => tasks.all(), registry: r }, async (run, flow) => {
+          newTaskDialog(host, module, taskOptions(context), async (run, flow) => {
             const view = space();
             if (view) await openTask(host, r, view, run, flow);
           }),
@@ -498,7 +515,7 @@ export function registerTaskItems(r: Registry, host: HostApi, module: string, sp
             if (view) await openTask(host, r, view, run.id, run.flow);
           }}
           create={() =>
-            newTaskDialog(host, module, { root: context.root, space: context.space, runs: () => tasks.all(), registry: r }, async (run, flow) => {
+            newTaskDialog(host, module, taskOptions(context), async (run, flow) => {
               const view = space();
               if (view) await openTask(host, r, view, run, flow);
             })

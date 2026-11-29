@@ -19,12 +19,13 @@
 
 import { Glyph, t, useT, type CommandCandidate, type CommandContext, type HostApi, type HostSessionRef as SessionRef, type MenuItem, type Registry, type SpaceContribution } from "@harnix/react";
 
+import { triagePrompt } from "./actions";
 import { errorText, useRunView } from "./hooks";
 import { defBlockedKey, defsOf, methodName, originLabel, phaseOf, projectDir, type BlockShape } from "./model";
-import { fieldsOf, newTaskDialog } from "./NewTask";
+import { fieldsOf, newTaskDialog, type TriageDraft } from "./NewTask";
 import { PhaseBadge, taskStep } from "./RunPanel";
 import type { FlowSpace } from "./space";
-import type { DefSummary, RunSummary, StartedFrom } from "./types";
+import type { DefSummary, RunSummary, StartedFrom, Triage } from "./types";
 
 /** The command's name: `/flow`. */
 export const SLASH_FLOW = "flow";
@@ -254,6 +255,22 @@ export async function trustedForAuthoring(host: HostApi, context: ProjectMenuCon
  */
 export async function authorForProject(host: HostApi, r: Registry, space: FlowSpace, context: ProjectMenuContext): Promise<void> {
   if (!(await trustedForAuthoring(host, context))) return;
+  const ref = await generalForProject(host, r, space, context.root);
+  if (ref) host.composer.insert(t("flowui.forProject.prompt", { path: context.root }), { session: ref });
+}
+
+/**
+ * A bundle's triage, taken to the flows' general conversation working in the project: its
+ * composer started with the subject, the inputs given, the candidates and the triage skill, for the
+ * Agent to judge and start the task with `flow_start`.
+ */
+export async function triageInProject(host: HostApi, r: Registry, space: FlowSpace, root: string, triage: Triage, draft: TriageDraft): Promise<void> {
+  const ref = await generalForProject(host, r, space, root);
+  if (ref) host.composer.insert(triagePrompt(triage, draft.subject, draft.inputs), { session: ref });
+}
+
+/** The flows' general conversation, brought up where the flows are, working in the project from now on. */
+async function generalForProject(host: HostApi, r: Registry, space: FlowSpace, root: string): Promise<SessionRef | null> {
   const here = host.spaces.current();
   const from = r.at("space").find((c: SpaceContribution) => c.id === here);
   let title = here;
@@ -264,9 +281,9 @@ export async function authorForProject(host: HostApi, r: Registry, space: FlowSp
   }
   await space.state.enter(null, null, { from: from ? { space: from.id, title } : undefined });
   const ref = await space.state.openGeneral();
-  if (!ref) return;
-  await host.call(methodName(space.module, "focus"), { instance: ref.instance, session_id: ref.sessionId, flow: null, project: context.root });
-  host.composer.insert(t("flowui.forProject.prompt", { path: context.root }), { session: ref });
+  if (!ref) return null;
+  await host.call(methodName(space.module, "focus"), { instance: ref.instance, session_id: ref.sessionId, flow: null, project: root });
+  return ref;
 }
 
 /** The project menu's entry. */

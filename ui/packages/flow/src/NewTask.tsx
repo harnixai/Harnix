@@ -1,11 +1,19 @@
 /**
  * The new-task dialog, from a project's "+" menu (or `/flow` in a conversation, on its flow and
- * subject, `slash.tsx`): a flow (every one on offer, its origin marked,
- * one that does not validate disabled with why), a form drawn from the flow's `inputs` schema, the
- * subject, a title, the output directory (the default shown, as the module will resolve it), and
+ * subject, `slash.tsx`): a bundle (`bundles {project}`: its start picks one of its flows) or a flow
+ * (every one on offer, its origin marked, one that does not validate disabled with why), a form
+ * drawn from the flow's `inputs` schema (a bundle's: every input its flows take, none required),
+ * the subject, a title, the output directory (the default shown, as the module will resolve it),
  * whether to run in a worktree (the flow's `workspace` to begin with; only for a project that is a
- * git repository, asked of the module by `workspace_info`, the reason shown when it is not); then
- * `start {flow, subject, inputs, title, project_root, …}` and the task opened.
+ * git repository, asked of the module by `workspace_info`, the reason shown when it is not), and
+ * whether to go station by station (`pace: step`); then `start {flow, subject, inputs, title,
+ * project_root, …}` and the task opened.
+ *
+ * A bundle whose inputs do not decide starts nothing: the module answers its triage, and the
+ * dialog lists the flows it offers — one picked is started by name — and, where the caller can,
+ * offers the flows' conversation working in the project, its composer started with the skill and
+ * the candidates, to judge and start it there. In a project that is not trusted, a flow with
+ * command gates (and any bundle) says what will not run.
  *
  * The form is deliberately small: a string, a number, a boolean, an enumeration, a list of strings;
  * anything else is a JSON field. The schema is the module's (`DefRow.inputs`,
@@ -15,10 +23,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { DialogBody, DialogFoot, Glyph, t, useHost, useT, type HostApi, type Registry } from "@harnix/react";
 
+import { bundleInputs, commandGates } from "./actions";
 import { errorText, useDefs, useMethod } from "./hooks";
 import { defBlockedKey, methodName, originLabel, runIdOf, runningIn, sameRoot } from "./model";
 import { StartActions, type StartDraft } from "./points";
-import type { DefInfo, DefSummary, RunSummary, StartedFrom, WorkspaceInfo } from "./types";
+import type { BundleRow, DefInfo, DefSummary, RunSummary, StartAnswer, StartedFrom, Triage, WorkspaceInfo } from "./types";
 
 /**
  * What the dialog sends as `workspace`: nothing while the toggle was not touched (the flow's own
@@ -183,6 +192,17 @@ export interface NewTaskOptions {
   /** Where the other ways to start are (`flow.start.action`), offered beside starting now with what
    *  was filled in; none, none offered. */
   registry?: Registry;
+  /** The project's trust, as the projects space reads it: what will not run in one not trusted. */
+  trust?: { status(): Promise<string | null> };
+  /** Given: a bundle's triage can be taken to a conversation (the dialog closes first). */
+  onTriage?: (triage: Triage, draft: TriageDraft) => void | Promise<void>;
+}
+
+/** What was filled in when a start answered with its bundle's triage. */
+export interface TriageDraft {
+  subject: string;
+  inputs?: Record<string, unknown>;
+  title?: string;
 }
 
 /** Open the dialog; `onStarted` is called with the run once it is. */
@@ -194,20 +214,44 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
   const t = useT();
   const nest = useHost();
   const defs = useDefs(module, options.root);
+  const bundles = useMethod<BundleRow[]>(module, "bundles", { project: options.root });
   const [picked, setPicked] = useState<string | null>(options.flow ?? null);
-  const flow = picked ?? defs.list.find((d) => d.valid !== false)?.name ?? null;
-  const def = defs.list.find((d) => d.name === flow);
+  // A bundle picked instead of a flow: its start picks the flow.
+  const [bundleName, setBundleName] = useState<string | null>(null);
+  const bundle = bundleName ? (bundles.value?.find((b) => b.name === bundleName) ?? null) : null;
+  const flow = bundle ? null : (picked ?? defs.list.find((d) => d.valid !== false)?.name ?? null);
+  const def = flow ? defs.list.find((d) => d.name === flow) : undefined;
+  const pickFlow = (name: string) => {
+    setBundleName(null);
+    setPicked(name);
+  };
+  const pickBundle = (name: string) => setBundleName(name);
+  const [step, setStep] = useState(false);
+  const [triage, setTriage] = useState<Triage | null>(null);
+  const [trust, setTrust] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    options.trust
+      ?.status()
+      .then((s) => live && setTrust(s))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [options.trust]);
   const info = useMethod<DefInfo>(module, "def", flow && def?.valid !== false ? { name: flow, project: options.root } : null, def?.digest);
   const { guard, outputDir: definedDir, workspace: definedWorkspace } = defOptions(info.value);
   const repo = useMethod<WorkspaceInfo>(module, "workspace_info", { project_root: options.root });
   const git = repo.value?.git === true;
   const noWorktree = noWorktreeText(repo.value) ?? (repo.error ? repo.error : null);
   // By the schema's text, not its object: the list pushed again with the same schema keeps what was typed.
-  const schema = JSON.stringify(def?.inputs ?? null);
-  const fields = useMemo(() => fieldsOf(def?.inputs), [schema]);
+  const inputsSchema = bundle ? bundleInputs(bundle, defs.list) : def?.inputs;
+  const schema = JSON.stringify(inputsSchema ?? null);
+  const fields = useMemo(() => fieldsOf(inputsSchema), [schema]);
   const [texts, setTexts] = useState<Record<string, string>>({});
-  // A flow picked: its fields start at their defaults.
-  useEffect(() => setTexts(Object.fromEntries(fields.map((f) => [f.key, initialText(f)]))), [flow, schema]);
+  // A flow or bundle picked: its fields start at their defaults.
+  useEffect(() => setTexts(Object.fromEntries(fields.map((f) => [f.key, initialText(f)]))), [flow, bundleName, schema]);
+  useEffect(() => setTriage(null), [flow, bundleName]);
   const [subject, setSubject] = useState(options.subject ?? "");
   const [title, setTitle] = useState("");
   const [outputDir, setOutputDir] = useState("");
@@ -224,16 +268,21 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
   const placeholder = flow ? (definedDir ?? defaultOutputDir(flow, runs, options.root)) : "";
   const collected = collectInputs(fields, texts);
   const problems = Object.keys(collected.errors).length;
-  const canStart = Boolean(flow && def?.valid !== false && subject.trim() && !problems && !busy);
+  const target = bundle?.name ?? flow;
+  const canStart = Boolean(target && (bundle || def?.valid !== false) && subject.trim() && !problems && !busy);
+  // In a project not trusted, what will not run: a flow's command gates, a bundle's processes.
+  const gates = commandGates(info.value);
+  const untrusted = trust === "untrusted" && (bundle ? true : gates.length > 0);
 
-  const start = async () => {
+  const start = async (named?: string, reason?: string) => {
     setTouched(true);
-    if (!canStart || !flow) return;
+    const what = named ?? target;
+    if (!canStart || !what) return;
     setBusy(true);
     setError(null);
     try {
       const params: Record<string, unknown> = {
-        flow,
+        flow: what,
         subject: subject.trim(),
         project_root: options.root,
         inputs: Object.keys(collected.inputs).length ? collected.inputs : undefined,
@@ -243,11 +292,20 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
         workspace: workspaceParam(git, worktree),
         shown_in: options.space || undefined,
         from_session: options.from,
+        pace: step ? "step" : undefined,
+        reason: reason || undefined,
       };
-      const run = runIdOf(await nest.call(methodName(module, "start"), params));
+      const answer = await nest.call<StartAnswer | null>(methodName(module, "start"), params);
+      // The bundle's inputs did not decide: nothing started, its triage to take.
+      if (answer && answer.run === null && "triage" in answer) {
+        setTriage(answer.triage);
+        setBusy(false);
+        return;
+      }
+      const run = runIdOf(answer);
       if (!run) throw new Error(t("flowui.task.noRun"));
       close(true);
-      await onStarted(run, flow);
+      await onStarted(run, (answer && "flow" in answer && answer.flow) || what);
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
@@ -256,9 +314,9 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
 
   // What another way to start takes: what is filled in so far, a blank left out; the subject may be blank yet.
   const draft = (): StartDraft | null =>
-    flow
+    target
       ? {
-          flow,
+          flow: target,
           subject: subject.trim() || undefined,
           inputs: Object.keys(collected.inputs).length ? collected.inputs : undefined,
           title: title.trim() || undefined,
@@ -269,6 +327,13 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
         }
       : null;
 
+  // The triage taken to a conversation, with what was filled in.
+  const askTriage = (triage: Triage) => {
+    close(null);
+    const inputs = Object.keys(collected.inputs).length ? collected.inputs : undefined;
+    void options.onTriage?.(triage, { subject: subject.trim(), inputs, title: title.trim() || undefined });
+  };
+
   const set = (key: string, value: string) => setTexts((s) => ({ ...s, [key]: value }));
   return (
     <>
@@ -277,12 +342,23 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
           <label>{t("flowui.start.flow")}</label>
           {defs.error ? <div className="hx-flow-error">{defs.error}</div> : null}
           {defs.loaded && !defs.list.length ? <div className="hint">{t("flowui.list.noFlows")}</div> : null}
+          {bundles.value?.length ? (
+            <>
+              <div className="hint">{t("flowui.task.bundles")}</div>
+              <div className="menu-list hx-flow-task-flows" data-testid="task-bundles">
+                {bundles.value.map((b) => (
+                  <BundleChoice key={b.name} bundle={b} on={b.name === bundleName} pick={() => pickBundle(b.name)} />
+                ))}
+              </div>
+              <div className="hint">{t("flowui.task.orFlow")}</div>
+            </>
+          ) : null}
           <div className="menu-list hx-flow-task-flows">
             {defs.list.map((d) => (
-              <FlowChoice key={d.name} def={d} on={d.name === flow} pick={() => setPicked(d.name)} />
+              <FlowChoice key={d.name} def={d} on={d.name === flow} pick={() => pickFlow(d.name)} />
             ))}
           </div>
-          {def?.description ? <div className="hint">{def.description}</div> : null}
+          {bundle ? <div className="hint">{bundle.description || t("flowui.task.bundleHint")}</div> : def?.description ? <div className="hint">{def.description}</div> : null}
         </div>
         {fields.map((f) => (
           <div key={f.key} className="field" data-testid={`task-input-${f.key}`} data-kind={f.kind}>
@@ -329,6 +405,20 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
             </div>
           ) : null}
         </div>
+        <div className="field">
+          <label className="hx-flow-task-check">
+            <input type="checkbox" data-testid="task-step" checked={step} onChange={(e) => setStep(e.target.checked)} />
+            {t("flowui.task.pace")}
+          </label>
+          <div className="hint">{t("flowui.task.paceHint")}</div>
+        </div>
+        {untrusted ? (
+          <div className="hx-flow-task-note hx-flow-tone-warn" data-testid="task-untrusted" role="status">
+            <Glyph name="alert" className="glyph" />
+            {bundle ? t("flowui.trust.untrustedBundle") : t("flowui.trust.untrusted", { list: gates.join(", ") })}
+          </div>
+        ) : null}
+        {triage ? <TriageChoice triage={triage} busy={busy} onPick={(c) => void start(c, t("flowui.triage.pickedHere"))} onAsk={options.onTriage ? () => askTriage(triage) : null} /> : null}
         {running.length ? (
           <div className="hx-flow-task-note hx-flow-tone-warn" data-testid="task-running-warning" role="status">
             <Glyph name="alert" className="glyph" />
@@ -348,7 +438,7 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
         ) : null}
       </DialogBody>
       <DialogFoot>
-        {options.registry ? <StartActions registry={options.registry} draft={draft} disabled={!flow || def?.valid === false || problems > 0 || busy} before={() => close(null)} testid="task-action" /> : null}
+        {options.registry ? <StartActions registry={options.registry} draft={draft} disabled={!target || (!bundle && def?.valid === false) || problems > 0 || busy} before={() => close(null)} testid="task-action" /> : null}
         <button type="button" className="btn outline" onClick={() => close(null)}>
           {t("common.cancel")}
         </button>
@@ -357,6 +447,50 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
         </button>
       </DialogFoot>
     </>
+  );
+}
+
+/** A bundle on offer: title, name, its flows; one whose requirements this application does not meet says so. */
+function BundleChoice({ bundle, on, pick }: { bundle: BundleRow; on: boolean; pick(): void }) {
+  const t = useT();
+  const unmet = bundle.unmet ?? [];
+  return (
+    <button type="button" className={on ? "on" : ""} data-testid={`task-bundle-${bundle.name}`} aria-pressed={on} title={unmet.length ? unmet.join("\n") : bundle.name} onClick={pick}>
+      <Glyph name="fork" className="glyph" />
+      <span className="truncate">{bundle.title || bundle.name}</span>
+      <span className="hx-flow-badge">{t("flowui.task.bundleFlows", { n: bundle.flows.length })}</span>
+      {unmet.length ? <span className="sub hx-flow-tone-error">{t("flowui.bundle.unmetBadge")}</span> : <span className="sub">{bundle.name}</span>}
+    </button>
+  );
+}
+
+/**
+ * The bundle's triage, when its inputs did not decide: its flows to pick from, each with what it
+ * takes — and, where the caller can, the flows' conversation to judge it in.
+ */
+function TriageChoice({ triage, busy, onPick, onAsk }: { triage: Triage; busy: boolean; onPick(flow: string): void; onAsk: (() => void) | null }) {
+  const t = useT();
+  return (
+    <div className="hx-flow-task-note" data-testid="task-triage" data-bundle={triage.bundle} role="status">
+      <div>
+        <Glyph name="info" className="glyph" />
+        {t("flowui.triage.undecided", { bundle: triage.bundle })}
+      </div>
+      <div className="menu-list hx-flow-task-flows">
+        {triage.candidates.map((c) => (
+          <button key={c.flow} type="button" data-testid={`task-triage-${c.flow}`} disabled={busy} title={c.inputs ? JSON.stringify(c.inputs) : c.flow} onClick={() => onPick(c.flow)}>
+            <Glyph name="fork" className="glyph" />
+            <span className="truncate">{c.title || c.flow}</span>
+            <span className="sub">{c.description || c.flow}</span>
+          </button>
+        ))}
+      </div>
+      {onAsk ? (
+        <button type="button" className="btn sm outline" data-testid="task-triage-ask" disabled={busy} onClick={onAsk}>
+          {t("flowui.triage.ask")}
+        </button>
+      ) : null}
+    </div>
   );
 }
 
