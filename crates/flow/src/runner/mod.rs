@@ -101,6 +101,7 @@ pub use exec::exec_record;
 #[cfg(feature = "script")]
 pub use doctor::{doctor, doctor_with, DoctorExec, DoctorFinding, DoctorLevel, DoctorReport, DOCTOR_TIMEOUT};
 pub use tools::{command_tool_spec, tool_specs, CallAt, FlowTools, ToolReply, TOOL_COMMAND, TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
+pub use project::ignored_places;
 pub use trust::{route_start, withheld};
 pub use turns::{NUDGE, NUDGE_STRUCTURED};
 pub use worktree::{info as worktree_info, EndError};

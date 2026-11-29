@@ -68,13 +68,14 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "bundles",
-        "the bundles on offer: {project?} → [{name, title, description, version?, flows: [{name, title, description}], commands: [{name, description, read_only: [first args that only read], help?}], start: {route?, triage?}, pace?, settings?: {file, defaults}, exec?: {network?, env?}, doctor?, requires?: {app?, flow_api?}, unmet: [what this Harnix does not meet], origin, source?, governed}]; project: as a task of that project sees them, its own over the rest",
+        "the bundles on offer: {project?} → [{name, title, description, version?, flows: [{name, title, description}], commands: [{name, description, read_only: [first args that only read], help?}], start: {route?, triage?}, pace?, settings?: {file, defaults}, exec?: {network?, env?}, doctor?, requires?: {app?, flow_api?}, unmet: [what this Harnix does not meet], origin, source?, governed, jobs: [{id, name, cron, kind, catch_up?, guard?, flow?, schedule?}]}]; project: as a task of that project sees them, its own over the rest; jobs: the ones the bundle suggests, flow the full name of a flow job's flow, schedule (with a project) the params schedule.create takes to add it to that project switched off",
         |sh, packs, _, p: ProjectOpt| async move {
             let packs = match p.project.as_deref().filter(|r| !r.trim().is_empty()) {
                 Some(root) => sh.packs_in(Some(root)).await?,
                 None => packs,
             };
-            Ok(Value::Array(bundle_rows(packs.as_ref())))
+            let project = p.project.as_deref().map(str::trim).filter(|r| !r.is_empty());
+            Ok(Value::Array(bundle_rows(packs.as_ref(), project)))
         },
     );
     method(
@@ -90,7 +91,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "doctor",
-        "check what a project has prepared for its bundles: {project_root, bundle?} → {project_root, bundles: [{bundle, script?, findings: [{level: info|warn|error, message, path?, fix?}], log?}]}; each bundle's own findings — the project's trust, the switch for commands, what it requires of Harnix, its flows' problems — then what its doctor script said (it only reads)",
+        "check what a project has prepared for its bundles: {project_root, bundle?} → {project_root, bundles: [{bundle, script?, findings: [{level: info|warn|error, message, path?, fix?}], log?}]}; each bundle's own findings — the project's trust, the switch for commands, what it requires of Harnix, its flows' problems, a place runs write that the project's git does not ignore (.harnix/runs/, harnix/runs/) — then what its doctor script said (it only reads)",
         |sh, _, _, p: DoctorIn| async move { doctor(&sh, p).await },
     );
     method(
@@ -142,11 +143,44 @@ fn bundle_flows(packs: &dyn Packs, name: &str, meta: &BundleMeta) -> Vec<String>
     flows
 }
 
-fn bundle_rows(packs: &dyn Packs) -> Vec<Value> {
-    bundle_names(packs).iter().filter_map(|name| bundle_row(packs, name)).collect()
+fn bundle_rows(packs: &dyn Packs, project: Option<&str>) -> Vec<Value> {
+    bundle_names(packs).iter().filter_map(|name| bundle_row(packs, name, project)).collect()
 }
 
-fn bundle_row(packs: &dyn Packs, name: &str) -> Option<Value> {
+/// The jobs a bundle suggests (`bundle.yaml` `jobs`), as it wrote them, a flow job with the full
+/// name of its flow; and, given a project, what the schedule extension's `schedule.create` takes
+/// to add one there switched off — for a person to look at and switch on, never added unasked.
+/// What `guard` says is the scheduler's own settings, not carried.
+fn suggested_jobs(meta: &BundleMeta, name: &str, flows: &[String], project: Option<&str>) -> Vec<Value> {
+    let stems: BTreeSet<String> = flows.iter().filter_map(|f| bundle::flow_file_of(f).map(|(_, s)| s.to_string())).collect();
+    meta.jobs
+        .iter()
+        .map(|job| {
+            let mut v = json!(job);
+            let flow = job.flow_of(name, &stems);
+            if let Some(f) = &flow {
+                v["flow"] = json!(f);
+            }
+            if let (Some(flow), Some(root), bundle::JobKindDecl::Flow(decl)) = (&flow, project, &job.kind) {
+                let subject = if decl.subject.trim().is_empty() { job.name.clone() } else { decl.subject.clone() };
+                let mut target = json!({"kind": "task", "flow": flow, "subject": subject, "project_root": root});
+                if !decl.inputs.is_null() {
+                    target["inputs"] = decl.inputs.clone();
+                }
+                v["schedule"] = json!({
+                    "title": job.name,
+                    "timing": {"kind": "cron", "expr": job.cron},
+                    "target": target,
+                    "missed": if job.catch_up { "catch_up_latest" } else { "skip" },
+                    "enabled": false,
+                });
+            }
+            v
+        })
+        .collect()
+}
+
+fn bundle_row(packs: &dyn Packs, name: &str, project: Option<&str>) -> Option<Value> {
     let meta = BundleMeta::parse(&packs.bundle_file(name, BUNDLE_FILE)?).ok()?;
     let flows = bundle_flows(packs, name, &meta);
     let commands: Vec<Value> = meta
@@ -169,6 +203,7 @@ fn bundle_row(packs: &dyn Packs, name: &str) -> Option<Value> {
         "unmet": meta.requires.as_ref().map(|r| r.unmet(APP, env!("CARGO_PKG_VERSION"))).unwrap_or_default(),
         "origin": packs.origin(&first),
         "governed": flows.iter().any(|f| packs.governed(f)),
+        "jobs": suggested_jobs(&meta, name, &flows, project),
     });
     let set = |row: &mut Value, k: &str, v: Value| {
         if !v.is_null() {
@@ -268,6 +303,35 @@ fn host_findings(packs: &dyn Packs, name: &str, trusted: bool, command_gates: bo
     out
 }
 
+/// What the project's repository would take in of what runs write: a place git does not ignore —
+/// written already (the line taken out since a task wrote it), or not yet (the first task writes it).
+fn unignored(project: &Path, places: &[(String, Option<bool>)]) -> Vec<DoctorFinding> {
+    places
+        .iter()
+        .filter(|(_, ignored)| *ignored == Some(false))
+        .map(|(rel, _)| {
+            let dir = rel.trim_end_matches('/');
+            let (parent, name) = dir.rsplit_once('/').unwrap_or((".", dir));
+            let fix = Some(format!("add `{name}/` to {parent}/.gitignore"));
+            if project.join(dir).exists() {
+                DoctorFinding {
+                    level: DoctorLevel::Warn,
+                    message: format!("{rel} is not git-ignored: what runs write there would be committed with the project"),
+                    path: Some(dir.to_string()),
+                    fix,
+                }
+            } else {
+                DoctorFinding {
+                    level: DoctorLevel::Info,
+                    message: format!("{rel} is not git-ignored yet: a run's first start adds it to {parent}/.gitignore"),
+                    path: Some(dir.to_string()),
+                    fix: None,
+                }
+            }
+        })
+        .collect()
+}
+
 async fn doctor(sh: &Arc<Shared>, p: DoctorIn) -> Answer {
     let root = super::state::project_root(&p.project_root).map_err(RpcError::invalid_params)?;
     let trusted = sh.hear(&root).await;
@@ -284,9 +348,18 @@ async fn doctor(sh: &Arc<Shared>, p: DoctorIn) -> Answer {
         refused: exec_refused(command_gates, trusted),
         env_deny: rn.config().env_deny.clone(),
     });
+    let places = match engine.layout().cloned() {
+        Some(layout) => {
+            let project = PathBuf::from(&root);
+            tokio::task::spawn_blocking(move || crate::runner::ignored_places(&project, &layout)).await.unwrap_or_default()
+        }
+        None => vec![],
+    };
+    let unignored = unignored(Path::new(&root), &places);
     let mut reports: Vec<DoctorReport> = vec![];
     for name in names {
         let mut findings = host_findings(packs.as_ref(), &name, trusted, command_gates);
+        findings.extend(unignored.iter().cloned());
         let mut report = match crate::runner::doctor_with(packs.as_ref(), engine.layout(), &name, Path::new(&root), exec.as_ref()).await {
             Ok(r) => r,
             Err(e) => {
@@ -340,7 +413,7 @@ mod tests {
         std::fs::create_dir_all(b.join("commands")).unwrap();
         std::fs::write(
             b.join("bundle.yaml"),
-            "name: demo\ntitle: Demo\nflows: [quick, flow]\ncommands: {notes: {read_only: [list], description: the notes}}\nrequires: {flow_api: 99}\n",
+            "name: demo\ntitle: Demo\nflows: [quick, flow]\ncommands: {notes: {read_only: [list], description: the notes}}\nrequires: {flow_api: 99}\njobs:\n  - {id: weekly, name: Weekly, cron: '0 9 * * 1', kind: {flow: {flow: demo/quick, inputs: {days: 7}}}}\n  - {id: look, name: Look, cron: '0 8 * * *', catch_up: true, kind: {simple: {prompt: look}}}\n",
         )
         .unwrap();
         std::fs::write(b.join("flow.yaml"), "name: demo\ntitle: Full\nstations: [{id: a, exit: [{kind: confirm}]}]").unwrap();
@@ -355,7 +428,7 @@ mod tests {
     fn a_bundle_is_listed_with_its_flows_commands_and_what_it_needs() {
         let dir = tempfile::tempdir().unwrap();
         let packs = bundle_packs(dir.path());
-        let rows = bundle_rows(&packs);
+        let rows = bundle_rows(&packs, None);
         assert_eq!(rows.len(), 1, "{rows:?}");
         let row = &rows[0];
         assert_eq!((row["name"].as_str(), row["title"].as_str()), (Some("demo"), Some("Demo")));
@@ -368,6 +441,39 @@ mod tests {
         assert!(found.iter().any(|f| f.level == DoctorLevel::Warn && f.message.contains("not trusted")));
         assert!(found.iter().any(|f| f.level == DoctorLevel::Error && f.message.contains("flow API 99")));
         assert!(found.iter().any(|f| f.level == DoctorLevel::Info && f.message.contains("commands are off")));
+    }
+
+    /// A place runs write that git does not ignore: a warning once it holds something, a note
+    /// before the first run writes the line; ignored, or no repository to ask, nothing.
+    #[test]
+    fn a_place_runs_write_that_git_does_not_ignore_is_found() {
+        let p = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(p.path().join(".harnix/runs/r-1")).unwrap();
+        let places = [(".harnix/runs/".to_string(), Some(false)), ("harnix/runs/".to_string(), Some(false)), ("x/".to_string(), Some(true)), ("y/".to_string(), None)];
+        let found = unignored(p.path(), &places);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!((found[0].level, found[0].path.as_deref(), found[0].fix.as_deref()), (DoctorLevel::Warn, Some(".harnix/runs"), Some("add `runs/` to .harnix/.gitignore")));
+        assert_eq!((found[1].level, found[1].path.as_deref()), (DoctorLevel::Info, Some("harnix/runs")));
+        assert!(found[1].message.contains("first start"), "{found:?}");
+    }
+
+    /// A bundle's suggested jobs are listed; given a project, a flow job comes with what
+    /// `schedule.create` takes to add it there, switched off.
+    #[test]
+    fn a_bundles_suggested_jobs_come_ready_for_the_scheduler_switched_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = bundle_packs(dir.path());
+        let jobs = bundle_rows(&packs, None)[0]["jobs"].clone();
+        assert_eq!(jobs.as_array().unwrap().len(), 2, "{jobs}");
+        assert_eq!(jobs[0]["flow"], "demo/quick");
+        assert!(jobs[0].get("schedule").is_none(), "no project, nothing to add it to");
+        let jobs = bundle_rows(&packs, Some("/work/app"))[0]["jobs"].clone();
+        assert_eq!(
+            jobs[0]["schedule"],
+            json!({"title": "Weekly", "timing": {"kind": "cron", "expr": "0 9 * * 1"}, "missed": "skip", "enabled": false,
+                "target": {"kind": "task", "flow": "demo/quick", "subject": "Weekly", "project_root": "/work/app", "inputs": {"days": 7}}})
+        );
+        assert!(jobs[1].get("schedule").is_none() && jobs[1].get("flow").is_none(), "a simple job is only listed: {}", jobs[1]);
     }
 
     #[test]

@@ -211,6 +211,40 @@ pub(crate) fn named(v: &Option<String>, ctx: &Value) -> Option<String> {
     }
 }
 
+/// What a task's failure reads better with: the bundle's setting that chose a model or provider the
+/// failure names (`${settings.lines.build.model}` → `gpt-x`). A model the application does not have
+/// fails at its provider, a provider it does not have when the session opens; either way the
+/// setting is where a person changes it. The task's own executor and the flow's `main` are looked
+/// at; nothing when none of theirs came from a setting the error names.
+#[cfg(feature = "runner")]
+pub(crate) fn settings_hint(rec: &RunRecord, station: &str, task: &str, error: &str) -> Option<String> {
+    let mut raw: Vec<(&str, Option<String>)> = vec![];
+    if let Some(spec) = rec.def.station(station).and_then(|s| s.task_spec(task)) {
+        if let Executor::Session { model, provider, .. } | Executor::Agent { model, provider, .. } = spec.executor {
+            raw.push(("model", model));
+            raw.push(("provider", provider));
+        }
+    }
+    let main = rec.def.main.clone().unwrap_or_default();
+    raw.push(("model", main.model));
+    raw.push(("provider", main.provider));
+    let ctx = context_in(rec, None, Some(task), None);
+    let mut said: Vec<String> = vec![];
+    for (what, r) in raw {
+        let Some(path) = r.as_deref().and_then(|r| r.trim().strip_prefix("${settings.")).and_then(|p| p.strip_suffix('}')) else {
+            continue;
+        };
+        let Some(value) = named(&r, &ctx).filter(|v| v.chars().count() > 1 && error.contains(v.as_str())) else {
+            continue;
+        };
+        let line = format!("the {what} `{value}` is the bundle's setting {path}");
+        if !said.contains(&line) {
+            said.push(line);
+        }
+    }
+    (!said.is_empty()).then(|| format!("{}: check that this application has it configured, or change the setting", said.join("; ")))
+}
+
 fn resolve_params(params: &BTreeMap<String, String>, ctx: &Value) -> BTreeMap<String, String> {
     params
         .iter()

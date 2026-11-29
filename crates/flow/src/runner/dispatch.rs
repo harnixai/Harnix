@@ -351,13 +351,27 @@ pub(crate) async fn fail(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &s
 
 /// [`fail`], for an attempt `from` failed (a turn, a sub-agent).
 pub(crate) async fn fail_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
-    let r = rn.engine().fail_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
+    let error = with_settings_hint(rn, key, error).await;
+    let r = rn.engine().fail_from(&key.run, &key.station, &key.task, token, &error, dispatcher(), from).await;
     settle(rn, &key.run, "fail", r).await;
+}
+
+/// `error`, and which of the bundle's settings chose the model or provider it names, when one did.
+async fn with_settings_hint(rn: &Runner, key: &TaskKey, error: &str) -> String {
+    let hint = match rn.engine().record(&key.run).await {
+        Ok(rec) => crate::kernel::work::settings_hint(&rec, &key.station, &key.task, error),
+        Err(_) => None,
+    };
+    match hint {
+        Some(h) => format!("{error} ({h})"),
+        None => error.to_string(),
+    }
 }
 
 /// [`fail_from`] with no attempt after this one, whatever the station's retries say.
 pub(crate) async fn fail_for_good_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
-    let r = rn.engine().fail_for_good_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
+    let error = with_settings_hint(rn, key, error).await;
+    let r = rn.engine().fail_for_good_from(&key.run, &key.station, &key.task, token, &error, dispatcher(), from).await;
     settle(rn, &key.run, "fail", r).await;
 }
 

@@ -207,6 +207,9 @@ struct GotoIn {
     station: String,
     #[serde(default)]
     reason: Option<String>,
+    /// Say what would be done, and do nothing.
+    #[serde(default)]
+    dry: bool,
 }
 
 #[derive(Deserialize)]
@@ -658,7 +661,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "defs",
-        "the flows on offer, as the `defs` topic has them: [{name, title, description?, digest, origin, source?, valid, reason?, inputs}]; source: the plugin of a plugin's flow (origin plugin) or of the one an override is over; inputs: a JSON Schema of what a run is started with. {project?}: the flows a task of that project may run, the project's own (origin project, <project>/.harnix/flows/) over the rest; while the project is not trusted its own are listed unread, valid false, reason untrusted",
+        "the flows on offer, as the `defs` topic has them: [{name, title, description?, digest, origin, source?, bundle?, valid, reason?, inputs}]; source: the plugin of a plugin's flow (origin plugin) or of the one an override is over; bundle: the bundle it is a flow of; inputs: a JSON Schema of what a run is started with. {project?}: the flows a task of that project may run, the project's own (origin project, <project>/.harnix/flows/) over the rest; while the project is not trusted its own are listed unread, valid false, reason untrusted",
         |sh, packs, _, p: Value| async move {
             let project = p.get("project").and_then(Value::as_str).filter(|r| !r.trim().is_empty());
             match project {
@@ -1311,7 +1314,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "goto",
-        "go to a station: what is done follows from how it stands — a held one is released, its failed tasks retried, its gates that did not pass run again, a passed one gone back to (rework, with reason), and otherwise nothing is done and the answer says what it waits for: {run, station, reason?} → {run, station, did: release|retry|rerun_gates|rework|nothing, tasks?, text}",
+        "go to a station: what is done follows from how it stands — a held one is released, its failed tasks retried, its gates that did not pass run again, a passed one gone back to (rework, with reason), and otherwise nothing is done and the answer says what it waits for: {run, station, reason?, dry?} → {run, station, did: release|retry|rerun_gates|rework|nothing, tasks?, text, dry?}; dry: what it would do, nothing done",
         |sh, _, cx, p: GotoIn| async move { goto(&sh, &cx, p).await },
     );
     method(
@@ -1476,6 +1479,21 @@ async fn goto(sh: &Arc<Shared>, cx: &Call, p: GotoIn) -> Answer {
     let plan = super::goto::plan(&view, &p.station).map_err(RpcError::invalid_params)?;
     let (run, station) = (p.run.as_str(), p.station.as_str());
     let answer = |did: &str, text: String| json!({"run": run, "station": station, "did": did, "text": text});
+    if p.dry {
+        let mut v = match &plan {
+            Plan::Say(text) => answer("nothing", text.clone()),
+            Plan::Release => answer("release", format!("would release station {station}")),
+            Plan::Retry(tasks) => {
+                let mut v = answer("retry", format!("would put {} of station {station} back to work", tasks.join(", ")));
+                v["tasks"] = json!(tasks);
+                v
+            }
+            Plan::RerunGates => answer("rerun_gates", format!("would run the gates of station {station} that did not pass again")),
+            Plan::Rework => answer("rework", format!("would send the run back to station {station}")),
+        };
+        v["dry"] = json!(true);
+        return Ok(v);
+    }
     Ok(match plan {
         Plan::Say(text) => answer("nothing", text),
         Plan::Release => {

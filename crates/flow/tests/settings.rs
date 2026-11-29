@@ -348,3 +348,26 @@ fn a_model_names_the_settings_or_nothing_else_and_only_in_a_bundle_that_has_them
     assert!(e.iter().any(|m| m.contains("reference settings.x: settings are the bundle's")), "{e:?}");
     assert!(problems(&agent("ds-chat")).is_empty());
 }
+
+/// A model or provider the bundle's settings chose and the application does not have: the task's
+/// failure names the setting it came from, so a person knows where to change it.
+#[tokio::test]
+async fn a_failure_over_a_model_or_provider_a_setting_chose_names_the_setting() {
+    let lined = "name: lined
+main: {model: '${settings.lines.build.model}', provider: '${settings.lines.build.provider}'}
+stations:
+  - {id: w, executor: {kind: session}, skill: w, output: {type: object}, exit: [{kind: output}]}
+";
+    let r = rig(&[("lined.yaml", lined), ("skills/w/SKILL.md", "---\nname: w\ndescription: w\n---\nDo it.\n")]).await;
+    r.governance("lines: {build: {model: gpt-x, provider: elsewhere}}\n");
+    r.host.refuse(Some("refused: provider `elsewhere` is not configured"));
+    let run = r.start("gov/lined").await.unwrap();
+    let error = eventually("the task failed", async || {
+        let rec = r.engine.record(&run).await.unwrap();
+        rec.stations.get("w")?.tasks.iter().find_map(|t| t.error.clone())
+    })
+    .await;
+    assert!(error.contains("provider `elsewhere` is not configured"), "{error}");
+    assert!(error.contains("the provider `elsewhere` is the bundle's setting lines.build.provider"), "{error}");
+    assert!(!error.contains("gpt-x"), "only what the error names: {error}");
+}

@@ -1578,6 +1578,10 @@ origin: Origin,
  */
 source?: string, 
 /**
+ * The bundle it is a flow of (`FlowDef::bundle`), when it is one's.
+ */
+bundle?: string, 
+/**
  * Whether it validates against this application's catalog; one that does not cannot be
  * started.
  */

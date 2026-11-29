@@ -359,6 +359,26 @@ pub(crate) fn ensure_gitignore(project: &Path, layout: &ProjectLayout, own: bool
     append_line(&dir.join(".gitignore"), &format!("{}/", layout.runs))
 }
 
+/// What the library writes in `project` that its repository must not take in, each relative to the
+/// project with whether git ignores it there (`None`: not a repository, or git could not say): the
+/// runs' process directories (`<dir>/<runs>/`, or `<artifacts>/runs/` where the host puts them
+/// there), and the bundles' runs' own directories (`<artifacts>/runs/`) when there is a directory of
+/// artifacts. A host's checkup tells a person about one that is not ignored — a task writes the
+/// line on its first start ([`ensure_gitignore`]), so one missing after that was taken out.
+pub fn ignored_places(project: &Path, layout: &ProjectLayout) -> Vec<(String, Option<bool>)> {
+    let mut places = vec![];
+    if !layout.process_in_artifacts || layout.artifacts.is_none() {
+        places.push(runs_rel(layout));
+    }
+    if let Some(a) = &layout.artifacts {
+        places.push(format!("{}/{}/", a.trim_end_matches('/'), crate::kernel::layout::ARTIFACT_RUNS));
+    }
+    places.into_iter().map(|rel| {
+        let ignored = super::git::ignored(project, &rel);
+        (rel, ignored)
+    }).collect()
+}
+
 /// The process directories' place, relative to the project: `<dir>/<runs>/`.
 pub(crate) fn runs_rel(layout: &ProjectLayout) -> String {
     format!("{}/{}/", layout.dir.trim_end_matches('/'), layout.runs)
@@ -653,6 +673,23 @@ mod tests {
         std::os::unix::fs::symlink(elsewhere.path(), q.path().join(".harnix")).unwrap();
         assert!(ensure_gitignore(q.path(), &layout(q.path()), false).is_err());
         assert!(!elsewhere.path().join(".gitignore").exists());
+    }
+
+    #[test]
+    fn the_places_a_repository_must_ignore_are_asked_of_git() {
+        if !crate::runner::git::tests::have_git() {
+            return;
+        }
+        let r = crate::runner::git::tests::repo();
+        let p = r.path();
+        let l = layout(p).with_artifacts_dir("out");
+        assert_eq!(ignored_places(p, &l), [(".harnix/runs/".to_string(), Some(false)), ("out/runs/".to_string(), Some(false))]);
+        ensure_gitignore(p, &l, true).unwrap();
+        assert_eq!(ignored_places(p, &l), [(".harnix/runs/".to_string(), Some(true)), ("out/runs/".to_string(), Some(true))]);
+        let all_there = l.with_process_in_artifacts(true);
+        assert_eq!(ignored_places(p, &all_there), [("out/runs/".to_string(), Some(true))]);
+        let plain = tempfile::tempdir().unwrap();
+        assert_eq!(ignored_places(plain.path(), &layout(plain.path())), [(".harnix/runs/".to_string(), None)], "not a repository");
     }
 
     #[test]
