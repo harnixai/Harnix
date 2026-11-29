@@ -122,6 +122,14 @@ async fn the_example_pack_runs_from_start_to_finish_in_the_main_session() {
     assert!(sent[0].contains("review-honest") && sent[0].contains("flow_submit"), "{}", sent[0]);
     assert_eq!(waiting.stations["review"].status, StationStatus::Passed);
     assert_eq!(waiting.stations["review"].task("review").unwrap().output.as_ref().unwrap()["summary"], "one thing");
+    // The hand-in came from the main session's turn, and its history says which; what the
+    // runner did before any turn says none.
+    let history = engine.history(&run).await.unwrap();
+    let submitted = history.iter().find(|h| h.op == "submit").expect("a submit entry");
+    assert!(submitted.turn.as_deref().is_some_and(|t| !t.is_empty()), "{submitted:?}");
+    assert!(history.iter().filter(|h| h.seq > submitted.seq && h.turn.is_some()).all(|h| h.turn == submitted.turn));
+    assert!(history.iter().filter(|h| h.op == "create" || h.op == "attach_main").all(|h| h.turn.is_none()), "{history:#?}");
+    assert!(history.iter().all(|h| h.agent_task.is_none() && h.agent_session.is_none()));
 
     // A person sends it back: the main session is told again, then approves.
     let by = Actor::device("d");

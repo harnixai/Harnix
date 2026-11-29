@@ -1413,6 +1413,53 @@ pub struct History {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub detail: Value,
+    /// The turn it came from, of the session serving the task (the run's main session for a task
+    /// worked there), when the host said: with that session's id, the key a ledger of turns is
+    /// read by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
+    /// The host's task of the sub-agent the entry's task was handed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_task: Option<String>,
+    /// That sub-agent's own session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<String>,
+}
+
+/// What a step of a run came from, as the host names it, written into its history
+/// ([`History::turn`], [`History::agent_task`], [`History::agent_session`]). Opaque to the kernel.
+/// The turn goes on every entry of the run the step is about; the sub-agent only on those of its
+/// task.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Correlation {
+    pub turn: Option<String>,
+    pub agent_task: Option<String>,
+    pub agent_session: Option<String>,
+}
+
+impl Correlation {
+    /// A step that came from a session's turn.
+    pub fn turn(turn: impl Into<String>) -> Self {
+        Self { turn: Some(turn.into()), ..Self::default() }
+    }
+
+    /// A step that came from the sub-agent a task was handed to, under the host's task id for
+    /// it, with its own session when known.
+    pub fn agent(task: impl Into<String>, session: Option<String>) -> Self {
+        Self { agent_task: Some(task.into()), agent_session: session, ..Self::default() }
+    }
+
+    /// This, made in the turn `turn` when one is given.
+    pub fn in_turn(mut self, turn: Option<&str>) -> Self {
+        if let Some(t) = turn {
+            self.turn = Some(t.to_string());
+        }
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.turn.is_none() && self.agent_task.is_none() && self.agent_session.is_none()
+    }
 }
 
 /// A run for a list.

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use harnix_flow::bundle::{BundleMeta, Commands};
 use harnix_flow::runner::{
-    command_tool_spec, tool_specs, ByKind, CatalogPacks, CommandBy, CommandCall, Runner, RunnerConfig, ScriptedHost, TOOL_COMMAND,
+    command_tool_spec, tool_specs, ByKind, CallAt, CatalogPacks, CommandBy, CommandCall, Runner, RunnerConfig, ScriptedHost, TOOL_COMMAND,
 };
 use harnix_flow::*;
 use serde_json::{json, Value};
@@ -203,7 +203,7 @@ async fn flow_command_serves_the_main_conversation_by_bundle_and_command() {
     let (rn, _) = runner(packs_dir.path(), data.path());
     let root = project.path().canonicalize().unwrap();
     let s = "chat-1".to_string();
-    let ask = |input: Value| rn.tools().call_in(&s, TOOL_COMMAND, input, Some(&root));
+    let ask = |input: Value| rn.tools().call_in(&s, TOOL_COMMAND, input, CallAt { project: Some(root.clone()), ..Default::default() });
 
     let r = ask(json!({"command": "dev:note", "args": ["list"]})).await;
     assert!(!r.is_error && r.text.contains("\"kind\":\"model\""), "{}", r.text);
@@ -214,7 +214,7 @@ async fn flow_command_serves_the_main_conversation_by_bundle_and_command() {
     let r = ask(json!({"command": "dev:note", "args": ["list"], "run": "no-such-run-1"})).await;
     assert!(r.is_error, "{}", r.text);
     // The other flow tools are a task's own: this session has none.
-    let r = rn.tools().call_in(&s, "flow_state", json!({}), Some(&root)).await;
+    let r = rn.tools().call_in(&s, "flow_state", json!({}), CallAt { project: Some(root.clone()), ..Default::default() }).await;
     assert!(r.is_error && r.text.contains("not working on a flow task"));
 }
 

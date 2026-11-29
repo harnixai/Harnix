@@ -20,7 +20,7 @@ use std::time::Duration;
 use futures::{Stream, StreamExt};
 use serde_json::Value;
 
-use super::dispatch::{apply, dispatcher, fail, renew, renew_every, settle, settle_quiet};
+use super::dispatch::{apply, dispatcher, fail, fail_from, renew, renew_every, settle, settle_quiet};
 use super::host::{Frame, SessionHost, SessionId, TurnEnd};
 use super::session::{standing, Standing};
 use super::steps::{wait_checked, Checked};
@@ -28,7 +28,7 @@ use super::state::{Binding, TaskKey};
 use super::Runner;
 use crate::kernel::host::Delivery;
 use crate::kernel::protocol::STRUCTURED_OUTPUT_TOOL;
-use crate::kernel::run::{CheckStatus, StationStatus, Usage};
+use crate::kernel::run::{CheckStatus, Correlation, StationStatus, Usage};
 use crate::kernel::FlowError;
 
 /// What the loop does to its session besides reading it.
@@ -94,6 +94,8 @@ const CORRECTIONS: u32 = 2;
 /// How a turn ended, as the loop reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settled {
+    /// The turn's id, as the host gave it.
+    pub turn: String,
     pub end: TurnEnd,
     pub output: Option<Value>,
     pub usage: Option<Usage>,
@@ -123,9 +125,9 @@ where
         // anyone else's, so nothing it does lands under the next task.
         session.interrupt().await;
         // What the turn spent up to there is the task's all the same.
-        if let Ok(Some(Settled { usage: Some(u), .. })) = tokio::time::timeout(SETTLE_AFTER_INTERRUPT, next_settled(frames)).await {
+        if let Ok(Some(Settled { turn, usage: Some(u), .. })) = tokio::time::timeout(SETTLE_AFTER_INTERRUPT, next_settled(frames)).await {
             if !main {
-                let r = rn.engine().account(&key.run, Some((&key.station, &key.task)), u).await;
+                let r = rn.engine().account_from(&key.run, Some((&key.station, &key.task)), u, &Correlation::turn(turn)).await;
                 settle_quiet(rn, &key.run, r).await;
             }
         }
@@ -157,19 +159,22 @@ where
     let mut corrections = 0;
     loop {
         let mut handed: Option<Value> = None;
+        // The turn the hand-in (or the failure) came from, for the run's history.
+        let mut from = Correlation::default();
         if running {
             match wait_own_turn(rn, frames, key, token, &mut own).await {
                 Waited::Settled(s) => {
+                    from = Correlation::turn(&s.turn);
                     // A turn that failed and would fail again: the attempt is over now, not
                     // after two more turns like it.
                     if let TurnEnd::Error { retryable: false, message, .. } = &s.end {
-                        fail(rn, key, token, &format!("the session's turn failed: {message}")).await;
+                        fail_from(rn, key, token, &format!("the session's turn failed: {message}"), &from).await;
                         return false;
                     }
                     handed = s.output.filter(|v| !v.is_null());
                     // A main session's turns are counted by its watch.
                     if let (false, Some(u)) = (turns.main, s.usage) {
-                        let r = engine.account(&key.run, Some((&key.station, &key.task)), u).await;
+                        let r = engine.account_from(&key.run, Some((&key.station, &key.task)), u, &from).await;
                         settle_quiet(rn, &key.run, r).await;
                     }
                 }
@@ -191,7 +196,7 @@ where
         // What the station's `task_exit` gates found in the last hand-in, when they sent it back.
         let mut sent_back: Option<String> = None;
         if let Some(output) = handed {
-            let r = engine.submit(&key.run, &key.station, &key.task, token, output, dispatcher()).await;
+            let r = engine.submit_from(&key.run, &key.station, &key.task, token, output, dispatcher(), &from).await;
             match r {
                 Ok(o) => {
                     let checking = o.value.get("checking").and_then(Value::as_bool).unwrap_or(false);
@@ -267,7 +272,7 @@ where
             return false;
         }
         if nudged {
-            fail(rn, key, token, "the session ended a turn twice without handing the task in").await;
+            fail_from(rn, key, token, "the session ended a turn twice without handing the task in", &from).await;
             return false;
         }
         nudged = true;
@@ -336,7 +341,7 @@ where
             Frame::TurnSettled { turn, end, output, usage }
                 if own.turns.remove(&turn) || std::mem::take(&mut own.any_next) =>
             {
-                return Waited::Settled(Settled { end, output, usage });
+                return Waited::Settled(Settled { turn, end, output, usage });
             }
             _ => {}
         }
@@ -372,8 +377,8 @@ where
     F: Stream<Item = Frame> + Unpin + Send + ?Sized,
 {
     while let Some(frame) = frames.next().await {
-        if let Frame::TurnSettled { end, output, usage, .. } = frame {
-            return Some(Settled { end, output, usage });
+        if let Frame::TurnSettled { turn, end, output, usage } = frame {
+            return Some(Settled { turn, end, output, usage });
         }
     }
     None

@@ -20,7 +20,7 @@ use super::host::{
     SystemClock, Tools,
 };
 use super::run::{
-    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, ForcedRec, History, ParentRef, RunQuery, RunRecord,
+    Actor, BoundSession, CheckRec, CheckStatus, ConfirmRec, Correlation, ForcedRec, History, ParentRef, RunQuery, RunRecord,
     RunStatus, RunSummary, RunView, StationStatus, TaskStatus, Trigger, Workspace, WorktreeOutcome,
     WorktreeRec,
 };
@@ -727,7 +727,19 @@ impl Engine {
         task: Option<(&str, &str)>,
         usage: super::run::Usage,
     ) -> Result<Outcome> {
+        self.account_from(run, task, usage, &Correlation::default()).await
+    }
+
+    /// [`Engine::account`], for what `from` spent: what it leaves in the history says so.
+    pub async fn account_from(
+        &self,
+        run: &str,
+        task: Option<(&str, &str)>,
+        usage: super::run::Usage,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, Actor::flow("dispatch"), |t| {
+            t.keyed(run, task, from);
             t.load(run).await?;
             let mut m = t.m(run);
             let counted = match task {
@@ -1078,11 +1090,28 @@ impl Engine {
         output: Value,
         by: Actor,
     ) -> Result<Outcome> {
-        self.submit_with(run, station, task, token, output, by, None).await
+        self.submit_with(run, station, task, token, output, by, None, &Correlation::default()).await
     }
 
-    /// [`Engine::submit`] for a sub-agent task, with the sub-agent task the output came from
-    /// (`flow_submit`'s `agent_task`, as the host saw it end): kept in the task's delivery.
+    /// [`Engine::submit`], handed in from `from` (a turn, the sub-agent the task was handed to):
+    /// the history says so.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn submit_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        output: Value,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
+        self.submit_with(run, station, task, token, output, by, None, from).await
+    }
+
+    /// [`Engine::submit_from`] for a sub-agent task, with the sub-agent task the output came from
+    /// (`flow_submit`'s `agent_task`, as the host saw it end): kept in the task's delivery, and
+    /// named in the history as its sub-agent unless `from` names one.
     #[allow(clippy::too_many_arguments)]
     pub async fn submit_from_agent(
         &self,
@@ -1093,8 +1122,14 @@ impl Engine {
         output: Value,
         by: Actor,
         agent: super::run::AgentDelivery,
+        from: &Correlation,
     ) -> Result<Outcome> {
-        self.submit_with(run, station, task, token, output, by, Some(agent)).await
+        let mut from = from.clone();
+        if from.agent_task.is_none() {
+            from.agent_task = Some(agent.task.clone());
+            from.agent_session = agent.session.clone();
+        }
+        self.submit_with(run, station, task, token, output, by, Some(agent), &from).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1107,8 +1142,10 @@ impl Engine {
         output: Value,
         by: Actor,
         agent: Option<super::run::AgentDelivery>,
+        from: &Correlation,
     ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
+            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);
@@ -1162,7 +1199,23 @@ impl Engine {
         error: &str,
         by: Actor,
     ) -> Result<Outcome> {
+        self.fail_from(run, station, task, token, error, by, &Correlation::default()).await
+    }
+
+    /// [`Engine::fail`], for an attempt `from` failed: the history says so.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn fail_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        error: &str,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
+            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);
@@ -1200,7 +1253,27 @@ impl Engine {
         opened_with: &Value,
         by: Actor,
     ) -> Result<Outcome> {
+        self.attach_session_from(run, station, task, token, session, session_key, opened_with, by, &Correlation::default())
+            .await
+    }
+
+    /// [`Engine::attach_session`], for a session `from` names (the sub-agent the task was handed
+    /// to): the history says so.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn attach_session_from(
+        &self,
+        run: &str,
+        station: &str,
+        task: &str,
+        token: &str,
+        session: &str,
+        session_key: Option<&str>,
+        opened_with: &Value,
+        by: Actor,
+        from: &Correlation,
+    ) -> Result<Outcome> {
         transact!(self, by.clone(), |t| {
+            t.keyed(run, Some((station, task)), from);
             t.load(run).await?;
             let now = t.fx.now;
             let rec = t.get(run);

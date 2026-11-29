@@ -1373,3 +1373,45 @@ fn a_run_record_from_before_reads_as_a_manual_run_in_scratch() {
     assert_eq!(rec.workspace, Workspace::Scratch);
     assert!(rec.trigger.is_manual());
 }
+
+// ── what the history names ───────────────────────────────────────────────────
+
+/// A step the host says came from a turn and a sub-agent: the turn on every entry it leaves, the
+/// sub-agent only on its task's; the plain methods name nothing.
+#[tokio::test]
+async fn the_history_names_the_turn_and_the_sub_agent_a_step_came_from() {
+    let h = h();
+    let (run, o) = start(&h, "seq").await;
+    let j = jobs(&o)[0].clone();
+    let from = Correlation::agent("t7", Some("side-7".into())).in_turn(Some("turn-1"));
+    let o = h
+        .eng
+        .submit_from(&run, "a", "a", &j.token, json!({"n": 1}), Actor::flow("dispatch"), &from)
+        .await
+        .unwrap();
+    let next = jobs(&o)[0].clone();
+    assert_eq!(next.station, "b");
+    let history = h.eng.history(&run).await.unwrap();
+    let submitted = history.iter().find(|e| e.op == "submit").expect("a submit entry");
+    assert_eq!(
+        (submitted.turn.as_deref(), submitted.agent_task.as_deref(), submitted.agent_session.as_deref()),
+        (Some("turn-1"), Some("t7"), Some("side-7"))
+    );
+    let after: Vec<_> = history.iter().filter(|e| e.seq >= submitted.seq).collect();
+    assert!(after.len() > 1, "{after:#?}");
+    for e in &after {
+        assert_eq!(e.turn.as_deref(), Some("turn-1"), "{e:?}");
+        let own = e.station.as_deref() == Some("a") && e.task.as_deref() == Some("a");
+        assert_eq!(e.agent_task.is_some(), own, "{e:?}");
+    }
+    assert!(history.iter().filter(|e| e.seq < submitted.seq).all(|e| e.turn.is_none() && e.agent_task.is_none()));
+
+    // The next step, plain: nothing named.
+    let before = history.len();
+    h.eng.fail(&run, "b", "b", &next.token, "no", Actor::flow("dispatch")).await.unwrap();
+    let history = h.eng.history(&run).await.unwrap();
+    assert!(history[before..].iter().all(|e| e.turn.is_none() && e.agent_task.is_none() && e.agent_session.is_none()));
+    // Written down only when named: an entry from before reads back as it was.
+    let line = serde_json::to_value(&history[0]).unwrap();
+    assert!(line.get("turn").is_none() && line.get("agent_task").is_none(), "{line}");
+}

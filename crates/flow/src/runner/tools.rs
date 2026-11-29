@@ -20,7 +20,7 @@ use super::host::{AgentTaskStatus, Note, SessionId, ToolSpec};
 use super::state::Binding;
 use super::Runner;
 use crate::kernel::def::Executor;
-use crate::kernel::run::{Actor, AgentDelivery, ProposalKind};
+use crate::kernel::run::{Actor, AgentDelivery, Correlation, ProposalKind};
 use crate::kernel::FlowError;
 
 pub const TOOL_STATE: &str = "flow_state";
@@ -44,6 +44,18 @@ impl ToolReply {
     }
 }
 
+/// Where a tool call is made ([`FlowTools::call_in`]), as far as the host knows: each part may be
+/// left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallAt {
+    /// The session's turn the call is made in: what the call changes says, in the run's history,
+    /// which turn it came from.
+    pub turn: Option<String>,
+    /// The project the session works in: `flow_command` is answered for a session that serves no
+    /// task (the main conversation) too, outside a run in that project.
+    pub project: Option<std::path::PathBuf>,
+}
+
 /// The flow's three tools: their specs, for the host to register; their calls, for the host to
 /// route here.
 pub struct FlowTools {
@@ -64,19 +76,19 @@ impl FlowTools {
 
     /// Answer a call of `tool` from the session `session` (the id the host got from `open`).
     pub async fn call(&self, session: &SessionId, tool: &str, input: Value) -> ToolReply {
-        self.call_in(session, tool, input, None).await
+        self.call_in(session, tool, input, CallAt::default()).await
     }
 
-    /// [`FlowTools::call`] with the project the session works in: `flow_command` is answered for a
-    /// session that serves no task (the main conversation) too, outside a run in that project.
-    /// The other tools are a task's own and need its binding.
-    pub async fn call_in(&self, session: &SessionId, tool: &str, input: Value, project: Option<&std::path::Path>) -> ToolReply {
+    /// [`FlowTools::call`], with where the call is made ([`CallAt`]): the turn it is made in, the
+    /// project the session works in. Only `flow_command` is answered for a session that serves no
+    /// task; the other tools are a task's own and need its binding.
+    pub async fn call_in(&self, session: &SessionId, tool: &str, input: Value, at: CallAt) -> ToolReply {
         let Some(rn) = super::upgrade(&self.runner) else {
             return ToolReply::error("the flow runner has stopped");
         };
         let b = rn.state.binding(session);
         if tool == TOOL_COMMAND {
-            return command(&rn, session, b.as_ref(), project, input).await;
+            return command(&rn, session, b.as_ref(), at.project.as_deref(), input).await;
         }
         let Some(b) = b else {
             return ToolReply::error(
@@ -86,7 +98,7 @@ impl FlowTools {
         };
         match tool {
             TOOL_STATE => state(&rn, &b).await,
-            TOOL_SUBMIT => submit(&rn, &b, session, input).await,
+            TOOL_SUBMIT => submit(&rn, &b, session, at.turn.as_deref(), input).await,
             TOOL_PROPOSE => propose(&rn, &b, session, input).await,
             other => ToolReply::error(format!("no flow tool `{other}`")),
         }
@@ -255,16 +267,17 @@ async fn state(rn: &Runner, b: &Binding) -> ToolReply {
     ToolReply::text(pretty(&state))
 }
 
-async fn submit(rn: &std::sync::Arc<Runner>, b: &Binding, session: &SessionId, input: Value) -> ToolReply {
+async fn submit(rn: &std::sync::Arc<Runner>, b: &Binding, session: &SessionId, turn: Option<&str>, input: Value) -> ToolReply {
     let output = input.get("output").cloned().unwrap_or(Value::Null);
+    let from = Correlation::default().in_turn(turn);
     let by = Actor::agent(session.clone());
     let agent = match sub_agent(rn, b, session).await {
         Ok(a) => a,
         Err(why) => return ToolReply::error(why),
     };
     let result = match agent {
-        Some(a) => rn.engine().submit_from_agent(&b.run, &b.station, &b.task, &b.token, output, by, a).await,
-        None => rn.engine().submit(&b.run, &b.station, &b.task, &b.token, output, by).await,
+        Some(a) => rn.engine().submit_from_agent(&b.run, &b.station, &b.task, &b.token, output, by, a, &from).await,
+        None => rn.engine().submit_from(&b.run, &b.station, &b.task, &b.token, output, by, &from).await,
     };
     match result {
         Ok(o) => {
@@ -507,13 +520,26 @@ mod tests {
         let out = rn.tools().call(&id, TOOL_SUBMIT, json!({"output": {"n": 1}})).await;
         assert!(out.is_error && out.text.contains("still working"), "{}", out.text);
         host.agent_task(&tag, agent("t3", AgentTaskStatus::Done));
-        let out = rn.tools().call(&id, TOOL_SUBMIT, json!({"output": {"n": 1}})).await;
+        let at = CallAt { turn: Some("turn-9".into()), ..Default::default() };
+        let out = rn.tools().call_in(&id, TOOL_SUBMIT, json!({"output": {"n": 1}}), at).await;
         assert!(!out.is_error, "{}", out.text);
         let rec = rn.engine().record(&b.run).await.unwrap();
         let d = rec.stations["a"].task(&b.task).unwrap().delivery.clone().unwrap();
         assert_eq!(d.executor, "agent");
         let a = d.agent.unwrap();
         assert_eq!((a.task.as_str(), a.session.as_deref(), a.verified, a.usage.output_tokens), ("t3", Some("side-t3"), true, 7));
+        // The history names the turn the call was made in, and on the task's own entries its
+        // sub-agent; the run's other entries name the turn alone.
+        let history = rn.engine().history(&b.run).await.unwrap();
+        let submitted = history.iter().find(|h| h.op == "submit").expect("a submit entry");
+        assert_eq!(
+            (submitted.turn.as_deref(), submitted.agent_task.as_deref(), submitted.agent_session.as_deref()),
+            (Some("turn-9"), Some("t3"), Some("side-t3"))
+        );
+        let after: Vec<_> = history.iter().filter(|h| h.seq > submitted.seq).collect();
+        assert!(after.iter().all(|h| h.turn.as_deref() == Some("turn-9")), "{after:#?}");
+        assert!(after.iter().filter(|h| h.task.as_deref() != Some(b.task.as_str())).all(|h| h.agent_task.is_none()), "{after:#?}");
+        assert!(history.iter().filter(|h| h.seq < submitted.seq).all(|h| h.turn.is_none() && h.agent_task.is_none()));
     }
 
     #[tokio::test]
@@ -524,5 +550,8 @@ mod tests {
         let rec = rn.engine().record(&b.run).await.unwrap();
         let d = rec.stations["a"].task(&b.task).unwrap().delivery.clone().unwrap();
         assert!(d.agent.is_none() && d.by.kind == crate::AGENT_KIND);
+        // `call` names no turn, and no sub-agent was seen: the history names none.
+        let history = rn.engine().history(&b.run).await.unwrap();
+        assert!(history.iter().all(|h| h.turn.is_none() && h.agent_task.is_none() && h.agent_session.is_none()));
     }
 }
