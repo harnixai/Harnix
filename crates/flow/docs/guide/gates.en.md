@@ -193,7 +193,8 @@ result: json                   # optional: judged by the result the command prin
   command line.
 - The application's secrets (the model's API keys…) are never passed, even when named in `env`.
 - `result: json`: the command prints the result JSON (`{verdict, summary, findings, metrics}`) on standard output
-  — all of the output, or its last line that is not blank; printing none is an `error`. Good for wrapping a linter:
+  — all of the output, or its last line that is not blank; printing none is an `error`. A printed `pass` also needs exit
+  status 0 (otherwise it is an `error`); `trust_exit: false` takes the printed result alone. Good for wrapping a linter:
   turn its report into findings.
 
 ## What the result does

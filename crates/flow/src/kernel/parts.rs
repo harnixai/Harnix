@@ -899,6 +899,10 @@ pub struct GateDef {
     /// `command`: how its result is read (`exit_code` when absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<CommandResult>,
+    /// `command` with `result: json`: a printed pass also needs exit 0; `false` takes the printed
+    /// result alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_exit: Option<bool>,
     /// `check`: which check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<CheckKind>,

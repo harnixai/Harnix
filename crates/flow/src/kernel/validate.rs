@@ -1354,6 +1354,7 @@ fn gate_problems(g: &GateDef, packs: &dyn Packs) -> Vec<String> {
         || g.cwd.is_some()
         || !g.env.is_empty()
         || g.result.is_some()
+        || g.trust_exit.is_some()
         || g.writable.is_some()
         || g.network.is_some();
     let check_fields = g.check.is_some()
@@ -1375,7 +1376,7 @@ fn gate_problems(g: &GateDef, packs: &dyn Packs) -> Vec<String> {
             extra.push("tool, args and assert go with a tool gate");
         }
         if command && command_only {
-            extra.push("command, plan, cwd, env, result, writable and network go with a command gate");
+            extra.push("command, plan, cwd, env, result, trust_exit, writable and network go with a command gate");
         }
         if check && check_fields {
             extra.push("check and its fields go with a check gate");
@@ -1432,6 +1433,9 @@ fn gate_problems(g: &GateDef, packs: &dyn Packs) -> Vec<String> {
                     out.push("a command gate needs its command (or a plan)".to_string())
                 }
                 _ => {}
+            }
+            if g.trust_exit.is_some() && g.result != Some(super::parts::CommandResult::Json) {
+                out.push("trust_exit goes with `result: json`".to_string());
             }
             if g.timeout_seconds.is_some_and(|t| t == 0 || t > MAX_GATE_SECONDS) {
                 out.push(format!("timeout_seconds must be between 1 and {MAX_GATE_SECONDS}"));

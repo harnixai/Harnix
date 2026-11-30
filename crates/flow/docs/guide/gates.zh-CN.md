@@ -178,7 +178,7 @@ result: json                   # 可选：按命令打印的结果判，见下
   文件），小的还有 `FLOW_CONTEXT`。不要把 `${...}` 拼进命令行。
 - 应用的密钥（模型的 API key 等）永远不传，写进 `env` 也不传。
 - `result: json`：命令把结果 JSON（`{verdict, summary, findings, metrics}`）打印到标准输出——全部输出是它，或最后一行
-  非空的是它；没打印就是 `error`。适合包一层 lint：把工具的报告转成 findings。
+  非空的是它；没打印就是 `error`。打印的 `pass` 还要求退出码为 0，否则是 `error`；写 `trust_exit: false` 则只看打印的结果。适合包一层 lint：把工具的报告转成 findings。
 
 ## 结果怎么用
 

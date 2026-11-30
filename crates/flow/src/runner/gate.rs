@@ -335,6 +335,12 @@ async fn command_for(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, audit
     if g.result == Some(crate::kernel::parts::CommandResult::Json) {
         let stdout = String::from_utf8_lossy(&o);
         return match printed_result(&stdout) {
+            // What a command says about itself is the judgement, but a pass it prints over a
+            // failed exit is not one the gate can stand behind.
+            Some(r) if r.verdict == crate::GateVerdict::Pass && code != Some(0) && g.trust_exit != Some(false) => fail(format!(
+                "`{command}` printed a pass but exited {} (`trust_exit: false` takes the printed result alone)",
+                code.map_or("by a signal".to_string(), |c| c.to_string())
+            )),
             Some(r) => r,
             None => fail(format!(
                 "`{command}` printed no gate result (exit {}){}",
@@ -1033,6 +1039,24 @@ mod tests {
         g.run_it().await;
         let (_, check, detail) = g.judged().await;
         assert_eq!(check, CheckStatus::Error, "{detail}");
+    }
+
+    /// A printed pass counts only with exit 0, unless the gate says `trust_exit: false`.
+    #[tokio::test]
+    async fn a_printed_pass_needs_a_clean_exit() {
+        // YAML's single quotes double the ones the shell needs.
+        let pass = r#"echo ''{"verdict":"pass","summary":"fine"}''"#;
+        for (extra, exit, want) in [
+            ("", "exit 1", CheckStatus::Error),
+            ("", "exit 0", CheckStatus::Pass),
+            ("trust_exit: false, ", "exit 1", CheckStatus::Pass),
+        ] {
+            let gate = format!("{{name: scan, kind: command, result: json, {extra}command: '{pass}; {exit}'}}");
+            let g = Gated::new(&gate, Arc::new(MemStore::new()), command).await;
+            g.run_it().await;
+            let (_, check, detail) = g.judged().await;
+            assert_eq!(check, want, "{gate}: {detail}");
+        }
     }
 
     /// A `check` gate reads the run's workspace and keeps what it read.
