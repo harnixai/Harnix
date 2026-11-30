@@ -437,6 +437,28 @@ describe("在途上限", () => {
   });
 });
 
+describe("帧上限", () => {
+  it("超过 hello 给的 max_frame_bytes 的请求在本地拒绝，不发出；没超的照发", async () => {
+    const server = new FakeServer();
+    server.answer = (method) =>
+      method === "harnix.handshake" ? { topology: "single_duplex" } : method === "harnix.hello" ? { limits: { max_frame_bytes: 200 } } : {};
+    const { client } = makeClient(server);
+    client.connect();
+    await client.ready();
+    await client.call("harnix.hello");
+    const before = server.sent.length;
+    await expect(client.call("big", { text: "x".repeat(500) })).rejects.toMatchObject({
+      code: -32600,
+      message: expect.stringContaining("the ceiling is 200"),
+    });
+    await settle(2);
+    expect(server.sent).toHaveLength(before);
+    await client.call("small", { text: "x" });
+    expect(server.sent.filter((f) => f.method === "small")).toHaveLength(1);
+    client.close();
+  });
+});
+
 describe("引擎协议", () => {
   it("hello 里的 engine_protocol 认不出：拒绝并说明，停在 incompatible，不再重连", async () => {
     const server = new FakeServer();

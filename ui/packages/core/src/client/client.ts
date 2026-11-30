@@ -131,6 +131,8 @@ export class HarnixClient {
   private waiting: { method: string; params: unknown; slot: Pending }[] = [];
   private maxInFlight: number;
   private readonly maxInFlightGiven: boolean;
+  /** `harnix.hello` 的 `limits.max_frame_bytes`；读到之前不查。 */
+  private maxFrameBytes: number | null = null;
   private readonly notifyListeners = new Set<NotifyListener>();
   private readonly statusListeners = new Set<StatusListener>();
 
@@ -548,6 +550,8 @@ export class HarnixClient {
   call<M extends MethodName>(method: M, params?: ParamsOf<M>): Promise<ResultOf<M>>;
   call(method: string, params?: unknown): Promise<unknown>;
   call(method: string, params?: unknown): Promise<unknown> {
+    const oversize = this.oversize(method, params);
+    if (oversize) return Promise.reject(oversize);
     if (this.carrier) return this.carrier.call(method, params);
     const sent = new Promise<unknown>((resolve, reject) => {
       const socket = this.socket;
@@ -569,6 +573,8 @@ export class HarnixClient {
         this.refuse(refused);
         throw { message: refused } satisfies CallError;
       }
+      const frameCap = (hello as { limits?: { max_frame_bytes?: unknown } } | null)?.limits?.max_frame_bytes;
+      if (typeof frameCap === "number" && frameCap > 0) this.maxFrameBytes = frameCap;
       const cap = (hello as { limits?: { max_in_flight?: unknown } } | null)?.limits?.max_in_flight;
       if (!this.maxInFlightGiven && typeof cap === "number" && cap > 0) {
         this.maxInFlight = cap;
@@ -576,6 +582,18 @@ export class HarnixClient {
       }
       return hello;
     });
+  }
+
+  /** 帧超过握手给的上限：像服务端那样的错误，本地给出，不把帧发出去再等。 */
+  private oversize(method: string, params: unknown): CallError | null {
+    const cap = this.maxFrameBytes;
+    if (cap === null) return null;
+    const size = new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", method, params: params ?? {}, id: this.nextId })).length;
+    if (size <= cap) return null;
+    return {
+      code: -32600,
+      message: `frame is ${size} bytes; the ceiling is ${cap} — use the bulk channel`,
+    } satisfies CallError;
   }
 
   /** Stop for good, saying why: what the page reads it is not built for. */
