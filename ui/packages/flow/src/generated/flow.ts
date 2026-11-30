@@ -624,6 +624,11 @@ network?: OrSetting<boolean> | null,
  */
 result?: CommandResult | null, 
 /**
+ * `command` with `result: json`: a printed pass also needs exit 0; `false` takes the printed
+ * result alone.
+ */
+trust_exit?: boolean | null, 
+/**
  * `check`: which check.
  */
 check?: CheckKind | null, 
