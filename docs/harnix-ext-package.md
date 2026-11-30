@@ -25,6 +25,7 @@ cargo build --release -p harnix-pkg --features dev --bin harnix-pack   # dev 含
 rustup target add wasm32-wasip2
 
 # 1. 起一个包：清单、一个带工具 hello 的 tools-ext 组件（component/）、README
+#    （`--with agent,ui` 再搭 Agent 部分与一个界面页，三个部分一起起头）
 harnix-pack new acme-notes --id acme.notes
 # 2. 编组件，并为这个引擎编好（build/ 下的 .wasm、.cwasm）
 harnix-pack build acme-notes
@@ -732,9 +733,9 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 
 | 命令 | 做什么 |
 |---|---|
-| `new <目录> --id <发布者.名字> [--title <t>]` | 起一个包：清单、一个带一个工具 `hello` 的 `tools-ext` 组件（`component/`，WIT 在 `component/wit/ext.wit`）、README；`build` 层每次都把它编一遍 |
+| `new <目录> --id <发布者.名字> [--title <t>] [--with agent,ui]` | 起一个包：清单、一个带一个工具 `hello` 的 `tools-ext` 组件（`component/`，WIT 在 `component/wit/ext.wit`，清单的 world 用清单的常量 `WORLD_TOOLS`）、README；`build` 层每次都把它编一遍。`--with agent` 再搭 A 部分：`agent/plugin.toml`（插件名是 id 的 `.` 换成 `-`）、一个函数 `describe`、一个说明 `hello` 工具的 skill，清单里 `[agent]`；`--with ui` 再搭 C 部分：`ui/frame/index.html`、`app.js`，清单里一个 `home.card` 的 `[[surface]]`。三个部分的包一条命令起头，组件以外的部分各自的写法见 §5、§6 |
 | `build <包目录> [-o <目录>]` | 在 `component/` 里 `cargo build --release --target wasm32-wasip2`，再为这个引擎编译（基线 CPU）到 `build/`；检查组件的工具与清单的 `[[tool]]` 一致；对依赖载体差异的写法报警告（`fs=${project}`、`events` 加 `resident=on-demand`、`agent/` 里的 `[[x-harnix-ui]]` 与 `prompt.block`），不拒；打印 `.wasm`、`.cwasm` 与指纹 |
-| `pack <包目录> [--wasm <组件>] [--build] [-o <out.hxext>]` | 打包：清单、`ui/`、`agent/`、组件的两种形式；缺省 `<id>-<version>.hxext` |
+| `pack <包目录> [--wasm <组件>] [--build] [-o <out.hxext>]` | 打包：清单、`ui/`、`agent/`、组件的两种形式；缺省 `<id>-<version>.hxext`。某个 `[[surface]]` 的页面里写了 `vendor/harnix-ext-sdk.js`、`vendor/harnix-ext-kit.js`、`vendor/harnix-ext-kit.css`，打包就把**这个 `harnix-pack` 自带的**那几个文件放进页面旁边的 `vendor/`（作者不必拷；目录里有一份不一样的，包里放的还是自带的，stderr 说一声 `note:`），所以包总是对着打包它的这版 Harnix 的桥。自带的文件（`crates/pkg/assets/vendor/`）与 showcase 的副本字节相同（`harnix-pkg` 的测试查），showcase 的副本与 `@harnix/ext-sdk`、`@harnix/ext-kit` 的构建产物一致（`node tests/app-ui-vendored.mjs`，前端检查跑它） |
 | `keygen <钥文件>` | 生成 ed25519 钥：文件里是私钥（0600，不覆盖），打印公钥 hex |
 | `sign <包> --key <钥文件> [-o <out>]` | 以发布者签每一个文件 |
 | `verify <包> [--store-key <hex>]… [--trust <发布者>=<hex>]…` | 验，打印 id、版本与信任等级 |

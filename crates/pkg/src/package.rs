@@ -571,6 +571,17 @@ pub fn pack(
     artifact: Option<Artifact<'_>>,
     out: &Path,
 ) -> Result<Manifest, String> {
+    pack_noted(package_dir, artifact, out).map(|(manifest, _)| manifest)
+}
+
+/// [`pack`], and what it did that the author should know: the files of `@harnix/ext-sdk` and
+/// `@harnix/ext-kit` a frame's page names are put in beside it ([`crate::vendor`]), the ones this
+/// tool carries, replacing any copy of the author's that differs — a note says which.
+pub fn pack_noted(
+    package_dir: &Path,
+    artifact: Option<Artifact<'_>>,
+    out: &Path,
+) -> Result<(Manifest, Vec<String>), String> {
     let manifest_text = std::fs::read_to_string(package_dir.join(MANIFEST))
         .map_err(|e| format!("{}: {e}", package_dir.join(MANIFEST).display()))?;
     let manifest = Manifest::parse(&manifest_text)?;
@@ -583,6 +594,15 @@ pub fn pack(
         zip.write_all(bytes).map_err(|e| e.to_string())
     };
     put(MANIFEST, manifest_text.as_bytes())?;
+    let pages: Vec<String> = manifest.surfaces.iter().filter_map(|s| s.page.clone()).collect();
+    let vendored = crate::vendor::inject(package_dir, &pages);
+    let mut notes = Vec::new();
+    for (path, bytes, replaces) in &vendored {
+        put(&format!("ui/{path}"), bytes)?;
+        if *replaces {
+            notes.push(format!("ui/{path} is not what this harnix-pack carries; the packed one is the carried one"));
+        }
+    }
     for part in ["ui", "agent"] {
         let dir = package_dir.join(part);
         if !dir.is_dir() {
@@ -591,6 +611,10 @@ pub fn pack(
         let mut files = Vec::new();
         walk(package_dir, &dir, &mut files).map_err(|e| format!("{}: {e}", dir.display()))?;
         for (relative, path) in files {
+            // Put in already, from what this tool carries.
+            if vendored.iter().any(|(p, _, _)| relative == format!("ui/{p}")) {
+                continue;
+            }
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             put(&relative, &bytes)?;
         }
@@ -617,12 +641,60 @@ pub fn pack(
         (None, None) => {}
     }
     zip.finish().map_err(|e| e.to_string())?;
-    Ok(manifest)
+    Ok((manifest, notes))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A package whose page names the vendored scripts is packed with them beside it, the ones this
+    /// tool carries, whether the author copied them in or not.
+    #[test]
+    fn packing_puts_in_the_scripts_a_frames_page_names_and_says_when_it_replaces_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("pkg");
+        std::fs::create_dir_all(pkg.join("ui/frame")).unwrap();
+        std::fs::write(
+            pkg.join(MANIFEST),
+            "[extension]\nid = \"acme.card\"\nversion = \"0.1.0\"\nharnix_api = 3\npublisher = \"acme\"\n\n\
+             [[surface]]\npoint = \"home.card\"\npage = \"frame/index.html\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pkg.join("ui/frame/index.html"),
+            r#"<link rel="stylesheet" href="vendor/harnix-ext-kit.css"><script src="vendor/harnix-ext-sdk.js"></script><script src="app.js"></script>"#,
+        )
+        .unwrap();
+        std::fs::write(pkg.join("ui/frame/app.js"), "// the page").unwrap();
+        let names = |out: &Path| -> Vec<String> {
+            let mut zip = zip::ZipArchive::new(File::open(out).unwrap()).unwrap();
+            (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().to_string()).collect()
+        };
+        let read = |out: &Path, name: &str| -> Vec<u8> {
+            let mut zip = zip::ZipArchive::new(File::open(out).unwrap()).unwrap();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut zip.by_name(name).unwrap(), &mut bytes).unwrap();
+            bytes
+        };
+        let out = dir.path().join("a.hxext");
+        let (_, notes) = pack_noted(&pkg, None, &out).unwrap();
+        assert!(notes.is_empty());
+        let packed = names(&out);
+        for expected in ["ui/frame/app.js", "ui/frame/vendor/harnix-ext-sdk.js", "ui/frame/vendor/harnix-ext-kit.css"] {
+            assert!(packed.iter().any(|n| n == expected), "{expected}: {packed:?}");
+        }
+        assert!(!packed.iter().any(|n| n.ends_with("harnix-ext-kit.js")), "one the page does not name is not added: {packed:?}");
+        assert_eq!(read(&out, "ui/frame/vendor/harnix-ext-sdk.js"), crate::vendor::FILES[0].1);
+        // The author's own, older copy: the carried one is what ships, once, and a note says so.
+        std::fs::create_dir_all(pkg.join("ui/frame/vendor")).unwrap();
+        std::fs::write(pkg.join("ui/frame/vendor/harnix-ext-sdk.js"), "an old sdk").unwrap();
+        let (_, notes) = pack_noted(&pkg, None, &out).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("ui/frame/vendor/harnix-ext-sdk.js"), "{notes:?}");
+        assert_eq!(names(&out).iter().filter(|n| n.ends_with("vendor/harnix-ext-sdk.js")).count(), 1);
+        assert_eq!(read(&out, "ui/frame/vendor/harnix-ext-sdk.js"), crate::vendor::FILES[0].1);
+    }
 
     #[test]
     fn names_that_differ_only_in_case_or_unicode_form_are_refused() {

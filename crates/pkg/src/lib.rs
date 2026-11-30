@@ -23,8 +23,10 @@ pub mod package;
 pub mod portability;
 pub mod publish;
 pub mod signature;
+pub mod scaffold;
 pub mod store;
 pub mod surface;
+pub mod vendor;
 
 /// Whether `id` can be a package's id: the install records' rule too, which is why it is the
 /// contract's.

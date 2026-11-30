@@ -1,6 +1,6 @@
 //! The package author's tool, and the store's.
 //!
-//!     harnix-pack new <dir> --id <publisher.name> [--title <title>]
+//!     harnix-pack new <dir> --id <publisher.name> [--title <title>] [--with agent,ui]
 //!     harnix-pack build <package dir> [-o <dir>]
 //!     harnix-pack pack <package dir> [--wasm <component.wasm>] [--build] [-o <out.hxext>]
 //!     harnix-pack keygen <secret key file>
@@ -16,11 +16,14 @@
 //!     harnix-pack sign-index <index.json> --key <store key file> [--days <n> | --expires <time>]
 //!
 //! `new` lays out a package: its manifest, a component with one tool, the WIT it builds
-//! against. `build` builds the component (`cargo build --release --target wasm32-wasip2` in
+//! against; `--with agent,ui` lays out the other two parts as well (an agent package with a skill and
+//! a function, one page in an isolated frame), so a package of all three starts from one command. `build` builds the component (`cargo build --release --target wasm32-wasip2` in
 //! `<package dir>/component`) and compiles it for this engine — for the target's baseline CPU, so the
 //! artifact loads on any machine of this target — into `<package dir>/build/` (or `-o`). `pack` zips
 //! the manifest, `ui/`, `agent/` and both forms of the component into a `.hxext` (`--build`
-//! builds first; `--wasm` takes a component already built); it prints the package's path and the
+//! builds first; `--wasm` takes a component already built) — putting in beside a frame's page the
+//! `@harnix/ext-sdk` and `@harnix/ext-kit` scripts it names as `vendor/…`, the ones this tool
+//! carries; it prints the package's path and the
 //! engine fingerprint it was compiled for: a package installs on a Harnix whose engine reports the
 //! same one.
 //!
@@ -51,7 +54,7 @@ use harnix_pkg::manifest::{Manifest, MANIFEST};
 use harnix_pkg::signature::{self, Keys, PublicKey, SecretKey};
 
 const USAGE: &str =
-    "usage: harnix-pack new <dir> --id <publisher.name> | build <package dir> [-o <dir>] \
+    "usage: harnix-pack new <dir> --id <publisher.name> [--title <t>] [--with agent,ui] | build <package dir> [-o <dir>] \
                      | pack <package dir> [--wasm <component.wasm>] [--build] [-o <out.hxext>] \
                      | keygen <key file> | sign <package> --key <key file> [-o <out>] \
                      | verify <package> [--store-key <hex>]… [--trust <publisher>=<hex>]… \
@@ -60,9 +63,6 @@ const USAGE: &str =
                      | sign-index <index.json> --key <key file> [--days <n> | --expires <time>] \
                      | fingerprint | dev <package dir> --url <addr> [--token-env <var>] [--once] \
                      (built with --features dev)";
-
-/// The WIT a component builds against, written beside it by `new`.
-const WIT: &str = include_str!("../../../pkg-vm/wit/ext.wit");
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -155,131 +155,23 @@ fn read_key(path: &str) -> Result<SecretKey> {
 /* ── a package ───────────────────────────────────────────────────── */
 
 fn new(args: &[String]) -> Result<()> {
-    let args = Args::parse(args, &["--id", "--title"], &[])?;
+    let args = Args::parse(args, &["--id", "--title", "--with"], &[])?;
     let dir = args.positional("directory")?;
     let id = args
         .one(&["--id"])
         .context("--id <publisher.name> names the package")?;
-    let (publisher, name) = id
+    let (_, name) = id
         .split_once('.')
         .context("a package id is <publisher>.<name>")?;
     let title = args.one(&["--title"]).unwrap_or(name);
+    let with = match args.one(&["--with"]) {
+        Some(list) => harnix_pkg::scaffold::With::parse(list).map_err(anyhow::Error::msg)?,
+        None => harnix_pkg::scaffold::With::default(),
+    };
     if dir.exists() && std::fs::read_dir(dir)?.next().is_some() {
         bail!("{} exists and is not empty", dir.display());
     }
-    let manifest = format!(
-        r#"[extension]
-id = "{id}"
-version = "0.1.0"
-harnix_api = {api}
-title = "{title}"
-publisher = "{publisher}"
-
-# Nothing is granted that is not written here, and the installer shows each line.
-[capabilities]
-
-[[component]]
-name = "tools"
-world = "harnix:ext/tools-ext@3.0.0"
-memory_mb = 32
-timeout_ms = 20000
-
-# Every tool the component lists, and only those: `harnix-pack build` checks it does.
-[[tool]]
-name = "hello"
-description = "Say hello to someone"
-read_only = true
-concurrency_safe = true
-[tool.input_schema]
-type = "object"
-properties.name = {{ type = "string" }}
-"#,
-        api = harnix_pkg::manifest::HARNIX_API,
-    );
-    // Validated as it would be installed, so a scaffold that would be refused is never written.
-    Manifest::parse(&manifest).map_err(anyhow::Error::msg)?;
-    let crate_name = format!("{}-tools", name.replace('.', "-"));
-    let cargo = format!(
-        r#"[package]
-name = "{crate_name}"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-# Its own workspace: it builds for wasm32-wasip2 (`rustup target add wasm32-wasip2`).
-[workspace]
-
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-wit-bindgen = "0.48"
-serde_json = "1"
-
-[profile.release]
-opt-level = "s"
-strip = true
-lto = true
-"#
-    );
-    let lib = r#"//! The package's tools: a `tools-ext` component (`harnix:ext`, wit/ext.wit).
-//!
-//! To also see, and veto, the calls of these tools, build `tools-ext-events` instead and implement
-//! `exports::harnix::ext::events::Guest` (`on_event` answering `HookDecision::Proceed`,
-//! `Block(reason)` or `AddContext(note)`).
-
-wit_bindgen::generate!({
-    path: "wit",
-    world: "tools-ext",
-});
-
-use exports::harnix::ext::tools::{Guest as Tools, ToolDef, ToolOutput};
-use serde_json::{json, Value};
-
-struct Pack;
-
-impl Tools for Pack {
-    fn list_tools() -> Vec<ToolDef> {
-        vec![ToolDef {
-            name: "hello".into(),
-            description: "Say hello to someone".into(),
-            doc: None,
-            input_schema: json!({"type": "object", "properties": {"name": {"type": "string"}}}).to_string(),
-            read_only: true,
-            concurrency_safe: true,
-        }]
-    }
-
-    fn call_tool(name: String, input_json: String, _call_id: String) -> ToolOutput {
-        let input: Value = serde_json::from_str(&input_json).unwrap_or(Value::Null);
-        match name.as_str() {
-            "hello" => ToolOutput {
-                content: format!("hello, {}", input["name"].as_str().unwrap_or("world")),
-                structured: None,
-                is_error: false,
-            },
-            other => ToolOutput {
-                content: format!("no tool `{other}`"),
-                structured: None,
-                is_error: true,
-            },
-        }
-    }
-}
-
-export!(Pack);
-"#;
-    let readme = format!(
-        "# {title}\n\n`{id}`: an extension package.\n\n```sh\nharnix-pack build .          # the component, compiled for this engine\nharnix-pack pack . --build   # {id}-0.1.0.hxext\nharnix-pack keygen publisher.key\nharnix-pack sign {id}-0.1.0.hxext --key publisher.key\n```\n"
-    );
-    let files: [(&str, &str); 5] = [
-        (MANIFEST, &manifest),
-        ("component/Cargo.toml", &cargo),
-        ("component/src/lib.rs", lib),
-        ("component/wit/ext.wit", WIT),
-        ("README.md", &readme),
-    ];
-    for (path, text) in files {
+    for (path, text) in harnix_pkg::scaffold::files(id, title, with).map_err(anyhow::Error::msg)? {
         let path = dir.join(path);
         std::fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
@@ -372,7 +264,10 @@ fn pack(args: &[String]) -> Result<()> {
             cwasm,
             wasm: portable.as_deref(),
         });
-    harnix_pkg::package::pack(dir, artifact, &out).map_err(anyhow::Error::msg)?;
+    let (_, notes) = harnix_pkg::package::pack_noted(dir, artifact, &out).map_err(anyhow::Error::msg)?;
+    for note in notes {
+        eprintln!("note: {note}");
+    }
     println!("{}", out.display());
     println!("{}", engine.fingerprint());
     Ok(())

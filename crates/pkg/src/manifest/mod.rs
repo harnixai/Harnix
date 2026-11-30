@@ -386,8 +386,16 @@ pub struct Capabilities {
     pub fs: Vec<String>,
 }
 
+/// The world of a component that gives tools, by the name a manifest writes. The `@3.0.0` is the
+/// base of the WIT package (`wit/ext.wit`), which a component built against any later 3.x links
+/// to: it stays while the major version does.
+pub const WORLD_TOOLS: &str = "harnix:ext/tools-ext@3.0.0";
+
+/// The world of a component with a resident backend, by the name a manifest writes.
+pub const WORLD_BACKEND: &str = "harnix:ext/backend-ext@3.0.0";
+
 /// The two worlds a component may implement, by the names a manifest writes.
-pub const WORLDS: &[&str] = &["harnix:ext/tools-ext@3.0.0", "harnix:ext/backend-ext@3.0.0"];
+pub const WORLDS: &[&str] = &[WORLD_TOOLS, WORLD_BACKEND];
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
