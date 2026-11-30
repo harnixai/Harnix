@@ -37,6 +37,18 @@ describe("the Extensions section", () => {
     expect(screen.queryByTestId("extension-install")).toBeNull();
   });
 
+  it("names a built-in extension and says what it is for, and says the install hints in one line", async () => {
+    const r = setup();
+    r.register(INSTALLER, { id: "a", accepts: [".hxext"], hint: () => "First hint.", render: () => null }, "packages");
+    r.register(INSTALLER, { id: "b", accepts: [".zip"], hint: () => "Second hint.", render: () => null }, "plugins");
+    render(<HarnixUiProvider client={client} strings={en}><ExtensionsSection host={host} registry={r} /></HarnixUiProvider>);
+    const row = await screen.findByTestId("extension-builtin");
+    expect(row.textContent).toContain("Flows");
+    expect(row.textContent).toContain("Flows that run work through stations");
+    expect(screen.getAllByTestId("extension-install-hint")).toHaveLength(1);
+    expect(screen.getByTestId("extension-install-hint").textContent).toBe("First hint. Second hint.");
+  });
+
   it("hands a picked file to the installer that takes its suffix, and says so when none does", async () => {
     const r = setup();
     r.register(INSTALLER, { id: "zip", accepts: [".zip"], render: (file: File) => <div data-testid="ran">{file.name}</div> }, "plugins");

@@ -10,7 +10,7 @@
  */
 
 import { useRef, useState, type ReactNode } from "react";
-import { SettingsRow, SettingsValue, useContributions, useHello, useT, Button, type HostApi, type Registry } from "@harnix/react";
+import { DICTIONARIES, SettingsRow, SettingsValue, t as translate, useContributions, useHello, useT, Button, type HostApi, type Registry } from "@harnix/react";
 
 /** A group of the list: what a package shows of the extensions it manages. */
 export interface ExtensionGroup {
@@ -72,8 +72,10 @@ export function ExtensionsSection({ host, registry }: { host: HostApi; registry:
           <Button size="sm" data-testid="extension-install" onClick={() => pick.current?.click()}>
             {t("extensions.install")}
           </Button>
-          <div className="hint">{t("extensions.installHint", { accepts: suffixes.join(", ") })}</div>
-          {installers.map((i) => (i.hint ? <div key={i.id} className="hint">{i.hint()}</div> : null))}
+          {/* One line: what the installers say of themselves, or the plain one when none says anything. */}
+          <div className="hint" data-testid="extension-install-hint">
+            {installers.map((i) => i.hint?.()).filter(Boolean).join(" ") || t("extensions.installHint", { accepts: suffixes.join(", ") })}
+          </div>
           {/* Outside the groups: they reload after an install, and the status must outlive that. */}
           {picked ? <div key={picked.n}>{picked.installer.render(picked.file)}</div> : null}
         </div>
@@ -86,6 +88,17 @@ export function ExtensionsSection({ host, registry }: { host: HostApi; registry:
       ))}
     </>
   );
+}
+
+/** A built-in extension's name and one line on what it is for: the page's own words, the id where it has none. */
+export function builtInName(id: string): string {
+  const key = `extensions.name.${id}`;
+  return key in DICTIONARIES.en ? translate(key) : id;
+}
+
+export function builtInAbout(id: string): string | undefined {
+  const key = `extensions.about.${id}`;
+  return key in DICTIONARIES.en ? translate(key) : undefined;
 }
 
 /** The extensions linked into the product, as hello lists them. */
@@ -101,7 +114,7 @@ function BuiltIn() {
         {hello && !own.length ? <div className="hint">{t("extensions.builtInNone")}</div> : null}
         {own.map((e) => (
           <div key={e.id} data-testid="extension-builtin" data-extension={e.id}>
-            <SettingsRow label={e.id} hint={[e.version, t("extensions.builtInPart")].filter(Boolean).join(" · ")}>
+            <SettingsRow label={builtInName(e.id)} hint={[e.version, builtInAbout(e.id) ?? t("extensions.builtInPart")].filter(Boolean).join(" · ")}>
               <SettingsValue tone={e.enabled ? "ok" : undefined}>{e.enabled ? t("packages.enabled") : t("packages.disabled")}</SettingsValue>
             </SettingsRow>
           </div>
