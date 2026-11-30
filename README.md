@@ -19,6 +19,8 @@ WebAssembly in the product's process, WebAssembly in a process of its own. Betwe
 version numbers the extension interface and the protocol only grow; pin a tag
 (`Harnix-v<x.y.z>-<date><n>`) if you depend on one.
 
+Harnix is in a preview period (breaking changes raise only `z` and are listed under Breaking); see [CHANGELOG.md](CHANGELOG.md).
+
 ## Quick start
 
 ```sh

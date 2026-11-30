@@ -24,6 +24,14 @@ import { t, type Locale, type HostApi, type RegisterOptions, type Registry } fro
 import type { App } from "./app.ts";
 import { hostFor } from "./host.ts";
 
+/** The oldest `[[ui]] api_version` the shell loads (the newest is `CONTRIB_API_VERSION`); the Rust side's `CONTRIB_API_MIN`. */
+export const CONTRIB_API_MIN = 3;
+
+/** Whether a module written for contribution API `version` loads in this shell. */
+export function loadsApi(version: number | null | undefined): boolean {
+  return typeof version === "number" && version >= CONTRIB_API_MIN && version <= CONTRIB_API_VERSION;
+}
+
 interface Contribution {
   plugin?: string;
   point?: string;
@@ -63,7 +71,7 @@ export async function followModules(app: App, view: UiView): Promise<void> {
     const module = entry.module ?? "";
     // A frame's entry, or one refused in the page: the surfaces' to handle.
     if (!module) continue;
-    if (entry.api_version !== CONTRIB_API_VERSION) {
+    if (!loadsApi(entry.api_version)) {
       app.registry.note({ point: entry.point ?? "?", owner, id: module, reason: t("contrib.v1Inert") });
       continue;
     }

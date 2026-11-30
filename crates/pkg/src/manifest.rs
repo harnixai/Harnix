@@ -92,6 +92,29 @@ pub use crate::surface::{Interface, Surface, Title};
 /// The extension interface this build implements: `[extension] harnix_api`.
 pub const HARNIX_API: u32 = 3;
 
+/// The oldest `harnix_api` this build still installs: the first number after the last breaking
+/// change (3 renamed `[app]` to `[extension]`), so a package written for any number in
+/// `HARNIX_API_MIN..=HARNIX_API` loads (harnix-ext.md §16).
+pub const HARNIX_API_MIN: u32 = 3;
+
+/// The oldest `[[ui]] api_version` this build loads; the newest is `CONTRIB_API_VERSION`. 4 and 5
+/// only added to 3, so a module written for 3 runs as before.
+pub const CONTRIB_API_MIN: u32 = 3;
+
+/// Whether `n` is in `min..=cur`.
+pub fn in_range(n: u32, min: u32, cur: u32) -> bool {
+    (min..=cur).contains(&n)
+}
+
+/// Whether a package written for extension interface `n` installs here.
+pub fn supports_harnix_api(n: u32) -> bool {
+    in_range(n, HARNIX_API_MIN, HARNIX_API)
+}
+
+pub(crate) fn api_range_text(min: u32, cur: u32) -> String {
+    if min == cur { cur.to_string() } else { format!("{min} to {cur}") }
+}
+
 /// The file name, at the package's root.
 pub const MANIFEST: &str = "harnix-ext.toml";
 
@@ -554,10 +577,11 @@ impl Manifest {
                 package.version
             ));
         }
-        if package.harnix_api != HARNIX_API {
+        if !supports_harnix_api(package.harnix_api) {
             return Err(format!(
-                "{MANIFEST}: `harnix_api = {}`, and this Harnix implements {HARNIX_API}",
-                package.harnix_api
+                "{MANIFEST}: `harnix_api = {}`, and this Harnix implements {}",
+                package.harnix_api,
+                api_range_text(HARNIX_API_MIN, HARNIX_API)
             ));
         }
         let caps = &self.capabilities;
@@ -621,13 +645,13 @@ impl Manifest {
         }
         self.check_tools()?;
         for entry in &self.ui {
-            if entry.api_version != harnix_contract::CONTRIB_API_VERSION {
+            if !in_range(entry.api_version, CONTRIB_API_MIN, harnix_contract::CONTRIB_API_VERSION) {
                 return Err(format!(
                     "{MANIFEST}: the interface module `{}` is for contribution API {}, and this \
-                     Harnix's is {}",
+                     Harnix loads {}",
                     entry.module,
                     entry.api_version,
-                    harnix_contract::CONTRIB_API_VERSION
+                    api_range_text(CONTRIB_API_MIN, harnix_contract::CONTRIB_API_VERSION)
                 ));
             }
             if !safe_relative(&entry.module) || !entry.module.ends_with(".js") {
@@ -1062,6 +1086,24 @@ install_into = ["main"]
     }
 
     #[test]
+    fn an_api_number_is_taken_inside_the_range_only() {
+        // The four places a number can be: the oldest taken, the newest, below, above.
+        assert!(in_range(2, 2, 4) && in_range(4, 2, 4));
+        assert!(!in_range(1, 2, 4) && !in_range(5, 2, 4));
+        assert!(supports_harnix_api(HARNIX_API_MIN) && supports_harnix_api(HARNIX_API));
+        assert!(!supports_harnix_api(HARNIX_API_MIN - 1) && !supports_harnix_api(HARNIX_API + 1));
+        assert_eq!(api_range_text(3, 3), "3");
+        assert_eq!(api_range_text(3, 5), "3 to 5");
+        let cur = harnix_contract::CONTRIB_API_VERSION;
+        for (n, ok) in [(CONTRIB_API_MIN, true), (cur, true), (CONTRIB_API_MIN - 1, false), (cur + 1, false)] {
+            let text = GOOD.replace("api_version = 5", &format!("api_version = {n}"));
+            assert_eq!(Manifest::parse(&text).is_ok(), ok, "[[ui]] api_version {n}");
+        }
+        // 4 is one number in the range, not the current one.
+        assert!(Manifest::parse(&GOOD.replace("api_version = 5", "api_version = 4")).is_ok());
+    }
+
+    #[test]
     fn what_is_not_known_is_refused_by_name() {
         let cases: Vec<(String, &str)> = vec![
             (GOOD.replace("storage_mb = 1", "gpu = true"), "unknown capability `gpu`"),
@@ -1071,6 +1113,7 @@ install_into = ["main"]
             (GOOD.replace("title = \"Showcase\"", "title = \"S\"\ncolour = \"red\""), "unknown field `colour`"),
             (GOOD.replace("timeout_ms = 5000", "timeout_ms = 5000\nthreads = 4"), "unknown field `threads`"),
             (GOOD.replace("harnix_api = 3", "harnix_api = 4"), "implements 3"),
+            (GOOD.replace("harnix_api = 3", "harnix_api = 2"), "implements 3"),
             (GOOD.replace("acme.showcase", "Acme.Showcase"), "not a package id"),
             (GOOD.replace("\"acme.showcase\"", "\"showcase\""), "not a package id"),
             (GOOD.replace("publisher = \"acme\"", "publisher = \"other\""), "first segment"),
@@ -1083,7 +1126,8 @@ install_into = ["main"]
                 "which is 0",
             ),
             (GOOD.replace("storage_mb = 1", "net = [\"https://x.example\"]"), "lists hosts"),
-            (GOOD.replace("api_version = 5", "api_version = 2"), "contribution API 2"),
+            (GOOD.replace("api_version = 5", "api_version = 2"), "contribution API 2, and this Harnix loads 3 to 5"),
+            (GOOD.replace("api_version = 5", "api_version = 6"), "contribution API 6, and this Harnix loads 3 to 5"),
             (GOOD.replace("showcase.js", "../escape.js"), "under ui/"),
             (GOOD.replace("[extension]", "[extension]\n").replace("id = ", "ident = "), "in `[extension]`"),
             (format!("{GOOD}\n[[component]]\nname = \"two\"\nworld = \"harnix:ext/tools-ext@3.0.0\"\n"), "one component"),

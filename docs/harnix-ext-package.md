@@ -176,7 +176,7 @@ Harnix 与 Agix 一一对应地发布，wasmtime 只在 Harnix 发布时变，�
 [extension]
 id = "acme.notes"        # <发布者>.<名字>：点分的段，小写字母、数字、-，字母开头；第一段不能是保留字，也不能是产品链进的原生扩展的 id
 version = "1.2.0"        # x.y.z，可带 -<预发布>
-harnix_api = 3           # 扩展包接口的大版本，要等于这个 Harnix 的（HARNIX_API）
+harnix_api = 3           # 扩展包接口的大版本，要在这个 Harnix 认的范围内（HARNIX_API_MIN..=HARNIX_API）
 title = "Notes"          # 可选
 publisher = "acme"       # 就是 id 的第一段
 description = "…"        # 可选
@@ -308,7 +308,7 @@ title = "Search · {input.query}"
 [[ui]]                           # 进页面的 ES 模块，同 Agix 插件的 [[x-harnix-ui]]：只对受信发布者生效
 point = "home.card"
 module = "notes.js"
-api_version = 5                  # 等于贡献点 API（CONTRIB_API_VERSION）
+api_version = 5                  # 在贡献点 API 的范围内（CONTRIB_API_MIN..=CONTRIB_API_VERSION）
 ```
 
 各节的意思在 §6。`[interface] calls` 里不能写外壳自己的家族（`packages.*`、`plugins.*`、`settings.*`、`devices.*`、`harnix.instances.*`、`system.*`、`harnix.bulk.*`、
@@ -737,11 +737,11 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 
 | 名字 | 现在 | 在哪 | 什么时候升 |
 |---|---|---|---|
-| 扩展包接口 | `3` | 清单的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 破坏性的变化（改签名、删函数、新的必需导出、清单的改名）。不等就拒装 |
+| 扩展包接口 | `3` | 清单的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 破坏性的变化（改签名、删函数、新的必需导出、清单的改名）。宿主认 `[HARNIX_API_MIN, HARNIX_API]`，范围外拒装并说清范围 |
 | WIT 包 | `harnix:ext@3.1.0` | `crates/pkg-vm/wit/ext.wit` | 大版本等于 `harnix_api`；只增函数、事件时升次版本，老组件照样链接 |
 | 桥 | `harnix-ui-bridge@3` | `@harnix/ext-sdk/protocol` 的 `PROTOCOL` | 协议有不兼容的变化 |
 | SDK | `0.1.0` | `@harnix/ext-sdk` 的 `SDK_VERSION`，`hello` 时带给外壳 | |
-| 贡献点 API | `5` | `[[ui]]` 的 `api_version`；`harnix_contract::CONTRIB_API_VERSION` | 进页面的模块的契约变了 |
+| 贡献点 API | `5` | `[[ui]]` 的 `api_version`；`harnix_contract::CONTRIB_API_VERSION` | 进页面的模块的契约变了。宿主认 `[CONTRIB_API_MIN, CONTRIB_API_VERSION]` 里的 `api_version`（现在 3 到 5） |
 | 扩展线 | `1` | `harnix_pkg_port::EXT_WIRE_VERSION` | 模式 3 的产品与扩展进程之间那条线变了；两端是同一次构建，不应用自己碰 |
 | 签名 / 目录格式 | `harnix-ext-signatures@1` / `harnix-store-index@1` | `SIGNATURES` / `index.json` 的 `format` | |
 
@@ -753,7 +753,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 |---|---|---|---|
 | `[extension] id` | string | 必填 | `<发布者>.<名字>`，点分，每段小写字母、数字、`-`，字母开头；至少两段；第一段不是保留字（`harnix`、`engine`、`ext`、`topic`、`route`、`proc`、`ctl`、`agix`），不是产品的原生扩展 id |
 | `[extension] version` | string | 必填 | `x.y.z`，可带 `-<字母数字与 .>`，至多 64 |
-| `[extension] harnix_api` | int | 必填 | 等于 `HARNIX_API`（3） |
+| `[extension] harnix_api` | int | 必填 | 在 `HARNIX_API_MIN..=HARNIX_API`（现在只有 3）内 |
 | `[extension] publisher` | string | 必填 | id 的第一段 |
 | `[extension] title`、`description` | string | 无 | |
 | `[capabilities] net` | [string] | `[]` | 精确的主机名：不含 `/ : @ *` 与空格；本机与局域网的地址披露为 `net_local`，商店不副署 |
@@ -801,7 +801,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | `[[inline.sidebar_group]]` | `space?`、`by`（`scene` / `field` / `method`）、`field?`、`method?`、`other?` | | `space` 是自己的 `[[space]]`（缺省包的 id），每个 space 一次；不能和那个 space 的 `space.sidebar` 并存 |
 | `[[inline.session_action]]` | `id`、`title`、`icon?`、`method`、`at`（`header` / `menu`）、`confirm?` | | `method` 是它给设备的方法；`id` 唯一，至多 8 个 |
 | `[[inline.shortcut]]` | `id`、`title`、`keys`（一个键，或 `{mac, other}`）、`scope?`，`method` 与 `surface` 恰好一个 | | 光秃秃的键、`Escape`、复制粘贴的键不收；`surface` 是它自己的 `modal:<id>` 或 `sidebar.tab:<id>`；至多 8 个 |
-| `[[ui]]` | `point`、`module`、`api_version` | | `module` 是 `ui/` 下的 `.js`；`api_version` 等于贡献点 API（5） |
+| `[[ui]]` | `point`、`module`、`api_version` | | `module` 是 `ui/` 下的 `.js`；`api_version` 在贡献点 API 的范围内（3 到 5） |
 | `[agent] install_into` | [string] | `["main"]` | `main`，或安装时已有的实例的 id；两种载体都在安装时核对，同一句拒绝 |
 
 ## 15. WIT

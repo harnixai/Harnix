@@ -48,13 +48,13 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::manifest::HARNIX_API;
+use crate::manifest::{api_range_text, supports_harnix_api, HARNIX_API, HARNIX_API_MIN};
 use crate::signature::{sha256, PublicKey, SecretKey};
 
 pub const INDEX_FORMAT: &str = "harnix-store-index@1";
 
 /// Where the catalog is unless the profile says otherwise (`[ext.packages] store`).
-pub const DEFAULT_STORE: &str = "https://store.harnix.dev/index.json";
+pub const DEFAULT_STORE: &str = "https://store.harnix.app/index.json";
 
 /// The store's key, built in: a package countersigned with it is `store` trust. A profile cannot
 /// add to this list (it names trusted publishers instead); a test application can replace it
@@ -445,11 +445,12 @@ impl Store {
                                 .join(", ")
                         )
                     })?;
-                if v.harnix_api != HARNIX_API {
+                if !supports_harnix_api(v.harnix_api) {
                     return Err(format!(
                         "`{id}` {wanted} is written for extension interface {} and this Harnix \
-                         implements {HARNIX_API}",
-                        v.harnix_api
+                         implements {}",
+                        v.harnix_api,
+                        api_range_text(HARNIX_API_MIN, HARNIX_API)
                     ));
                 }
                 if let Some(why) = package.withdrawn(wanted) {
@@ -460,11 +461,12 @@ impl Store {
             None => package
                 .versions
                 .iter()
-                .filter(|v| v.harnix_api == HARNIX_API && package.withdrawn(&v.version).is_none())
+                .filter(|v| supports_harnix_api(v.harnix_api) && package.withdrawn(&v.version).is_none())
                 .max_by(|a, b| compare_versions(&a.version, &b.version))
                 .ok_or_else(|| {
                     format!(
-                        "the store has no version of `{id}` for extension interface {HARNIX_API}"
+                        "the store has no version of `{id}` for extension interface {}",
+                        api_range_text(HARNIX_API_MIN, HARNIX_API)
                     )
                 })?,
         };
@@ -528,7 +530,7 @@ pub fn view(index: &Index, fingerprint: &str, installed: &BTreeMap<String, Strin
         .map(|package| {
             let mut versions: Vec<&CatalogVersion> = package.versions.iter().collect();
             versions.sort_by(|a, b| compare_versions(&b.version, &a.version));
-            let offered = |v: &CatalogVersion| v.harnix_api == HARNIX_API && package.withdrawn(&v.version).is_none();
+            let offered = |v: &CatalogVersion| supports_harnix_api(v.harnix_api) && package.withdrawn(&v.version).is_none();
             let installable = |v: &CatalogVersion| {
                 offered(v)
                     && (v.artifacts.contains_key(fingerprint)
