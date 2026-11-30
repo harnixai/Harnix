@@ -703,7 +703,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 
 ## 9. 商店与同意
 
-扩展包的商店与同意是 `packages` 做的，和载体无关：
+扩展包的商店与同意是 `packages` 做的，和载体无关；商店的接口（目录格式、产物地址、签名、发布者与云服务）在 `store-api.md`。
 
 - **目录**：一份静态的 `index.json`（`https://`，或本机的 `file://`；`http://` 拒），profile 的 `[ext.packages] store`，不写用内置的。列每个包的版本、
   `harnix_api`、要的能力、签名的钥、每个引擎指纹一份的包（地址、sha256、大小）。下载下来的先对它列的 sha256，再对包自己的

@@ -704,7 +704,7 @@ In mode 3 the host core does not verify signatures and only checks `cwasm_sha256
 
 ## 9. Store and consent
 
-The extension-package store and consent are done by `packages`, independent of the carrier:
+The extension-package store and consent are done by `packages`, independent of the carrier; the store's interface (catalog format, artifact addresses, signatures, publishers and the cloud service) is in `store-api.en.md`.
 
 - **Catalog**: a static `index.json` (`https://`, or a local `file://`; `http://` is refused), the profile's `[ext.packages] store`, and the built-in one if unset. It lists each package's versions,
   `harnix_api`, required capabilities, signing keys, and one package per engine fingerprint (address, sha256, size). What is downloaded is checked against the sha256 it lists first, then against the package's own
