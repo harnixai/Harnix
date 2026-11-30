@@ -172,6 +172,7 @@ impl Runner {
             denied: place.denied.clone(),
             written: Default::default(),
             read_only,
+            total: Default::default(),
         };
         let mut input = place.base.clone();
         for (k, v) in &call.extra {
@@ -179,11 +180,11 @@ impl Runner {
         }
         // Held for the whole run of a command that may write: what it reads of the data it then
         // changes must not move under it.
-        let _held = match (&place.data_dir, read_only) {
+        let held = match (&place.data_dir, read_only) {
             (Some(d), false) => Some(super::data_lock(d).lock_owned().await),
             _ => None,
         };
-        let out = super::script::command(place.source, input, Arc::new(reader), Arc::new(writer), place.env, COMMAND_TIMEOUT).await;
+        let out = super::script::command(place.source, input, Arc::new(reader), Arc::new(writer), place.env, COMMAND_TIMEOUT, held).await;
         let reply = CommandReply { text: out.text, written: out.written };
         if out.ok { Ok(reply) } else { Err(reply.shown()) }
     }

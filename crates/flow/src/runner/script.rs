@@ -26,6 +26,9 @@ const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 const MAX_RESULT: usize = 1024 * 1024;
 /// The most a script's `flow.log` keeps.
 const MAX_LOG: usize = 64 * 1024;
+/// The most a command writes to a file in one call of `write` or `append`, and in all.
+const MAX_WRITE_FILE: usize = 16 * 1024 * 1024;
+const MAX_WRITE_TOTAL: u64 = 128 * 1024 * 1024;
 /// How long past its deadline a script that does not stop is waited for.
 const ABANDON_AFTER: Duration = Duration::from_secs(2);
 
@@ -188,7 +191,7 @@ pub(crate) async fn run(source: String, input: Value, reader: Arc<Reader>, env: 
         Ok(Err(e)) => GateResult::errored(format!("the script did not finish: {e}")),
         Err(_) => GateResult::errored(format!("the script ran longer than {}s and did not stop", timeout.as_secs())),
     };
-    let trace = std::mem::take(&mut *trace.lock().unwrap());
+    let trace = std::mem::take(&mut *super::lock(&trace));
     if let Some(p) = &trace.out_of_bounds {
         if out.verdict != crate::kernel::run::GateVerdict::Error {
             out = GateResult::errored(format!("the script read out of bounds: {p}"));
@@ -331,11 +334,21 @@ fn install_with<'js>(
     deadline: Instant,
 ) -> rquickjs::Result<JsValue<'js>> {
     let n = Object::new(ctx.clone())?;
+    // The interrupt handler only reaches JavaScript: a native call that can take long looks at the
+    // time itself, so that a script past its deadline stops starting them.
+    let late = move |ctx: &Ctx<'_>| -> rquickjs::Result<()> {
+        if Instant::now() >= deadline {
+            Err(rquickjs::Exception::throw_message(ctx, "the script's time is up"))
+        } else {
+            Ok(())
+        }
+    };
     if let Some(w) = writer {
         let thrown = |ctx: &Ctx<'_>, e: String| rquickjs::Exception::throw_message(ctx, &e);
         {
             let w = w.clone();
             n.set("write", Function::new(ctx.clone(), move |ctx: Ctx<'_>, p: String, text: String, as_: String| -> rquickjs::Result<()> {
+                late(&ctx)?;
                 let text = if as_ == "yaml" {
                     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
                     serde_yaml::to_string(&v).map_err(|e| thrown(&ctx, e.to_string()))?
@@ -348,19 +361,21 @@ fn install_with<'js>(
         {
             let w = w.clone();
             n.set("append", Function::new(ctx.clone(), move |ctx: Ctx<'_>, p: String, text: String| -> rquickjs::Result<()> {
+                late(&ctx)?;
                 w.write(&p, &text, true).map_err(|e| thrown(&ctx, e))
             })?)?;
         }
         {
             let w = w.clone();
             n.set("remove", Function::new(ctx.clone(), move |ctx: Ctx<'_>, p: String| -> rquickjs::Result<bool> {
+                late(&ctx)?;
                 w.remove(&p).map_err(|e| thrown(&ctx, e))
             })?)?;
         }
         {
             let trace = trace.clone();
             n.set("print", Function::new(ctx.clone(), move |line: String| {
-                let mut t = trace.lock().unwrap();
+                let mut t = super::lock(&trace);
                 if t.out.len() < MAX_RESULT {
                     t.out.push_str(&line);
                     t.out.push('\n');
@@ -372,7 +387,7 @@ fn install_with<'js>(
     let oob = {
         let trace = trace.clone();
         move |ctx: &Ctx<'_>, e: OutOfBounds| -> rquickjs::Error {
-            let mut t = trace.lock().unwrap();
+            let mut t = super::lock(&trace);
             if t.out_of_bounds.is_none() {
                 t.out_of_bounds = Some(e.0.clone());
             }
@@ -382,12 +397,14 @@ fn install_with<'js>(
     {
         let (r, oob) = (reader.clone(), oob.clone());
         n.set("text", Function::new(ctx.clone(), move |ctx: Ctx<'_>, p: String| -> rquickjs::Result<Option<String>> {
+            late(&ctx)?;
             r.text(&p).map(|o| o.map(|(_, t)| t)).map_err(|e| oob(&ctx, e))
         })?)?;
     }
     {
         let (r, oob) = (reader.clone(), oob.clone());
         n.set("read", Function::new(ctx.clone(), move |ctx: Ctx<'_>, p: String, as_: String| -> rquickjs::Result<Option<String>> {
+            late(&ctx)?;
             let read_as = match as_.as_str() {
                 "json" => ReadAs::Json,
                 "yaml" => ReadAs::Yaml,
@@ -404,12 +421,14 @@ fn install_with<'js>(
     {
         let (r, oob) = (reader.clone(), oob.clone());
         n.set("glob", Function::new(ctx.clone(), move |ctx: Ctx<'_>, p: String| -> rquickjs::Result<String> {
+            late(&ctx)?;
             r.glob(&p).map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())).map_err(|e| oob(&ctx, e))
         })?)?;
     }
     {
         let (r, oob) = (reader.clone(), oob.clone());
         n.set("stat", Function::new(ctx.clone(), move |ctx: Ctx<'_>, p: String| -> rquickjs::Result<Option<String>> {
+            late(&ctx)?;
             r.stat(&p)
                 .map(|o| o.map(|e| serde_json::json!({"size": e.size, "sha256": e.sha256}).to_string()))
                 .map_err(|e| oob(&ctx, e))
@@ -470,6 +489,7 @@ fn install_with<'js>(
     {
         let git = env.git.clone();
         n.set("gitChanged", Function::new(ctx.clone(), move |ctx: Ctx<'_>, since: String| -> rquickjs::Result<String> {
+            late(&ctx)?;
             let Some(g) = &git else {
                 return Err(rquickjs::Exception::throw_message(&ctx, "flow.git: this script has no git workspace"));
             };
@@ -510,7 +530,7 @@ fn install_with<'js>(
     {
         let trace = trace.clone();
         n.set("log", Function::new(ctx.clone(), move |line: String| {
-            let mut t = trace.lock().unwrap();
+            let mut t = super::lock(&trace);
             if t.log.len() < MAX_LOG {
                 t.log.push_str(&line);
                 t.log.push('\n');
@@ -535,6 +555,8 @@ pub(crate) struct Writer {
     /// A call declared read-only: the functions are there (a command's code does not branch on
     /// who called it) but every write throws, so the declaration is enforced rather than trusted.
     pub read_only: bool,
+    /// What the call has written so far, in bytes: [`MAX_WRITE_TOTAL`] is the most.
+    pub total: std::sync::atomic::AtomicU64,
 }
 
 impl Writer {
@@ -578,6 +600,13 @@ impl Writer {
     fn write(&self, rel: &str, text: &str, append: bool) -> Result<(), String> {
         use std::io::Write;
         let path = self.target(rel)?;
+        if text.len() > MAX_WRITE_FILE {
+            return Err(format!("{rel}: {} bytes in one write, more than the {} a command may write to a file at once", text.len(), MAX_WRITE_FILE));
+        }
+        let before = self.total.fetch_add(text.len() as u64, std::sync::atomic::Ordering::SeqCst);
+        if before + text.len() as u64 > MAX_WRITE_TOTAL {
+            return Err(format!("{rel}: a command writes at most {MAX_WRITE_TOTAL} bytes in all"));
+        }
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d).map_err(|e| format!("{rel}: {e}"))?;
         }
@@ -589,7 +618,7 @@ impl Writer {
             .open(&path)
             .map_err(|e| format!("{rel}: {e}"))?;
         f.write_all(text.as_bytes()).map_err(|e| format!("{rel}: {e}"))?;
-        self.written.lock().unwrap().push(rel.to_string());
+        super::lock(&self.written).push(rel.to_string());
         Ok(())
     }
 
@@ -597,7 +626,7 @@ impl Writer {
         let path = self.target(rel)?;
         match std::fs::remove_file(&path) {
             Ok(()) => {
-                self.written.lock().unwrap().push(rel.to_string());
+                super::lock(&self.written).push(rel.to_string());
                 Ok(true)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -619,13 +648,27 @@ pub(crate) struct CommandOutcome {
 /// Run a bundle's command: `source` an ES module whose default export is `function (input, flow)`,
 /// `flow` as a gate script's plus `write`, `append`, `remove` and `print`. What it returns (a string,
 /// or a value shown as JSON) follows what it printed; a throw is a failure.
-pub(crate) async fn command(source: String, input: Value, reader: Arc<Reader>, writer: Arc<Writer>, env: Env, timeout: Duration) -> CommandOutcome {
+///
+/// `hold` (the bundle's data lock) goes to the thread that runs it: a thread given up on after its
+/// time is out may still be writing, and the lock is let go when it ends, not when the wait does.
+pub(crate) async fn command(
+    source: String,
+    input: Value,
+    reader: Arc<Reader>,
+    writer: Arc<Writer>,
+    env: Env,
+    timeout: Duration,
+    hold: Option<tokio::sync::OwnedMutexGuard<()>>,
+) -> CommandOutcome {
     let trace = Arc::new(Mutex::new(Trace::default()));
     let (t, w) = (trace.clone(), writer.clone());
     let deadline = Instant::now() + timeout;
     let joined = tokio::time::timeout(
         timeout + ABANDON_AFTER,
-        tokio::task::spawn_blocking(move || run_command(&source, &input, reader, w, env, t, deadline, timeout)),
+        tokio::task::spawn_blocking(move || {
+            let _hold = hold;
+            run_command(&source, &input, reader, w, env, t, deadline, timeout)
+        }),
     )
     .await;
     let result = match joined {
@@ -633,8 +676,8 @@ pub(crate) async fn command(source: String, input: Value, reader: Arc<Reader>, w
         Ok(Err(e)) => Err(format!("the command did not finish: {e}")),
         Err(_) => Err(format!("the command ran longer than {}s and did not stop", timeout.as_secs())),
     };
-    let trace = std::mem::take(&mut *trace.lock().unwrap());
-    let written = std::mem::take(&mut *writer.written.lock().unwrap());
+    let trace = std::mem::take(&mut *super::lock(&trace));
+    let written = std::mem::take(&mut *super::lock(&writer.written));
     let mut text = trace.out;
     let mut value = Value::Null;
     let ok = match result {
@@ -709,7 +752,7 @@ pub(crate) async fn value_logged(source: String, input: Value, reader: Arc<Reade
         Ok(Err(e)) => Err(format!("the script did not finish: {e}")),
         Err(_) => Err(format!("the script ran longer than {}s and did not stop", timeout.as_secs())),
     };
-    let trace = std::mem::take(&mut *trace.lock().unwrap());
+    let trace = std::mem::take(&mut *super::lock(&trace));
     if let Some(p) = &trace.out_of_bounds {
         return (Err(format!("the script read out of bounds: {p}")), trace.log);
     }
@@ -835,5 +878,32 @@ export default function (input, flow) {
         let src = "export default function () { return { verdict: typeof require === 'undefined' && typeof fetch === 'undefined' && typeof __flow === 'undefined' ? 'pass' : 'fail' }; }";
         let (r, _) = judge(src, &[], 5).await;
         assert_eq!(r.verdict, GateVerdict::Pass, "{r:?}");
+    }
+
+    async fn run_command_in(source: &str, hold: Option<tokio::sync::OwnedMutexGuard<()>>) -> (CommandOutcome, tempfile::TempDir) {
+        let d = tempfile::tempdir().unwrap();
+        let ws = std::fs::canonicalize(d.path()).unwrap();
+        let reader = Arc::new(Reader::new(&ws).unwrap());
+        let writer = Arc::new(Writer { workspace: ws.clone(), roots: vec![ws], denied: vec![], written: Default::default(), read_only: false, total: Default::default() });
+        let out = command(source.into(), json!({}), reader, writer, Env::bare(), Duration::from_secs(5), hold).await;
+        (out, d)
+    }
+
+    #[tokio::test]
+    async fn a_command_writes_a_bounded_amount() {
+        let (one, _d) = run_command_in("export default function (i, flow) { flow.write.text('big', 'x'.repeat(17 * 1024 * 1024)); }", None).await;
+        assert!(!one.ok && one.text.contains("at once"), "{}", one.text);
+        let many = "export default function (i, flow) { const s = 'x'.repeat(16 * 1024 * 1024); for (let k = 0; k < 9; k++) flow.append.text('f', s); }";
+        let (all, d) = run_command_in(many, None).await;
+        assert!(!all.ok && all.text.contains("in all"), "{}", all.text);
+        assert_eq!(std::fs::metadata(d.path().join("f")).unwrap().len(), 8 * 16 * 1024 * 1024, "the writes before the limit stay");
+    }
+
+    #[tokio::test]
+    async fn the_data_lock_is_let_go_when_the_command_ends_even_by_failing() {
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        let (out, _d) = run_command_in("export default function () { throw new Error('no'); }", Some(lock.clone().lock_owned().await)).await;
+        assert!(!out.ok);
+        assert!(lock.try_lock().is_ok());
     }
 }

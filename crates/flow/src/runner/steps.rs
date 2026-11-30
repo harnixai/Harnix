@@ -53,18 +53,18 @@ async fn run_step(rn: &Runner, rec: &RunRecord, station: &str, task: &str, comma
     let denied: Vec<std::path::PathBuf> = super::project::process_dir(engine, rec).into_iter().collect();
     // Judged by the declaration the run pinned, as a session's call of the same command is.
     let read_only = crate::bundle::is_read_only(rec.parts.command_decls.get(command), args);
-    let writer = super::script::Writer { workspace: ws.clone(), roots, denied, written: Default::default(), read_only };
+    let writer = super::script::Writer { workspace: ws.clone(), roots, denied, written: Default::default(), read_only, total: Default::default() };
     let input = step_input(rec, &ws, station, task, command, args, item);
     // A step that writes writes where its run may: the process it starts too.
     let profile = if read_only { crate::ExecProfile::Read } else { super::exec::command_profile(rec, &ws, Some(station), Some(task)) };
     let scope = rn.run_exec_scope(rec, ws.clone(), profile, Some(station), Some(task), format!("flow.exec in commands/{command}.js"));
     let env = super::scriptenv::Env::for_run(engine, rec, ws.clone(), Some(format!("commands/{command}.js")), source).await.with_exec(scope);
     // Another run's command may be writing the same bundle data: wait for it, as a session's call does.
-    let _held = match (&rec.data_dir, read_only) {
+    let held = match (&rec.data_dir, read_only) {
         (Some(d), false) => Some(super::data_lock(std::path::Path::new(d)).lock_owned().await),
         _ => None,
     };
-    let out = super::script::command(source.clone(), input, Arc::new(reader), Arc::new(writer), env, STEP_TIMEOUT).await;
+    let out = super::script::command(source.clone(), input, Arc::new(reader), Arc::new(writer), env, STEP_TIMEOUT, held).await;
     if out.ok {
         Ok(out.value)
     } else {

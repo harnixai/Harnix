@@ -48,7 +48,7 @@ impl Reader {
 
     /// The files read so far, by path.
     pub(crate) fn evidence(&self) -> Vec<Evidence> {
-        self.seen.lock().unwrap().values().cloned().collect()
+        super::lock(&self.seen).values().cloned().collect()
     }
 
     /// `rel` as a path under the workspace, written relative to it. An absolute path inside the
@@ -124,7 +124,7 @@ impl Reader {
     }
 
     fn record(&self, rel: &str, bytes: &[u8]) {
-        self.seen.lock().unwrap().insert(rel.to_string(), evidence(rel, bytes));
+        super::lock(&self.seen).insert(rel.to_string(), evidence(rel, bytes));
     }
 
     /// The files a pattern names, relative and sorted: a pattern without `*` or `?` is itself
