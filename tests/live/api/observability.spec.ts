@@ -171,6 +171,9 @@ test.describe("on", () => {
 
   test("a person's message is rewritten in its own space, against the history's count; the watchers read it again; another space's is refused", TAGS, async () => {
     const s = await oneTurn(api, "fleet");
+    // The entries are told apart by call id: a call naming an instance other than `main` is not
+    // filed under its session.
+    const since = Math.max(0, ...(await api.call("harnix.audit", { limit: 200 })).entries.map((e: any) => e.call_id ?? 0));
     const history = await api.call("engine.session.history", { ...s, space: "fleet" });
     const at = history.messages.findIndex((m: any) => m.origin === "user");
     const total = history.total;
@@ -196,7 +199,7 @@ test.describe("on", () => {
     // twice, the stale count's included (the engine refused that one); the call without a count and
     // the one claiming another space stopped before the engine was asked.
     const { entries } = await api.call("harnix.audit", { limit: 200 });
-    const asked = entries.filter((e: any) => e.method === "observability.messages.edit" && e.decision === "allow" && e.session === s.session_id);
+    const asked = entries.filter((e: any) => e.method === "observability.messages.edit" && e.decision === "allow" && e.call_id > since);
     const edited = entries.filter((e: any) => e.method === "engine.session.editMessage" && asked.some((a: any) => a.call_id === e.parent));
     expect(edited).toHaveLength(2);
     for (const e of edited) expect(e).toMatchObject({ subject: "ext:observability", decision: "allow" });
