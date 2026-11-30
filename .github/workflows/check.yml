@@ -78,15 +78,13 @@ jobs:
         run: scripts/check.sh --only template
 
       # Dependency policy (deny.toml): licenses, banned or unknown sources, duplicate versions.
-      # Advisories are a step of their own: the lock still names crates with open advisories
-      # (wasmtime, zip, rustls, url, tokio), and that is for the maintainer to decide on a bump,
-      # so it reports and does not fail the run yet; drop `continue-on-error` once the lock is clean.
+      # Advisories are a step of their own, since a new one can arrive without a change here; it
+      # fails the run, and what is accepted for now is in deny.toml's ignore list with its reason.
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses bans sources
 
       - uses: EmbarkStudios/cargo-deny-action@v2
-        continue-on-error: true
         with:
           command: check advisories
 

@@ -68,6 +68,8 @@ Since `Harnix-v0.4.8-2026112501`.
   and effort options.
 - Packages: a publisher signature that names a path twice is refused, a trusted publisher's signed set must equal the
   package's files, and entry names equal under case or Unicode normalization are refused.
+- The engine fingerprint is `wasmtime-50.0.3+…`: a package's `.cwasm` compiled for 47.0.3 no longer loads, so the
+  store compiles each package again for this release.
 
 ### Security
 
@@ -78,6 +80,10 @@ Since `Harnix-v0.4.8-2026112501`.
 - Frames: the files under `/ext/<id>/ui` carry the frame's CSP with its sandbox and `nosniff`; a card's Markdown body
   is drawn untrusted.
 - Processes a project or bundle starts are denied far more credentials by default.
+- Dependencies past their open advisories: wasmtime and wasmtime-wasi 47.0.3 → 50.0.3 (the WASI filesystem sandbox
+  escapes through trailing slashes, symlink renames and Windows drive prefixes, and the guest-triggered host panics and
+  allocations), rustls 0.23.46, rustls-webpki 0.103.17, webpki-roots 1.0.12, url 2.5.9, tokio 1.54.1, and axum-server
+  0.9 (no more rustls-pemfile). zip stays on 2 with Agix; `deny.toml` lists what is left and why.
 
 ## Harnix-v0.4.8-2026112501
 
