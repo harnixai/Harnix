@@ -108,7 +108,8 @@ test("a run over its flow's token budget is paused once, by the flow, with the r
     expect(first[0].detail.used).toBeGreaterThanOrEqual(1);
 
     await api.call("flow.resume", { run });
-    const going = await until(run, (v) => !v.record.paused && station(v, "sign")?.status === "working", "the run is resumed at sign");
+    // `budget_paused_at` tells the resumed run from a frame before the pause, which `until` also sees.
+    const going = await until(run, (v) => !v.record.paused && !!v.record.budget_paused_at && station(v, "sign")?.status === "working", "the run is resumed at sign");
     expect(going.record.paused).toBeUndefined();
     expect(going.record.budget_paused_at).toBe(paused.record.budget_paused_at);
     await api.call("flow.confirm", { run, station: "sign", pass: true });
