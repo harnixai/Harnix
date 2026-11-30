@@ -210,8 +210,9 @@ const FORMAT_FILE: &str = "FORMAT";
 /// on its own.
 ///
 /// Atomicity is per process: revs are compared under a process-wide mutex. A commit that
-/// touches several runs writes them one after another; a crash in between can leave
-/// some written. The run summaries `list` answers from are read from the directory once
+/// touches several runs writes them one after another, a child run before the parent that
+/// refers to it (a crash in between can leave some written, and then a child with no parent
+/// record changed, never a parent pointing at a run that is not there). The run summaries `list` answers from are read from the directory once
 /// and then kept up to date by this store's own commits — one process per directory.
 /// Disk work runs on the blocking pool when there is a Tokio runtime. A run id with a path
 /// separator, or starting with `.`, names no run.
@@ -244,6 +245,13 @@ fn safe_id(id: &str) -> bool {
 }
 
 impl FileStore {
+    /// The records in the directory that do not read, by run id and why. A list leaves them out,
+    /// so a run whose record broke is not seen there; a host that shows diagnostics shows these.
+    pub async fn unreadable(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let files = self.inner.clone();
+        blocking(move || files.unreadable()).await
+    }
+
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             inner: std::sync::Arc::new(Files {
@@ -410,7 +418,14 @@ impl Files {
         self.ensure_dir()?;
         let path = self.dir.join(COUNTERS);
         let mut counters: BTreeMap<String, u64> = match std::fs::read(&path) {
-            Ok(b) => serde_json::from_slice(&b).map_err(other)?,
+            Ok(b) => match serde_json::from_slice(&b) {
+                Ok(c) => c,
+                // Kept nowhere else: what the counters said is what the runs' ids say.
+                Err(e) => {
+                    tracing::warn!(dir = %self.dir.display(), error = %e, "the id counters do not read; rebuilt from the runs");
+                    self.rebuilt_counters()?
+                }
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(e) => return Err(other(e)),
         };
@@ -420,6 +435,45 @@ impl Files {
         let bytes = serde_json::to_vec_pretty(&counters).map_err(other)?;
         self.write_atomic(&path, &bytes)?;
         Ok(id)
+    }
+
+    /// The counters the runs' file names give: for each flow the highest number in `<flow>-<n>`.
+    fn rebuilt_counters(&self) -> Result<BTreeMap<String, u64>, StoreError> {
+        let mut counters = BTreeMap::new();
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(counters),
+            Err(e) => return Err(other(e)),
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(id) = name.strip_suffix(".json").or_else(|| name.strip_suffix(".history.jsonl")) else { continue };
+            if let Some((flow, n)) = id.rsplit_once('-') {
+                if let Ok(n) = n.parse::<u64>() {
+                    let top = counters.entry(flow.to_string()).or_insert(0);
+                    *top = (*top).max(n);
+                }
+            }
+        }
+        Ok(counters)
+    }
+
+    /// The records that do not read, by run id and why: `scan` leaves them out of a list.
+    fn unreadable(&self) -> Result<Vec<(String, String)>, StoreError> {
+        self.format()?;
+        let mut out = vec![];
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(id) = name.strip_suffix(".json") else { continue };
+            if name == COUNTERS || id.contains(".tmp-") {
+                continue;
+            }
+            if let Err(e) = self.read_record(id) {
+                out.push((id.to_string(), e.to_string()));
+            }
+        }
+        out.sort();
+        Ok(out)
     }
 
     fn list(&self, q: &RunQuery) -> Result<Vec<RunSummary>, StoreError> {
@@ -448,10 +502,12 @@ impl Files {
             current.insert(rec.id.clone(), self.read_record(&rec.id)?.map(|r| r.rev));
         }
         check_revs(cs, |id| current.get(id).copied().flatten())?;
-        for (rec, _) in &cs.records {
+        for (rec, _) in children_first(&cs.records, |(r, _)| r.id.as_str(), |(r, _)| r.parent.as_ref().map(|p| p.run.as_str())) {
             let bytes = serde_json::to_vec_pretty(rec).map_err(other)?;
             self.write_atomic(&self.record_path(&rec.id), &bytes)?;
         }
+        // A rename over a record that was there is recorded in the directory, not in the file.
+        self.sync_dir()?;
         if let Some(index) = self.lock_index()?.as_mut() {
             for (rec, _) in &cs.records {
                 index.insert(rec.id.clone(), rec.summary());
@@ -589,6 +645,14 @@ fn cut_torn_tail(f: &mut std::fs::File) -> std::io::Result<()> {
     f.set_len(keep)
 }
 
+/// The items of a commit in the order they are written: a child (one whose parent is another
+/// item of the commit) before its parent.
+fn children_first<'a, T>(items: &'a [T], id: impl Fn(&T) -> &str, parent: impl Fn(&T) -> Option<&str>) -> Vec<&'a T> {
+    let in_commit = |run: &str| items.iter().any(|t| id(t) == run);
+    let (children, rest): (Vec<_>, Vec<_>) = items.iter().partition(|t| parent(t).is_some_and(|p| p != id(t) && in_commit(p)));
+    children.into_iter().chain(rest).collect()
+}
+
 fn guard() -> Result<std::sync::MutexGuard<'static, ()>, StoreError> {
     FILE_LOCK
         .lock()
@@ -625,5 +689,18 @@ impl RunStore for FileStore {
     async fn delete(&self, run: &str, rev: u64) -> Result<(), StoreError> {
         let (files, run) = (self.inner.clone(), run.to_string());
         blocking(move || files.delete(&run, rev)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::children_first;
+
+    #[test]
+    fn a_child_is_written_before_the_parent_that_refers_to_it() {
+        // (id, parent)
+        let items = [("p", None), ("c1", Some("p")), ("other", None), ("c2", Some("p")), ("away", Some("not-in-the-commit"))];
+        let order: Vec<&str> = children_first(&items, |t| t.0, |t| t.1).into_iter().map(|t| t.0).collect();
+        assert_eq!(order, ["c1", "c2", "p", "other", "away"]);
     }
 }

@@ -479,3 +479,23 @@ async fn a_file_store_keeps_its_format_and_refuses_one_it_does_not_read() {
     assert!(old.alloc_id("demo").await.is_err());
     assert!(!format.exists(), "nothing written over them");
 }
+
+/// The id counters are rebuilt from the runs when their file does not read, instead of every new
+/// run failing for good; a record that does not read is named by `unreadable`.
+#[tokio::test]
+async fn a_broken_counter_file_is_rebuilt_and_a_broken_record_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = FileStore::new(dir.path());
+    for n in 1..=3 {
+        let a = record(&format!("demo-{n}"), "demo", "x", 1, 10);
+        s.commit(&ChangeSet { records: vec![(a, None)], history: vec![] }).await.unwrap();
+    }
+    assert_eq!(s.alloc_id("demo").await.unwrap(), "demo-1", "the counters were never used: runs written by hand");
+    std::fs::write(dir.path().join("ids.json"), b"{not json").unwrap();
+    assert_eq!(s.alloc_id("demo").await.unwrap(), "demo-4");
+    assert_eq!(s.alloc_id("other").await.unwrap(), "other-1");
+    std::fs::write(dir.path().join("demo-9.json"), b"").unwrap();
+    let broken = s.unreadable().await.unwrap();
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].0, "demo-9");
+}
