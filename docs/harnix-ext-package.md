@@ -19,7 +19,8 @@
 一个只有一个工具的扩展包，在本机一个 Harnix 上装起来。每一步的命令与选项见 §10。
 
 ```sh
-# 一次：打包工具（带编译器）与 WASM 目标
+# 一次：打包工具（带编译器）与 WASM 目标。Harnix 的发布包（`harnix-<标签>-<目标>.tar.gz`）里已经带着 harnix-pack，
+# 从发布包解出来用就行，不必有 Harnix 的源码；要从源码自己编：
 cargo build --release -p harnix-pkg --features dev --bin harnix-pack   # dev 含 compile，多一个 dev 子命令
 rustup target add wasm32-wasip2
 

@@ -1,7 +1,8 @@
-# Release artifacts for the `harnix` command-line binary.
+# Release artifacts for the `harnix` command-line binary and `harnix-pack`, the tool an extension
+# author packs a package with (so writing one needs nothing of this repository's source).
 #
-# Pushing a tag `Harnix-v<x.y.z>-<YYYYMMDD><NN>` builds the binary on each platform,
-# packages it as `harnix-<tag>-<target>.tar.gz` with a `.sha256` beside it, and creates a
+# Pushing a tag `Harnix-v<x.y.z>-<YYYYMMDD><NN>` builds both on each platform,
+# packages them as `harnix-<tag>-<target>.tar.gz` with a `.sha256` beside it, and creates a
 # GitHub Release for the tag whose body is the tag's message (its first line names the Agix
 # release). `workflow_dispatch` is a dry run: it builds and uploads the artifacts to the run
 # and creates no release.
@@ -64,13 +65,19 @@ jobs:
       - name: Build the binary
         run: cargo build --release -p harnix-cli
 
+      # The packing tool, with its compiler and the `dev` loop: built from this tag, so the
+      # components it compiles are for this tag's engine (a package carries the engine's
+      # fingerprint). Its own target directory: its features are not the product's.
+      - name: Build harnix-pack
+        run: cargo build --release -p harnix-pkg --features dev --bin harnix-pack --target-dir target/pack
+
       - name: Package
         shell: bash
         run: |
           set -euo pipefail
           base="harnix-${NAME}-${{ matrix.target }}"
           mkdir -p "dist/$base"
-          cp target/release/harnix LICENSE NOTICE README.md "dist/$base/"
+          cp target/release/harnix target/pack/release/harnix-pack LICENSE NOTICE README.md "dist/$base/"
           tar -C dist -czf "dist/$base.tar.gz" "$base"
           (cd dist && if command -v sha256sum >/dev/null; then sha256sum "$base.tar.gz"; else shasum -a 256 "$base.tar.gz"; fi > "$base.tar.gz.sha256")
           rm -rf "dist/$base"
