@@ -18,7 +18,7 @@ use crate::kernel::host::{Exec, ExecError, ExecOutcome, ExecProfile, ExecRequest
 use crate::kernel::run::RunRecord;
 
 /// Where the record of a process goes, and what it was for (`gate semgrep`, `flow.exec in
-/// commands/xreport.js`).
+/// commands/<name>.js`).
 #[derive(Clone)]
 pub(crate) struct Audit {
     /// In a run: its history. `None`: the log.

@@ -1014,8 +1014,8 @@ setting lines.build.model」），改设置文件或在设置页配上那个模�
 和包自检脚本的日志。只看，不改。Harnix 自己查的有项目的信任、命令开关、包对 Harnix 的要求、它流程的问题，还有项目的 git 没忽略的、运行会写的地方
 （`.harnix/runs/` 写过东西还没被忽略是 warn，`fix` 说往哪个 `.gitignore` 加哪一行；还没写过是 info：第一个运行会写那一行；包的运行自己的目录 `harnix/runs/` 同样）。
 
-**内置的包**：Harnix app 开箱带流程库随带的两个包（feature `harnix/flow-bundles`）——**xforge**（规格驱动的变更：quick、solid、major 三条路径，
-按风险由包的 `start` 选，选不了时照分诊 skill 判）与 **xreport**（一段时间里的提交历史报告）。每次启动它们写到流程扩展数据目录的 `bundles/`，
+**内置的包**：Harnix app 开箱带流程库随带的包（feature `harnix/flow-bundles`）——**xforge**（规格驱动的变更：quick、solid、major 三条路径，
+按风险由包的 `start` 选，选不了时照分诊 skill 判），它是唯一内置的包。每次启动它写到流程扩展数据目录的 `bundles/`，
 是流程包最底下的一层，所以总是这个二进制带的版本；可写层（流程 space 里存下的）、启用的 Agix 插件（`[x-harnix-flows]`）、项目
 （`<项目>/.harnix/flows/<包>/`，项目受信才读）里同名的包盖过它们，项目里的这份只对这个项目的任务。只给一站补几句做法不必拷整个包：
 `<项目>/.harnix/flows/<包>/skills/<站>/local.md`（目录里不放 `bundle.yaml`）接在那一站的 skill 后面。什么都没准备的项目也能跑 xforge 的 quick；

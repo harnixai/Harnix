@@ -25,7 +25,7 @@
 //! kernel/schema.rs    a minimal value for a JSON Schema (dry runs)
 //! store.rs            MemStore, FileStore
 //! packs.rs            MemPacks, DirPacks (both can be writable; DirPacks takes plugins), ProjectPacks
-//! builtin.rs          the bundles carried (feature `bundles`): packs/xforge, packs/xreport
+//! builtin.rs          the bundles carried (feature `bundles`): packs/xforge
 //! dryrun.rs           dry runs: the kernel in a sandbox, everything outside it mocked
 //! wire.rs             the library's own rows (`DefRow`)
 //! runner/             the runner (feature `runner`): a run's work carried out in a host's sessions

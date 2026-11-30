@@ -268,7 +268,7 @@
 | **建议** | `flow_propose`，`RunRecord.proposals` | 站的会话提出的回退（到某站）或取消，记在运行上，人采纳（`flow.proposal.accept`）或忽略（`flow.proposal.dismiss`） |
 | **租约** | lease | 认领一个工作项的期限与 token；过期可再认领，旧 token 交不进来 |
 | **流程包** | bundle，`<包>/bundle.yaml`；层是 `Packs`（`DirPacks`、`MemPacks`） | 一个自洽的目录：`bundle.yaml`（名字、版本、`requires`、流程的顺序、起法 `start`、步调 `pace`、设置、命令、进程的网络与环境、自检）、同一件事的几条流程（几条路径）和它们用的全部件、脚本、命令、骨架；流程名 `<包>/<流程>`。在流程的上下文里简称「**包**」。由应用实现的 `Packs` 分层给：内置、可写、插件、项目，同名的高层盖低层；不属于包的流程与件（`PartKind`：skill、规则、策略、门禁、钩子、脚本）照旧能用 |
-| **内置的包** | `harnix_flow::builtin`（feature `bundles`）：xforge、xreport | 流程库随带的包。Harnix app 开箱挂上：每次启动写到流程扩展数据目录的 `bundles/`，作最底下的一层，同名的可写层、插件、项目的包盖过它 |
+| **内置的包** | `harnix_flow::builtin`（feature `bundles`）：xforge | 流程库随带的包。Harnix app 开箱挂上：每次启动写到流程扩展数据目录的 `bundles/`，作最底下的一层，同名的可写层、插件、项目的包盖过它 |
 | **`${project_dir}`** | `bundle::PROJECT_DIR_REF`，`FLOW_PROJECT_DIR`，JS `flow.project.dir` | 包里写项目数据目录的名字（Harnix `.harnix`）：设置文件的路径、门禁的 `params`、skill 正文都用它，同一个包在哪个应用里都找得到项目的文件 |
 | **包的命令** | `commands/<名>.js`，`flow_command`，`flow.command` | 包里处理结构化数据（增量、台账、清单）的 JS，只写得了运行的目录与包的数据目录；站的会话用 `flow_command` 调，人在流程 space 里经 `flow.command` 调（记成用户）。`read_only` 列出只读的子命令 |
 | **分诊** | `start.triage`，`flow.start` 答的 `triage` | 只给包名启动、输入定不了走哪条流程时，照包指定的 skill 判；`flow.start` 那时什么都不起，答 skill 与候选流程，判过之后带 `reason` 再起。按输入选中的叫**选路**（`routed`），第一站没过之前换到包的另一条叫**换路**（`flow.switch`、`flow_switch`） |

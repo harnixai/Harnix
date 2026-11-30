@@ -834,7 +834,7 @@ Harnix 不提供 MCP 服务端和角色令牌。
   你要选的。`check-pins` 查这个钉是真的（各脚本查什么见 §25）。
 - **升级 Harnix**：bump `harnix/` 子仓 → `git submodule update --init --recursive` → `sync-app-deps` →
   `check-pins`、`check-lock` → 跑测试。扩展接口与线上协议在两次升号之间只做加法（§16），升 z 不该打破你；升了号的版本，迁移说明写着要改什么。
-- **从 0.4.2 及更早迁过来**：见 Harnix 仓库本地的 `docs/migrations/0.4.3.md`（升到 0.4.4 的是 `0.4.4.md`，维护者给）和 §14。
+- **从 0.4.2 及更早迁过来**：见 §14；每个版本的破坏性变更见 [CHANGELOG.md](../CHANGELOG.md) 的 Breaking。
 - **公共改动**：直接在你的 `harnix/` 子仓里开分支 → 回推 Harnix → 合并、打标签 → 你 bump 子仓。
   不许有长期补丁：子仓指针只能指向上游存在的提交。
 - **桌面壳**：复制 `harnix/templates/desktop`，改名字、图标，把你的二进制打成 sidecar。本机模式
@@ -912,7 +912,7 @@ test('关注组列表 @feature:watchlist @layer:api', async ({ api }) => {
 4. 测试换成 `@harnix/testkit`。
 5. 删掉 vendor 副本和照抄的代码，`check-pins` 通过，没有补丁。
 
-每个要应用动手的版本另有一份迁移说明（在 Harnix 仓库的 `docs/migrations/`，只在维护者本地）：从哪一版升到哪一版要改什么。
+每个要应用动手的版本，要改什么写在 [CHANGELOG.md](../CHANGELOG.md) 的 Breaking 里。
 
 ---
 
@@ -929,10 +929,10 @@ test('关注组列表 @feature:watchlist @layer:api', async ({ api }) => {
 | 名字 | 现在 | 在哪 | 什么时候升 |
 |---|---|---|---|
 | Harnix 版本 | `0.4.8-2026112501` | 各 crate 的 `Cargo.toml`；`harnix::HARNIX_VERSION` | 每次发布（`scripts/set-version.sh` 连这一格一起改，`tests/crate-metadata.mjs` 查它和 crate 一致） |
-| 扩展 API | `3` | `harnix::ext::EXT_API_VERSION` | 写进文档、`--version` 打印的数，不做编译期检查：兼容靠 crate 的版本，两次升号之间扩展接口只做加法（公开的结构与枚举都是 `non_exhaustive` 或只有私有字段，一个 feature 只加函数与模块）；破坏性的变化升它，并写进那一版的迁移说明；crate 的版本照发布走，不随它升 `x.y`。3：流程扩展跟着合并后的流程库改的——`first_party::FLOW_GRANTS` 从三项变五项（加 `engine.exec`、`engine.mcp.call`），`harnix_ext_flow` 去掉 `agent_package`、`AGENT_PLUGIN`、`COMMAND_FUNCTION`、`ENGINE_CALL_LIMIT`（命令门禁经引擎的 `exec.run` 跑，不再带 Agix 插件），`AUTHOR_TOOLS` 少一项（编写对话不再能确认）；同一版里加的：`ToolOutput::ending_turn`、`SessionSpec::without_memory_extraction`、能力 `engine.exec` 与 `engine.mcp.call`，`harnix_ext_flow` 的 `FlowBuilder::exec`/`exec_unconfined`/`env_deny`/`approvals`/`artifacts_dir`/`one_approver`、`HarnixAuthorizer`、`ENV_DENY`、`TOOL_COMMAND`、`SESSION_TOOLS`。2：跟着 Agix 0.4 改的——`SessionSpec::permission_rules` 换成 `ask(..)`/`deny(..)`，`EngineProfile` 的 `max_tokens`、`session_cap`、`session_idle_timeout_secs`、`permission_prompt_timeout_secs` 改成 `Option`（不给就照引擎的设置），`CallDetailInput`/`Envelope` 的 `thinking_mode` 改叫 `thinking`，`first_party::PACKAGES_GRANTS` 多两项；同一版里加的：`TurnRef` 与 `CallMeta::turn()`、`ToolCx::turn_id()/turn()/root_session_id()`、`ExtensionContext::turns()` 与能力 `sessions.observe`、`SessionSpec::token_budget`、`PromptText::with_source`/`SceneLayer::prompts_from`、`EngineContribution::agent_package`、`MethodBuilder::consequential`。`harnix::ext::http::axum` 与 `harnix::axum`（feature `axum`）、`harnix::testing`（feature `testing`）不在承诺内 |
-| 贡献点 API | `5` | `harnix::CONTRIB_API_VERSION`；`harnix.hello` 里也有 | 贡献点的契约变了。2：运行期包的界面模块是预编译的 ES 模块，从页面的 import map 拿 React；**React 的大版本是它的一部分**。3：宿主 API `HostApi`/`useHost()`、第九个内核点 `session.action`、扩展自己定义的点（`definePoint`）、`space` 分组、按 `hello.extensions` 激活。4：第十个内核点 `sidebar.tab`（右栏的页签类型）、宿主 API `host.sidebar`（导航控制器）、页签域 `useTabInfo()`；第十一个内核点 `shortcut`（有快捷键的命令，§22.8）；仍是 4、同一版里加的：第十二个内核点 `conversation.view`（中区里对话之外的视图，§22.10）、宿主 API `host.conversation`、`session.open(ref, { view })`；5：第十三个内核点 `conversation.follower`（跟着打开的会话跑的代码，§22.3）；只做加法，照 3 写的模块照常 |
+| 扩展 API | `3` | `harnix::ext::EXT_API_VERSION` | 只管 `harnix-ext` 与 `harnix` 门面；第一方 crate（`harnix_ext_flow` 等）的变化不计入，它们各有自己的号（流程有 `FLOW_API_VERSION`），下面 3 里写的 `harnix_ext_flow`、`FLOW_GRANTS` 的变化是历史上算进来的。写进文档、`--version` 打印的数，不做编译期检查：兼容靠 crate 的版本，两次升号之间扩展接口只做加法（公开的结构与枚举都是 `non_exhaustive` 或只有私有字段，一个 feature 只加函数与模块）；破坏性的变化升它，并写进 CHANGELOG 的 Breaking；crate 的版本照发布走，不随它升 `x.y`。3：流程扩展跟着合并后的流程库改的——`first_party::FLOW_GRANTS` 从三项变五项（加 `engine.exec`、`engine.mcp.call`），`harnix_ext_flow` 去掉 `agent_package`、`AGENT_PLUGIN`、`COMMAND_FUNCTION`、`ENGINE_CALL_LIMIT`（命令门禁经引擎的 `exec.run` 跑，不再带 Agix 插件），`AUTHOR_TOOLS` 少一项（编写对话不再能确认）；同一版里加的：`ToolOutput::ending_turn`、`SessionSpec::without_memory_extraction`、能力 `engine.exec` 与 `engine.mcp.call`，`harnix_ext_flow` 的 `FlowBuilder::exec`/`exec_unconfined`/`env_deny`/`approvals`/`artifacts_dir`/`one_approver`、`HarnixAuthorizer`、`ENV_DENY`、`TOOL_COMMAND`、`SESSION_TOOLS`。2：跟着 Agix 0.4 改的——`SessionSpec::permission_rules` 换成 `ask(..)`/`deny(..)`，`EngineProfile` 的 `max_tokens`、`session_cap`、`session_idle_timeout_secs`、`permission_prompt_timeout_secs` 改成 `Option`（不给就照引擎的设置），`CallDetailInput`/`Envelope` 的 `thinking_mode` 改叫 `thinking`，`first_party::PACKAGES_GRANTS` 多两项；同一版里加的：`TurnRef` 与 `CallMeta::turn()`、`ToolCx::turn_id()/turn()/root_session_id()`、`ExtensionContext::turns()` 与能力 `sessions.observe`、`SessionSpec::token_budget`、`PromptText::with_source`/`SceneLayer::prompts_from`、`EngineContribution::agent_package`、`MethodBuilder::consequential`。`harnix::ext::http::axum` 与 `harnix::axum`（feature `axum`）、`harnix::testing`（feature `testing`）不在承诺内 |
+| 贡献点 API | `5` | `harnix::CONTRIB_API_VERSION`；`harnix.hello` 里也有 | 贡献点的契约变了。2：运行期包的界面模块是预编译的 ES 模块，从页面的 import map 拿 React；**React 的大版本是它的一部分**。3：宿主 API `HostApi`/`useHost()`、第九个内核点 `session.action`、扩展自己定义的点（`definePoint`）、`space` 分组、按 `hello.extensions` 激活。4：第十个内核点 `sidebar.tab`（右栏的页签类型）、宿主 API `host.sidebar`（导航控制器）、页签域 `useTabInfo()`；第十一个内核点 `shortcut`（有快捷键的命令，§22.8）；仍是 4、同一版里加的：第十二个内核点 `conversation.view`（中区里对话之外的视图，§22.10）、宿主 API `host.conversation`、`session.open(ref, { view })`；5：第十三个内核点 `conversation.follower`（跟着打开的会话跑的代码，§22.3）；只做加法，照 3 写的模块照常。宿主认 `[CONTRIB_API_MIN, CONTRIB_API_VERSION]` 即 `3..=5` 里的 `[[ui]] api_version`（`harnix_pkg::CONTRIB_API_MIN`；外壳的 `CONTRIB_API_MIN` 同值），范围外的整包拒装 |
 | 协议 | `5` | `harnix_contract::PROTOCOL_VERSION` | 握手比对，不一致拒绝（`HANDSHAKE_REFUSED`）。5：名字规整（内核 `harnix.<区域>.<动词>`、引擎直通 `engine.*`、扩展在自己的 id 下），默认实例叫 `main`，新增错误码 `CANCELLED`、`DEADLINE_EXCEEDED`、`EXTENSION_UNAVAILABLE`。`harnix.event` 帧里的事件负载与 `engine.*` 的答是 Agix 的形状，不在加法承诺里，由 `hello.engine_protocol` 标明 |
-| 扩展包接口 | `3` | `harnix-ext.toml` 的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 扩展包的契约（WIT world 与清单）有破坏性变化。3：清单的 `[app]` 节改叫 `[extension]`，方法的 `subject` 值 `module` 改叫 `extension`，WIT 包的大版本等于 `harnix_api`（`harnix:ext@3.0.0`）。见 [扩展包](harnix-ext-package.md) |
+| 扩展包接口 | `3` | `harnix-ext.toml` 的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 扩展包的契约（WIT world 与清单）有破坏性变化。宿主认 `[HARNIX_API_MIN, HARNIX_API]`（现在是 `3..=3`，`harnix_pkg::HARNIX_API_MIN`）里的包：MIN 是最近一次破坏性变化之后的第一个号，只做加法或改名带别名的升号不抬 MIN。3：清单的 `[app]` 节改叫 `[extension]`，方法的 `subject` 值 `module` 改叫 `extension`，WIT 包的大版本等于 `harnix_api`（`harnix:ext@3.0.0`）。见 [扩展包](harnix-ext-package.md) |
 | 扩展线 | `1` | `harnix_pkg_port::EXT_WIRE_VERSION` | 产品与它自己的扩展进程之间那条线（`harnix-ext-wire`）的帧或方法改了形状；加一个方法或通知（如 `host.call-function`、`Control::turn_outcome`）不算。两端是同一次构建，扩展进程的 `proc.hello` 报的数不等就被拒绝；应用不直接用它 |
 | 流程库 API | `3` | `harnix_flow::FLOW_API_VERSION` | 流程库 `harnix-flow`（§23）的 Rust 接口有破坏性变化：宿主实现的 trait、它们交出的类型、根上的名字、存储与流程包的构造（`crates/flow/tests/surface.rs` 守着）。只做加法时不升；定义与运行记录的格式另有自己的号（`DEFINITION_FORMAT`、`RUN_FORMAT`）。每一版的变化写在[嵌入指南](../crates/flow/docs/embed.zh-CN.md)的版本一节。不在 `--version` 里 |
 
@@ -1365,7 +1365,7 @@ quote_api_key = { credential = "helm/quote-api" }
 | 　`run/` | spawn 的 daemon 的私有套接字目录（0700） |
 | 　`uploads/<pid>/` | 本进程的上传 |
 | 　`ext/<id>/data/` | 原生扩展 `<id>` 的 `data_dir()`（例如 `ext/harnix-app/data/state.json`：工作区、归档、偏好） |
-| 　`ext/flow/data/bundles/`、`ext/flow/data/packs/` | Harnix 二进制的流程包：每次启动写出的内置包（xforge、xreport）、存下的流程（可写层） |
+| 　`ext/flow/data/bundles/`、`ext/flow/data/packs/` | Harnix 二进制的流程包：每次启动写出的内置包（xforge）、存下的流程（可写层） |
 | 　`ext/flow/data/worktrees/<运行>/` | 流程 worktree 任务的 worktree（分支 `harnix/flow/<运行>`），在项目之外，与引擎自己的 worktree（仓库根的 `.wkts/`）分开（§23） |
 | 　`ext/<id>/install.json`、`ext/<id>/<version>/` | 扩展包的安装记录与**同意记录**（扩展进程看不见它）、解开并验过签的包（`packages` 拥有，见 [扩展包](harnix-ext-package.md)） |
 | 　`ext/<id>/run/{data,kv,engine,work,home,tmp}` | 扩展包的数据、kv、（模式 3）它自己 Agix 的根、它的会话的项目目录、`HOME`、`TMPDIR`（载体拥有） |
@@ -1922,7 +1922,7 @@ r.register("conversation.view", {
 ## 23. 流程：`harnix-flow`、`harnix-ext-flow`、`@harnix/flow`
 
 可选的第一方扩展：产品自己列进去才有（`harnix::first_party::standard_with_flow(Flow::builder()….build())`，授予 `FLOW_GRANTS`：`engine.control`、`engine.inspect`、`engine.functions`、`engine.exec`、`engine.mcp.call`）；
-Harnix 自己的二进制注册了它（`crates/cli/src/main.rs`），打开命令（`.command_gates(true)`），并开箱带流程库随带的两个包 xforge、xreport
+Harnix 自己的二进制注册了它（`crates/cli/src/main.rs`），打开命令（`.command_gates(true)`），并开箱带流程库随带的包 xforge
 （feature `harnix/flow-bundles`，即 `harnix-ext-flow/bundles`；`harnix_flow::builtin::write`）：每次启动写到扩展数据目录的 `bundles/`，
 作为最底下的一层，可写层、插件、项目里同名的包盖过它们（[Harnix app](harnix-app.md) §11）。应用要同样带上，开这个 feature，在 `packs_with` 里照做。
 对象与写法（站、执行者、出口条件、规则、策略与权限、门禁、钩子……）见流程指南 `crates/flow/docs/guide.zh-CN.md`

@@ -36,12 +36,11 @@ crates/flow/
   packs/examples/      一个示例流程包（example-review）：拷走库的宿主用 `MemPacks::examples()` 加载、校验、跑它
                        （内容由库自己 `include_str!`）；Harnix 把它编进应用
   packs/xforge/        一个包：规格驱动的变更，按风险三条路径（quick、solid、major）、三条线的模型、工作包、基线；说明在它的 README.md
-  packs/xreport/       一个包：项目 git 历史的报告；说明在它的 README.md
   docs/guide.*.md      流程指南（GUIDE_EN、GUIDE_ZH 就是它）
   docs/guide/          指南的各章，`flow_guide {topic}` 整章给出（GUIDE_TOPICS）
   docs/embed.*.md      本文
   tests/               内核的测试；runner.rs（派工器对着 ScriptedHost 从头跑到尾）；conformance.rs；surface.rs、deps.rs
-                       两个守卫；golden.rs 和它在 tests/golden/ 下的金样运行；xforge*.rs、xreport.rs 跑 tests/fixtures/ 下的
+                       两个守卫；golden.rs 和它在 tests/golden/ 下的金样运行；xforge*.rs 跑 tests/fixtures/ 下的
                        样例项目（xforge-textkit、demo）
   examples/flowctl.rs  命令行里的库：validate、schema、dry-run、run、show
   examples/demo_seed.rs  用真内核把几个演示流程跑到几种状态，写进一个 FileStore
@@ -54,7 +53,7 @@ Feature：
 | `runner` | 开 | 派工器、`ScriptedHost`、一致性套件、编写工具（`tokio-util`、`futures`；tokio 的 `macros`） |
 | `script` | 开 | 脚本门禁、`foreach` 脚本、包的命令与自检，跑在内嵌的 QuickJS 里（`rquickjs`）；隐含 `runner` |
 | `plain-exec` | 关 | `PlainExec` 与 `run_plain`：把进程当作本进程的普通子进程起，什么都不隔离（tokio 的 `process`、`io-util`）——给在本机跑流程的工具（`flowctl`）用，不给应用的会话用 |
-| `bundles` | 关 | `builtin`：`packs/` 下带 `bundle.yaml` 的包（`xforge`、`xreport`）编进来，给宿主在每个项目里提供（见下）。不多链任何东西；关着时 `build.rs` 什么都不读 |
+| `bundles` | 关 | `builtin`：`packs/` 下带 `bundle.yaml` 的包（`xforge`）编进来，给宿主在每个项目里提供（见下）。不多链任何东西；关着时 `build.rs` 什么都不读 |
 | `ts` | 关 | 给定义、运行记录这些类型派生 TypeScript 声明（`ts-rs`），宿主自己生成 |
 
 **挂上内置的包。** 开了 `bundles`，`builtin::write(dir)` 把每个包写进 `<dir>/<名>/`（整个目录替换：新的二进制就是新版本的包）。
@@ -640,8 +639,7 @@ cargo run -p harnix-flow --features plain-exec --example flowctl -- show <state-
   `WorkItem::{TaskGate, Items}`、`Engine::foreach_items`、`task_gate_result`、事件 `task.checked`；`Mocks::items`、`Mocks::facts`。
 - 在 worktree 里的子运行：`WorkItem::{Fork, Join}`、`Engine::subflow_forked`、`subflow_joined`、`ForkPoint`、`ForkRec`、
   `RunRecord::base_commit`。
-- 随库带的包（feature `bundles`）：模块 `builtin`（`names`、`files`、`version`、`write`、`write_bundle`）、`packs/xforge`、
-  `packs/xreport`。
+- 随库带的包（feature `bundles`）：模块 `builtin`（`names`、`files`、`version`、`write`、`write_bundle`）、`packs/xforge`。
 - 包：模块 `bundle`（`BundleMeta`、`BundleRequires`、`Commands`、`CommandDecl`、`StartDef`、`SettingsDecl`、`ExecDecl`、
   `JobDecl`……、`TEMPLATE_MARK`）、`Packs::bundle_file`、`RunRecord::data_dir`、`ProjectLayout::{artifacts,
   with_artifacts_dir, artifacts_dir, run_dir, bundle_data_dir}`；包里的项目目录名 `${project_dir}`（`refs::context_at`、

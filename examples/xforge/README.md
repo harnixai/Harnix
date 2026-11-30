@@ -14,12 +14,12 @@ cp -R examples/xforge /tmp/xforge-demo && cd /tmp/xforge-demo
 git init -q -b main && git add -A && git commit -qm base
 ```
 
-在 Harnix 里打开 `/tmp/xforge-demo` 这个项目，并**信任**它：流程只在受信的项目里起进程（命令门禁跑测试、xreport 跑 git）。
+在 Harnix 里打开 `/tmp/xforge-demo` 这个项目，并**信任**它：流程只在受信的项目里起进程（命令门禁跑测试）。
 
 xforge 要在流程里看得到：
 
-- Harnix app 缺省把 xforge 与 xreport 作为内置包挂上（流程库的 feature `bundles`），流程 space 的流程列表里就有 `xforge/quick`、
-  `xforge/solid`、`xforge/major` 与 `xreport`，什么都不用做。
+- Harnix app 缺省把 xforge 作为内置包挂上（流程库的 feature `bundles`），流程 space 的流程列表里就有 `xforge/quick`、
+  `xforge/solid`、`xforge/major`，什么都不用做。
 - 你的应用没挂上，或者你想改这个包：把它拷进项目自己的流程包目录，项目里的这份就是这个项目用的 xforge（盖过内置的）——
 
   ```sh
@@ -73,13 +73,6 @@ major 在 solid 之上多一站**澄清**：开发线把会改变范围的问题
 `xledger set questions <编号> answered "<回答>"`。Harnix 的入口是流程 space 运行页上的包命令（`flow.command`，记成用户）：
 命令按调用的是谁判，模型调的不算人答。答完让这一站的门禁重判，再确认「范围定了」。major 还检视规格侧与验证记录。
 
-## 提交历史报告：xreport
-
-另一个内置包：这个项目的 git 历史在一段时间里的报告（约定见 `crates/flow/packs/xreport/README.md`）。提交过几次之后在流程 space
-里起 `xreport`（输入可写 `since`、`until`、`days`），或在对话里说「出一份近一个月的提交报告」。统计与定稿不用模型，分析由模型照统计写，
-你确认「报告定稿」。名字照 git（`.mailmap` 合过）；邮箱缺省不记、提交说明缺省给模型看，在 `.harnix/governance/xreport.yaml` 里改
-（`privacy: {emails: true}`、`privacy: {subjects: false}`）。
-
 ## 目录
 
 ```
@@ -91,7 +84,6 @@ harnix/                     制品目录（Harnix 缺省叫 harnix/；应用另�
   xforge/specs/textkit.md   规格基线（进 git，只有归档写）
   xforge/interfaces/textkit.yaml  接口基线（进 git，只有归档写）
   xforge/archive/           每次变更的归档（进 git）
-  xreport/archive/          每份提交报告的归档（进 git）
   runs/<运行>/              运行中的目录（不进 git）
 src/  tests/                被改的代码与单测
 tests_blackbox/             黑盒测试（verify 菜单的 blackbox；两路开发的测试线写在这里）

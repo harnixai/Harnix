@@ -26,7 +26,7 @@ runner = ["dep:tokio-util", "dep:futures", "tokio/time", "tokio/macros"]
 # `PlainExec`: processes started as plain children of this one, nothing confined — for a tool
 # that runs flows on the machine it is on (flowctl), not for an application's sessions.
 plain-exec = ["tokio/process", "tokio/io-util", "tokio/time", "tokio/macros"]
-# The bundles the library carries, compiled in (`builtin`): `packs/xforge` and `packs/xreport`.
+# The bundles the library carries, compiled in (`builtin`): `packs/xforge`.
 # Off here so an application that embeds the library does not carry them unasked; the Harnix app
 # turns it on and offers them in every project.
 bundles = []

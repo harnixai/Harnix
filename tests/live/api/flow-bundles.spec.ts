@@ -1,5 +1,5 @@
 /**
- * The bundles the Harnix app offers out of the box (xforge, xreport) and what a person does with a
+ * The bundles the Harnix app offers out of the box (xforge) and what a person does with a
  * bundle's runs beyond a station's own hands: its listing, a command's help, a project's checkup,
  * a gate tried once, a run switched to another flow of its bundle, gone to, run again, and the
  * archives of a project's runs.
@@ -55,11 +55,10 @@ const trust = async () => {
 test("the built-in bundles are on offer with their flows, commands and route; a command's help says what it does and runs nothing", TAGS, async () => {
   const bundles = await api.call("flow.bundles", { project });
   const by = Object.fromEntries(bundles.map((b: any) => [b.name, b]));
-  expect(Object.keys(by).sort()).toEqual(["xforge", "xreport"]);
+  expect(Object.keys(by).sort()).toEqual(["xforge"]);
   expect(by.xforge).toMatchObject({ origin: "builtin", unmet: [], start: { route: ["quick", "solid", "major"], triage: "triage" } });
   expect(by.xforge.flows.map((f: any) => f.name)).toEqual(expect.arrayContaining(["xforge/quick", "xforge/solid", "xforge/major"]));
   expect(by.xforge.commands.map((c: any) => c.name)).toEqual(expect.arrayContaining(["xspec", "xledger"]));
-  expect(by.xreport.flows.map((f: any) => f.name)).toEqual(["xreport"]);
 
   const help = await api.call("flow.command", { command: "xforge:xspec", args: ["help"], project_root: project });
   expect(help.text).toContain("xspec list");

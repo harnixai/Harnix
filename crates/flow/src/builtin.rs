@@ -1,7 +1,6 @@
-//! The bundles the library carries, compiled in (feature `bundles`): `xforge` (spec-driven change in
-//! three paths by risk) and `xreport` (a report on a project's git history), from `packs/<name>/`.
-//! Each says in its `README.md` what it does and what a project gives it; both run in a project that
-//! has prepared nothing (the defaults in their `bundle.yaml`).
+//! The bundle the library carries, compiled in (feature `bundles`): `xforge` (spec-driven change in
+//! three paths by risk), from `packs/<name>/`. Its `README.md` says what it does and what a project
+//! gives it; it runs in a project that has prepared nothing (the defaults in its `bundle.yaml`).
 //!
 //! A host offers them as a layer of packs: write them out once at start into a directory of its own
 //! state and put that directory under the others (`DirPacks::new([dir, …])`, the first given is the
@@ -78,7 +77,7 @@ mod tests {
 
     #[test]
     fn every_file_of_each_bundle_under_packs_is_carried() {
-        assert_eq!(names(), ["xforge", "xreport"]);
+        assert_eq!(names(), ["xforge"]);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("packs");
         for n in names() {
             let mut on_disk = vec![];
@@ -108,7 +107,7 @@ mod tests {
     fn written_out_they_are_offered_and_a_second_write_replaces_the_first() {
         use crate::Packs;
         let d = tempfile::tempdir().unwrap();
-        assert_eq!(write(d.path()).unwrap(), ["xforge", "xreport"]);
+        assert_eq!(write(d.path()).unwrap(), ["xforge"]);
         std::fs::write(d.path().join("xforge/stale.txt"), "x").unwrap();
         std::fs::write(d.path().join("mine.txt"), "x").unwrap();
         write(d.path()).unwrap();
@@ -116,7 +115,7 @@ mod tests {
         assert!(d.path().join("mine.txt").exists(), "what else is there is left");
         let packs = crate::DirPacks::new([d.path()]);
         let flows = packs.flows();
-        for f in ["xforge/quick", "xforge/solid", "xforge/major", "xreport"] {
+        for f in ["xforge/quick", "xforge/solid", "xforge/major"] {
             assert!(flows.iter().any(|x| x == f), "{f}: {flows:?}");
         }
         assert_eq!(write_bundle(d.path(), "nothing").unwrap_err().kind(), std::io::ErrorKind::NotFound);

@@ -29,7 +29,7 @@ use harnix::first_party::flow::{builtin, DirPacks, Flow, MemPacks};
 
 #[cfg(feature = "flow")]
 /// The Harnix app's flows, in the flow extension's data directory `dir`. The bundles the library
-/// carries (xforge, xreport) are written out at every start, so the binary's are what is offered,
+/// carries (xforge) is written out at every start, so the binary's are what is offered,
 /// as the lowest directory: a plugin's or a project's bundle of the same name stands in their place.
 /// The example pack is the library's (`MemPacks::examples`): it goes wherever the library is copied,
 /// and the library's golden runs play it. Saved flows go in the writable `packs/`.
@@ -150,7 +150,7 @@ mod flow_tests {
         let dir = tempfile::tempdir().unwrap();
         let packs = super::flow_packs(dir.path());
         let flows = packs.flows();
-        assert!(flows.iter().any(|f| f == "xforge/quick") && flows.iter().any(|f| f == "xreport"), "{flows:?}");
+        assert!(flows.iter().any(|f| f == "xforge/quick"), "{flows:?}");
         // Written again at the next start: the binary's are what is offered.
         std::fs::write(dir.path().join("bundles/xforge/bundle.yaml"), "name: xforge\n").unwrap();
         let again = super::flow_packs(dir.path());

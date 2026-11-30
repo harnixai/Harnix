@@ -958,7 +958,7 @@ Harnix 不定义它的包格式、不校验、不解包、不判定能力。第�
 
 流程是 Harnix 内置的应用开发工具链：让 Agent 按一套定义好的过程干活，判定只看结构化信号；流程本身也在它自己的对话里由 Agent 编写、试运行。
 它不进骨架，是一个**只用公开扩展接口写的可选第一方扩展**（crate `harnix-ext-flow`，界面 `@harnix/flow`）：产品链它就有，不链什么都不变；
-Harnix 自己的二进制 `harnix` 链了它，并开箱带两个流程包（xforge、xreport）。它被授予 `engine.inspect`、`engine.control`（给它开的会话改名、在主会话下起子 Agent 站的子 Agent）、
+Harnix 自己的二进制 `harnix` 链了它，并开箱带流程包 xforge。它被授予 `engine.inspect`、`engine.control`（给它开的会话改名、在主会话下起子 Agent 站的子 Agent）、
 `engine.functions`（插件带来的检查与程序步骤）、`engine.exec`（命令门禁、`plan`、包脚本的 `flow.exec` 起的进程）与 `engine.mcp.call`（外部审批）。它的界面是一个自己的
 `flow` space：流程 space，入口在左栏底部（[Harnix app](harnix-app.md) §11）。
 
@@ -1390,7 +1390,7 @@ profile 的 `[brand]`：`name`（页面标题、左栏产品名）、`icon`（SV
 | `ext/<id>/<version>/` | `packages` | 解开、验过签的包 |
 | `ext/<id>/run/` | 载体 | 扩展包的数据、kv，模式 3 里它自己 Agix 的根、它的会话的项目目录、`HOME`、`TMPDIR` |
 | `ext/flow/data/worktrees/<运行>/` | 流程扩展 | worktree 任务的 worktree（分支 `harnix/flow/<运行>`），在项目之外 |
-| `ext/flow/data/bundles/` | 流程扩展（Harnix 的二进制） | 每次启动写出的内置流程包（xforge、xreport），流程包最底下的一层 |
+| `ext/flow/data/bundles/` | 流程扩展（Harnix 的二进制） | 每次启动写出的内置流程包（xforge），流程包最底下的一层 |
 
 | 其余路径 | 是什么 |
 |---|---|

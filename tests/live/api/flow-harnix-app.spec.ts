@@ -1,6 +1,6 @@
 /**
- * The Harnix app, `harnix`, has the flow module: an example flow and the bundles
- * xforge and xreport built in, a writable layer in the module's data directory, the flow space whose conversations run
+ * The Harnix app, `harnix`, has the flow module: an example flow and the bundle
+ * xforge built in, a writable layer in the module's data directory, the flow space whose conversations run
  * `flow-author`, and no programs, gates or tools of an application's.
  *
  * What a client can tell at start: `harnix.reachable` lists `flow.*`, and
@@ -34,20 +34,20 @@ test("the Harnix app says it has flows: its methods, its space, its example", TA
   const { spaces } = await api.call("harnix.spaces.list");
   expect(spaces.find((s: any) => s.id === "flow")).toMatchObject({ instance: "main", scene: "flow-author" });
 
-  // Its example, and the bundles the Harnix app offers out of the box (xforge, xreport): all built in.
+  // Its example, and the bundles the Harnix app offers out of the box (xforge): all built in.
   const defs = await api.call("flow.defs");
   expect(defs.map((d: any) => d.name).sort()).toEqual([
-    "example-review", "xforge/line-build", "xforge/line-tests", "xforge/major", "xforge/quick", "xforge/solid", "xreport",
+    "example-review", "xforge/line-build", "xforge/line-tests", "xforge/major", "xforge/quick", "xforge/solid",
   ]);
   for (const d of defs) expect(d, d.name).toMatchObject({ origin: "builtin", valid: true });
   const catalog = await api.call("flow.catalog");
   expect(catalog).toMatchObject({ scenes: ["flow-code", "flow-harnix", "flow-mini"], steps: [], checks: [], tools: [], command_gates: true, writable: true });
   // The example's parts — its skill, the rule it keeps, the policy it works under — and the
   // bundles' own, each named under its bundle.
-  const ours = (names: string[]) => names.filter((n) => !/^(xforge|xreport)\//.test(n));
+  const ours = (names: string[]) => names.filter((n) => !/^xforge\//.test(n));
   const kinds = ["skill", "rule", "policy", "gate", "hook"];
   expect(Object.fromEntries(kinds.map((k) => [k, ours(catalog.parts[k])]))).toEqual({ skill: ["review"], rule: ["review-honest"], policy: ["read-only"], gate: [], hook: [] });
-  expect(catalog.parts.skill).toEqual(expect.arrayContaining(["xforge/triage", "xreport/analyze"]));
+  expect(catalog.parts.skill).toEqual(expect.arrayContaining(["xforge/triage"]));
   expect(catalog.parts.gate).toContain("xforge/package-check");
   // A flow that needs an application's program does not validate here.
   const problems = await api.call("flow.validate", {

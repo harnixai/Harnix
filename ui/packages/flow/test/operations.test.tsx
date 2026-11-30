@@ -523,9 +523,9 @@ describe("bundles", () => {
   });
 
   it("lists the jobs a bundle suggests and adds one as a schedule switched off, where there are schedules", async () => {
-    const schedule = { title: "Weekly", timing: { kind: "cron", expr: "0 9 * * 1" }, target: { kind: "task", flow: "xreport", subject: "Weekly", project_root: "/work/alpha" }, missed: "skip", enabled: false };
+    const schedule = { title: "Weekly", timing: { kind: "cron", expr: "0 9 * * 1" }, target: { kind: "task", flow: "xforge/quick", subject: "Weekly", project_root: "/work/alpha" }, missed: "skip", enabled: false };
     const jobs = [
-      { id: "weekly", name: "Weekly", cron: "0 9 * * 1", flow: "xreport", schedule },
+      { id: "weekly", name: "Weekly", cron: "0 9 * * 1", flow: "xforge/quick", schedule },
       { id: "look", name: "Look", cron: "0 8 * * *" },
     ];
     const fake = fakeHost({ "schedule.create": { id: "s1" } });
