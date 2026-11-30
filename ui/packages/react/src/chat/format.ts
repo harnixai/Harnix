@@ -6,6 +6,7 @@
 import { escapeHtml } from "../markdown";
 import { lineDiff, type DiffLine } from "../diff";
 import { isReadTool, isSearchTool, isShellTool } from "@harnix/core/protocol";
+import { isTodoTool, todoNow, todoProgress, todosOf } from "./todos";
 import type { BlockOf } from "@harnix/core/state";
 
 /* ── 时间与数 ──────────────────────────────────────────────────────── */
@@ -129,6 +130,12 @@ export function toolArgs(input: unknown): string {
   if (typeof input === "string") return oneLine(input);
   if (typeof input !== "object") return oneLine(String(input));
   const record = input as Record<string, unknown>;
+  const todos = todosOf(record);
+  if (todos) {
+    const { done, total } = todoProgress(todos);
+    const now = todoNow(todos);
+    return oneLine(`${done}/${total}${now ? ` · ${now}` : ""}`);
+  }
   for (const key of ["command", "file_path", "notebook_path", "path", "pattern", "query", "url", "id", "name", "description", "prompt"]) {
     const v = record[key];
     if (typeof v === "string" && v) return oneLine(v);
@@ -240,6 +247,11 @@ export function toolSummary(block: BlockOf<"tool">, t: ToolSummaryTexts): string
   const result = block.result ?? "";
   const lines = result.split("\n").filter((l) => l.trim());
   if (block.status === "error") return oneLine(lines[0] ?? t.interrupted, 200);
+  const list = isTodoTool(block.name) ? todosOf(block.input) : null;
+  if (list) {
+    const { done, total } = todoProgress(list);
+    return `${done}/${total}`;
+  }
   const edit = editOf(block);
   if (edit) {
     let added = 0;
@@ -254,13 +266,62 @@ export function toolSummary(block: BlockOf<"tool">, t: ToolSummaryTexts): string
   }
   const base = block.name.replace(/^mcp__.*__/, "");
   if (isReadTool(base)) return t.readLines(result ? result.split("\n").length : 0);
-  if (isSearchTool(base)) return lines.length ? t.results(lines.length) : t.results(0);
+  if (isSearchTool(base)) return t.results(hitCount(result));
   if (!lines.length || (lines.length === 1 && /^\(no output\)$/i.test(lines[0]!.trim()))) return t.done;
   const json = jsonSummary(result);
   if (json) return json;
   // Bash 之类：最后一行最说明问题（测试结果、构建结果）；其余取第一行
   const pick = isShellTool(base) ? lines[lines.length - 1]! : lines[0]!;
   return oneLine(pick, 200);
+}
+
+/** How many hits a Grep / Glob result lists: its lines, none for the engine's "nothing found" sentence. */
+export function hitCount(result: string): number {
+  const lines = result.split("\n").filter((l) => l.trim());
+  if (lines.length === 1 && /^(no |0 )/i.test(lines[0]!.trim())) return 0;
+  return lines.length;
+}
+
+export interface ToolFactTexts {
+  exit: (code: number) => string;
+  lines: (from: number, to: number) => string;
+  results: (n: number) => string;
+}
+
+/**
+ * The one fact of a finished call a row says beside its name: a command's exit code, a search's hit
+ * count, the lines a read covered, the site a fetch went to. Empty for any other call, and for one
+ * that has not finished.
+ */
+export function toolFact(block: BlockOf<"tool">, t: ToolFactTexts): string {
+  if (block.status === "running" || block.status === "interrupted") return "";
+  const base = block.name.replace(/^mcp__.*__/, "");
+  const input = (block.input && typeof block.input === "object" ? block.input : {}) as Record<string, unknown>;
+  const result = block.result ?? "";
+  if (isShellTool(base)) {
+    // The engine ends a failed command's output with `[exit code: N]`; one that succeeded exited 0.
+    const code = /\[exit code: (-?\d+)\]\s*$/.exec(result);
+    if (code) return t.exit(Number(code[1]));
+    return block.status === "ok" ? t.exit(0) : "";
+  }
+  if (isSearchTool(base)) return block.status === "ok" ? t.results(hitCount(result)) : "";
+  if (isReadTool(base)) {
+    const offset = typeof input.offset === "number" ? input.offset : undefined;
+    const limit = typeof input.limit === "number" ? input.limit : undefined;
+    if (offset === undefined && limit === undefined) return "";
+    const from = Math.max(1, offset ?? 1);
+    const read = result ? result.split("\n").length : 0;
+    const count = limit ?? read;
+    return count > 0 ? t.lines(from, from + count - 1) : "";
+  }
+  if (base === "WebFetch" && typeof input.url === "string") {
+    try {
+      return new URL(input.url).hostname.replace(/^www\./, "");
+    } catch {
+      return "";
+    }
+  }
+  return "";
 }
 
 /** 结果是 JSON（MCP 工具常见）：挑几个说明问题的字段写成一行。 */

@@ -11,7 +11,10 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { Decision } from "@harnix/core";
 import { useStrings } from "../context";
-import { TOOL_NAMES, duration, toolArgs, toolDisplayName } from "../chat/format";
+import { TOOL_NAMES, duration, toolArgs, toolDisplayName, toolFact } from "../chat/format";
+import { TodoList } from "../chat/todo";
+import { isTodoTool, todosOf } from "../chat/todos";
+import { useT } from "../i18n/index";
 import { useChat } from "../chat/types";
 import type { AskAnswer, Block, BlockOf } from "@harnix/core/state";
 import { ElicitationAsk, PlanAsk, QuestionAsk } from "./asks";
@@ -100,10 +103,22 @@ export function askedTool(prompt: BlockOf<"ask">["prompt"], asks: ToolAsks | und
   return prompt.tool_name ? toolDisplayName(prompt.tool_name, names) : "";
 }
 
+/** What a finished call came to, in a few words: its exit code, hit count, lines read or site; empty for any other. */
+export function useToolFact(block: BlockOf<"tool">): string {
+  const strings = useStrings();
+  const tr = useT();
+  return toolFact(block, {
+    exit: (code) => tr("chat.fact.exit", { code }),
+    lines: (from, to) => tr("chat.fact.lines", { from, to }),
+    results: strings.results,
+  });
+}
+
 /** A tool row's state and what it says at its end: waiting on a person, running, failed, stopped, or how long it took. */
 export function useToolState(block: BlockOf<"tool">): { state: string; tail: string } {
   const strings = useStrings();
   const { asks } = useChat();
+  const fact = useToolFact(block);
   if (block.status === "running" && asks?.awaiting.has(block.id)) return { state: "awaiting", tail: strings.toolAwaiting };
   const tail =
     block.status === "running"
@@ -113,7 +128,8 @@ export function useToolState(block: BlockOf<"tool">): { state: string; tail: str
         : block.status === "interrupted"
           ? strings.toolInterrupted
           : toolDuration(block);
-  return { state: block.status, tail };
+  // What the call came to (exit code, hits, lines, site) goes after how it ended, in every row that shows the tail.
+  return { state: block.status, tail: fact ? (tail ? `${tail} · ${fact}` : fact) : tail };
 }
 
 /**
@@ -168,25 +184,7 @@ export const ImageBlock = memo(function ImageBlock({ block }: { block: BlockOf<"
   );
 });
 
-export const Agent = memo(function Agent({ block }: { block: BlockOf<"agent"> }) {
-  const strings = useStrings();
-  return (
-    <div className="hx-blk hx-agent" data-testid="conv-agent" data-id={block.id} data-state={block.state}>
-      <div className="hx-agent-head">
-        <span className="hx-tag">{strings.subagent}</span>
-        <span className="hx-truncate">{block.label}</span>
-        {block.state === "complete" ? <span className="hx-pill">{strings.subagentDone}</span> : <span className="hx-spinner" aria-hidden />}
-      </div>
-      <div className="hx-agent-lines">
-        {block.lines.slice(-40).map((line, index) => (
-          <div key={index} className="hx-truncate">
-            {clip(line.text, 200)}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-});
+export { Agent } from "./subagent";
 
 /** 一行可展开的行：一行高，点开看内容。 */
 export function Disclosure({
@@ -268,6 +266,9 @@ export const BuiltinToolRow = memo(function BuiltinToolRow({ block }: { block: B
 /** 展开后的输入与结果 */
 export function ToolDetails({ block }: { block: BlockOf<"tool"> }) {
   const strings = useStrings();
+  // A todo list is read as a checklist, not as the JSON it was sent in; the engine's "modified successfully" says nothing.
+  const todos = isTodoTool(block.name) ? todosOf(block.input) : null;
+  if (todos) return block.error && block.result ? <><TodoList items={todos} /><Labelled testId="conv-tool-result" label={strings.toolError} >{clip(block.result, 4000)}</Labelled></> : <TodoList items={todos} />;
   return (
     <>
       {block.input !== undefined ? (

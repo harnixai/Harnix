@@ -165,6 +165,9 @@ export interface ChatContextValue {
   asks?: ToolAsks;
   /** 不受信的内容（扩展进程里的引擎的会话）：链接不可点、只画 `data:` 图片 */
   untrusted?: boolean;
+  /** The session drawn and the space it is claimed in (a live session only): what a sub-agent's card opens its tab under. */
+  session?: { instance: string; sessionId: string };
+  space?: string;
 }
 
 export const ChatContext = createContext<ChatContextValue>({

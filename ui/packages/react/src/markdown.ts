@@ -1,7 +1,7 @@
 /**
  * 一个小的 markdown 渲染器：围栏代码、标题、列表、引用、分隔线、表格与常见行内格式。
  *
- * 移植自 旧界面 ui/runtime/markdown.js。刻意做小：不高亮、不排公式、不透传 HTML。
+ * 移植自 旧界面 ui/runtime/markdown.js。刻意做小：不排公式、不透传 HTML；代码块带语言与复制，高亮由 `highlight.ts` 按需加载。
  * 加任何标记之前先把全部文本转义，所以模型输出 `<script>` 只会显示成文字——这是用
  * `dangerouslySetInnerHTML` 渲染它的前提。
  *
@@ -11,7 +11,13 @@
 export interface MarkdownOptions {
   /** 不受信的内容：链接画成不可点的文字与网址 */
   untrusted?: boolean;
+  /** 代码块上"复制"按钮的字；不给就不画按钮（点击由画它的一方接，见 chat 的 `copyFromCode`） */
+  copyLabel?: string;
+  /** 复制之后按钮上的字；缺省同 copyLabel */
+  copiedLabel?: string;
 }
+
+import { highlightCode, highlighterVersion } from "./highlight";
 
 export function escapeHtml(text: string): string {
   return text
@@ -22,15 +28,73 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/** A top-level piece of the source: a fenced block, or a run of lines without a blank one. */
+type Piece = { fence: true; lang: string; code: string } | { fence: false; text: string };
+
+/** Pieces of the source, in order. A fence left open at the end (a reply still streaming) is a code block. */
+function pieces(source: string): Piece[] {
+  const lines = source.split("\n");
+  const out: Piece[] = [];
+  let run: string[] = [];
+  const flush = () => {
+    if (run.length) out.push({ fence: false, text: run.join("\n") });
+    run = [];
+  };
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const open = /^\s*```([^`]*)$/.exec(line);
+    if (open) {
+      flush();
+      const word = open[1]!.trim().split(/\s+/)[0] ?? "";
+      const code: string[] = [];
+      for (i += 1; i < lines.length && !/^\s*```\s*$/.test(lines[i]!); i += 1) code.push(lines[i]!);
+      out.push({ fence: true, lang: /^[\w+#.-]*$/.test(word) ? word : "", code: code.join("\n").replace(/\s+$/, "") });
+    } else if (!line.trim()) flush();
+    else run.push(line.replace(/\s+$/, ""));
+  }
+  flush();
+  return out;
+}
+
+/**
+ * The HTML of the source, one piece at a time: a piece already drawn (same text, same options, same
+ * highlighter) is taken from the cache, so a reply streaming in parses only the piece it is still writing.
+ */
+const drawn = new Map<string, string>();
+const DRAWN_MAX = 400;
+
 export function markdown(source: string | null | undefined, options: MarkdownOptions = {}): string {
   const inline = options.untrusted ? inertInline : liveInline;
-  const fences: string[] = [];
-  const text = String(source || "").replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang: string, code: string) => {
-    const cls = lang ? ` data-lang="${escapeHtml(lang)}"` : "";
-    fences.push(`<pre><code${cls}>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`);
-    return `\u0000${fences.length - 1}\u0000`;
-  });
+  const signature = `${options.untrusted ? "u" : "l"}\u0001${options.copyLabel ?? ""}\u0001${options.copiedLabel ?? ""}\u0001${highlighterVersion()}\u0001`;
+  return pieces(String(source || ""))
+    .map((piece) => {
+      const key = piece.fence ? `${signature}F${piece.lang}\u0000${piece.code}` : `${signature}T${piece.text}`;
+      let html = drawn.get(key);
+      if (html === undefined) {
+        html = piece.fence ? fenced(piece.lang, piece.code, options) : chunk(piece.text, inline);
+        if (drawn.size >= DRAWN_MAX) drawn.clear();
+        drawn.set(key, html);
+      }
+      return html;
+    })
+    .join("");
+}
 
+/** A code block: the language and (when asked for) a copy button over the code, which is highlighted if it can be. */
+function fenced(lang: string, code: string, options: MarkdownOptions): string {
+  const attr = lang ? ` data-lang="${escapeHtml(lang)}"` : "";
+  const label = options.copyLabel ? escapeHtml(options.copyLabel) : "";
+  // The words are drawn from attributes (CSS), not text, so a message's text is its own.
+  const copy = label
+    ? `<button type="button" class="hx-code-copy" data-copy data-label="${label}" data-label-done="${escapeHtml(options.copiedLabel ?? options.copyLabel!)}" aria-label="${label}" title="${label}"></button>`
+    : "";
+  const bar = lang || copy ? `<div class="hx-code-bar"${attr}>${copy}</div>` : "";
+  const lit = highlightCode(lang, code);
+  return `<div class="hx-code"${attr}>${bar}<pre><code${attr}${lit !== null ? ' class="hljs"' : ""}>${lit ?? escapeHtml(code)}</code></pre></div>`;
+}
+
+/** Lines with no blank one between them: a heading, list, quote, table, rule or paragraph. */
+function chunk(text: string, inline: (text: string) => string): string {
   const out: string[] = [];
   let list: "ul" | "ol" | null = null;
   let paragraph: string[] = [];
@@ -59,21 +123,7 @@ export function markdown(source: string | null | undefined, options: MarkdownOpt
     closeTable();
   };
 
-  for (const raw of text.split("\n")) {
-    const line = raw.replace(/\s+$/, "");
-
-    if (!line.trim()) {
-      closeAll();
-      continue;
-    }
-
-    const fence = /^\u0000(\d+)\u0000$/.exec(line.trim());
-    if (fence) {
-      closeAll();
-      out.push(fences[Number(fence[1])] ?? "");
-      continue;
-    }
-
+  for (const line of text.split("\n")) {
     const heading = /^(#{1,4})\s+(.*)$/.exec(line);
     if (heading) {
       closeAll();

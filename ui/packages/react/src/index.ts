@@ -45,6 +45,9 @@ export {
   type NumberedDiffLine,
 } from "./chat/format";
 export { SessionView, type SessionViewProps } from "./components/SessionView";
+export { SUBAGENT_TAB } from "./components/SubagentTab";
+export { TodoDock, TodoList } from "./chat/todo";
+export { isTodoTool, latestTodos, todoNow, todoProgress, todosOf, type TodoItem, type TodoState } from "./chat/todos";
 export { SessionList, type SessionListProps } from "./components/SessionList";
 export { ConnectionBadge } from "./components/ConnectionBadge";
 export { Bars, FigureTable, type Bar, type FigureColumn, type FigureTableProps } from "./components/Figures";
@@ -173,10 +176,10 @@ export {
   type ShortcutScope,
 } from "./shortcuts";
 export { t, translate, useT, useLocale, setLocale, onLocaleChoice, currentLocale, localeChoice, addStrings, localizedDescription, DICTIONARIES, type Locale, type LocaleChoice, type Translate } from "./i18n/index";
+export { developerMode } from "./developer";
 export type { FlowBlockContribution } from "./chat/types";
 export {
   CONVERSATION_VIEW,
-export { developerMode } from "./developer";
   HostProvider,
   useCurrentSession,
   useHost,

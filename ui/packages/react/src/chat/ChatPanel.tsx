@@ -15,20 +15,23 @@
  */
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { useConnection, useHello, useSession, useStrings } from "../context";
-import { shownTurns, usageTotals, type Block, type BlockOf, type SessionState } from "@harnix/core/state";
+import { useConnection, useHarnixClient, useHello, useSession, useStrings } from "../context";
+import { MAIN_INSTANCE, shownTurns, usageTotals, type Block, type BlockOf, type SessionState } from "@harnix/core/state";
 import { isFeedbackEntry, standingFeedback, type Feedback } from "@harnix/core/protocol";
 import type { SessionController } from "@harnix/core/state";
 import { Agent, AskCard, ContextRow, ImageBlock, rowTitle, toolAsks, type ToolAsks } from "../components/blocks";
 import { ConnectionBadge } from "../components/ConnectionBadge";
 import type { AnswerFeedback } from "./feedback";
 import type { SessionReasoning } from "@harnix/core";
+import { explainError } from "../strings";
 import { ChatComposer, type Attached, type ComposerApi, type ContextRingConfig, type ModelOption, type ReasoningChange } from "./ChatComposer";
 import { useDisplay } from "../display";
 import { t } from "../i18n/index";
 import { TOOL_NAMES, compactTokens } from "./format";
 import { Icon } from "./icons";
+import { copyFromCode } from "./code";
 import { TURN_ANCHOR, TurnRail, turnKey } from "./TurnRail";
+import { TodoDock } from "./todo";
 import {
   AssistantHead,
   AssistantText,
@@ -326,8 +329,10 @@ function ChatFrame(props: ChatPanelProps & { state: SessionState | null; control
       toolSummary: props.renderers?.toolSummary,
       asks,
       untrusted,
+      session: props.sessionId ? { instance: props.instance ?? MAIN_INSTANCE, sessionId: props.sessionId } : undefined,
+      space: props.space,
     }),
-    [variant, toolNames, props.ids, diffs, props.renderers?.toolSummary, asks, untrusted],
+    [variant, toolNames, props.ids, diffs, props.renderers?.toolSummary, asks, untrusted, props.sessionId, props.instance, props.space],
   );
 
   // 应用自己发送（send / interrupt 给了）：一轮由服务端发起，客户端看到的是"别处在跑"，照样算在跑、能停
@@ -482,7 +487,11 @@ function ChatFrame(props: ChatPanelProps & { state: SessionState | null; control
           queueConfig={props.queue}
           ids={props.ids}
           turnRail={features.turnRail !== false}
+          regenerate={!managed && !readOnly}
+          instance={props.instance ?? MAIN_INSTANCE}
+          space={props.space}
         />
+        {transcript ? null : <TodoDock blocks={state?.blocks ?? EMPTY} running={running} />}
 
         {readOnly ? (
           <div className="hx-cmp" data-testid="conv-readonly">
@@ -674,6 +683,9 @@ function ChatFlow({
   queueConfig,
   ids,
   turnRail,
+  regenerate,
+  instance,
+  space,
 }: {
   state: SessionState | null;
   controller: SessionController | null;
@@ -691,8 +703,13 @@ function ChatFlow({
   queueConfig?: ChatPanelProps["queue"];
   ids?: ChatIds;
   turnRail: boolean;
+  /** The last answer may be asked for again (the session is the page's own, not an application's managed one). */
+  regenerate: boolean;
+  instance: string;
+  space?: string;
 }) {
   const strings = useStrings();
+  const client = useHarnixClient();
   const { status } = useConnection();
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -717,6 +734,7 @@ function ChatFlow({
     return true;
   };
   const onClick = (e: MouseEvent) => {
+    if (copyFromCode(e.target)) return;
     if (openChip(e.target)) {
       e.preventDefault();
       e.stopPropagation();
@@ -743,15 +761,19 @@ function ChatFlow({
   const inQueue = new Set(queue.map((q) => q.message.trim()));
   const extra = (queueConfig?.extra ?? []).filter((q) => !inQueue.has(q.text.trim()));
 
-  // 会话的样子：同一角色连续发言（含工具行、卡片）合成一组，抬头只出一次（原型 msgItem 的 same）
-  const entries: FlowEntry[] = [];
-  for (const block of blocks) {
-    if (!transcript && speakerOf(block) === "assistant") {
-      const last = entries[entries.length - 1];
-      if (last?.kind === "group") last.blocks.push(block);
-      else entries.push({ kind: "group", key: block.key, blocks: [block] });
-    } else entries.push({ kind: "block", block });
-  }
+  // 会话的样子：同一角色连续发言（含工具行、卡片）合成一组，抬头只出一次（原型 msgItem 的 same）。
+  // blocks 没变（别的状态变了）就不重排。
+  const entries = useMemo(() => {
+    const grouped: FlowEntry[] = [];
+    for (const block of blocks) {
+      if (!transcript && speakerOf(block) === "assistant") {
+        const last = grouped[grouped.length - 1];
+        if (last?.kind === "group") last.blocks.push(block);
+        else grouped.push({ kind: "group", key: block.key, blocks: [block] });
+      } else grouped.push({ kind: "block", block });
+    }
+    return grouped;
+  }, [blocks, transcript]);
 
   const last = blocks[blocks.length - 1];
   const streamingText = last?.kind === "assistant" && last.streaming;
@@ -774,6 +796,30 @@ function ChatFlow({
     ) : (
       node
     );
+
+  // "Regenerate": the conversation goes back to before the last turn (the files stay as they are), and its message is sent again.
+  // Not offered where it could not be done whole: a turn running or queued, the turn's id unknown, or an image sent with the message.
+  const lastTurn = useMemo(() => shownTurns(blocks).at(-1)?.block, [blocks]);
+  const lastUser = lastTurn ? blocks.lastIndexOf(lastTurn) : -1;
+  const [regenerating, setRegenerating] = useState<string | null>(null);
+  const [regenerateError, setRegenerateError] = useState<string | null>(null);
+  const canRegenerate =
+    regenerate && !transcript && controller != null && state != null && !running && !elsewhere && !queue.length && !state.steering.length &&
+    lastTurn?.turnId != null && lastTurn.text.trim() !== "" && !blocks.slice(lastUser + 1).some((b) => b.kind === "image");
+  const regenerateLast = canRegenerate
+    ? async () => {
+        setRegenerateError(null);
+        setRegenerating(lastTurn!.turnId!);
+        try {
+          await client.call("harnix.session.rewind", { instance, session_id: state!.sessionId, ...(space ? { space } : {}), to: { before_turn: lastTurn!.turnId! }, scope: "conversation" });
+          await controller!.send(lastTurn!.text);
+        } catch (e) {
+          setRegenerateError(explainError(e));
+        } finally {
+          setRegenerating(null);
+        }
+      }
+    : undefined;
 
   const loading = !state ? !unavailable && status === "open" : state.loading && status === "open";
   const empty =
@@ -810,7 +856,7 @@ function ChatFlow({
           )}
         </div>
       ) : null}
-      {entries.map((entry) =>
+      {entries.map((entry, at) =>
         entry.kind === "group" ? (
           <AssistantGroup
             key={entry.key}
@@ -820,6 +866,8 @@ function ChatFlow({
             renderers={renderers}
             copy={copy}
             feedback={feedbackFor(turnOf(entry.blocks))}
+            onRetry={at === entries.length - 1 ? regenerateLast : undefined}
+            retrying={regenerating != null}
           />
         ) : (
           anchored(entry.block, <FlowItem key={entry.block.key} block={entry.block} controller={controller} transcript={transcript} renderers={renderers} />)
@@ -850,6 +898,11 @@ function ChatFlow({
       {extra.map((item) => (
         <QueuedBubble key={`extra-${item.key}`} testId={queueConfig?.testId ?? "conv-queue-item"} text={item.text} note={queueConfig?.note} />
       ))}
+      {regenerateError ? (
+        <div className="hx-blk hx-cv-sys hx-tone-error" data-testid="conv-regenerate-error" role="alert">
+          <span>{regenerateError}</span>
+        </div>
+      ) : null}
       {tail}
       {typing}
     </div>
@@ -866,6 +919,8 @@ function AssistantGroup({
   renderers,
   copy,
   feedback,
+  onRetry,
+  retrying,
 }: {
   blocks: Block[];
   role: ChatRole;
@@ -873,6 +928,9 @@ function AssistantGroup({
   renderers?: ChatRenderers;
   copy: boolean;
   feedback?: AnswerFeedback;
+  /** Given for the last group only, when its answer can be asked for again. */
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
   const first = blocks[0]!;
   const texts = blocks.filter((b): b is Extract<Block, { kind: "assistant" }> => b.kind === "assistant");
@@ -916,7 +974,7 @@ function AssistantGroup({
         }
       })}
       {(copy || feedback) && texts.length && !streaming ? (
-        <MessageActions text={texts.map((t) => t.text).join("\n\n")} copy={copy} feedback={feedback} />
+        <MessageActions text={texts.map((t) => t.text).join("\n\n")} copy={copy} feedback={feedback} onRetry={onRetry} retrying={retrying} />
       ) : null}
     </div>
   );

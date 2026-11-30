@@ -1,0 +1,60 @@
+/*
+ * What reading a conversation needs beyond the basics: code blocks (language, copy, highlighting),
+ * tables, the todo list and its dock, a sub-agent's card and tab, and rows that are only laid out
+ * when they are near the screen. Tokens only, so dark follows.
+ */
+
+/* ── code blocks ── */
+.hx-md .hx-code { margin: 0.7em 0; border: 1px solid var(--hx-line); border-radius: 8px; background: var(--hx-bg-sunk); overflow: hidden; }
+.hx-md .hx-code pre { margin: 0; border-radius: 0; background: transparent; padding: 10px 12px; }
+.hx-md .hx-code-bar { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--hx-line); font-size: 11.5px; color: var(--hx-fg-faint); }
+.hx-md .hx-code-bar::before { content: attr(data-lang); font-family: var(--hx-mono); letter-spacing: 0.02em; }
+.hx-md .hx-code-copy { margin-left: auto; font: inherit; font-size: 11.5px; border: 0; background: none; color: var(--hx-fg-faint); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+.hx-md .hx-code-copy::before { content: attr(data-label); }
+.hx-md .hx-code-copy[data-done]::before { content: attr(data-label-done); }
+.hx-md .hx-code-copy:hover { background: var(--hx-bg); color: var(--hx-fg); }
+.hx-md .hx-code-copy[data-done] { color: var(--hx-ok); }
+.hx-md .hx-code-copy:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 1px; }
+.hx-md .hx-code pre code { display: block; font-size: 12.5px; line-height: 1.6; white-space: pre; }
+.hx-md .hljs-comment, .hx-md .hljs-quote { color: var(--hx-fg-faint); font-style: italic; }
+.hx-md .hljs-keyword, .hx-md .hljs-selector-tag, .hx-md .hljs-doctag, .hx-md .hljs-meta .hljs-keyword { color: var(--hx-accent); }
+.hx-md .hljs-string, .hx-md .hljs-regexp, .hx-md .hljs-addition, .hx-md .hljs-meta .hljs-string { color: var(--hx-ok); }
+.hx-md .hljs-number, .hx-md .hljs-literal, .hx-md .hljs-symbol, .hx-md .hljs-bullet { color: var(--hx-warn); }
+.hx-md .hljs-title, .hx-md .hljs-section, .hx-md .hljs-built_in, .hx-md .hljs-type, .hx-md .hljs-class .hljs-title { color: var(--hx-fg); font-weight: 600; }
+.hx-md .hljs-attr, .hx-md .hljs-attribute, .hx-md .hljs-variable, .hx-md .hljs-property, .hx-md .hljs-name, .hx-md .hljs-selector-class, .hx-md .hljs-selector-id { color: var(--hx-accent); }
+.hx-md .hljs-meta, .hx-md .hljs-subst, .hx-md .hljs-params { color: var(--hx-fg-soft); }
+.hx-md .hljs-deletion { color: var(--hx-danger); }
+.hx-md .hljs-emphasis { font-style: italic; }
+.hx-md .hljs-strong { font-weight: 700; }
+
+/* ── tables and the rhythm between blocks ── */
+.hx-md table { margin: 0.6em 0; max-width: 100%; display: block; overflow-x: auto; }
+.hx-md th { text-align: left; background: var(--hx-bg-sunk); font-weight: 600; }
+.hx-md h1, .hx-md h2, .hx-md h3, .hx-md h4 { margin: 0.9em 0 0.4em; line-height: 1.35; }
+.hx-md blockquote { margin: 0.6em 0; }
+
+/* ── the todo list, and its dock over the composer ── */
+.hx-todo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.hx-todo-item { display: grid; grid-template-columns: 1.3em minmax(0, 1fr); gap: 6px; font-size: 13px; line-height: 1.5; color: var(--hx-fg); }
+.hx-todo-glyph { color: var(--hx-fg-faint); text-align: center; }
+.hx-todo-item[data-state="active"] .hx-todo-glyph { color: var(--hx-accent); }
+.hx-todo-item[data-state="done"] .hx-todo-glyph { color: var(--hx-ok); }
+.hx-todo-item[data-state="done"] .hx-todo-text { color: var(--hx-fg-faint); text-decoration: line-through; }
+.hx-todo-dock { margin: 0 14px 6px; padding: 6px 10px; border: 1px solid var(--hx-line); border-radius: 10px; background: var(--hx-bg-soft); }
+.hx-todo-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 2px 0; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--hx-fg-soft); cursor: pointer; text-align: left; }
+.hx-todo-head b { color: var(--hx-fg); font-weight: 600; }
+.hx-todo-now { flex: 1; min-width: 0; color: var(--hx-fg-soft); }
+.hx-todo-head .hx-cv-chev { margin-left: auto; }
+.hx-todo-head:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; border-radius: 6px; }
+.hx-todo-dock .hx-todo-list { margin-top: 4px; max-height: 30vh; overflow-y: auto; }
+@media (max-width: 560px) { .hx-todo-dock { margin: 0 10px 6px; } }
+
+/* ── a sub-agent: the card's buttons, and its tab ── */
+.hx-agent-head { flex-wrap: wrap; }
+.hx-agent-lines.unfolded { max-height: 50vh; overflow-y: auto; }
+.hx-subagent { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.hx-subagent-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--hx-line); font-size: 13px; }
+.hx-subagent .hx-chat { flex: 1; min-height: 0; }
+
+/* ── rows far from the screen are not laid out (a long session opens as fast as a short one) ── */
+.hx-msgs > .hx-blk, .hx-cli > .hx-blk { content-visibility: auto; contain-intrinsic-size: auto 72px; }

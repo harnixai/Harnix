@@ -15,7 +15,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@harnix/core": "workspace:*"
+    "@harnix/core": "workspace:*",
+    "highlight.js": "11.11.1"
   },
   "peerDependencies": {
     "react": "^19.0.0"

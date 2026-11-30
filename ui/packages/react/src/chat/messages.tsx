@@ -15,14 +15,17 @@
  * 可测性：消息正文是 data-testid=conv-message（只含正文，不含头像、名字、时间、按钮）。
  */
 
-import { memo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { Rating } from "@harnix/core/protocol";
 import { useStrings } from "../context";
 import { useDisplay } from "../display";
 import { useOptionalHost } from "../host";
+import { ensureHighlighter, highlighterVersion, subscribeHighlighter } from "../highlight";
+import { t, useT } from "../i18n/index";
 import { markdown } from "../markdown";
+import { codeLabels } from "./code";
 import type { BlockOf, ToolStatus } from "@harnix/core/state";
-import { ToolDetails, toolDuration, useToolState } from "../components/blocks";
+import { ToolDetails, toolDuration, useToolFact, useToolState } from "../components/blocks";
 import { chipifyHtml, clockTime, editOf, numberedDiff, splitIds, toolArgs, toolDisplayName, toolSummary, unifiedDiffRows, type DiffRow } from "./format";
 import { FeedbackButtons, FeedbackDialog, type AnswerFeedback } from "./feedback";
 import { Icon } from "./icons";
@@ -146,11 +149,28 @@ export function QueuedBubble({
 
 /* ── 助手的话 ─────────────────────────────────────────────────────── */
 
+/**
+ * The HTML of a reply. Code in a language the highlighter knows starts loading it (once), and the
+ * reply is drawn again when it is here; until then the code is plain.
+ */
 function useMessageHtml(text: string): string {
   const { ids, untrusted } = useChat();
+  useT();
+  const ready = useSyncExternalStore(subscribeHighlighter, highlighterVersion);
+  const wants = /^\s*```\s*\w/m.test(text);
+  useEffect(() => {
+    if (wants) ensureHighlighter();
+  }, [wants]);
   const canOpen = ids?.canOpen;
   const onOpen = Boolean(ids?.onOpen);
-  return chipifyHtml(markdown(text, { untrusted }), ids?.pattern, (id) => onOpen && (canOpen ? canOpen(id) : true));
+  const pattern = ids?.pattern;
+  const labels = codeLabels();
+  // The ids' callbacks are read at draw time; what changes the HTML is the text, the highlighter, the language and the pattern.
+  return useMemo(
+    () => chipifyHtml(markdown(text, { untrusted, ...labels }), pattern, (id) => onOpen && (canOpen ? canOpen(id) : true)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [text, untrusted, pattern, onOpen, canOpen, ready, labels.copyLabel],
+  );
 }
 
 export function CopyButton({ text }: { text: string }) {
@@ -175,10 +195,23 @@ export function CopyButton({ text }: { text: string }) {
 }
 
 /**
- * 一组发言下面的"复制"、赞与踩、"重新生成"（原型 .cv-act；重新生成要后端，画成不可用）。
+ * 一组发言下面的"复制"、赞与踩、"重新生成"（原型 .cv-act；重新生成只在最后一组、做得了的时候有）。
  * 给了 `feedback`（这一轮已经结束）才有赞与踩；点了在这一行下面开反馈的对话框。给过反馈的一行一直显示。
  */
-export function MessageActions({ text, feedback, copy = true }: { text: string; feedback?: AnswerFeedback; copy?: boolean }) {
+export function MessageActions({
+  text,
+  feedback,
+  copy = true,
+  onRetry,
+  retrying,
+}: {
+  text: string;
+  feedback?: AnswerFeedback;
+  copy?: boolean;
+  /** Given: "regenerate" is a button that calls it; not given: there is no such button. */
+  onRetry?: () => void;
+  retrying?: boolean;
+}) {
   const strings = useStrings();
   const [open, setOpen] = useState<Rating | null>(null);
   const row = useRef<HTMLDivElement>(null);
@@ -193,8 +226,8 @@ export function MessageActions({ text, feedback, copy = true }: { text: string; 
       >
         {copy ? <CopyButton text={text} /> : null}
         {feedback ? <FeedbackButtons feedback={feedback} open={open} onOpen={(rating) => setOpen((was) => (was === rating ? null : rating))} /> : null}
-        {copy ? (
-          <button type="button" data-testid="conv-retry" disabled title={strings.retry} aria-label={strings.retry}>
+        {copy && onRetry ? (
+          <button type="button" data-testid="conv-retry" disabled={retrying} title={t("chat.retryHint")} aria-label={strings.retry} onClick={onRetry}>
             <Icon.retry />
           </button>
         ) : null}
@@ -427,6 +460,7 @@ export const TranscriptToolRow = memo(function TranscriptToolRow({ block }: { bl
     wroteLines: strings.wroteLines,
     results: strings.results,
   });
+  const fact = useToolFact(block);
   return (
     <div
       className="hx-blk hx-cc-row hx-cc-tool"
@@ -450,7 +484,7 @@ export const TranscriptToolRow = memo(function TranscriptToolRow({ block }: { bl
             {toolDisplayName(block.name, toolNames)}
           </b>
           <span className="hx-cc-arg">({toolArgs(block.input)})</span>
-          <span className="hx-cc-dur hx-num">{block.status === "running" ? "" : toolDuration(block)}</span>
+          <span className="hx-cc-dur hx-num">{block.status === "running" ? "" : [toolDuration(block), fact && fact !== summary ? fact : ""].filter(Boolean).join(" · ")}</span>
         </div>
         <div className="hx-cc-out" data-testid="conv-tool-summary">
           <span className="hx-cc-l">⎿</span>

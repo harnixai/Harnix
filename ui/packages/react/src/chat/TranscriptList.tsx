@@ -11,6 +11,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardE
 import { useStrings } from "../context";
 import { Agent, ContextRow, ImageBlock } from "../components/blocks";
 import type { Block } from "@harnix/core/state";
+import { copyFromCode } from "./code";
 import { TOOL_NAMES } from "./format";
 import { SystemLine, ThinkRow, TranscriptText, TranscriptToolRow, Typing, UserBubble } from "./messages";
 import { ChatContext, type ChatContextValue, type ChatIds, type ChatRenderers, type ChatTrust } from "./types";
@@ -85,6 +86,7 @@ export function TranscriptList(props: TranscriptListProps) {
     return true;
   };
   const onClick = (e: MouseEvent) => {
+    if (copyFromCode(e.target)) return;
     if (openChip(e.target)) {
       e.preventDefault();
       e.stopPropagation();
