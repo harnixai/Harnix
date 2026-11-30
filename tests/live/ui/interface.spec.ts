@@ -366,6 +366,13 @@ test("in Chinese the flows have no string left untranslated or showing its key",
   await openSettings(page);
   await page.getByTestId("settings-language").selectOption("zh-CN");
   await page.keyboard.press("Escape");
+  // With the flow space's advanced features on (a preference of this browser, off by default), so
+  // their strings (添加, 像这样, the hooks) are read too; the page follows the storage event.
+  await page.evaluate(() => {
+    const key = "harnix.pref.flow.advanced";
+    localStorage.setItem(key, "true");
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
   await toFlows(page);
   await expect(page.locator('[data-testid="space-entry"][data-space="flow"]')).toHaveAttribute("title", /流程/);
   await expect(page.locator('#details [role="tab"][data-tab="flow.flows"]')).toHaveText("流程");
