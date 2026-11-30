@@ -30,6 +30,10 @@ pub(super) const MAX_DESCRIPTION: usize = 8192;
 /// (`HostToolDecl::MAX_TIMEOUT` in `agix/crates/core/src/interface/host_call.rs`). A
 /// native tool has no timeout of its own, and a package's has its call's.
 pub(super) const HOST_TOOL_TIMEOUT_MS: u64 = 600_000;
+/// The shortest a declared tool may ask for (`HostToolDecl::MIN_TIMEOUT`, same file). A tool's own
+/// time is held to `HOST_TOOL_MIN_TIMEOUT_MS..=HOST_TOOL_TIMEOUT_MS`: Agix refuses the whole
+/// `daemon.setHostTools` (and a session's `host_tools` option) for one outside it.
+pub(super) const HOST_TOOL_MIN_TIMEOUT_MS: u64 = 1_000;
 /// How long the engine waits for a registered hook: its longest (`timeout_ms` of `hook_call` in
 /// `agix/docs/daemon_rpc_protocol.md`, at most 30000). A package's hook is a call to
 /// another process.

@@ -569,11 +569,16 @@ fn a_declared_tool_carries_its_doc_cut_at_a_character() {
 }
 
 #[test]
-fn a_declared_tool_waits_as_long_as_it_says() {
+fn a_declared_tool_waits_as_long_as_it_says_within_what_agix_takes() {
     let plain = ToolSpec::new("t", "d", json!({"type": "object"}));
     assert_eq!(host_tool_decl(&plain)["timeout_ms"], 600_000);
-    let slow = plain.timeout(std::time::Duration::from_secs(1830));
-    assert_eq!(host_tool_decl(&slow)["timeout_ms"], 1_830_000);
+    let short = plain.clone().timeout(std::time::Duration::from_secs(90));
+    assert_eq!(host_tool_decl(&short)["timeout_ms"], 90_000);
+    // Agix refuses every declared tool for one outside 1000..=600000: held to it instead.
+    let slow = plain.clone().timeout(std::time::Duration::from_secs(1830));
+    assert_eq!(host_tool_decl(&slow)["timeout_ms"], 600_000);
+    let instant = plain.timeout(std::time::Duration::from_millis(10));
+    assert_eq!(host_tool_decl(&instant)["timeout_ms"], 1_000);
 }
 
 #[test]

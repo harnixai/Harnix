@@ -160,7 +160,10 @@ pub(crate) fn host_tool_decl(spec: &ToolSpec) -> Value {
         "read_only": spec.is_read_only(),
         "destructive": spec.is_destructive(),
         "concurrency_safe": spec.is_concurrency_safe(),
-        "timeout_ms": spec.call_timeout().map_or(HOST_TOOL_TIMEOUT_MS, |t| u64::try_from(t.as_millis()).unwrap_or(u64::MAX)),
+        "timeout_ms": spec
+            .call_timeout()
+            .map_or(HOST_TOOL_TIMEOUT_MS, |t| u64::try_from(t.as_millis()).unwrap_or(u64::MAX))
+            .clamp(HOST_TOOL_MIN_TIMEOUT_MS, HOST_TOOL_TIMEOUT_MS),
         "subagents": true,
     })
 }
