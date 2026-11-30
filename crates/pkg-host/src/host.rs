@@ -562,6 +562,12 @@ impl Host {
             tools: booted.tools.clone(),
         };
         let bridge = running.bridge.clone();
+        // Handed to the engine before it reports running: a session built in between would keep
+        // a tool set without them.
+        if let Err(e) = self.agent.expose_tools(offer).await {
+            self.undo_boot(meta, id, &start.parts, &running).await;
+            return Err(e);
+        }
         write(&self.running).insert(id.clone(), running);
         if manifest.events.wants_turns() {
             // Told of its own spaces' turns, as the manifest asked: a notification, so a package
@@ -572,9 +578,6 @@ impl Host {
                 tracing::warn!(package = %id, error = %e, "its turn events are not watched");
             }
         }
-        if let Err(e) = self.agent.expose_tools(offer).await {
-            tracing::warn!(package = %id, error = %e.message, "its tools were not offered");
-        }
         tracing::info!(package = %id, tools = booted.tools.len(), "application started");
         Ok(Started {
             package: id.clone(),
@@ -583,6 +586,19 @@ impl Host {
             tools: booted.tools,
             events,
         })
+    }
+
+    /// Take back a package that booted but whose tools the engine would not take: it never ran.
+    async fn undo_boot(&self, meta: &CallMeta, id: &str, parts: &Value, running: &Running) {
+        running.watch.cancel();
+        if self.kernel.withdraw(meta.child(id, false), id.to_string()).await.is_err() {
+            tracing::debug!(package = %id, "a registration was not taken back");
+        }
+        lock(&self.bridges).remove(id);
+        if let Some(vm) = &running.vm {
+            vm.stop().await;
+        }
+        placement::switch(self.agent.as_ref(), id, parts, false).await.ok();
     }
 
     fn status_of(&self, id: &str) -> Value {

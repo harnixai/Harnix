@@ -350,3 +350,26 @@ async fn the_generation_moves_with_what_its_status_says() {
     rig.control.stop(CallMeta::default(), Stop { package: ID.into(), parts }).await.unwrap();
     assert!(rig.host.generation() > tooled, "a stop");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tools_are_handed_over_before_the_package_reports_running() {
+    // A session built while it reports `running` must already find its tools in the engine.
+    let rig = Rig::new(|_| {});
+    rig.install(|m| m).await;
+    let at_offer = lock(&rig.platform.state_at_offer).clone();
+    assert_eq!(at_offer, ["stopped"], "its tools were handed over after it was running: {at_offer:?}");
+    assert_eq!(rig.status().await["state"], json!("running"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tools_that_cannot_be_handed_over_fail_the_start() {
+    let rig = Rig::new(|_| {});
+    rig.platform.fail_offer.store(true, std::sync::atomic::Ordering::SeqCst);
+    let version = rig.unpack(|m| m);
+    let start = rig.start_of(&version, json!({}));
+    let err = rig.control.start(CallMeta::default(), start).await.unwrap_err();
+    assert!(err.message.contains("engine refused"), "{}", err.message);
+    let status = rig.status().await;
+    assert_eq!(status["state"], json!("failed"), "{status}");
+    assert!(!rig.platform.said("withdraw").is_empty() || !rig.platform.said("switch_agent example-showcase off").is_empty());
+}

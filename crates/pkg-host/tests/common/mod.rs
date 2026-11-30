@@ -49,6 +49,10 @@ pub struct FakePlatform {
     pub published: Mutex<Vec<(String, Value)>>,
     pub progress: Mutex<Vec<String>>,
     pub offers: Mutex<Vec<Offer>>,
+    /// What the host reported of the package at the moment its tools were handed over.
+    pub state_at_offer: Mutex<Vec<String>>,
+    /// When set, handing the tools over fails.
+    pub fail_offer: std::sync::atomic::AtomicBool,
     /// The host, as the kernel reaches it: across the loopback too.
     pub control: OnceLock<Arc<dyn Control>>,
     /// When set, a call the package makes that its `calls` lists is answered by this method of
@@ -214,6 +218,13 @@ impl Agent for FakePlatform {
     }
     async fn expose_tools(&self, offer: Offer) -> Result<(), RpcError> {
         self.say(format!("expose_tools {}", offer.tools.len()));
+        if let Some(control) = self.control.get() {
+            let status = control.status(CallMeta::default(), offer.package.clone()).await?;
+            lock(&self.state_at_offer).push(status["state"].as_str().unwrap_or("").to_string());
+        }
+        if self.fail_offer.load(std::sync::atomic::Ordering::SeqCst) && !offer.tools.is_empty() {
+            return Err(RpcError::refused("the engine refused"));
+        }
         lock(&self.offers).push(offer);
         Ok(())
     }
