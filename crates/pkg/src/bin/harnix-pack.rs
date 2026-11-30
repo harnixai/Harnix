@@ -316,10 +316,22 @@ fn build(args: &[String]) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join("build"));
     let (portable, artifact, fingerprint) = build_and_compile(dir, &out)?;
+    warn_of_carrier_differences(dir);
     println!("{}", portable.display());
     println!("{}", artifact.display());
     println!("{fingerprint}");
     Ok(())
+}
+
+/// What the package writes that is read differently in mode 2 and mode 3, on stderr: a warning,
+/// not a refusal.
+fn warn_of_carrier_differences(dir: &Path) {
+    let Ok(text) = std::fs::read_to_string(dir.join(harnix_pkg::manifest::MANIFEST)) else { return };
+    let Ok(manifest) = harnix_pkg::manifest::Manifest::parse(&text) else { return };
+    let agent = std::fs::read_to_string(dir.join("agent").join("plugin.toml")).ok();
+    for warning in harnix_pkg::portability::warnings(&manifest, &text, agent.as_deref()) {
+        eprintln!("warning: {warning}");
+    }
 }
 
 fn pack(args: &[String]) -> Result<()> {

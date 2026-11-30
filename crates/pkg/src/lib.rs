@@ -20,6 +20,7 @@ pub mod egress;
 pub mod inline;
 pub mod manifest;
 pub mod package;
+pub mod portability;
 pub mod publish;
 pub mod signature;
 pub mod store;

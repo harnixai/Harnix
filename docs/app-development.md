@@ -63,7 +63,7 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 | 自己的能力 | B | `Manifest::defines(CapabilitySpec)` | ✗ | ✗ | ext §5.2、§17.4 |
 | 自己的贡献点 | C | 后端 `r.ui().point(..)` + UI 包 `definePoint` | ✗ | ✗ | ext §22.3 |
 | HTTP 路由、入站 webhook | B | `r.route(..)`、`r.static_dir(..)` | 只有 `ui/` 的静态文件 | ✗ | ext §5.3 |
-| 定时 | B | 调 `schedule.*`（要被授予 `schedule.manage`） | ✗ | ✗（模型用引擎的 `CronCreate`） | harnix-app §9 |
+| 定时 | B | 调 `schedule.*`（要被授予 `schedule.manage`） | 只有非持久计时器（`set-timer`，进程重启即失） | ✗（模型用引擎的 `CronCreate`） | harnix-app §9 |
 | 流程包 | B | `Flow::builder().packs(..)`（内置的 xforge：feature `harnix/flow-bundles`）；项目自带 `<项目>/.harnix/flows/` | ✗ | `[x-harnix-flows] dir = ".."` | ext §23 |
 | 流程的程序、只读工具、检查、外部审批、进程、钩子的出网 | B | `FlowBuilder::programs`、`tools`、`gates`、`approvals`、`exec`、`hook_transport` | ✗ | 检查与程序步骤：`[x-harnix-flows.gates]`、`.steps` | ext §23；`crates/flow/docs/guide.zh-CN.md` |
 
@@ -298,9 +298,13 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 | 它 space 里的会话跑在哪 | 产品的实例（清单的 `instance`，缺省 `main`） | 它自己的引擎 `proc.<id>` |
 | 产品的引擎策略（`PromptGate`、工具钩子、原生工具、场景层） | **生效** | **不生效**（有意：它的 Agent 是它自己的） |
 | `install_into` 的产品实例 | 装 agent 包，会话直接用它的工具；工具到所有进程内实例 | 工具同样到所有进程内实例（过线）；`install_into` 只在安装时校验 |
-| `fs:project` | 有 | **没有**：项目在沙箱外；工具调用里没有 `/project`，披露写明 |
+| `fs:project` | 有 | **没有**：项目在沙箱外；工具调用里没有 `/project`，披露写明。依赖它的工具（如 showcase 的 `read_project`）在模式 3 读不到项目 |
 | 它自己会话的项目目录 | 产品的项目 | 只能在它的 `run/work/` 下 |
 | 它的会话内容在外壳里 | 受信内容 | 不受信内容：HTML 只当文本显示、链接变成文字、图片只许 `data:` |
+| `agent/` 的 `[[x-harnix-ui]]`、`[x-harnix-flows]` | 生效 | **不生效**：前者是进页面的模块，后者的流程目录在产品侧 |
+| `[[script]]` 的作用面 | 实例的全部会话 | 只有它自己的会话 |
+| `events` 在进程没起着时 | 每次都判（钩子在临时 Store 里跑） | 闲置收回的进程先唤醒、退避中重起的先等，30 s 内起不来这次调用就拒；包停了就不判 |
+| 工具调用的截止时间 | 组件的 `timeout_ms` | 同（两个载体共用一份实现） |
 | 崩溃、资源、文件 | 波及整个产品；虚拟机记账 | 只影响它；进程记账；沙箱（§4） |
 | 延迟 | 进程内 | 每次多一跳 |
 
