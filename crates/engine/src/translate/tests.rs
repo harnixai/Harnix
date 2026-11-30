@@ -672,6 +672,18 @@ mod seen_tests {
     }
 
     #[test]
+    fn a_built_in_skill_keeps_the_engines_descriptions_in_both_languages() {
+        let commands = json!({"commands": [
+            {"name": "simplify", "description": "reviews", "descriptions": {"en": "reviews", "zh-CN": "审查"}, "kind": "prompt", "source": "builtin"},
+            {"name": "mine", "description": "own", "kind": "prompt", "source": "user", "tier": "global"},
+        ]});
+        let out = skills_of(&json!({}), Some(&commands), None, None);
+        let said = out.skills[0].descriptions.as_ref().expect("the engine's two versions arrive");
+        assert_eq!((said["en"].as_str(), said["zh-CN"].as_str()), ("reviews", "审查"));
+        assert_eq!(out.skills[1].descriptions, None);
+    }
+
+    #[test]
     fn a_trusted_project_holds_nothing_back_and_a_session_on_disk_lists_nothing() {
         let session = json!({"project_root": "/p", "skill_dirs": [{"path": "/elsewhere"}]});
         let commands = json!({"commands": [{"name": "deploy", "kind": "prompt", "source": "project"}]});

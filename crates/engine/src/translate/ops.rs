@@ -302,6 +302,7 @@ pub(super) fn skills_of(session: &Value, commands: Option<&Value>, status: Optio
         let mut row = SkillRow {
             name: name.to_string(),
             description: command.get("description").and_then(Value::as_str).unwrap_or_default().to_string(),
+            descriptions: command.get("descriptions").and_then(|d| serde_json::from_value(d.clone()).ok()),
             tier,
             dir: None,
             user_tier: None,

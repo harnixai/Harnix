@@ -78,13 +78,11 @@ export function translate(locale: Locale, key: string, vars?: Record<string, unk
 
 /**
  * What the engine says about one of its own things (a built-in command, a bundled skill, a scene), in
- * the page's language: when `backend` is the text this page knows that thing by in either language
- * (`desc.<kind>.<id>`), the page's own; anything else — a user's or a plugin's — as the engine wrote it.
+ * the page's language: its `descriptions` (`en`, `zh-CN`) when it has them, else `description` as
+ * the engine wrote it (a user's or a plugin's).
  */
-export function localizedDescription(key: string, backend: string | undefined): string | undefined {
-  if (!backend) return backend;
-  const known = [DICTIONARIES.en[key], DICTIONARIES["zh-CN"][key]];
-  return known.includes(backend) ? t(key) : backend;
+export function localizedDescription(thing: { description?: string; descriptions?: Record<string, string> }): string | undefined {
+  return thing.descriptions?.[locale]?.trim() || thing.descriptions?.en?.trim() || thing.description || undefined;
 }
 
 export function currentLocale(): Locale {

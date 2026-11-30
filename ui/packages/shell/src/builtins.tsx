@@ -49,11 +49,11 @@ export function registerBuiltins(app: App): void {
       id: "builtin.commands",
       // The engine's commands of the instance the composer's session is on; `main`'s without one.
       async complete(query: string, ctx?: CommandContext) {
-        const commands = (await app.commandsOf(ctx?.session?.instance ?? app.defaultInstance(), ctx?.space)) as { name?: string; description?: string; source?: string }[];
+        const commands = (await app.commandsOf(ctx?.session?.instance ?? app.defaultInstance(), ctx?.space)) as { name?: string; description?: string; descriptions?: Record<string, string>; source?: string }[];
         const q = query.toLowerCase();
         return commands
           .filter((c) => typeof c.name === "string" && c.name.toLowerCase().startsWith(q))
-          .map((c) => ({ replacement: `/${c.name} `, label: `/${c.name}`, description: localizedDescription(`desc.command.${c.name}`, c.description), source: c.source }));
+          .map((c) => ({ replacement: `/${c.name} `, label: `/${c.name}`, description: localizedDescription(c), source: c.source }));
       },
     },
     OWNER,

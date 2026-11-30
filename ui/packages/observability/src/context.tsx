@@ -14,7 +14,7 @@
 
 import { useEffect, useState } from "react";
 import { errorText, type McpContext, type SessionHooks, type SessionSkills } from "@harnix/core";
-import { ContextReport, Disclosure, useT, useTabInfo, Button, type ContextReportData, type HostSessionRef as SessionKey } from "@harnix/react";
+import { ContextReport, Disclosure, localizedDescription, useT, useTabInfo, Button, type ContextReportData, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import type { EngineSession } from "./generated/observability.ts";
 import { Failure, sessionParams, type Observed } from "./shared.tsx";
@@ -219,7 +219,7 @@ export function SessionContext({ observed, session, visible = true }: { observed
                   data-testid="context-skill"
                   data-tier={skill.user_tier ?? skill.tier}
                   data-withheld={skill.withheld ? "true" : undefined}
-                  title={[skill.description, skill.dir].filter(Boolean).join("\n")}
+                  title={[localizedDescription(skill), skill.dir].filter(Boolean).join("\n")}
                 >
                   {/* A user tier's skill says which: the instance's global skills or the scene's. */}
                   <span className="kd2">{tr(`context.tier.${skill.user_tier ?? skill.tier}`)}</span>

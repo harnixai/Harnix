@@ -118,7 +118,7 @@ export function SceneStep({ host, store }: { host: HostApi; store: AppStore }) {
       }
     >
       <div className="line" data-testid="setup-scene-default" data-scene={sceneId ?? undefined}>
-        {scene?.description ? t("setup.scene.scene", { name: sceneName, description: localizedDescription(`desc.scene.${scene.scene}`, scene.description) }) : t("setup.scene.sceneBare", { name: sceneName })}
+        {scene?.description ? t("setup.scene.scene", { name: sceneName, description: localizedDescription(scene as { description?: string; descriptions?: Record<string, string> }) }) : t("setup.scene.sceneBare", { name: sceneName })}
       </div>
       <div className="line" data-testid="setup-scene-mode" data-mode={mode}>
         {t("setup.scene.mode", { mode, what: t(`setup.mode.${mode}`) })}

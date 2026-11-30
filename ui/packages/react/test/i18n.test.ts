@@ -85,24 +85,32 @@ describe("a diff's folded lines", () => {
 });
 
 describe("the engine's descriptions of its own things", () => {
-  const key = "desc.command.compact";
-  const original = DICTIONARIES.en[key]!;
+  const thing = { description: "Trigger context compaction now", descriptions: { en: "Trigger context compaction now", "zh-CN": "立即压缩上下文" } };
 
-  it("are said in the page's language when they are the built-in text, in either language", () => {
+  it("are picked by the page's language when the engine gives both", () => {
     const before = currentLocale();
     try {
       setLocale("zh-CN");
-      expect(localizedDescription(key, original)).toBe(DICTIONARIES["zh-CN"][key]);
-      expect(localizedDescription("desc.scene.harnix", DICTIONARIES["zh-CN"]["desc.scene.harnix"])).toBe(DICTIONARIES["zh-CN"]["desc.scene.harnix"]);
+      expect(localizedDescription(thing)).toBe("立即压缩上下文");
       setLocale("en");
-      expect(localizedDescription("desc.scene.harnix", DICTIONARIES["zh-CN"]["desc.scene.harnix"])).toBe(DICTIONARIES.en["desc.scene.harnix"]);
+      expect(localizedDescription(thing)).toBe("Trigger context compaction now");
     } finally {
       setLocale(before);
     }
   });
 
-  it("stay as written when someone else's text: a user's own skill of the same name", () => {
-    expect(localizedDescription(key, "my own compaction")).toBe("my own compaction");
-    expect(localizedDescription(key, undefined)).toBeUndefined();
+  it("stay as written when there is no `descriptions`: a user's own command", () => {
+    const before = currentLocale();
+    try {
+      setLocale("zh-CN");
+      expect(localizedDescription({ description: "my own compaction" })).toBe("my own compaction");
+      expect(localizedDescription({})).toBeUndefined();
+    } finally {
+      setLocale(before);
+    }
+  });
+
+  it("fall back to English for a language the engine did not say", () => {
+    expect(localizedDescription({ description: "d", descriptions: { en: "english" } })).toBe("english");
   });
 });

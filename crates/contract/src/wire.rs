@@ -1655,6 +1655,11 @@ pub enum SkillUserTier {
 pub struct SkillRow {
     pub name: String,
     pub description: String,
+    /// The engine's own words in each language (`en`, `zh-CN`), for a built-in skill; the page
+    /// picks by its language and falls back to `description`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub descriptions: Option<std::collections::BTreeMap<String, String>>,
     pub tier: SkillTier,
     /// The directory it was read from, when it can be said: a space tier's package directory, the
     /// project's `.agents/skills`, a plugin package's root, the user tier's skills directory.
