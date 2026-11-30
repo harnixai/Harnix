@@ -203,6 +203,8 @@ pub(crate) async fn install(state: &State, path: &Path, disclosed: &Disclosure, 
     };
     let started = async {
         package::extract(path, &package_dir.join(&package.version)).map_err(refused)?;
+        // What is on disk is what was signed, before anything of it runs.
+        state.admission.admit_root(&package_dir.join(&package.version), &inspected.manifest)?;
         record.digest = Some(manifest_digest(&package_dir.join(&package.version))?);
         // Before its carrier starts it: a process of its own reads them from its sandbox.
         crate::skills::sync(&package_dir, &package_dir.join(&package.version))?;

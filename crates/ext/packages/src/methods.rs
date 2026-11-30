@@ -67,6 +67,40 @@ async fn install_file(state: &State, params: Value) -> Rpc<Value> {
         ));
     }
     let _serial = state.serial.lock().await;
+    // Read once: verifying, digesting and unpacking all work on this copy, not on a path that
+    // someone else can swap in between.
+    let (staging, path) = stage_file(&state.dir, &path)?;
+    let outcome = install_staged(state, path, replace, ask, consent).await;
+    let _ = std::fs::remove_dir_all(&staging);
+    outcome
+}
+
+/// A private copy of the package file at `from`, made in one read: the staging directory and the copy.
+fn stage_file(state_dir: &std::path::Path, from: &std::path::Path) -> Result<(PathBuf, PathBuf), RpcError> {
+    let bytes = std::fs::read(from).map_err(|e| RpcError::refused(format!("{}: {e}", from.display())))?;
+    let staging = state_dir.join(STAGING).join(uuid::Uuid::new_v4().simple().to_string());
+    std::fs::create_dir_all(&staging).map_err(|e| internal(format!("{}: {e}", staging.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o700));
+    }
+    let name = from.file_name().and_then(|n| n.to_str()).unwrap_or("package.hxext");
+    let copy = staging.join(name);
+    if let Err(e) = std::fs::write(&copy, bytes) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(internal(format!("{}: {e}", copy.display())));
+    }
+    Ok((staging, copy))
+}
+
+async fn install_staged(
+    state: &State,
+    path: PathBuf,
+    replace: bool,
+    ask: bool,
+    consent: Option<&str>,
+) -> Rpc<Value> {
     let fingerprint = state.carrier.fingerprint();
     let disclosed = state.admission.disclose(&path, None, &fingerprint)?;
     if !disclosed.trust.signed() && !state.dev {
@@ -300,4 +334,23 @@ async fn uninstall(state: &State, params: Value) -> Rpc<Value> {
     lock(&state.failed).remove(&id);
     tracing::info!(package = %id, "package uninstalled");
     Ok(json!({"id": id, "uninstalled": true, "removed": removed}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_package_file_is_copied_once_and_the_copy_is_what_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.hxext");
+        std::fs::write(&source, b"verified").unwrap();
+        let (staging, copy) = stage_file(&dir.path().join("state"), &source).unwrap();
+        // The source is swapped after the copy: the copy is the file that was read.
+        std::fs::write(&source, b"swapped").unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"verified");
+        assert!(copy.starts_with(dir.path().join("state").join(STAGING)));
+        assert!(copy.starts_with(&staging));
+        assert!(stage_file(&dir.path().join("state"), &dir.path().join("none")).is_err());
+    }
 }
