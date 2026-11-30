@@ -19,13 +19,27 @@ fn main() {
         .find_map(|l| value_of(l, "version"))
         .unwrap_or_else(|| panic!("no [workspace.package] version in {}", manifest.display()));
     let discovery_text = read(&discovery);
-    let protocol = discovery_text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("pub const INSTANCE_PROTOCOL_VERSION: u32 ="))
-        .and_then(|rest| rest.trim().trim_end_matches(';').trim().parse::<u64>().ok())
-        .unwrap_or_else(|| panic!("no INSTANCE_PROTOCOL_VERSION in {}", discovery.display()));
+    let protocol = protocol_of(&discovery_text).unwrap_or_else(|| {
+        panic!(
+            "Harnix reads Agix's protocol number from `const INSTANCE_PROTOCOL_VERSION: <integer> = <number>;` in {} \
+             (the agix facade does not export it), and it is not written that way there now. \
+             Update crates/engine/build.rs for the new spelling, or have the facade export the constant and use it in embed.rs.",
+            discovery.display()
+        )
+    });
     println!("cargo:rustc-env=HARNIX_AGIX_VERSION={version}");
     println!("cargo:rustc-env=HARNIX_AGIX_PROTOCOL={protocol}");
+}
+
+/// The number in `[pub[(..)]] const INSTANCE_PROTOCOL_VERSION: <integer type> = <number>;`.
+fn protocol_of(text: &str) -> Option<u64> {
+    text.lines().find_map(|l| {
+        let l = l.trim();
+        let (head, rest) = l.split_once('=')?;
+        let named = head.trim_end().rsplit_once(':').map(|(name, _)| name.trim_end())?;
+        named.ends_with("const INSTANCE_PROTOCOL_VERSION").then_some(())?;
+        rest.trim().trim_end_matches(';').trim().parse::<u64>().ok()
+    })
 }
 
 fn read(path: &Path) -> String {

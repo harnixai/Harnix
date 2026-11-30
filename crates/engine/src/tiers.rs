@@ -417,6 +417,10 @@ const SERVERS_RECORD: &str = ".harnix-servers.json";
 /// to `keys`. The engine ignores an old key (and says so in `daemon.doctor`), so without this the
 /// settings page's choices would be lost on upgrade. Once per file: a file with no old key is not
 /// touched. What was moved is returned as `file: old → new`, for the log.
+///
+/// Delete it (with `SERVERS_RECORD` and `move_old_keys`) once Harnix stops supporting an upgrade
+/// from a data root written by 0.4.3 or before (`docs/migrations/0.4.4.md`): nothing else reads
+/// the old keys.
 pub fn migrate(data_root: &Path, keys: Option<&ProviderKeys>) -> std::io::Result<Vec<String>> {
     let mut tiers = vec![data_root.to_path_buf()];
     if let Ok(scenes) = std::fs::read_dir(data_root.join("scenes")) {
