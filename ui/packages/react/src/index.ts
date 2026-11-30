@@ -91,6 +91,7 @@ export {
   type LayerSpec,
   type UseLayer,
 } from "./layers";
+export * from "./primitives/index";
 export { MenuBox, type MenuBoxProps } from "./menu";
 export { ModelSetupNote, SetupStep, dismissSetupStep, resetSetupSteps, setupStepDismissed, setupStepState, useSetupStep, type SetupStepState } from "./setup";
 export {

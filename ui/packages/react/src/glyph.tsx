@@ -19,6 +19,7 @@ export const GLYPHS: Record<string, string> = {
   panel: wrap(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`),
   list: wrap(`<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>`),
   details: wrap(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>`),
+  pin: wrap(`<path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 15v6"/>`),
   close: wrap(`<path d="M6 6l12 12M18 6L6 18"/>`),
   maximize: wrap(`<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>`),
   restore: wrap(`<path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/>`),

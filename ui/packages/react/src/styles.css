@@ -5,6 +5,8 @@
 
 /* The variables are in tokens.css, with the rest of the theme. */
 
+@import "./primitives/primitives.css";
+
 .hx-truncate {
   overflow: hidden;
   text-overflow: ellipsis;
