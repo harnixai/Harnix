@@ -47,6 +47,7 @@ const HEADER = `# Bilingual-pair consistency record: the git blob hash of each s
 const PAIRS = [
   ["README.md", "docs/README.zh-CN.md"],
   ["user-guide/README.md", "user-guide/README.zh-CN.md"],
+  ["docs/harnix-ext.en.md", "docs/harnix-ext.md"],
   ["templates/desktop/README.en.md", "templates/desktop/README.md"],
   ["examples/xforge/README.en.md", "examples/xforge/README.md"],
   ["docs/app-development.en.md", "docs/app-development.md"],
@@ -80,6 +81,8 @@ const links = {
   "docs/README.zh-CN.md": "(../README.md)",
   "user-guide/README.md": "(README.zh-CN.md)",
   "user-guide/README.zh-CN.md": "(README.md)",
+  "docs/harnix-ext.en.md": "(harnix-ext.md)",
+  "docs/harnix-ext.md": "(harnix-ext.en.md)",
   "templates/desktop/README.en.md": "(README.md)",
   "templates/desktop/README.md": "(README.en.md)",
   "examples/xforge/README.en.md": "(README.md)",

@@ -1,5 +1,7 @@
 # Harnix 原生扩展：用 Rust 在 Harnix 上做应用
 
+[English](harnix-ext.en.md)（指南部分 §1–§14）
+
 > 读者：在 Harnix 上做产品的人（Helm、IPDrun、Grabix，以及以后的应用）。
 >
 > 这是**原生扩展**的文档：用 Rust 写扩展，把 Harnix 装配成一个产品。原生扩展是模式 1（纯 Rust 应用）的全部，
