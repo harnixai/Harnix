@@ -278,4 +278,49 @@ describe("what hello says", () => {
       ["home.card", null],
     ]);
   });
+
+  it("creates a session only when the manifest lists it, tagged with the package, with only the listed options", async () => {
+    const f = bridgeFor(decl("space"));
+    f.load();
+    const frame = framePort(f.handed[0]!.port);
+    await frame.ask("hello");
+    const refused = await frame.ask("harnix.session.create", { options: { model: "m" } });
+    expect(refused.error?.code).toBe("refused");
+    expect(client.calls.map((c) => c.method)).not.toContain("harnix.session.create");
+
+    const listed: PackageInterface = { ...IFACE, calls: ["harnix.session.create"] };
+    const g = bridgeFor(decl("space"), listed);
+    g.load();
+    const ok = framePort(g.handed[0]!.port);
+    await ok.ask("hello");
+    await ok.ask("harnix.session.create", {
+      scene: "code",
+      options: { model: "m", settings: { permissions: { mode: "bypassPermissions" }, model: { effort: "high", x: 1 } }, recorder: { name: "r" } },
+    });
+    const call = client.calls.find((c) => c.method === "harnix.session.create")!;
+    expect(call.params.$ext).toBe("acme.notes");
+    expect(call.params.scene).toBe("code");
+    expect(call.params.options).toEqual({ model: "m", settings: { model: { effort: "high" } } });
+  });
+
+  it("acts on a synthesized key only if it is the shell's or the package's own", async () => {
+    app.registry.register("shortcut", { id: "other.go", title: () => "go", keys: "Alt+J", run: () => undefined }, "acme.other");
+    app.registry.register("shortcut", { id: "acme.notes.go", title: () => "go", keys: "Alt+N", run: () => undefined }, "acme.notes");
+    const seen: string[] = [];
+    const listen = (e: KeyboardEvent) => seen.push(e.code);
+    window.addEventListener("keydown", listen);
+    try {
+      const f = bridgeFor(decl("space"));
+      f.load();
+      const frame = framePort(f.handed[0]!.port);
+      await frame.ask("hello");
+      const press = (code: string) => frame.event("key", { key: code.slice(-1).toLowerCase(), code, meta: false, ctrl: false, shift: false, alt: true });
+      press("KeyJ");
+      press("KeyN");
+      await settle();
+      expect(seen).toEqual(["KeyN"]);
+    } finally {
+      window.removeEventListener("keydown", listen);
+    }
+  });
 });

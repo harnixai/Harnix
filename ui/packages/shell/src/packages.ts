@@ -83,7 +83,7 @@ export async function followModules(app: App, view: UiView): Promise<void> {
     if (mine.has(module)) continue;
     mine.set(module, owner);
     try {
-      const imported = (await import(/* @vite-ignore */ app.credentialed(module))) as { register?: (r: Registry, host: HostApi) => unknown };
+      const imported = (await import(/* @vite-ignore */ moduleUrl(app, module))) as { register?: (r: Registry, host: HostApi) => unknown };
       if (typeof imported.register !== "function") throw new Error(t("contrib.noRegister"));
       const register = imported.register;
       app.registry.activate(owner, () => register(signed(app.registry, owner), hostFor(app, owner)));
@@ -91,4 +91,10 @@ export async function followModules(app: App, view: UiView): Promise<void> {
       app.registry.note({ point: entries.find((x) => x.module === module)?.point ?? "module", owner, id: module, reason: e instanceof Error ? e.message : String(e) });
     }
   }
+}
+
+/** A package's own files (`/ext/<id>/ui/`) are served without a credential, so the token stays off
+ *  their address (`import.meta.url`, logs); the plugins' route wants one. */
+export function moduleUrl(app: App, module: string): string {
+  return module.startsWith("/ext/plugins/ui/") ? app.credentialed(module) : module;
 }

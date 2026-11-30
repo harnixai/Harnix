@@ -25,7 +25,7 @@ use crate::registry::Loaded;
 /// page's `frame-src 'self'` keeps it to this origin, and the shell empties a frame that does.
 pub const FRAME_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
      img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; frame-src 'none'; \
-     form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+     form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-forms";
 
 /// What the route needs of a carrier: which packages run.
 pub trait Hosted: Send + Sync + 'static {
@@ -92,5 +92,19 @@ fn content_type(file: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FRAME_CSP;
+
+    /// The CSP's sandbox is the frame's own attribute (`ui/packages/shell/src/surfaces/frame.tsx`): a page
+    /// opened on its own gets the same opaque origin, never the shell's.
+    #[test]
+    fn the_policy_sandboxes_the_page_as_the_frame_is() {
+        let sandbox = FRAME_CSP.split(';').map(str::trim).find(|d| d.starts_with("sandbox")).expect("a sandbox directive");
+        let tokens: Vec<&str> = sandbox.split_whitespace().skip(1).collect();
+        assert_eq!(tokens, ["allow-scripts", "allow-forms"]);
     }
 }

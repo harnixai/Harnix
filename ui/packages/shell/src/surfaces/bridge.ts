@@ -114,6 +114,18 @@ class Invalid extends Error {}
 
 class Unknown extends Error {}
 
+/** What a frame may set on a session it creates: its model and reasoning effort; never permissions. */
+function sessionOptions(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (typeof o.model === "string") out.model = o.model.slice(0, 200);
+  const settings = o.settings as Record<string, unknown> | undefined;
+  const model = settings && typeof settings === "object" ? (settings.model as Record<string, unknown> | undefined) : undefined;
+  if (model && typeof model === "object" && typeof model.effort === "string") out.settings = { model: { effort: model.effort.slice(0, 40) } };
+  return out;
+}
+
 export class FrameBridge {
   private port: MessagePort | null = null;
   private loads = 0;
@@ -343,9 +355,12 @@ export class FrameBridge {
         const space = this.host.space;
         const backend = this.spaceSessions;
         if (!space || !backend) this.refuse("harnix.session.create", t("surface.why.noSpace"));
-        const spec: Record<string, unknown> = { space: backend };
+        // As `call`: listed in the manifest, and tagged so the server narrows it to the package.
+        if (!admits(iface.id, iface.calls, "harnix.session.create", false)) this.refuse("harnix.session.create", t("surface.why.notListed"));
+        const spec: Record<string, unknown> = { space: backend, $ext: iface.id };
         if (typeof p.scene === "string") spec.scene = p.scene;
-        if (p.options && typeof p.options === "object") spec.options = p.options;
+        const options = sessionOptions(p.options);
+        if (options) spec.options = options;
         const created = await app.call<{ session_id: string; instance?: string }>("harnix.session.create", spec);
         const ref = { instance: created.instance ?? MAIN_INSTANCE, sessionId: created.session_id };
         await app.refreshSessions();
@@ -467,7 +482,12 @@ export class FrameBridge {
    */
   private key(press: KeyPress): void {
     const which = shellKey(press);
-    if (which === "escape" ? !inDialog(this.host.decl.point) : !which && !this.host.app.shortcuts.globalKeys().includes(pressChord(press))) return;
+    const chord = pressChord(press);
+    // Only the shell's own and this package's shortcuts: a key another package declared is not
+    // one this frame can press for it.
+    const shortcuts = this.host.app.shortcuts;
+    if (shortcuts.globalKeys().includes(chord) && !shortcuts.globalKeys(this.mayPress).includes(chord)) return;
+    if (which === "escape" ? !inDialog(this.host.decl.point) : !which && !shortcuts.globalKeys(this.mayPress).includes(chord)) return;
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: press.key, code: press.code, metaKey: press.meta, ctrlKey: press.ctrl, shiftKey: press.shift, altKey: press.alt, bubbles: true, cancelable: true }),
     );
@@ -498,8 +518,10 @@ export class FrameBridge {
     this.lastEnv = JSON.stringify(this.env());
   }
 
+  private readonly mayPress = (owner: string): boolean => owner === "builtin" || owner === this.host.iface.id;
+
   private env(): Environment {
-    return { ...shellEnvironment(), visible: this.local.visible && document.visibilityState === "visible", modal: this.local.modal, keys: this.host.app.shortcuts.globalKeys() };
+    return { ...shellEnvironment(), visible: this.local.visible && document.visibilityState === "visible", modal: this.local.modal, keys: this.host.app.shortcuts.globalKeys(this.mayPress) };
   }
 
   private pushEnv(): void {

@@ -266,6 +266,12 @@ fn publish(cx: &ExtensionContext, served: &Served, contributions: Vec<packages::
     );
 }
 
+/// The policy a package's file is served with, the one a frame's page gets (`harnix-carrier-shared`'s
+/// `FRAME_CSP`): a page opened on its own is an opaque origin without network, never the shell's.
+const UI_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; frame-src 'none'; \
+     form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-forms";
+
 /// A package's `ui/` directory, read-only: a `GET` of a file in it, never a listing, never a path
 /// that leaves it.
 struct PackageFiles {
@@ -294,6 +300,8 @@ impl RouteHandler for PackageFiles {
         match tokio::fs::read(&file_path).await {
             Ok(bytes) => Response::builder()
                 .header("content-type", content_type(file))
+                .header("content-security-policy", UI_CSP)
+                .header("x-content-type-options", "nosniff")
                 .body(full(bytes))
                 .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR, "not served")),
             Err(_) => status(StatusCode::NOT_FOUND, "not found"),
@@ -333,6 +341,14 @@ fn content_type(path: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Same policy as the frames' files get; the sandbox has no `allow-same-origin`.
+    #[test]
+    fn served_files_carry_the_frame_policy() {
+        assert!(UI_CSP.contains("sandbox allow-scripts allow-forms"));
+        assert!(!UI_CSP.contains("allow-same-origin"));
+        assert!(UI_CSP.contains("connect-src 'none'"));
+    }
 
     /// The request's part names a file inside the package's `ui/` and nowhere else: not an
     /// absolute path, not a parent, not a link out.

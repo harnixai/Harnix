@@ -74,7 +74,7 @@ export function InlineCard({ app, owner, decl, entry }: { app: App; owner: Runti
           ))}
         </dl>
       ) : null}
-      {decl.body ? <div className="hx-md package-card-body" data-testid="package-card-body" dangerouslySetInnerHTML={{ __html: markdown(say(decl.body, scope)) }} /> : null}
+      {decl.body ? <div className="hx-md package-card-body" data-testid="package-card-body" dangerouslySetInnerHTML={{ __html: markdown(say(decl.body, scope), { untrusted: true }) }} /> : null}
       {buttons.length ? (
         <div className="actions">
           {buttons.map((button, i) => (

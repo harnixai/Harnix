@@ -158,9 +158,9 @@ export class Shortcuts {
 
   /** The keys the page takes wherever the focus is: what a frame hands to the shell
    *  (`Environment.keys`), as `chordId`s. */
-  globalKeys(): string[] {
+  globalKeys(owners?: (owner: string) => boolean): string[] {
     return this.bindings()
-      .filter((b) => b.scope === "global" && b.chord && this.enabled(b.command))
+      .filter((b) => b.scope === "global" && b.chord && (!owners || owners(b.command.owner)) && this.enabled(b.command))
       .map((b) => chordId(b.chord!));
   }
 
