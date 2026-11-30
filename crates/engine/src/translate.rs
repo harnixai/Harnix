@@ -1757,7 +1757,7 @@ mod tests {
         let probe = layer(
             SceneLayer::new("probe", SceneBase::builtin("harnix"))
                 .prompt(PromptText::plain("one"))
-                .prompt(PromptText::cached("two"))
+                .prompt(PromptText::plain("two"))
                 .prompts_from("harnix:probe")
                 .tool(tool.clone())
                 .auto_name(false),
