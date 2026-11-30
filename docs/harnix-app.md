@@ -302,8 +302,8 @@ r.register("harnix-app.project.items", {
 - **左栏顶上的「新会话」**（⌘K）：不建会话，只打开新对话的空页。前台是 `center: "hidden"` 的 space（首页）或嵌在别的
   space 里的 space 时，先换到第一个能对话的 space。⌘\ 收起左栏，⌘/ 聚焦输入框。
 - **快捷键**：上面三个是外壳自己的命令（`shell.session.new`、`shell.sidebar.toggle`、`shell.composer.focus`），缺省键在 Mac 上是
-  ⌘K、⌘\、⌘/，别的平台是 Ctrl+K、Ctrl+\、Ctrl+/；「打开或关闭右栏」（`shell.details.toggle`）与「打开设置」（`shell.settings.open`）
-  缺省没有键；对话里 ⌥↑ / ⌥↓（别的平台 Alt+↑ / Alt+↓）跳到上一轮、下一轮（`chat.turn.previous`、`chat.turn.next`，§4.2）。UI 包可以加自己的命令（贡献点 `shortcut`，[Harnix 扩展](harnix-ext.md) §22.8）。设置的「快捷键」一节列出全部命令（名字、谁的、
+  ⌘K、⌘\、⌘/，别的平台是 Ctrl+K、Ctrl+\、Ctrl+/；「打开设置」（`shell.settings.open`）缺省 ⌘,（别的平台 Ctrl+,），
+  「打开或关闭右栏」（`shell.details.toggle`）缺省没有键；对话里 ⌥↑ / ⌥↓（别的平台 Alt+↑ / Alt+↓）跳到上一轮、下一轮（`chat.turn.previous`、`chat.turn.next`，§4.2）。UI 包可以加自己的命令（贡献点 `shortcut`，[Harnix 扩展](harnix-ext.md) §22.8）。设置的「快捷键」一节列出全部命令（名字、谁的、
   现在的键）：点键位、按下新组合就录下（Esc 放弃）；要带 Ctrl、⌘ 或 ⌥（功能键除外），复制、粘贴、撤销与浏览器自己的窗口、标签键不收；
   和别的命令同键时提示「已被『…』占用」、不改；可以逐条或全部恢复缺省。改过的键只存在这个浏览器里（`localStorage` 的
   `harnix.shortcuts.<命令>`），别的标签页跟着变。一个键按下时，焦点在输入框或右栏里的命令先于全局的；对话框开着时都不生效；
@@ -638,6 +638,10 @@ provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）�
 
 设置页的字段分两处存放，同一种写法（`harnix-ext.md` §22 的字段声明）：引擎的设置在后端 `settings` 扩展的字段表里，
 这个浏览器自己的偏好在外壳的 `settings.tsx`，存在 `localStorage`，不进引擎。
+
+**导航**：左边的节分三组——个人偏好（通用、快捷键、隐私、设备）、引擎与模型（引擎、场景、模型与凭据、按任务选模型、权限、沙箱、网络、高级）、
+扩展与诊断（MCP、扩展、扩展自己注册的节、诊断、关于）；上面一个搜索框，按节名过滤。⌘,（Ctrl+,）打开设置，焦点落在打开的那一节；
+面板只有标题旁的一个关闭键。
 
 **通用与显示**（外壳的「通用」节，浏览器本地，立即生效）：
 

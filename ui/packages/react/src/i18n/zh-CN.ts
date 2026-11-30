@@ -217,6 +217,11 @@ const zhCN: Record<string, string> = {
 
   // ── 设置 ─────────────────────────────────────────────────────────────
   "settings.title": "设置",
+  "settings.search": "搜索设置",
+  "settings.search.none": "没有匹配的设置节。",
+  "settings.group.personal": "个人偏好",
+  "settings.group.engine": "引擎与模型",
+  "settings.group.extensions": "扩展与诊断",
   "settings.engineDefaults": "引擎设置",
   "settings.tier": "写入层",
   "settings.tier.global": "全局",

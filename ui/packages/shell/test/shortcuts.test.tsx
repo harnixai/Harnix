@@ -180,12 +180,12 @@ describe("a frame's keys", () => {
     app.registry.register("shortcut", command("pkg.composer", { keys: "Alt+ArrowUp", scope: "composer" }), "pkg");
     const keys = app.shortcuts.globalKeys();
     // Not a Mac here: Ctrl.
-    expect(keys).toEqual(["Ctrl+KeyK", "Ctrl+Backslash", "Ctrl+Slash"]);
+    expect(keys).toEqual(["Ctrl+KeyK", "Ctrl+Backslash", "Ctrl+Slash", "Ctrl+Comma"]);
     expect(pressChord({ key: "k", code: "KeyK", ctrl: true, meta: false, alt: false, shift: false })).toBe(keys[0]);
     expect(pressChord({ key: "Ú", code: "KeyU", ctrl: false, meta: true, alt: true, shift: true })).toBe(chordId(parseKeys("Mod+Alt+Shift+U", "mac")!));
     // `[shell] new_session = false`: the new-session key is not the shell's, in a frame either.
     app.set({ hello: { shell: { new_session: false } } as never });
-    expect(app.shortcuts.globalKeys()).toEqual(["Ctrl+Backslash", "Ctrl+Slash"]);
+    expect(app.shortcuts.globalKeys()).toEqual(["Ctrl+Backslash", "Ctrl+Slash", "Ctrl+Comma"]);
   });
 });
 

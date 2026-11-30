@@ -9,13 +9,13 @@
  * diagnostics. A section that throws loses its page, not the panel: the nav stays usable.
  */
 
-import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { errorText } from "@harnix/core";
 import { Contributed, DISPLAY_DEFAULTS, FONT_SIZE_RANGE, FieldForm, Glyph, SettingsReload, SettingsRow, SettingsSection, SettingsValue, display, localFieldStore, localeChoice, setDisplay, setLocale, t, useRegistry, useT, type Display, type LocalField, type LocaleChoice, type SettingsNeed } from "@harnix/react";
 
 import type { App, ThemeChoice } from "./app.ts";
 import { APPS_LIST } from "./constants.ts";
-import { Body, CloseFoot } from "./dialogs.tsx";
+import { Body } from "./dialogs.tsx";
 import { packagesOf } from "./inline/index.tsx";
 import { PageFrames } from "./surfaces/status.tsx";
 import { ShortcutsSection } from "./shortcuts.tsx";
@@ -57,34 +57,82 @@ export function settingsSections(app: App): string[] {
   return [...own.first, ...listed(registered), ...own.last, ...registered.filter((s) => s.within)].map((s) => s.id);
 }
 
+/** The nav's groups: what is this person's, what is the engine's and its models', then the extensions and the diagnostics. */
+type NavGroup = "personal" | "engine" | "extensions";
+const PERSONAL = new Set(["general", "shortcuts", "privacy", "devices"]);
+const ENGINE = new Set(["engine", "scenes", "models", "task-models", "permissions", "sandbox", "network", "advanced"]);
+const GROUPS: NavGroup[] = ["personal", "engine", "extensions"];
+
+/** The group a section is listed under; a section an extension registered is the extensions'. */
+export function navGroupOf(id: string): NavGroup {
+  return PERSONAL.has(id) ? "personal" : ENGINE.has(id) ? "engine" : "extensions";
+}
+
 function Settings({ app }: { app: App }) {
   const t = useT();
   const registry = useRegistry(app.registry);
   const [current, setCurrent] = useState(active);
   const [version, setVersion] = useState(0);
+  const [query, setQuery] = useState("");
+  const nav = useRef<HTMLDivElement>(null);
   const own = ownSections(app);
   const sections = [...own.first, ...listed(registry.at("settings.section")), ...own.last];
   const section = sections.find((s) => s.id === current) ?? sections[0];
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? sections.filter((s) => s.label().toLowerCase().includes(needle) || s.id.toLowerCase().includes(needle)) : sections;
+  const onNavKey = (event: ReactKeyboardEvent) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const items = [...(nav.current?.querySelectorAll<HTMLElement>(".nav-item") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    event.preventDefault();
+    items[Math.max(0, Math.min(items.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
+  };
   return (
     <SettingsReload version={version} reload={() => setVersion((v) => v + 1)}>
       <Body>
         <div className="settings-body">
-          <div className="settings-nav" data-testid="settings-nav">
-            {sections.map((s) => (
-              <button
-                type="button"
-                key={s.id}
-                data-section={s.id}
-                data-state={s.id === section?.id ? "current" : undefined}
-                className={`nav-item${s.id === section?.id ? " on" : ""}`}
-                onClick={() => {
-                  active = s.id;
-                  setCurrent(s.id);
-                }}
-              >
-                {s.label()}
-              </button>
-            ))}
+          <div className="settings-nav" data-testid="settings-nav" ref={nav} onKeyDown={onNavKey}>
+            <input
+              type="search"
+              className="settings-search"
+              data-testid="settings-search"
+              placeholder={t("settings.search")}
+              aria-label={t("settings.search")}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {GROUPS.map((group) => {
+              const items = shown.filter((s) => navGroupOf(s.id) === group);
+              if (!items.length) return null;
+              return (
+                <div key={group} className="nav-group" role="group" aria-label={t(`settings.group.${group}`)} data-group={group}>
+                  <div className="nav-group-title">{t(`settings.group.${group}`)}</div>
+                  {items.map((s) => (
+                    <button
+                      type="button"
+                      key={s.id}
+                      data-section={s.id}
+                      data-state={s.id === section?.id ? "current" : undefined}
+                      // The panel opens with the focus on the section it was asked for.
+                      data-autofocus={s.id === section?.id ? "" : undefined}
+                      className={`nav-item${s.id === section?.id ? " on" : ""}`}
+                      onClick={() => {
+                        active = s.id;
+                        setCurrent(s.id);
+                      }}
+                    >
+                      {s.label()}
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+            {shown.length ? null : (
+              <div className="nav-none" data-testid="settings-search-none">
+                {t("settings.search.none")}
+              </div>
+            )}
           </div>
           <div className="settings-page" data-testid="settings-page" key={`${section?.id}-${version}`}>
             {section ? (
@@ -97,7 +145,6 @@ function Settings({ app }: { app: App }) {
           </div>
         </div>
       </Body>
-      <CloseFoot app={app} />
     </SettingsReload>
   );
 }

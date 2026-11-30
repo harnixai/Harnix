@@ -219,6 +219,11 @@ const en: Record<string, string> = {
 
   // ── settings ──────────────────────────────────────────────────────────
   "settings.title": "Settings",
+  "settings.search": "Search settings",
+  "settings.search.none": "No section matches.",
+  "settings.group.personal": "Personal",
+  "settings.group.engine": "Engine & models",
+  "settings.group.extensions": "Extensions & diagnostics",
   "settings.engineDefaults": "Engine settings",
   "settings.tier": "Write to",
   "settings.tier.global": "Global",
