@@ -6,13 +6,15 @@ README.md: 5a21523d1890253521609986b932391a59365b36
 docs/README.zh-CN.md: b73d2ace84cce0ec82c78a42fd6d746bb642caca
 user-guide/README.md: b804b3b7a7fa9918011ad5462b5b695680fa0a41
 user-guide/README.zh-CN.md: c76721f0c37d8e7aca9b58c8d31d53103f22ba2c
+docs/harnix-ext.en.md: 00ad5321029a588ec58f17801307b2a738446df0
+docs/harnix-ext.md: 030aa660633de770dc41aa3174603e717f8c9494
 templates/desktop/README.en.md: 1664ac81e5ab82b9ef704eb3a7e1a7f0aacc6009
 templates/desktop/README.md: a87cebd4345e5d92be7ca4c61d27bdbce9619bc5
 examples/xforge/README.en.md: 4b8a00febf82bf263f403a9bb0a5aaff24dfb885
 examples/xforge/README.md: 234e03da030641c3dfd97b4b802020f2458d7b7e
 docs/app-development.en.md: 7a956767d03b8ec14c30a727efe76a054df3dc43
 docs/app-development.md: 1a066097e40cc6556b7a2037a68cbcc133ae537b
-docs/harnix-ext.en.md: 00ad5321029a588ec58f17801307b2a738446df0
-docs/harnix-ext.md: 030aa660633de770dc41aa3174603e717f8c9494
 docs/harnix-ext-package.en.md: 99bca6a3d9aa5feabaa943ebcad8512c78acf8db
 docs/harnix-ext-package.md: 8ab50a5170f7ab5ebacf24f169975cd03734b679
+docs/store-api.en.md: 5e311b80d8eb5389c6231838d176d2ca5f1ab62a
+docs/store-api.md: 0baa850ebd2136f9871689e8597dd7a6628910a6
