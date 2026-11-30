@@ -250,6 +250,34 @@ protocol, `ui` drives the interface in chromium as a person would; model calls r
 recordings unless `--live`. **Do not run `cargo test --workspace`**: it would also run the absorbed
 Agix crates. Run Agix's tests in Agix.
 
+## Safety and disclaimer
+
+Harnix is a developer preview and has not been independently audited. Read this before you run it.
+
+- **An agent runs on your machine.** Through Harnix an agent can run commands and read and write files with your
+  permissions. Its tool calls ask you first by default; what you approve is done. Run it on a machine and in a project
+  directory you are willing to let it change, and keep backups.
+- **Trust comes in levels.** Extension packages and Agix plugins run at the level their signature and your consent record
+  give them: a package's WebAssembly is checked call by call against what you consented to, a plugin's script runs in the
+  engine and is trusted by who signed it, and native extensions are the product's own code and are not sandboxed.
+- **Mode 3's sandbox differs by platform.** On macOS it is `sandbox-exec`; on Linux it is Landlock, and some guarantees
+  (such as blocking signals to the product process) need a recent kernel. Where the sandbox cannot be applied Harnix
+  refuses to start the process; Windows is not supported. The sandbox is a layer, not a proof of isolation
+  ([concept §6.6](docs/concept_and_architecture.md)).
+- **Trusting a publisher is trusting their native code.** A package's `.cwasm` is machine code its publisher compiled and
+  Harnix cannot recompile; trusting a publisher lets what they built run in your process (in a sandboxed process in mode 3).
+- **Privacy.** Harnix itself sends no telemetry. The usage ledger stays on this machine, holds no content, and can be turned
+  off or cleared. The only default outbound address is the package store, and only when you open it.
+- **No warranty.** Harnix is provided "as is" under the Apache-2.0 license, without warranties of any kind; the authors are
+  not liable for what an agent does with the access you give it.
+
+Report vulnerabilities privately: [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build, what `scripts/check.sh` runs and what a pull request carries; everyone
+taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## License
 
 [Apache-2.0](LICENSE).
