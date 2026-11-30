@@ -38,7 +38,7 @@
 
 use std::path::{Path, PathBuf};
 
-use harnix_ext::CONTRIB_API_VERSION;
+use harnix_ext::{contrib_api_supported, CONTRIB_API_MIN, CONTRIB_API_VERSION};
 use serde::{Deserialize, Serialize};
 
 /// What a package contributes to this side.
@@ -115,14 +115,14 @@ pub fn read(root: &Path, name: &str, version: &str, enabled: bool) -> Option<Con
                 // silently does not appear, which is the failure mode with no
                 // symptom (concept §2.4).
                 let declared = entry.api_version.unwrap_or(1);
-                if declared != CONTRIB_API_VERSION {
+                if !contrib_api_supported(declared) {
                     inert.push(format!(
-                        "{} → ui/{}：这一条不生效。它是照贡献点 API v{declared} 写的{}，这个构建是 v{CONTRIB_API_VERSION}；\
+                        "{} → ui/{}：这一条不生效。它是照贡献点 API v{declared} 写的{}，这个构建加载 v{CONTRIB_API_MIN} 到 v{CONTRIB_API_VERSION}；\
                          {}那一边旧了",
                         entry.point,
                         entry.module,
                         if entry.api_version.is_none() { "（没有声明 api_version）" } else { "" },
-                        if declared < CONTRIB_API_VERSION { "包的" } else { "Harnix 的" },
+                        if declared < CONTRIB_API_MIN { "包的" } else { "Harnix 的" },
                     ));
                     return false;
                 }
@@ -307,6 +307,26 @@ mod tests {
             read.inert[0].contains("Harnix"),
             "does not say which side is stale"
         );
+    }
+
+    /// The range an `[[ui]]` module may be written for is the manifest's: every number from the
+    /// oldest this build loads to the current one, none outside it.
+    #[test]
+    fn an_older_contribution_api_inside_the_range_loads() {
+        let module = |api: u32| {
+            package(&format!(
+                "[plugin]\nname = \"p\"\nversion = \"1.0.0\"\napi_version = \"1\"\n\n\
+                 [[x-harnix-ui]]\npoint = \"tool.row\"\nmodule = \"rows.js\"\napi_version = {api}\n"
+            ))
+        };
+        for api in CONTRIB_API_MIN..=CONTRIB_API_VERSION {
+            let dir = module(api);
+            let read = read(dir.path(), "p", "1.0.0", true).expect("contributes");
+            assert_eq!((read.ui.len(), read.inert.len()), (1, 0), "v{api}: {:?}", read.inert);
+        }
+        let dir = module(CONTRIB_API_MIN - 1);
+        let read = read(dir.path(), "p", "1.0.0", true).expect("declares something");
+        assert!(read.ui.is_empty() && read.inert[0].contains("包的"), "{:?}", read.inert);
     }
 
     #[test]

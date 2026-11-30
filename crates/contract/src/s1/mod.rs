@@ -45,4 +45,4 @@ pub use crate::usage::Tokens;
 
 /// The constants an extension is written against: the default instance's name, the largest frame
 /// a connection carries, the contribution point API's number.
-pub use crate::{CONTRIB_API_VERSION, MAIN_INSTANCE, MAX_FRAME_BYTES};
+pub use crate::{contrib_api_supported, CONTRIB_API_MIN, CONTRIB_API_VERSION, MAIN_INSTANCE, MAX_FRAME_BYTES};

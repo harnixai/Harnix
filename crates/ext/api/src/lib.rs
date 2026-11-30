@@ -69,7 +69,7 @@ pub use topics::{TopicStream, TopicValue, Topics};
 pub use harnix_contract::s1::{
     caps, codes, Access, CallMeta, Capability, CapabilitySpec, ChainLink, DefaultInstance, ExtId, IdError,
     InstanceTrust, PackageCarrier, RowScope, RpcError, SessionRef, SpaceDecl, Subject, Trust, TurnRef,
-    CONTRIB_API_VERSION, MAIN_INSTANCE,
+    contrib_api_supported, CONTRIB_API_MIN, CONTRIB_API_VERSION, MAIN_INSTANCE,
 };
 /// What [`ExtensionContext::turns`] feeds: the hub's content-free records of turns and tasks.
 pub use harnix_contract::s1::{

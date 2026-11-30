@@ -51,6 +51,15 @@ pub const PROTOCOL_VERSION: u32 = 5;
 /// into the shell and runtime modules, not a frame's surface). Additive.
 pub const CONTRIB_API_VERSION: u32 = 5;
 
+/// The oldest contribution API a module may be written for and still load: 4 and 5 only added to
+/// 3, so a module written for 3 runs as before.
+pub const CONTRIB_API_MIN: u32 = 3;
+
+/// Whether a module written for contribution API `n` loads: `CONTRIB_API_MIN..=CONTRIB_API_VERSION`.
+pub fn contrib_api_supported(n: u32) -> bool {
+    (CONTRIB_API_MIN..=CONTRIB_API_VERSION).contains(&n)
+}
+
 /// How the five channel semantics are carried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
