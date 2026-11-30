@@ -101,6 +101,47 @@ describe("the trajectory", () => {
     expect(container.querySelector('[data-testid="traj-earlier"]')).toBeNull();
   });
 
+  it("lists the earlier runs that are kept and reads the one chosen, in place of the note that earlier runs are gone", async () => {
+    const OLD = { calls: [call(0, { turn: 3 })], run: { created_at: "2025-11-14T09:00:00Z", generation: 77, earlier_run: false } };
+    const s = scripted((method, params) => {
+      if (method === "observability.runs") return { runs: [{ name: "1763110800000", started_ms: 1763110800000, calls: 1, bytes: 4096 }] };
+      if (method === "observability.trace" && (params as { run?: string }).run) return OLD;
+      if (method === "observability.turns" && (params as { run?: string }).run) return { turns: [] };
+      return answering(method, params);
+    });
+    const { container } = drawn(s.host);
+    await act(tick);
+    const select = container.querySelector('[data-testid="run-select"]') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(["", "1763110800000"]);
+    expect(select.value).toBe("");
+    // The current run has calls: it stays; and the earlier-run-is-gone note gives way to the choice.
+    expect(container.querySelector('[data-testid="run-note"]')?.getAttribute("data-earlier")).toBeNull();
+    expect(container.querySelectorAll('[data-testid="system-call"]')).toHaveLength(2);
+    fireEvent.change(select, { target: { value: "1763110800000" } });
+    await act(tick);
+    expect(s.calls.some((c) => c.method === "observability.trace" && (c.params as { run?: string }).run === "1763110800000")).toBe(true);
+    expect(container.querySelectorAll('[data-testid="system-call"]')).toHaveLength(1);
+    // An earlier run is rows only: opening a call says so rather than asking for it in full.
+    fireEvent.click(container.querySelector('[data-testid="system-call"]')!);
+    expect(container.querySelector('[data-testid="earlier-run-rows"]')).not.toBeNull();
+    expect(s.calls.some((c) => c.method === "observability.trace.call")).toBe(false);
+    fireEvent.change(select, { target: { value: "" } });
+    await act(tick);
+    expect(container.querySelectorAll('[data-testid="system-call"]')).toHaveLength(2);
+  });
+
+  it("opens on the newest earlier run when the current one has no recording yet", async () => {
+    const s = scripted((method, params) => {
+      if (method === "observability.runs") return { runs: [{ name: "5", started_ms: 5, calls: 1, bytes: 1 }] };
+      if (method === "observability.trace") return (params as { run?: string }).run ? { calls: [call(0)], run: { created_at: "2025-11-14T09:00:00Z", generation: 5 } } : { recording: false, calls: [], run: null };
+      return answering(method, params);
+    });
+    const { container } = drawn(s.host);
+    await act(tick);
+    expect((container.querySelector('[data-testid="run-select"]') as HTMLSelectElement).value).toBe("5");
+    expect(container.querySelectorAll('[data-testid="system-call"]')).toHaveLength(1);
+  });
+
   it("narrows to the failed calls or the ones that called a tool, searches, and opens a call's inspector beside the rows", async () => {
     const s = scripted((method, params) => (method === "observability.trace" ? { ...TRACE, calls: [TRACE.calls[0], { ...TRACE.calls[1], status: "error", error: { message: "overloaded" } }] } : answering(method, params)));
     const { container } = drawn(s.host);

@@ -15,8 +15,8 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FEEDBACK_NS, parseFeedback, type Feedback, type OutlineTurn, type SessionEntry, type TurnSummary } from "@harnix/core";
-import { Glyph, clip, compact, rowKeys, useT, Button, Input, type HostSessionRef as SessionKey } from "@harnix/react";
+import { FEEDBACK_NS, parseFeedback, type Feedback, type OutlineTurn, type RunEntry, type SessionEntry, type TurnSummary } from "@harnix/core";
+import { Glyph, clip, compact, rowKeys, useT, Button, Input, Select, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, RunNote, seconds, sessionParams, usageText, type Observed, type Run, type TraceCall } from "../shared.tsx";
 import { CallDetail } from "./Inspector.tsx";
@@ -61,6 +61,11 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
   const [run, setRun] = useState<Run | null>(null);
   const [outline, setOutline] = useState<OutlineTurn[]>([]);
   const [turns, setTurns] = useState<TurnSummary[]>([]);
+  // The earlier runs that are kept, and which one is read in place of the current: `undefined` is
+  // not chosen yet (the newest earlier run stands in while the current has no recording).
+  const [runs, setRuns] = useState<RunEntry[]>([]);
+  const [picked, setPicked] = useState<string | null | undefined>(undefined);
+  const [earlier, setEarlier] = useState<{ name: string; calls: TraceCall[]; turns: TurnSummary[]; run: Run | null } | null>(null);
   const [contextMode, setContextMode] = useState<ContextMode>("delta");
   const [feedback, setFeedback] = useState<Map<string, Feedback>>(() => new Map());
   const [error, setError] = useState<unknown>(null);
@@ -123,7 +128,13 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
         .call<{ entries?: SessionEntry[] }>("engine.session.entries", { ...params, namespaces: [FEEDBACK_NS] })
         .then((r) => alive && setFeedback(feedbackByTurn((r.entries ?? []).map(parseFeedback))))
         .catch(() => undefined);
-    const readAll = () => void Promise.all([readTrace(), readOutline(), readFeedback()]);
+    // Not every product keeps earlier runs: a refusal is none.
+    const readRuns = () =>
+      host
+        .call<{ runs?: RunEntry[] }>("observability.runs", params)
+        .then((r) => alive && setRuns(r.runs ?? []))
+        .catch(() => alive && setRuns([]));
+    const readAll = () => void Promise.all([readTrace(), readOutline(), readFeedback(), readRuns()]);
     readAll();
     const offs = [
       host.events.onTurnSettled((e) => {
@@ -151,13 +162,36 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
     };
   }, [host, observed, session.instance, session.sessionId]);
 
-  const groups = useMemo(() => groupTurns(outline, calls ?? []), [outline, calls]);
-  const sums = useMemo(() => new Map(turns.map((t) => [t.turn, t])), [turns]);
+  // The current run has nothing to show (a session only opened since a restart): the newest earlier run does.
+  const emptyNow = calls !== null && calls.length === 0;
+  const chosen = picked !== undefined ? picked : emptyNow && runs.length ? runs[0]!.name : null;
+  const wanted = chosen && runs.some((r) => r.name === chosen) ? chosen : null;
+  useEffect(() => {
+    if (!wanted) {
+      setEarlier(null);
+      return;
+    }
+    let alive = true;
+    const params = { ...sessionParams(observed, session), run: wanted };
+    Promise.all([host.call<{ calls?: TraceCall[]; run?: Run | null }>("observability.trace", params), host.call<{ turns?: TurnSummary[] }>("observability.turns", params).catch(() => ({ turns: [] }))])
+      .then(([r, t]) => alive && (setEarlier({ name: wanted, calls: r.calls ?? [], turns: t.turns ?? [], run: r.run ?? null }), setError(null)))
+      .catch((e) => alive && setError(e ?? "error"));
+    return () => {
+      alive = false;
+    };
+  }, [host, observed, session.instance, session.sessionId, wanted]);
+  const reading = wanted && earlier?.name === wanted ? earlier : null;
+  const shownCalls = wanted ? (reading?.calls ?? null) : calls;
+  const shownRun = wanted ? (reading?.run ?? null) : run;
+  const shownTurns = wanted ? (reading?.turns ?? []) : turns;
+
+  const groups = useMemo(() => groupTurns(wanted ? [] : outline, shownCalls ?? []), [outline, shownCalls, wanted]);
+  const sums = useMemo(() => new Map(shownTurns.map((t) => [t.turn, t])), [shownTurns]);
   const overview = useMemo(() => overviewOf(groups), [groups]);
   const from = Math.max(0, groups.length - shown);
   const rows = useMemo(() => rowsOf(groups, from, folding, narrowing, feedback), [groups, from, folding, narrowing, feedback]);
-  const firstFailure = calls?.find(failed) ?? null;
-  const all = calls ?? [];
+  const firstFailure = shownCalls?.find(failed) ?? null;
+  const all = shownCalls ?? [];
 
   // The call a tool row sent us to: picked out, opened, scrolled to — once.
   useEffect(() => {
@@ -176,7 +210,16 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
   if (!calls) return null;
   const opened = selected != null && inspecting ? (all.find((c) => c.index === selected) ?? null) : null;
   const previous = opened ? (all.filter((c) => c.index < opened.index && !c.purpose && c.session_id === opened.session_id).pop() ?? null) : null;
-  const inspector = opened ? <CallDetail observed={observed} session={session} call={opened} ordinal={all.indexOf(opened) + 1} previous={previous} generation={run?.generation} onBack={() => setInspecting(false)} /> : null;
+  // An earlier run is kept as rows, not in full: there is no call to open.
+  const inspector = opened ? (
+    wanted ? (
+      <div className="note" data-testid="earlier-run-rows">
+        {tr("obs.earlierRunRows")}
+      </div>
+    ) : (
+      <CallDetail observed={observed} session={session} call={opened} ordinal={all.indexOf(opened) + 1} previous={previous} generation={run?.generation} onBack={() => setInspecting(false)} />
+    )
+  ) : null;
   // The turn the chart draws: the picked call's, else the last turn that has calls.
   const chartGroup = chart ? (turnOfCall(groups, selected) ?? [...groups].reverse().find((g) => g.calls.length || g.aux.length || g.agents.length) ?? null) : null;
   const chartTimeline = chartGroup ? turnTimeline(chartGroup) : null;
@@ -224,7 +267,17 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
             </div>
             <div className="tools-row">
               <Input className="search" type="search" data-testid="calls-search" placeholder={tr("obs.searchCalls")} value={narrowing.query} onChange={(e) => setNarrowing({ ...narrowing, query: e.target.value })} />
-              {turns.length ? (
+              {runs.length ? (
+                <Select data-testid="run-select" aria-label={tr("obs.run")} value={wanted ?? ""} onChange={(e) => (setPicked(e.target.value || null), setSelected(null), setInspecting(false))}>
+                  <option value="">{tr("obs.runCurrent")}</option>
+                  {runs.map((r) => (
+                    <option key={r.name} value={r.name}>
+                      {tr("obs.runEarlier", { at: new Date(r.started_ms).toLocaleString(), calls: r.calls })}
+                    </option>
+                  ))}
+                </Select>
+              ) : null}
+              {shownTurns.length ? (
                 <span className="seg" role="group" aria-label={tr("obs.turns.context")}>
                   {(["delta", "total"] as const).map((m) => (
                     <button type="button" key={m} className={`btn sm outline${contextMode === m ? " on" : ""}`} data-testid={`turns-${m}`} aria-pressed={contextMode === m} onClick={() => setContextMode(m)}>
@@ -237,12 +290,12 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
                 {tr("trajectory.count", { turns: groups.filter((g) => !g.between).length, calls: all.length })}
               </span>
             </div>
-            <RunNote run={run} />
+            <RunNote run={runs.length && shownRun ? { ...shownRun, earlier_run: false } : shownRun} />
             {chartGroup && chartTimeline ? <TurnChart ordinal={chartGroup.ordinal} timeline={chartTimeline} selected={selected} onPick={jump} /> : null}
             {overview ? <Timeline overview={overview} range={narrowing.range} onRange={(range) => setNarrowing({ ...narrowing, range })} selected={selected} onPick={jump} /> : null}
           </div>
           <div className="traj-body">
-            {!all.length && !groups.length ? (
+            {wanted && !reading ? null : !all.length && !groups.length ? (
               <div className="empty" data-testid="traj-empty">
                 {tr("obs.noCalls")}
               </div>
