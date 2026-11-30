@@ -3528,6 +3528,20 @@
     },
     {
       "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.trustedPublishers",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
         "consequential": true,
         "device": true,
         "extensions": [],
@@ -3538,6 +3552,20 @@
       },
       "kind": "method",
       "name": "packages.uninstall",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
+        "consequential": true,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.untrustPublisher",
       "owner": "ext:packages"
     },
     {
@@ -3794,6 +3822,150 @@
       },
       "kind": "method",
       "name": "schedule.model.delete",
+      "owner": "ext:schedule"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "space"
+      },
+      "kind": "method",
+      "name": "schedule.own.create",
+      "owner": "ext:schedule"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "space"
+      },
+      "kind": "method",
+      "name": "schedule.own.delete",
+      "owner": "ext:schedule"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "space"
+      },
+      "kind": "method",
+      "name": "schedule.own.disable",
+      "owner": "ext:schedule"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "space"
+      },
+      "kind": "method",
+      "name": "schedule.own.enable",
+      "owner": "ext:schedule"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "space"
+      },
+      "kind": "method",
+      "name": "schedule.own.get",
+      "owner": "ext:schedule"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "space"
+      },
+      "kind": "method",
+      "name": "schedule.own.history",
+      "owner": "ext:schedule"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "space"
+      },
+      "kind": "method",
+      "name": "schedule.own.list",
+      "owner": "ext:schedule"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "space"
+      },
+      "kind": "method",
+      "name": "schedule.own.runNow",
+      "owner": "ext:schedule"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "space"
+      },
+      "kind": "method",
+      "name": "schedule.own.update",
       "owner": "ext:schedule"
     },
     {

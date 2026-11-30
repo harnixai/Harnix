@@ -75,7 +75,7 @@ fn what_is_kept_in_the_timeline_is_what_changes_the_process_or_reads_a_sessions_
     .collect();
     expected.extend(lifecycle.iter().map(|c| format!("plugins.{c}")));
     expected.extend(lifecycle.iter().map(|c| format!("engine.plugin.{c}")));
-    expected.extend(["enable", "disable", "install", "installFile", "update", "uninstall", "clearData"].map(|c| format!("packages.{c}")));
+    expected.extend(["enable", "disable", "install", "installFile", "update", "uninstall", "clearData", "untrustPublisher"].map(|c| format!("packages.{c}")));
     // Every read of a session's inside, and of this process.
     expected.extend(
         table["rows"].as_array().unwrap().iter().filter(|r| r["kind"] == "method").filter_map(|r| r["name"].as_str()).filter(|n| n.starts_with("observability.")).map(String::from),

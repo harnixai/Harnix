@@ -268,7 +268,7 @@ impl Extension for Packages {
         let person = || Access::device();
         // Switching a package on or off changes what this process serves; installing, updating
         // or removing one changes what code it runs; deleting what one keeps cannot be undone.
-        const CONSEQUENTIAL: &[&str] = &["enable", "disable", "install", "installFile", "update", "uninstall", "clearData"];
+        const CONSEQUENTIAL: &[&str] = &["enable", "disable", "install", "installFile", "update", "uninstall", "clearData", "untrustPublisher"];
         for (name, describe) in methods::METHODS {
             let method = r.method(name).access(person());
             let method = if CONSEQUENTIAL.contains(name) { method.consequential() } else { method };
