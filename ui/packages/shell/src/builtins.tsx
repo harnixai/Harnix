@@ -8,7 +8,7 @@
  */
 
 import type { BlockOf } from "@harnix/core/state";
-import { Disclosure, localizedDescription, STATUS_GLYPH, ToolDetails, t, toolArgs, toolDisplayName, TOOL_NAMES, useToolState, type ActionTarget, type CommandContext, type DetailItem, Glyph } from "@harnix/react";
+import { Disclosure, localizedDescription, STATUS_GLYPH, SUBAGENT_TAB, ToolDetails, t, toolArgs, toolDisplayName, TOOL_NAMES, useToolState, type ActionTarget, type CommandContext, type DetailItem, Glyph } from "@harnix/react";
 
 import type { App } from "./app.ts";
 import { startInline } from "./inline/index.tsx";
@@ -71,6 +71,9 @@ export function registerBuiltins(app: App): void {
     },
     OWNER,
   );
+
+  // A sub-agent's conversation, opened read-only from its card in the transcript.
+  r.register("sidebar.tab", SUBAGENT_TAB, OWNER);
 
   // What extension packages declare inline, drawn by the shell: registered as they start.
   startInline(app);
