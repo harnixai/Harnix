@@ -7,8 +7,9 @@
 //! just made — and a conversation acts on that flow only (`pinned`); the project it works in; and
 //! the topics told of what changed (`defs`, `focus`, `dry_runs`).
 //!
-//! No tool asks the person (harnix-app.md §11): a change is checked, not approved — a
-//! definition with problems is not saved. A run tool acts only when the user asks for it, and the
+//! No tool that only changes a definition asks the person (harnix-app.md §11): a change is
+//! checked, not approved — a definition with problems is not saved. What runs code (a command or
+//! script gate tried) or starts a run (`flow_start`) is asked, as the model's Bash in a session is. A run tool acts only when the user asks for it, and the
 //! run's history records the conversation as who did it. Confirming, forcing and releasing a
 //! station are a person's alone, not the conversation's: the flow space's buttons, a device's call.
 //!
@@ -309,9 +310,25 @@ impl Tool for AuthorTool {
     fn spec(&self) -> &Spec {
         &self.told
     }
-    /// Never asked about: what changes something is checked as it runs.
-    fn permission(&self, _: &Value) -> Permission {
-        Permission::Allow
+    /// What changes something is checked as it runs, not asked about; what a model makes run code
+    /// (a command or script gate tried) or a run (`flow_start`) is the user's to allow, as the same
+    /// model's Bash in a session is.
+    fn permission(&self, input: &Value) -> Permission {
+        match self.name.as_str() {
+            TOOL_START => Permission::Ask("start a flow run".into()),
+            TOOL_GATE_TRY => {
+                let no_packs = || -> Option<bool> {
+                    let engine = self.sh.engine.get()?;
+                    Some(crate::author::gate_try_runs_code(input, engine.packs().as_ref()))
+                };
+                if no_packs().unwrap_or(true) {
+                    Permission::Ask("try a gate that runs a command or a script".into())
+                } else {
+                    Permission::Allow
+                }
+            }
+            _ => Permission::Allow,
+        }
     }
     async fn call(&self, cx: ToolCx, input: Value) -> Result<ToolOutput, ToolError> {
         let Some(tools) = self.sh.author.get() else {
@@ -426,10 +443,25 @@ mod tests {
             assert!(!told.iter().any(|(n, _)| *n == decided), "{decided}");
         }
         assert_eq!((p.interactive, p.auto_name, p.requires_project), (Some(true), Some(false), Some(false)));
-        // None of them asks the person: a change is checked as it runs, not approved.
+        // A change is checked as it runs, not approved: only what runs code, or a run, asks the person.
         for tool in p.tools {
-            assert_eq!(tool.permission(&json!({"flow": "f", "run": "r-1"})), Permission::Allow, "{}", tool.spec().name());
+            // Before the engine is there nothing is known of a gate: asked.
+            let asks = [TOOL_START, TOOL_GATE_TRY].contains(&tool.spec().name());
+            let got = tool.permission(&json!({"flow": "f", "run": "r-1"}));
+            assert_eq!(matches!(got, Permission::Ask(_)), asks, "{}", tool.spec().name());
+            assert!(asks || got == Permission::Allow, "{}", tool.spec().name());
         }
+        let live = author_scene(SceneBase::builtin("harnix"), started());
+        let p = live.parts();
+        let permission = |tool: &str, input: Value| p.tools.iter().find(|t| t.spec().name() == tool).unwrap().permission(&input);
+        for runs_code in [
+            json!({"text": "{name: x, kind: command, command: make, network: true, env: [GITHUB_TOKEN]}"}),
+            json!({"text": "{name: x, kind: script, script: s}", "script": "export default 1"}),
+            json!({"gate": "nowhere-listed"}),
+        ] {
+            assert!(matches!(permission(TOOL_GATE_TRY, runs_code.clone()), Permission::Ask(_)), "{runs_code}");
+        }
+        assert_eq!(permission(TOOL_GATE_TRY, json!({"text": "{name: x, kind: check, check: files, paths: [a.txt]}"})), Permission::Allow);
     }
 
     #[tokio::test]

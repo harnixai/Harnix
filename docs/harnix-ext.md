@@ -1949,7 +1949,7 @@ worktree、过程目录）也在库里，只通过 trait `SessionHost` 认识会
 | `.lease_ms(ms)` / `.tick_ms(ms)` | 扩展自己执行工作项时持的租约（干活时续），缺省 600000、至少 1000；多久找一次过期的租约，缺省 1000、至少 50 |
 | `.command_gates(bool)` | 让项目与包定义的进程跑（缺省关）：`command` 门禁、`plan` 的 run、包脚本的 `flow.exec`。每个都经引擎的 `exec.run`（`engine.exec.run`，`HarnixExec`）在引擎的沙箱里跑：不经模型、不问权限、不进会话；档位由库定（缺省只读、断网，门禁声明了 `writable`、`network` 才放开），环境是引擎的最小环境加请求点名的变量，至多 30 分钟（门禁的 `timeout_seconds` 库许到 3600，经引擎的照 1800 跑，结论里多一条 warning 说要了多少、给了多少：`HarnixExec` 的 `Exec::max_timeout`）。项目没受信时一个都不跑 |
 | `.exec(Arc<dyn Exec>)` / `.exec_unconfined(bool)` | 换掉起进程的地方（应用自己的隔离、测试）；沙箱在这台机器上兜不住时（Linux 没有 `bwrap`）照样在沙箱外跑，缺省拒绝 |
-| `.env_deny(…)` | 不论门禁、包点名什么，都不给进程的变量；缺省 `ENV_DENY`（`*_API_KEY`、`*_AUTH_TOKEN`、`ANTHROPIC_*`、`CLAUDE_*`、`HARNIX_CREDENTIAL_*` 等）。`*` 结尾是前缀，`*` 开头是后缀 |
+| `.env_deny(…)` / `.env_deny_replace(…)` | 不论门禁、包点名什么，都不给进程的变量；缺省 `ENV_DENY`（`*_KEY`、`*_TOKEN`、`*_SECRET`、`*_PASSWORD`、`AWS_*`、`GH_*`、`ANTHROPIC_*`、`CLAUDE_*`、`HARNIX_CREDENTIAL_*` 等），不分大小写。`env_deny` 在缺省上追加，`env_deny_replace` 整份替换。`*` 结尾是前缀，`*` 开头是后缀，两头都有是子串；门禁与包自己的 `env` 前缀至少 3 个字符 |
 | `.artifacts_dir(Option<…>)` | 项目里的制品目录：包的运行自己的目录（`<目录>/runs/<run>/`，包的运行在里面干活）与包的数据（`<目录>/<包>/`）放这里，第一个包的运行时才建；缺省产品 id（`harnix/`），`None` 不要（包的运行像别的运行一样在输出目录里干活）。过程目录不在这里，总在 `<项目>/.harnix/runs/<运行>/`。运行的提交以 `<产品名> run` 开头 |
 | `.hook_transport(Arc<dyn HookTransport>)` | 钩子的 webhook 怎么发出：缺省 `HarnixWebhooks`；应用自己的出网策略（只许哪些主机、代理、自己的队列，或者干脆不发）就是这里给的一个 transport |
 | `.guarded_tools(…)` | 受限工具：没有权限说话时由流程的执行语义 `guard` 定（`auto`，缺省：在项目里放行；`strict`：拒绝），缺省引擎的 shell、文件编辑、notebook、解释器 |
@@ -2008,7 +2008,7 @@ publish = { function = "acme.publish", timeout = "5m" }
 （[概念与架构](concept_and_architecture.md) §6.3），不记本机账户也不记设备，是哪台设备调的在审计里。缺省一人审批（`.one_approver(true)`），`flow.def` 与运行视图带 `one_approver`。
 
 **`flow-author` 的工具**（`AUTHOR_TOOLS`，21 个）：读、校验、写流程与件、试运行、`flow_gate_try`、启动与操作运行（`flow_cancel`、`pause`、`resume`、`retry`、`rework`、`flow_switch`）、
-`flow_guide {topic?}`（库的指南加 Harnix 的说明）。没有确认、强制放行、放行的工具。Harnix 另加两条限制：在一个运行里干活的会话（它的主会话、任务的会话）
+`flow_guide {topic?}`（库的指南加 Harnix 的说明）。没有确认、强制放行、放行的工具。模型发起的 `flow_start`，以及试跑 `command` 或 `script` 门禁的 `flow_gate_try`，要用户批准（`Permission::Ask`）；其余的写入只校验、不询问。Harnix 另加两条限制：在一个运行里干活的会话（它的主会话、任务的会话）
 只能看——它用 `flow_submit` 交活，不改任何流程与运行，包括它自己的；有没结束的运行的流程不能改、不能删，等它们结束。
 
 **开发用的换钉**：环境变量 `HARNIX_DEV_REPIN=1`（`DEV_REPIN`）时，扩展启动时把每个没结束的运行换钉成它的流程在流程包里现在的样子（`Engine::repin`），

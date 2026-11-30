@@ -956,6 +956,28 @@ fn str_of<'v>(input: &'v Value, k: &str) -> Option<&'v str> {
     input.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
 }
 
+/// Whether a `flow_gate_try` call would run code (a command, a script) and so is for the person to
+/// allow when a model makes it: a script given, a gate of either kind, or a named gate these packs
+/// do not show (a project's may be one). A text that does not read runs nothing.
+pub fn gate_try_runs_code(input: &Value, packs: &dyn Packs) -> bool {
+    use crate::kernel::parts::{GateDef, GateKind};
+    if str_of(input, "script").is_some() {
+        return true;
+    }
+    let kind = match (str_of(input, "text"), str_of(input, "gate")) {
+        (Some(text), _) => match crate::kernel::def::parse_part::<GateDef>(text, "gate") {
+            Ok(g) => g.kind,
+            Err(_) => return false,
+        },
+        (None, Some(name)) => match packs.gate(name) {
+            Some(g) => g.kind,
+            None => return true,
+        },
+        (None, None) => return false,
+    };
+    matches!(kind, GateKind::Command | GateKind::Script)
+}
+
 /// A project root a conversation gives: an existing absolute directory, as given but for
 /// surrounding space and a trailing `/`.
 pub fn project_root(root: &str) -> Result<String, String> {
@@ -1284,5 +1306,21 @@ mod tests {
         assert_eq!(project_root(&format!(" {at}/ ")).unwrap(), at);
         assert!(project_root("relative").is_err());
         assert!(project_root(&format!("{at}/missing")).is_err());
+    }
+
+    #[test]
+    fn a_gate_trial_that_runs_code_is_told_from_one_that_only_looks() {
+        let packs = MemPacks::new()
+            .gate_def("{name: look, kind: check, check: files, paths: [a.txt]}")
+            .gate_def("{name: build, kind: command, command: make}");
+        let runs = |v: Value| gate_try_runs_code(&v, &packs);
+        assert!(runs(json!({"text": "{name: x, kind: command, command: make, network: true}"})));
+        assert!(runs(json!({"text": "{name: x, kind: script, script: s}"})));
+        assert!(runs(json!({"gate": "build"})));
+        assert!(runs(json!({"gate": "look", "script": "export default 1"})));
+        assert!(runs(json!({"gate": "not-here"})), "a gate the packs do not show may be a project's");
+        assert!(!runs(json!({"gate": "look"})));
+        assert!(!runs(json!({"text": "{name: x, kind: check, check: files, paths: [a.txt]}"})));
+        assert!(!runs(json!({"text": "not a gate: ["})), "what does not read runs nothing");
     }
 }
