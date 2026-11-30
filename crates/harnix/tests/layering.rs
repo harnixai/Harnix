@@ -1316,8 +1316,10 @@ mod rules {
     /// and not the assembly.
     #[test]
     fn l11_host() {
-        let allowed = [CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE, EXT, HOST_API, SUPERVISE];
-        depends(HOST, &allowed, &agix_and(&[ASSEMBLY, ENGINE_LINK]), &[]);
+        // The key store and the settings files reach the host as host-api traits the assembly
+        // implements, so the host links no engine and so no Agix.
+        let allowed = [CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, EXT, HOST_API, SUPERVISE];
+        depends(HOST, &allowed, &agix_and(&[ASSEMBLY, ENGINE_LINK, ENGINE]), &[]);
     }
 
     #[test]
