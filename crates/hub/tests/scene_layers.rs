@@ -81,9 +81,6 @@ impl EngineControl for FakeLink {
     fn carrier(&self) -> InstanceCarrier {
         InstanceCarrier::InProcess
     }
-    fn scene_layers(&self) -> SceneLayers {
-        self.layers.clone()
-    }
     async fn reload_settings(&self) -> Result<(), RpcError> {
         Ok(())
     }
@@ -97,6 +94,9 @@ impl EngineLink for FakeLink {
     }
     fn take_events(&self) -> Option<EventReceiver> {
         self.events.lock().unwrap().take()
+    }
+    fn scene_layers(&self) -> SceneLayers {
+        self.layers.clone()
     }
     async fn mark(&self, _id: u64) {}
 }

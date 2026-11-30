@@ -1,7 +1,7 @@
 //! Scene layers, as the hub sets a session up from one.
 //!
 //! The engine serves only its own scenes. An instance's scene layers come with its link
-//! ([`EngineControl::scene_layers`](harnix_engine_link::EngineControl::scene_layers)): a session
+//! ([`EngineLink::scene_layers`](harnix_engine_link::EngineLink::scene_layers)): a session
 //! created in one is created in the engine's scene the layer runs on, set up with what the layer
 //! adds, and the ledger records which layer it was (`spaces.rs`). The engine reports the session's
 //! scene as its own; the hub adds `scene_layer` wherever it describes the session.

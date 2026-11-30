@@ -579,14 +579,6 @@ impl EngineControl for DaemonLink {
         self.wire.carrier
     }
 
-    fn scene_layers(&self) -> SceneLayers {
-        self.wire.host.layers().clone()
-    }
-
-    fn host_hooks(&self) -> Vec<harnix_engine_link::HostHook> {
-        self.wire.host.registered_hooks()
-    }
-
     async fn reload_settings(&self) -> Result<(), RpcError> {
         Rpc::call(&*self.wire, translate::CONFIG_RELOAD, json!({})).await.map(|_| ())
     }
@@ -607,6 +599,14 @@ impl EngineLink for DaemonLink {
 
     fn take_events(&self) -> Option<EventReceiver> {
         self.events()
+    }
+
+    fn scene_layers(&self) -> SceneLayers {
+        self.wire.host.layers().clone()
+    }
+
+    fn host_hooks(&self) -> Vec<harnix_engine_link::HostHook> {
+        self.wire.host.registered_hooks()
     }
 
     /// Replies and events come off one socket in the order the daemon wrote them, and the reader

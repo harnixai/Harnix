@@ -110,18 +110,6 @@ pub trait EngineControl: Send + Sync + 'static {
         false
     }
 
-    /// The scene layers its sessions may be created in, expanded: the hub sets a session up from
-    /// one, and the link answers that session's own tools. None by default.
-    fn scene_layers(&self) -> SceneLayers {
-        SceneLayers::default()
-    }
-
-    /// The hooks the link registered on its connection, as of its last registration: what this
-    /// process answers in every session of the engine. None by default.
-    fn host_hooks(&self) -> Vec<HostHook> {
-        Vec::new()
-    }
-
     /// Have the engine read its settings again: what its builder does after writing them.
     async fn reload_settings(&self) -> Result<(), RpcError>;
 
@@ -138,6 +126,18 @@ pub trait EngineLink: EngineControl {
     /// The event stream. There is one: the first caller gets it, and it stays the same receiver
     /// across reconnects. The hub's alone to take.
     fn take_events(&self) -> Option<EventReceiver>;
+
+    /// The scene layers its sessions may be created in, expanded: the hub sets a session up from
+    /// one, and the link answers that session's own tools. None by default.
+    fn scene_layers(&self) -> SceneLayers {
+        SceneLayers::default()
+    }
+
+    /// The hooks the link registered on its connection, as of its last registration: what this
+    /// process answers in every session of the engine. None by default.
+    fn host_hooks(&self) -> Vec<HostHook> {
+        Vec::new()
+    }
 
     /// Put an [`EngineEvent::Barrier`] carrying `id` behind every event this link had received
     /// when the call was made, and return once it is queued.

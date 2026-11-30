@@ -329,14 +329,6 @@ impl EngineControl for ReplayLink {
         self.inner.carrier()
     }
 
-    fn scene_layers(&self) -> SceneLayers {
-        self.inner.scene_layers()
-    }
-
-    fn host_hooks(&self) -> Vec<harnix_engine_link::HostHook> {
-        self.inner.host_hooks()
-    }
-
     async fn reload_settings(&self) -> Result<(), RpcError> {
         self.inner.reload_settings().await
     }
@@ -355,6 +347,14 @@ impl EngineLink for ReplayLink {
     /// The link's own stream: wrapping it is not taking it.
     fn take_events(&self) -> Option<EventReceiver> {
         self.inner.events()
+    }
+
+    fn scene_layers(&self) -> SceneLayers {
+        self.inner.scene_layers()
+    }
+
+    fn host_hooks(&self) -> Vec<harnix_engine_link::HostHook> {
+        self.inner.host_hooks()
     }
 
     async fn mark(&self, id: u64) {

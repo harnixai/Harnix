@@ -139,7 +139,7 @@ pub trait EngineOps: Send + Sync {
 
     /// The hooks the engine's settings tiers configure for a session's turns, each said by its
     /// kind and matcher only, which are in force, and the tiers it could not read. What this
-    /// process registers on its connection is the link's to say ([`crate::EngineControl::host_hooks`]);
+    /// process registers on its connection is the link's to say ([`crate::EngineLink::host_hooks`]);
     /// `instance` and `session_id` are left empty.
     async fn settings_hooks(&self, session: &str) -> Answer<SessionHooks> {
         let _ = session;
