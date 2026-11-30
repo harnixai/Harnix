@@ -24,16 +24,14 @@ use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use harnix_ext::engine::ToolSpec;
 use harnix_carrier_shared::OwnAgent;
-use harnix_ext::{codes, Access, Call, CallMeta, DescriptorBuilder, ExtId, ExtensionContext, ExtensionDescriptor, MethodHandler, PackageCarrier, RpcError, Trust};
+use harnix_ext::{codes, Call, CallMeta, ExtensionContext, ExtensionDescriptor, MethodHandler, PackageCarrier, RpcError};
 use harnix_host_api::{AdoptedEngine, ExtensionHandle, Installed, TopicSink};
 use harnix_pkg::acquire::{internal, refused};
 use harnix_pkg::egress::{self, Egress, Request};
 use harnix_pkg::manifest::Manifest;
 use harnix_pkg_port::rpc::{ControlClient, Wire};
 use harnix_pkg_port::socket::{Answer, Hello, Inbound, KernelAnswer, SocketWire, HELLO};
-use harnix_ext::DefaultInstance;
 use harnix_pkg_port::{
     CallAs, CallFunction, Control, Fetch, Fetched, Kernel, MethodCall, MethodDecl, Progress, Publish, Registration, SpaceDecl, Subscription,
     ToolDef, TopicValue, TurnChain, SessionTurn,
@@ -133,43 +131,8 @@ fn past(expected: &Registration, got: &Registration) -> Option<String> {
         .or_else(|| over("tool", &tools(&got.tools), &tools(&expected.tools)))
 }
 
-/// Who may call one of a package's methods: the subjects it names, and always the package itself
-/// and the kernel. A name that is none of them is refused rather than read as one.
-fn access(package: &ExtId, method: &str, subjects: &[String]) -> Result<Access, RpcError> {
-    let mut access = Access::kernel().with_extension(package.clone());
-    for subject in subjects {
-        access = match subject.as_str() {
-            "device" => access.with_device(),
-            "extension" => access.with_extensions(),
-            "kernel" => access,
-            other => {
-                return Err(refused(format!(
-                    "`{package}.{method}` names the subject `{other}`, and a method's subject is `device`, `extension` or `kernel`"
-                )))
-            }
-        };
-    }
-    Ok(access)
-}
-
-/// A package's tools as the descriptor lists them, from its manifest's `[[tool]]`.
-fn tool_specs(package: &str, tools: &[ToolDef]) -> Vec<ToolSpec> {
-    tools
-        .iter()
-        .map(|t| {
-            let schema = serde_json::from_str(&t.input_schema).unwrap_or_else(|_| json!({"type": "object"}));
-            let mut spec = ToolSpec::new(&harnix_pkg::tool_name(package, &t.name), &t.description, schema).source(&format!("ext:{package}"));
-            if t.read_only {
-                spec = spec.read_only();
-            }
-            spec
-        })
-        .collect()
-}
-
 /// The package's descriptor, from what was installed and consented to: the carrier's handlers over
-/// its declared names. With an engine of its own (`engine`, the instance it is adopted as), its
-/// spaces' sessions are there, whatever instance its manifest names.
+/// its declared names (`harnix_carrier_shared::descriptor`).
 pub(crate) fn descriptor(
     installed: &Installed,
     manifest: &Manifest,
@@ -177,43 +140,18 @@ pub(crate) fn descriptor(
     registry: &Arc<Registry>,
     engine: Option<&str>,
 ) -> Result<ExtensionDescriptor, RpcError> {
-    let id = ExtId::package(&r.package).map_err(|e| refused(e.to_string()))?;
-    let accesses = r.methods.iter().map(|m| access(&id, &m.name, &m.subjects)).collect::<Result<Vec<_>, _>>()?;
-    let ext_manifest = harnix_ext::Manifest::new(&r.package, installed.version())
-        .title(manifest.package.title.as_deref().unwrap_or(&r.package))
-        .disclosure(manifest.package.description.as_deref().unwrap_or_default());
-    let calls = installed.calls().iter().cloned();
-    let mut d = DescriptorBuilder::new(id.clone(), ext_manifest, Trust::consent(calls, PackageCarrier::Process));
-    for (m, access) in r.methods.iter().zip(accesses) {
-        d.method(&format!("{}.{}", r.package, m.name))
-            .access(access)
-            .describe(&m.description)
-            .with(Arc::new(Forward { package: r.package.clone(), name: m.name.clone(), registry: Arc::downgrade(registry) }));
-    }
-    for topic in &r.topics {
-        d.topic(&format!("{}.{topic}", r.package)).access(Access::device().with_extension(id.clone()));
-    }
-    for space in &r.spaces {
-        d.space(space_on(&r.package, space, engine));
-    }
-    for spec in tool_specs(&r.package, &r.tools) {
-        d.tool(spec);
-    }
-    d.route("ui", Access::device(), UiFiles::new(registry.clone()));
-    Ok(d.build())
-}
-
-/// One `[[space]]`, its sessions on the package's own engine when it has one.
-fn space_on(package: &str, space: &SpaceDecl, engine: Option<&str>) -> SpaceDecl {
-    let Some(engine) = engine else { return space.clone() };
-    if let DefaultInstance::Fixed(named) = &space.instance {
-        if named != engine && named != harnix_ext::MAIN_INSTANCE {
-            tracing::info!(package = %package, space = %space.id, instance = %named, "its space's sessions are on its own engine, not the instance its manifest names");
-        }
-    }
-    let mut on = space.clone();
-    on.instance = DefaultInstance::Fixed(engine.to_string());
-    on
+    let forward = |package: &str, name: &str| -> Arc<dyn MethodHandler> {
+        Arc::new(Forward { package: package.to_string(), name: name.to_string(), registry: Arc::downgrade(registry) })
+    };
+    harnix_carrier_shared::descriptor::descriptor(
+        harnix_carrier_shared::descriptor::Consented { version: installed.version(), calls: installed.calls().iter().cloned().collect() },
+        manifest,
+        r,
+        PackageCarrier::Process,
+        forward,
+        UiFiles::new(registry.clone()),
+        engine,
+    )
 }
 
 /// One `[[method]]` as the router has it: answered by the package's process, while it is up.

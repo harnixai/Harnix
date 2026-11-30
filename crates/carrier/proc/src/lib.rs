@@ -308,7 +308,7 @@ impl Carrier for ProcCarrier {
 
     fn register(&self, r: &mut CarrierRegistrar<'_>) {
         let _ = self.0.settings.set(r.settings().clone());
-        r.provider(Arc::new(ProcTools::new(self.0.registry.clone())));
+        r.provider(Arc::new(ProcTools::new(Arc::new(tools::ProcControl::new(self.0.registry.clone())))));
     }
 
     async fn start(&self, host: &dyn HostApi, cx: &ExtensionContext, package: Installed) -> Rpc<Running> {

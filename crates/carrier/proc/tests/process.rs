@@ -17,6 +17,25 @@ use std::time::{Duration, Instant};
 use harnix::{codes, Subject};
 use serde_json::{json, Value};
 
+/// Installs a package the way a person does: the first call returns the disclosure and its digest,
+/// the second carries that digest as the consent.
+macro_rules! install {
+    ($call:expr, $path:expr) => {
+        async {
+            let mut params = json!({"path": $path});
+            match $call("packages.installFile", params.clone()).await {
+                Ok(first) if first["consent"] == "required" => {
+                    params["consent"] = first["digest"].clone();
+                    $call("packages.installFile", params).await
+                }
+                other => other,
+            }
+        }
+        .await
+    };
+}
+
+
 /// `harnix-testapp` built with `proc`, copied out of the target directory so that another build
 /// of it there does not change it under the test.
 fn testapp(into: &Path) -> PathBuf {
@@ -168,7 +187,7 @@ async fn packages_run_kept_and_checked_in_processes_of_their_own() {
     let product = start(&dir, app, &profile(&program)).await;
 
     // Installed, registered by the product, and up in a process of its own.
-    let installed = product.call("packages.installFile", json!({"path": board})).await.unwrap();
+    let installed = install!(|m: &'static str, p: Value| product.call(m, p), &board).unwrap();
     assert_eq!(installed["trust"], "unsigned", "{installed}");
     let runtime = product.runtime("acme.board").await;
     assert_eq!((runtime["state"].as_str(), runtime["carrier"].as_str()), (Some("running"), Some("process")), "{runtime}");
@@ -246,7 +265,7 @@ async fn packages_run_kept_and_checked_in_processes_of_their_own() {
 
     // A process that registers what was not installed — another manifest, one more space — is
     // refused and ended, and the install is undone.
-    let e = product.call("packages.installFile", json!({"path": tampered})).await.unwrap_err();
+    let e = install!(|m: &'static str, p: Value| product.call(m, p), &tampered).unwrap_err();
     assert_eq!(e.code, codes::REFUSED, "{e:?}");
     assert!(e.message.contains("digest") || e.message.contains("acme.tampered.more"), "{}", e.message);
     assert!(!dir.join("state/ext/acme.tampered").exists());
@@ -269,7 +288,7 @@ async fn packages_run_kept_and_checked_in_processes_of_their_own() {
     let second = dir.join("second");
     std::fs::create_dir_all(&second).unwrap();
     let product = start(&second, app, &profile(&real)).await;
-    let e = product.call("packages.installFile", json!({"path": board})).await.unwrap_err();
+    let e = install!(|m: &'static str, p: Value| product.call(m, p), &board).unwrap_err();
     assert!(e.message.contains("another build") && e.message.contains("0.0.0-another"), "{}", e.message);
     assert!(!second.join("state/ext/acme.board").exists());
     product.kernel.shutdown().await;

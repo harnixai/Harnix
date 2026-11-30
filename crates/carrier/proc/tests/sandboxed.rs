@@ -12,6 +12,25 @@ use std::path::{Path, PathBuf};
 use harnix::Subject;
 use serde_json::{json, Value};
 
+/// Installs a package the way a person does: the first call returns the disclosure and its digest,
+/// the second carries that digest as the consent.
+macro_rules! install {
+    ($call:expr, $path:expr) => {
+        async {
+            let mut params = json!({"path": $path});
+            match $call("packages.installFile", params.clone()).await {
+                Ok(first) if first["consent"] == "required" => {
+                    params["consent"] = first["digest"].clone();
+                    $call("packages.installFile", params).await
+                }
+                other => other,
+            }
+        }
+        .await
+    };
+}
+
+
 /// `harnix-testapp` built with `proc`, copied out of the target directory so that another build
 /// of it there does not change it under the test.
 fn testapp(into: &Path) -> PathBuf {
@@ -82,14 +101,14 @@ async fn a_package_process_starts_in_its_sandbox() {
             panic!("macOS has `sandbox-exec`: {sandbox}");
         }
         eprintln!("not run: {}", sandbox["why"]);
-        let e = call("packages.installFile", json!({"path": board})).await.unwrap_err();
+        let e = install!(call, &board).unwrap_err();
         assert!(e.message.contains("cannot be sandboxed"), "{}", e.message);
         kernel.shutdown().await;
         return;
     }
     assert_eq!(sandbox["mode"], "on", "{sandbox}");
 
-    call("packages.installFile", json!({"path": board})).await.unwrap();
+    install!(call, &board).unwrap();
     let list = call("packages.list", json!({})).await.unwrap();
     let board = entry(&list, "acme.board").expect("its entry");
     assert_eq!((board["runtime"]["state"].as_str(), board["sandbox"].as_str()), (Some("running"), Some("on")), "{board}");

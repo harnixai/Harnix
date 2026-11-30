@@ -1,5 +1,6 @@
 //! `ProcTools`: the running packages' tools in every session of an instance this process builds
-//! or spawns, each call carried over the package's extension wire.
+//! or spawns, each call carried over the package's extension wire. What a tool or a hook is, is
+//! `harnix_carrier_shared::provider`'s; this is how its process is reached.
 //!
 //! A tool provider (`harnix_ext::engine::ToolProvider`) the component gives every engine this
 //! process builds or spawns (`engine_everywhere`). Its tools are offered on the instance's link to
@@ -32,15 +33,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use harnix_carrier_shared::tools::{cancellable, hook_decision, offered, permission, tool_output, tool_spec, EventScope};
-use harnix_carrier_shared::Loaded;
-use harnix_ext::engine::{
-    HookDecision, Permission, Tool, ToolCallFacts, ToolCx, ToolError, ToolHook, ToolOutput, ToolProvider, ToolSpec,
-    ToolsChanged,
-};
-use harnix_pkg_port::socket::now_ms;
-use harnix_pkg_port::{CallMeta, HookCall, HookReply, ToolDef};
-use serde_json::{json, Value};
+use harnix_carrier_shared::{ControlSource, PackageTools, Roster};
+use harnix_pkg_port::Control;
 
 use crate::registry::Registry;
 
@@ -50,183 +44,47 @@ pub use harnix_carrier_shared::tools::{MAX_NOTE, NAME};
 /// started again.
 pub const DECIDE_WITHIN: Duration = Duration::from_secs(30);
 
-/// The running packages' tools and hooks, for an instance's sessions: a provider of the
-/// instance's engine.
-pub struct ProcTools {
+/// The running packages' tools and hooks, for an instance's sessions.
+pub type ProcTools = PackageTools<ProcControl>;
+
+/// Each package's own process, as its wire reaches it.
+pub struct ProcControl {
     registry: Arc<Registry>,
-}
-
-impl ProcTools {
-    pub fn new(registry: Arc<Registry>) -> Self {
-        Self { registry }
-    }
-
-    /// The tools a session is given now: what the engine registers.
-    pub fn tools(&self) -> Vec<Arc<dyn Tool>> {
-        let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
-        for package in self.registry.loaded() {
-            if !package.component {
-                continue;
-            }
-            for def in &package.tools {
-                let spec = tool_spec(&package, def);
-                tools.push(Arc::new(PackageTool {
-                    spec,
-                    def: def.clone(),
-                    package: package.clone(),
-                    registry: self.registry.clone(),
-                }));
-            }
-        }
-        tools
-    }
-
-    /// The hooks before every session's tool calls: each running package's `events`, when it is
-    /// offered any.
-    pub fn hooks(&self) -> Vec<Arc<dyn ToolHook>> {
-        self.registry
-            .loaded()
-            .into_iter()
-            .filter(|package| package.component && package.events != EventScope::None)
-            .map(|package| {
-                Arc::new(PackageEvents { package, registry: self.registry.clone(), within: DECIDE_WITHIN }) as Arc<dyn ToolHook>
-            })
-            .collect()
-    }
-}
-
-impl ToolProvider for ProcTools {
-    fn name(&self) -> &str {
-        NAME
-    }
-
-    fn tools(&self) -> Vec<Arc<dyn Tool>> {
-        ProcTools::tools(self)
-    }
-
-    fn hooks(&self) -> Vec<Arc<dyn ToolHook>> {
-        ProcTools::hooks(self)
-    }
-
-    fn changes(&self) -> Vec<ToolsChanged> {
-        vec![self.registry.changed()]
-    }
-}
-
-/// One package's tool, as a session has it.
-struct PackageTool {
-    spec: ToolSpec,
-    def: ToolDef,
-    package: Arc<Loaded>,
-    registry: Arc<Registry>,
-}
-
-#[async_trait::async_trait]
-impl Tool for PackageTool {
-    fn spec(&self) -> &ToolSpec {
-        &self.spec
-    }
-
-    fn permission(&self, _: &Value) -> Permission {
-        permission(&self.package, &self.def.name)
-    }
-
-    /// A tool wakes a process let go while idle.
-    async fn call(&self, cx: ToolCx, input: Value) -> Result<ToolOutput, ToolError> {
-        let _held = self.registry.hold(&self.package.id);
-        let Some(control) = self.registry.awake(&self.package.id).await else {
-            return Err(ToolError::NotFound(format!("`{}` is not running", self.package.id)));
-        };
-        let call_id = cx.tool_use_id().to_string();
-        // A tool call's `host.progress`: to the engine's progress channel, and to the host's
-        // listeners (`Registry::progress`), which is what a client sees.
-        {
-            let registry = self.registry.clone();
-            let progress = cx.progress().clone();
-            let (package, tool, session_id, tool_use_id) = (
-                self.package.id.clone(),
-                self.spec.name().to_string(),
-                cx.session_id().to_string(),
-                call_id.clone(),
-            );
-            self.registry.listen(
-                &call_id,
-                Arc::new(move |text: &str| {
-                    progress.send(text);
-                    registry.progress(json!({
-                        "package": package,
-                        "tool": tool,
-                        "session_id": session_id,
-                        "tool_use_id": tool_use_id,
-                        "text": text,
-                    }));
-                }),
-            );
-        }
-        let call = harnix_pkg_port::ToolCall {
-            package: self.package.id.clone(),
-            tool: self.def.name.clone(),
-            input,
-            call_id: call_id.clone(),
-            project: None,
-            progress: true,
-        };
-        // On behalf of the session's turn: what the tool calls carries the turn's chain, and is
-        // given as long as the package gives a call.
-        let meta = CallMeta::default()
-            .chain(cx.chain().iter().cloned())
-            .with_deadline(Some(now_ms() + self.package.timeout.as_millis() as u64));
-        let reply = cancellable(&control, &call_id, cx.cancel(), control.call_tool(meta, call)).await;
-        self.registry.unlisten(&call_id);
-        tool_output(&self.package.id, reply)
-    }
-}
-
-/// A package's `events`, before every tool call of one session.
-struct PackageEvents {
-    package: Arc<Loaded>,
-    registry: Arc<Registry>,
-    /// How long it waits for the package's process ([`DECIDE_WITHIN`]).
+    /// How long a hook waits for the package's process ([`DECIDE_WITHIN`]).
     within: Duration,
 }
 
+impl ProcControl {
+    pub fn new(registry: Arc<Registry>) -> Self {
+        Self { registry, within: DECIDE_WITHIN }
+    }
+}
+
 #[async_trait::async_trait]
-impl ToolHook for PackageEvents {
+impl ControlSource for ProcControl {
+    fn roster(&self) -> &Roster {
+        &self.registry
+    }
+
+    /// A tool wakes a process let go while idle.
+    async fn for_call(&self, package: &str) -> Option<Arc<dyn Control>> {
+        self.registry.awake(package).await
+    }
+
     /// Its process woken, or waited for, when it is not up: a call it may refuse does not go by
-    /// unasked. Not up within [`DECIDE_WITHIN`], the call is refused.
-    async fn before(&self, call: &ToolCallFacts) -> HookDecision {
-        // Decided before anything crosses to its process: what it was not granted to see, it is
-        // not sent.
-        if !offered(&self.package, call.name()) {
-            return HookDecision::Proceed;
-        }
-        let _held = self.registry.hold(&self.package.id);
-        let control = match self.registry.deciding(&self.package.id, self.within).await {
-            Ok(Some(control)) => control,
-            // Stopped: none of it decides any more.
-            Ok(None) => return HookDecision::Proceed,
-            Err(why) => {
-                tracing::warn!(package = %self.package.id, tool = %call.name(), %why, "a tool call refused: the package that decides on it is not up");
-                return HookDecision::Block(format!("refused: the package `{}`, which decides on this call, is not up ({why})", self.package.id));
-            }
-        };
-        let payload = json!({
-            "tool": call.name(),
-            "input": call.input(),
-            "session_id": call.session_id(),
-            "depth": call.depth(),
-        });
-        let call_id = uuid::Uuid::new_v4().simple().to_string();
-        let hook = HookCall {
-            package: self.package.id.clone(),
-            event: "tool.before".into(),
-            payload,
-            call_id: call_id.clone(),
-        };
-        let decision = cancellable(&control, &call_id, call.cancel(), control.hook(CallMeta::default(), hook))
-            .await
-            .unwrap_or_else(|e| HookReply::Failed(e.message));
-        hook_decision(&self.package.id, call.name(), decision)
+    /// unasked. Not up within [`DECIDE_WITHIN`], the call is refused; a package stopped decides
+    /// nothing.
+    async fn for_hook(&self, package: &str) -> Result<Option<Arc<dyn Control>>, String> {
+        self.registry.deciding(package, self.within).await
+    }
+
+    fn hold<'a>(&'a self, package: &str) -> Box<dyn Send + 'a> {
+        Box::new(self.registry.hold(package))
+    }
+
+    /// The project is outside the process's sandbox.
+    fn gives_project(&self) -> bool {
+        false
     }
 }
 
@@ -235,7 +93,11 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
 
-    use harnix_ext::engine::Cancel;
+    use harnix_carrier_shared::tools::EventScope;
+    use harnix_carrier_shared::{Loaded, PackageEvents};
+    use harnix_ext::engine::{Cancel, HookDecision, ToolCallFacts, ToolHook};
+    use harnix_pkg_port::{CallMeta, HookCall, HookReply, ToolDef};
+    use serde_json::{json, Value};
     use harnix_pkg::manifest::Interface;
     use harnix_pkg::signature::Trust;
     use harnix_pkg_port::{
@@ -333,7 +195,7 @@ mod tests {
         for (id, events) in [("acme.own", EventScope::Own), ("acme.all", EventScope::All), ("acme.none", EventScope::None)] {
             registry.insert(package(id, events), heard.clone());
         }
-        let tools = ProcTools::new(registry.clone());
+        let tools = ProcTools::new(Arc::new(ProcControl::new(registry.clone())));
         let hooks = tools.hooks();
         assert_eq!(hooks.len(), 2, "a package offered nothing has no hook");
         let own_tool = harnix_pkg::tool_name("acme.own", "search");
@@ -384,7 +246,8 @@ mod tests {
         let registry = Arc::new(Registry::default());
         let heard = Arc::new(Heard::default());
         let own = package("acme.own", EventScope::Own);
-        let hook = PackageEvents { package: own.clone(), registry: registry.clone(), within: Duration::from_millis(300) };
+        let source = ProcControl { registry: registry.clone(), within: Duration::from_millis(300) };
+        let hook = PackageEvents::new(own.clone(), Arc::new(source));
         let tool = harnix_pkg::tool_name("acme.own", "search");
         let facts = ToolCallFacts::new(&tool, json!({}), Cancel::new());
         let asleep = |wakes: bool| {

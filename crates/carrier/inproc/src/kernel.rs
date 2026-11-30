@@ -20,8 +20,7 @@ use harnix_carrier_shared::sync::{lock, read, write};
 use harnix_carrier_shared::OwnAgent;
 use base64::Engine as _;
 use harnix_ext::{codes, RpcError};
-use harnix_ext::engine::ToolSpec;
-use harnix_ext::{Access, Call, CallMeta, DescriptorBuilder, ExtId, ExtensionContext, MethodHandler, PackageCarrier, Trust};
+use harnix_ext::{Call, CallMeta, ExtensionContext, MethodHandler, PackageCarrier};
 use harnix_host_api::{Availability, ExtensionHandle, HostServices, Installed, TopicSink};
 use harnix_pkg::acquire::{internal, refused};
 use harnix_pkg::egress::{self, Egress, Request};
@@ -177,80 +176,28 @@ impl TopicSink for TopicValues {
     }
 }
 
-/// Who may call one of a package's methods: the subjects it names, and always the package itself
-/// and the kernel. A name that is none of them is refused rather than read as one: the manifest
-/// checks it, but a registration may come from over a link, and an unknown subject must not open
-/// a method to anybody.
-fn access(package: &ExtId, method: &str, subjects: &[String]) -> Result<Access, RpcError> {
-    let mut access = Access::kernel().with_extension(package.clone());
-    for subject in subjects {
-        access = match subject.as_str() {
-            "device" => access.with_device(),
-            "extension" => access.with_extensions(),
-            "kernel" => access,
-            other => {
-                return Err(refused(format!(
-                    "`{package}.{method}` names the subject `{other}`, and a method's subject is `device`, `extension` or `kernel`"
-                )))
-            }
-        };
-    }
-    Ok(access)
-}
-
-/// A package's tools as the descriptor lists them, from its manifest's `[[tool]]`.
-pub(crate) fn tool_specs(package: &str, tools: &[harnix_pkg_port::ToolDef]) -> Vec<ToolSpec> {
-    tools
-        .iter()
-        .map(|t| {
-            let schema = serde_json::from_str(&t.input_schema).unwrap_or_else(|_| json!({"type": "object"}));
-            let mut spec = ToolSpec::new(&harnix_pkg::tool_name(package, &t.name), &t.description, schema).source(&format!("ext:{package}"));
-            if t.read_only {
-                spec = spec.read_only();
-            }
-            spec
-        })
-        .collect()
-}
-
 #[async_trait]
 impl Kernel for CarrierKernel {
     async fn register(&self, _meta: CallMeta, r: Registration) -> Result<(), RpcError> {
-        let id = ExtId::package(&r.package).map_err(|e| refused(e.to_string()))?;
-        // Before anything is registered.
-        let accesses = r
-            .methods
-            .iter()
-            .map(|m| access(&id, &m.name, &m.subjects))
-            .collect::<Result<Vec<_>, _>>()?;
         let installed = lock(&self.pending)
             .remove(&r.package)
             .ok_or_else(|| internal(format!("`{}` was started without being installed through this carrier", r.package)))?;
         let control = self.control.get().cloned().ok_or_else(|| internal("this carrier lends its kernel to no host"))?;
         let manifest = harnix_pkg::acquire::manifest_in(installed.pkg_dir())?;
-        let calls = installed.calls().iter().cloned();
-        let ext_manifest = harnix_ext::Manifest::new(&r.package, installed.version())
-            .title(manifest.package.title.as_deref().unwrap_or(&r.package))
-            .disclosure(manifest.package.description.as_deref().unwrap_or_default());
-        let mut d = DescriptorBuilder::new(id.clone(), ext_manifest, Trust::consent(calls, PackageCarrier::Wasm));
-        for (m, access) in r.methods.into_iter().zip(accesses) {
-            d.method(&format!("{}.{}", r.package, m.name))
-                .access(access)
-                .describe(&m.description)
-                .with(Arc::new(Forward { package: r.package.clone(), name: m.name, control: control.clone() }));
-        }
-        for topic in &r.topics {
-            d.topic(&format!("{}.{topic}", r.package)).access(Access::device().with_extension(id.clone()));
-        }
-        for space in r.spaces {
-            d.space(space);
-        }
-        for spec in tool_specs(&r.package, &r.tools) {
-            d.tool(spec);
-        }
-        d.route("ui", Access::device(), UiFiles::new(self.registry.clone()));
+        let forward = |package: &str, name: &str| -> Arc<dyn MethodHandler> {
+            Arc::new(Forward { package: package.to_string(), name: name.to_string(), control: control.clone() })
+        };
+        let descriptor = harnix_carrier_shared::descriptor::descriptor(
+            harnix_carrier_shared::descriptor::Consented { version: installed.version(), calls: installed.calls().iter().cloned().collect() },
+            &manifest,
+            &r,
+            PackageCarrier::Wasm,
+            forward,
+            UiFiles::new(self.registry.clone()),
+            None,
+        )?;
         let host = self.cx()?.service::<HostServices>()?;
-        let handle = host.registrar().register(d.build(), installed.capabilities().to_vec()).await?;
+        let handle = host.registrar().register(descriptor, installed.capabilities().to_vec()).await?;
         handle.mark(Availability::Ready);
         write(&self.handles).insert(r.package.clone(), handle);
         // Read from the package's own directory: what a call of its own functions is held to.
@@ -352,8 +299,8 @@ mod tests {
 
     #[test]
     fn a_subject_is_one_of_three_or_the_registration_is_refused() {
-        let id = ExtId::package("acme.notes").unwrap();
-        let named = |subjects: &[&str]| access(&id, "save", &subjects.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let id = harnix_ext::ExtId::package("acme.notes").unwrap();
+        let named = |subjects: &[&str]| harnix_carrier_shared::descriptor::access(&id, "save", &subjects.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let device = named(&["device"]).unwrap();
         assert!(device.opens_devices() && device.opens_extension(&id) && !device.opens_every_extension());
         let modules = named(&["extension", "kernel"]).unwrap();

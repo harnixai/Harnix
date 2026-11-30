@@ -231,7 +231,7 @@ impl Carrier for WasmCarrier {
 
     fn register(&self, r: &mut CarrierRegistrar<'_>) {
         let _ = self.0.settings.set(r.settings().clone());
-        r.provider(Arc::new(WasmTools::new(self.0.registry.clone())));
+        r.provider(Arc::new(WasmTools::new(Arc::new(tools::InProcess::new(self.0.registry.clone())))));
     }
 
     async fn start(&self, _host: &dyn HostApi, cx: &ExtensionContext, package: Installed) -> Rpc<Running> {

@@ -14,6 +14,25 @@ use std::time::{Duration, Instant};
 use harnix::Subject;
 use serde_json::{json, Value};
 
+/// Installs a package the way a person does: the first call returns the disclosure and its digest,
+/// the second carries that digest as the consent.
+macro_rules! install {
+    ($call:expr, $path:expr) => {
+        async {
+            let mut params = json!({"path": $path});
+            match $call("packages.installFile", params.clone()).await {
+                Ok(first) if first["consent"] == "required" => {
+                    params["consent"] = first["digest"].clone();
+                    $call("packages.installFile", params).await
+                }
+                other => other,
+            }
+        }
+        .await
+    };
+}
+
+
 const SHOWCASE: &str = "example.showcase";
 
 fn root() -> PathBuf {
@@ -83,7 +102,7 @@ async fn a_timer_of_a_process_that_calls_back_into_its_own_backend_is_refused_at
     let kernel = harnix::testing::Kernel::start_with(app, &dir, Some(&profile)).await.expect("the process starts");
     let call = async |method: &str, params: Value| kernel.call(Subject::device("d"), method, params).await;
 
-    call("packages.installFile", json!({"path": package})).await.unwrap();
+    install!(call, &package).unwrap();
     let state = format!("{SHOWCASE}.state");
     let armed = call(&format!("{SHOWCASE}.recall"), json!({"later": true})).await.unwrap();
     assert_eq!(armed["armed"], json!(true), "{armed}");

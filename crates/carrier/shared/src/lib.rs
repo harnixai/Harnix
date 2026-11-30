@@ -4,9 +4,11 @@
 //! process, or a process of its own over the extension wire) and keep that to themselves; this
 //! crate names neither, and neither carrier names the other.
 
+pub mod descriptor;
 pub mod frames;
 pub mod function;
 mod limits;
+pub mod provider;
 pub mod registry;
 pub mod routes;
 pub mod sync;
@@ -18,6 +20,7 @@ pub use function::OwnAgent;
 pub use limits::limits;
 pub use harnix_pkg::tool_name;
 pub use registry::{Listener, Loaded, OnProgress, Roster, DEFAULT_TIMEOUT};
+pub use provider::{ControlSource, PackageEvents, PackageTools};
 pub use routes::{Hosted, UiFiles, FRAME_CSP};
 pub use tools::{EventScope, MAX_NOTE, NAME as TOOLS_NAME};
 pub use turns::settled_turn;
