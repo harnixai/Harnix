@@ -458,6 +458,11 @@ impl HostSide {
         }
     }
 
+    /// The last registration fell short: what the daemon has is not what the providers offer.
+    pub(crate) fn is_behind(&self) -> bool {
+        self.behind.load(Ordering::Acquire)
+    }
+
     /// Hear every provider's changes, and declare again — on `wire`, while it is ready — after
     /// each settles. A link that is not ready then registers everything when it next connects.
     pub(crate) fn watch(self: &Arc<Self>, wire: Weak<dyn Wired>) {

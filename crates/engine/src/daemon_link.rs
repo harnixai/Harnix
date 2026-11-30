@@ -335,6 +335,21 @@ impl DaemonLink {
         self.wire.status.send_replace(LinkStatus::Down { reason });
     }
 
+    /// Declare now what its providers offer, if any changed since the last registration, and
+    /// return once the daemon has it: a session built on another connection to the daemon (an
+    /// extension process's engine, which the product drives on its own) takes no `catch_up` of
+    /// this link's. A link that is not ready declares everything when it next connects.
+    pub async fn declare(&self) -> Result<(), RpcError> {
+        if !self.wire.is_ready() {
+            return Ok(());
+        }
+        self.wire.host.catch_up(&*self.wire).await;
+        match self.wire.host.is_behind() {
+            true => Err(RpcError::new(codes::INTERNAL_ERROR, "the engine did not take what the link offers")),
+            false => Ok(()),
+        }
+    }
+
     /// Cancelled once the link is shut down: whoever keeps it connected stops then.
     pub fn stopping(&self) -> CancellationToken {
         self.wire.cancel.clone()

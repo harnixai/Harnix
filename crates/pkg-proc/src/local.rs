@@ -204,14 +204,20 @@ impl Agent for Local {
     }
 
     async fn expose_tools(&self, offer: Offer) -> Result<(), RpcError> {
-        let mut offers = self.offers.lock().unwrap_or_else(|e| e.into_inner());
-        match offer.tools.is_empty() && !offer.component {
-            true => offers.remove(&offer.package),
-            false => offers.insert(offer.package.clone(), offer),
-        };
-        drop(offers);
+        {
+            let mut offers = self.offers.lock().unwrap_or_else(|e| e.into_inner());
+            match offer.tools.is_empty() && !offer.component {
+                true => offers.remove(&offer.package),
+                false => offers.insert(offer.package.clone(), offer),
+            };
+        }
         self.changed.notify();
-        Ok(())
+        // Taken once the engine has it: the product builds this engine's sessions on a connection
+        // of its own, with whatever this one had declared by then.
+        match self.link.get() {
+            Some(link) => link.declare().await,
+            None => Ok(()),
+        }
     }
 }
 
@@ -432,5 +438,79 @@ mod tests {
         };
         let answered = Kernel::call_function(&*local, CallMeta::default(), call).await.unwrap();
         assert_eq!(answered, json!({"function": "acme-notes.check", "session": "s1"}));
+    }
+}
+
+#[cfg(test)]
+mod declared {
+    use super::*;
+    use harnix_engine::{Connection, DaemonLink};
+    use harnix_engine_link::link::InstanceCarrier;
+    use harnix_engine_link::EngineControl;
+
+    /// The product's side of the wire: nothing of it is asked here.
+    struct Nobody;
+
+    #[async_trait]
+    impl Kernel for Nobody {
+        async fn register(&self, _: CallMeta, _: Registration) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn withdraw(&self, _: CallMeta, _: String) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn call(&self, _: CallMeta, _: CallAs) -> Result<Value, RpcError> {
+            unreachable!()
+        }
+        async fn publish(&self, _: CallMeta, _: Publish) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn subscribe(&self, _: CallMeta, _: Subscription) -> Result<Value, RpcError> {
+            unreachable!()
+        }
+        async fn unsubscribe(&self, _: CallMeta, _: Subscription) -> Result<(), RpcError> {
+            unreachable!()
+        }
+        async fn fetch(&self, _: CallMeta, _: Fetch) -> Result<Fetched, RpcError> {
+            unreachable!()
+        }
+        async fn turn_chain(&self, _: CallMeta, _: SessionTurn) -> Result<TurnChain, RpcError> {
+            unreachable!()
+        }
+        fn progress(&self, _: Progress) {}
+    }
+
+    /// The product drives this engine's sessions on a connection of its own, which builds a session
+    /// with what the process's connection declared by then: the tools are declared by the time the
+    /// offer is taken, so a session the product creates as soon as it hears the package running
+    /// has them. Seen from the product's connection: declaring a tool of the same name is refused,
+    /// as another connection's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_offer_is_declared_to_the_engine_before_it_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = Local::new("example.showcase", Arc::new(Nobody));
+        let (theirs, ours) = tokio::net::UnixStream::pair().unwrap();
+        let keys = Arc::new(crate::keys::WireKeys::new(Arc::new(Nobody), tokio::runtime::Handle::current(), None));
+        let engine = crate::serve_engine("example.showcase", &local, keys, dir.path(), None, ours).await.unwrap();
+        let product = DaemonLink::new(InstanceCarrier::Adopted, "proc.example.showcase");
+        let _taken = product.take(Connection::unix(theirs), None).await.unwrap_or_else(|e| panic!("{e:?}"));
+
+        let def = ToolDef {
+            name: "echo".into(),
+            description: "Says it back.".into(),
+            doc: None,
+            input_schema: r#"{"type":"object"}"#.into(),
+            read_only: true,
+            concurrency_safe: true,
+        };
+        let offer = Offer { package: "example.showcase".into(), title: None, version: "0.1.0".into(), component: true, tools: vec![def] };
+        local.expose_tools(offer).await.unwrap();
+
+        let name = tool_name("example.showcase", "echo");
+        let decl = json!({"name": name, "description": "the product's own", "input_schema": {"type": "object"}});
+        let answer = product.ops().passthrough("daemon.setHostTools", json!({"host_tools": [decl]})).await.unwrap();
+        assert_eq!(answer["host_tools"], json!([]), "the process's connection had not declared it: {answer}");
+        assert!(answer["refused"].to_string().contains("another connection"), "{answer}");
+        engine.shutdown().await;
     }
 }
