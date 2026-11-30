@@ -297,7 +297,7 @@ mod tests {
             .requires_project(true);
         let author = SceneLayer::new("author", SceneBase::named("flow-code"))
             .name("{base}, writing")
-            .prompt(PromptText::cached("author"))
+            .prompt(PromptText::plain("author"))
             .tool(b)
             .requires_project(false);
         let layers = SceneLayers::new(&[flow, author]).unwrap();

@@ -132,7 +132,7 @@ pub(crate) fn author_scene(base: SceneBase, sh: Arc<Shared>) -> SceneLayer {
     let mut layer = SceneLayer::new(AUTHOR_SCENE, base)
         .name("Flow author")
         .description("write, check and try out flows in conversation")
-        .prompt(PromptText::cached(AUTHOR_PROMPT));
+        .prompt(PromptText::plain(AUTHOR_PROMPT));
     for spec in crate::author::tool_specs().into_iter().filter(|spec| AUTHOR_TOOLS.iter().any(|(name, _)| *name == spec.name)) {
         layer = layer.tool(Arc::new(AuthorTool::new(spec, sh.clone())));
     }

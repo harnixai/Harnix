@@ -377,7 +377,8 @@ fn register(&self, r: &mut Registrar<'_, ()>) {
 - **场景层由中枢在建会话时展开**：会话建在层的基场景上，再按层补上 `options.settings.prompt.append`、这个会话自己的宿主工具、`attended` 与 `auto_name`。
   无人值守的层（`interactive(false)`）的工具没人可问：会话的宿主工具条目带 `permit: "allow"`，只放行这一个工具、只在这个会话里，
   任何一层的 deny 与 ask 规则照样压过它（会话自己给的 allow 会被引擎扣下，所以不走设置）。
-  `requires_project` 由中枢检查（没有项目的会话建不了）；`PromptText::cached` 保留但不起作用。
+  `requires_project` 由中枢检查（没有项目的会话建不了）；`PromptText::cached` 保留但不起作用（已标 `#[deprecated]`，用 `plain`；下次升 `EXT_API_VERSION` 删）。
+  有没有人答有两处可设：层上的 `interactive(bool)` 与内置场景的 `BuiltinArgs::interaction(..)`，同一件事（展开后叫 `attended`）；层上说了就用层的（越靠上越优先），都没说才用内置场景的。
 - **提示块带来源**：`PromptText::with_source(..)` 给一块记上来源，`SceneLayer::prompts_from(..)` 给一层的每一块记上同一个。宿主把扩展的层的每一块记成
   `harnix:<扩展 id>`，压过扩展自己写的——谁给的由宿主说；直接交给 engine link 的层保留自己给的来源。中枢把每一块单独发给引擎，块名就是来源
   （同名的第二块起加 `.2`、`.3`……，没有来源的叫 `scene`），层的块从最底层起，最后是调用方自己的文本（`session`）；引擎各块各自计 token，

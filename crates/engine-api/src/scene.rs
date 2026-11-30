@@ -78,7 +78,9 @@ impl SceneLayer {
     }
 
     /// Whether someone answers the session's questions and permission asks. An unattended
-    /// scene's asks are refused before anyone sees them, so its own tools run unasked.
+    /// scene's asks are refused before anyone sees them, so its own tools run unasked. What a
+    /// layer says here wins over what the layers below it, and over [`BuiltinArgs::interaction`]
+    /// of its base; where no layer says, that is the value (`attended` once expanded).
     pub fn interactive(mut self, on: bool) -> Self {
         self.interactive = Some(on);
         self
@@ -208,7 +210,8 @@ impl BuiltinArgs {
     }
 
     /// Whether someone answers its sessions — what [`SceneLayer::interactive`] says when the
-    /// layers over it do not; `code`'s prompt is chosen by it too.
+    /// layers over it do not (a layer's own `interactive` wins over this); `code`'s prompt is
+    /// chosen by it too.
     pub fn interaction(mut self, interaction: Interaction) -> Self {
         self.interaction = Some(interaction);
         self
@@ -237,7 +240,9 @@ pub struct PromptText {
 
 impl PromptText {
     /// A block the same on every call. From 0.4.4 the mark does nothing: a session's added text
-    /// carries no cache mark of its own.
+    /// carries no cache mark of its own. Use [`PromptText::plain`]; this goes at the next
+    /// `EXT_API_VERSION`.
+    #[deprecated(since = "0.4.4", note = "the mark does nothing; use PromptText::plain")]
     pub fn cached(text: impl Into<String>) -> Self {
         Self { text: text.into(), cached: true, source: None }
     }
