@@ -305,6 +305,21 @@ pub(crate) fn holds_ignored(dir: &Path, path: &str) -> Result<bool, String> {
     Ok(!listed.is_empty())
 }
 
+/// The files git ignores under `path` (relative to `dir`), each relative to `dir`: what a commit
+/// leaves behind. A `path` not there holds none.
+pub(crate) fn ignored_files(dir: &Path, path: &str) -> Result<Vec<String>, String> {
+    if !dir.join(path).exists() {
+        return Ok(vec![]);
+    }
+    let mut c = git(dir);
+    c.args(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", &format!(":(literal){path}")]);
+    let o = output(c)?;
+    if !o.status.success() {
+        return Err(said(&["ls-files"], &o));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).split('\0').filter(|f| !f.is_empty()).map(String::from).collect())
+}
+
 /// How many commits `branch` has that the project's `HEAD` does not: 0 for a branch not there.
 pub(crate) fn unmerged(project: &Path, branch: &str) -> Result<u64, String> {
     if !has_branch(project, branch)? {

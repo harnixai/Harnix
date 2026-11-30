@@ -219,9 +219,27 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
     let own = engine.layout().map(|l| l.dir.clone());
     let ours = engine.layout().map(|l| l.worktrees_root.clone());
     let prefix = w.prefix.clone();
+    // Where the run's deliverables are, in the worktree: git ignores them as often as not.
+    let path_dir = w.dir();
+    let rels: Vec<String> = {
+        let mut v: Vec<PathBuf> = rec.output_dir.iter().map(PathBuf::from).collect();
+        v.extend(engine.layout().and_then(|l| l.run_dir(&path_dir, run)));
+        let mut rels: Vec<String> = v
+            .iter()
+            .filter_map(|d| d.strip_prefix(&path_dir).ok())
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .filter(|r| !r.is_empty())
+            .collect();
+        rels.sort();
+        rels.dedup();
+        rels
+    };
     let done = blocking(move || {
         let wkts = ours.as_deref().and_then(|r| root_in_repo(&project, &prefix, r));
         let places = Places { own: own.as_deref(), ours: ours.as_deref(), wkts: wkts.as_deref() };
+        if how != WorktreeEnd::Discarded {
+            bring_back_ignored(&path_dir, &project, &rels).map_err(MergeFailed::Other)?;
+        }
         carry_out(&project, &path, &branch, &places, how, &message, &merge_message)
     })
     .await
@@ -242,6 +260,45 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
         how: merged_how.map(String::from),
     };
     Ok(engine.worktree_ended(run, outcome, by).await?)
+}
+
+/// What git ignores under `rels` of the worktree directory `from`, copied to the same places in
+/// the project `to` before the worktree goes: a commit does not carry it. A file the project has
+/// there already, with other content, stops it all (nothing copied) and is listed.
+fn bring_back_ignored(from: &Path, to: &Path, rels: &[String]) -> Result<(), String> {
+    let mut files = vec![];
+    for rel in rels {
+        files.extend(git::ignored_files(from, rel)?);
+    }
+    files.sort();
+    files.dedup();
+    let regular = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    let files: Vec<String> = files.into_iter().filter(|f| regular(&from.join(f))).collect();
+    let clash: Vec<&str> = files
+        .iter()
+        .filter(|f| {
+            let there = to.join(f);
+            there.exists() && std::fs::read(&there).ok() != std::fs::read(from.join(f)).ok()
+        })
+        .map(String::as_str)
+        .collect();
+    if !clash.is_empty() {
+        return Err(format!(
+            "the run's deliverables that git ignores would overwrite files the project has: {}; move them away and end the worktree again",
+            clash.join(", ")
+        ));
+    }
+    for f in &files {
+        let dest = to.join(f);
+        if dest.exists() {
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::copy(from.join(f), &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    }
+    Ok(())
 }
 
 type Done = (Option<String>, Option<String>, Option<&'static str>);
@@ -665,6 +722,60 @@ mod tests {
         assert_eq!(git_out(p, &["branch", "--list", &format!("harnix/flow/{run}")]), "");
         assert!(!p.join("gone.txt").exists());
         assert_eq!(e.record(&run).await.unwrap().worktree.unwrap().outcome.unwrap().kind, WorktreeEnd::Discarded);
+    }
+
+    /// A run over whose output directory git ignores, with a deliverable written there.
+    async fn finished_with_ignored(e: &Arc<Engine>, p: &Path) -> (String, PathBuf, String) {
+        let run = started(e, "f", p, Some(Workspace::Worktree)).await.unwrap();
+        let rec = e.record(&run).await.unwrap();
+        let wt = PathBuf::from(rec.worktree.clone().unwrap().path);
+        let rel = Path::new(rec.output_dir.as_deref().unwrap()).strip_prefix(&wt).unwrap().to_string_lossy().into_owned();
+        let mut ex = std::fs::read_to_string(p.join(".git/info/exclude")).unwrap_or_default();
+        ex.push_str(&format!("/{rel}/\n"));
+        std::fs::write(p.join(".git/info/exclude"), ex).unwrap();
+        std::fs::write(wt.join(&rel).join("report.md"), "the report\n").unwrap();
+        e.cancel(&run, "done", by()).await.unwrap();
+        (run, wt, rel)
+    }
+
+    #[tokio::test]
+    async fn what_git_ignores_in_the_output_directory_comes_back_to_the_project_with_the_merge_or_the_keep() {
+        if !have_git() {
+            return;
+        }
+        let r = repo();
+        let p = r.path();
+        let data = tempfile::tempdir().unwrap();
+        let e = engine(data.path());
+        let (run, wt, rel) = finished_with_ignored(&e, p).await;
+        end(&e, &run, WorktreeEnd::Merged, by()).await.unwrap();
+        assert!(!wt.exists());
+        assert_eq!(std::fs::read_to_string(p.join(&rel).join("report.md")).unwrap(), "the report\n");
+
+        let (run, wt, rel) = finished_with_ignored(&e, p).await;
+        std::fs::remove_dir_all(p.join(&rel)).unwrap();
+        end(&e, &run, WorktreeEnd::Kept, by()).await.unwrap();
+        assert!(!wt.exists());
+        assert_eq!(std::fs::read_to_string(p.join(&rel).join("report.md")).unwrap(), "the report\n");
+    }
+
+    #[tokio::test]
+    async fn a_deliverable_the_project_already_has_under_the_name_stops_the_merge_and_is_listed() {
+        if !have_git() {
+            return;
+        }
+        let r = repo();
+        let p = r.path();
+        let data = tempfile::tempdir().unwrap();
+        let e = engine(data.path());
+        let (run, wt, rel) = finished_with_ignored(&e, p).await;
+        std::fs::create_dir_all(p.join(&rel)).unwrap();
+        std::fs::write(p.join(&rel).join("report.md"), "another\n").unwrap();
+        let err = end(&e, &run, WorktreeEnd::Merged, by()).await.unwrap_err();
+        assert!(matches!(err, EndError::Git { .. }) && err.to_string().contains("report.md"), "{err}");
+        assert_eq!(std::fs::read_to_string(p.join(&rel).join("report.md")).unwrap(), "another\n");
+        assert!(wt.join(&rel).join("report.md").is_file());
+        assert_eq!(e.record(&run).await.unwrap().worktree.unwrap().outcome, None);
     }
 
     /// As Codix lays it out: the runs' worktrees in the repository's `.wkts/` (which it ignores),
