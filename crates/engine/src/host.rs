@@ -120,6 +120,14 @@ impl HostSide {
 
     fn build(instance: &str, chains: Chains, contrib: &EngineContribution, hosts: bool) -> Result<Arc<Self>, String> {
         let layers = SceneLayers::new(contrib.scenes())?;
+        // A call is found by name, a layer's tool first: one a provider also gives would be run
+        // as the layer's from a session that is not in that layer.
+        for tool in contrib.providers().iter().flat_map(|p| p.tools()) {
+            let name = tool.spec().name();
+            if layers.tool(name).is_some() {
+                return Err(format!("a tool provider and a scene layer both give a tool named `{name}`"));
+            }
+        }
         let unattended = unattended_tools(&layers).into_iter().collect();
         Ok(Arc::new(Self {
             instance: instance.into(),

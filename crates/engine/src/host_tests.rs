@@ -801,3 +801,21 @@ async fn an_unattended_layers_tool_that_would_ask_does_not_run() {
     let (_, answer) = fake.expect(translate::SESSION_RESPOND_TOOL_CALL).await;
     assert!(answer["result"]["content"].as_str().unwrap().contains("nobody is there"), "{answer}");
 }
+
+/// A tool a provider gives under a scene layer's tool's name is refused when the host is built:
+/// found by name, the layer's would answer a session outside that layer.
+#[test]
+fn a_provider_tool_named_like_a_layers_is_refused() {
+    let mut contrib = EngineContribution::new();
+    contrib.scene(SceneLayer::new("probe", SceneBase::builtin("harnix")).tool(echo("same_name")));
+    contrib.provider(provider(vec![]));
+    assert!(HostSide::new("main", Chains::default(), &contrib).is_ok());
+
+    let mut contrib = EngineContribution::new();
+    contrib.scene(SceneLayer::new("probe", SceneBase::builtin("harnix")).tool(echo("same_name")));
+    let clash = provider(vec![]);
+    *lock(&clash.tools) = vec![echo("same_name")];
+    contrib.provider(clash);
+    let Err(refused) = HostSide::new("main", Chains::default(), &contrib) else { panic!("a clash was let through") };
+    assert!(refused.contains("same_name"), "{refused}");
+}
