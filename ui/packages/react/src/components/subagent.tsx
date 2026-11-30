@@ -57,9 +57,9 @@ export function useTasks(host: HostApi | null, instance: string | undefined, ses
   return lists.get(key)?.value?.tasks;
 }
 
-/** The task of a sub-agent: the one that names its session. */
+/** The task of a sub-agent: the one that names its session (the engine's row says it in `detail.agent_session_id`; its id is the tool call's). */
 export function agentTask(tasks: readonly TaskRow[] | undefined, agentId: string): TaskRow | undefined {
-  return tasks?.find((x) => x.task_id === agentId || x.agent_session === agentId || x.detail?.agent_session === agentId);
+  return tasks?.find((x) => x.task_id === agentId || x.agent_session === agentId || x.detail?.agent_session_id === agentId);
 }
 
 /** Stop a task: a first press arms it for a few seconds, a second stops it, as a running turn is interrupted. */

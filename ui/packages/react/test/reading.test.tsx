@@ -237,7 +237,7 @@ describe("a sub-agent's card", () => {
 
   it("opens its own session in the right column, and shows what it used", async () => {
     const open = vi.fn();
-    mount({ instance: "main" }, host(open, [{ task_id: "K1", kind: "agent", status: "running", agent_session: "A1", usage: { input_tokens: 1500, output_tokens: 500 } }]));
+    mount({ instance: "main" }, host(open, [{ task_id: "K1", kind: "agent", status: "running", detail: { agent_session_id: "A1", tool_use_id: "K1" }, usage: { input_tokens: 1500, output_tokens: 500 } }]));
     await settle();
     act(() => {
       server.event("S1", { kind: "user_message", text: "go" });
@@ -252,7 +252,7 @@ describe("a sub-agent's card", () => {
   });
 
   it("stops a running sub-agent with a second press", async () => {
-    const h = host(vi.fn(), [{ task_id: "K1", kind: "agent", status: "running", agent_session: "A1" }]);
+    const h = host(vi.fn(), [{ task_id: "K1", kind: "agent", status: "running", detail: { agent_session_id: "A1", tool_use_id: "K1" } }]);
     mount({ instance: "main", space: "sessions" }, h);
     await settle();
     act(() => {
@@ -294,7 +294,7 @@ describe("a sub-agent's tab", () => {
     const h = {
       spaces: { current: () => "sessions" },
       subscribe: (_t: string, _p: unknown, fn: (v: unknown) => void) => {
-        fn({ tasks: [{ task_id: "K1", kind: "agent", status: "done", agent_session: "A1", usage: { input_tokens: 900, output_tokens: 100 } }] });
+        fn({ tasks: [{ task_id: "K1", kind: "agent", status: "done", detail: { agent_session_id: "A1", tool_use_id: "K1" }, usage: { input_tokens: 900, output_tokens: 100 } }] });
         return () => undefined;
       },
     } as unknown as HostApi;
