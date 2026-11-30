@@ -45,11 +45,14 @@ interface Contribution {
  * does not define any (the server refuses it too, and the page agrees).
  */
 export function signed(registry: Registry, owner: string): Registry {
+  // An Agix plugin's modules register as `plugin:<name>` (so they never withdraw a native extension's),
+  // but its language pack's keys are `<name>.…`, as for any package (harnix-ext.md §22.4.1).
+  const namespace = owner.startsWith("plugin:") ? owner.slice("plugin:".length) : owner;
   const facade = {
     register: (point: string, contribution: unknown, _owner?: string, options?: RegisterOptions) => registry.register(point, contribution, owner, options),
     list: registry.list.bind(registry),
     tokens: (tokens: Record<string, string>) => registry.tokens(tokens, owner),
-    strings: (locale: Locale, dictionary: Record<string, string>) => registry.strings(locale, dictionary, owner),
+    strings: (locale: Locale, dictionary: Record<string, string>) => registry.strings(locale, dictionary, namespace),
     icons: (icons: Record<string, string>) => registry.icons(icons, owner),
     icon: registry.icon.bind(registry),
     at: registry.at.bind(registry),

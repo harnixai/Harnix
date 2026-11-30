@@ -44,9 +44,10 @@ test("package-ui: a v2 module draws its row on the shell's React, and the CSP ha
     if (/Content Security Policy|Refused to/i.test(m.text())) violations.push(m.text());
   });
   await open(page, backend.url);
+  // A plugin's modules register as `plugin:<name>`, so one named like a native extension withdraws nothing of it.
   await expect
     .poll(() => page.evaluate(() => (window as any).harnix.app.registry.at("tool.row").map((c: any) => c.owner)), { timeout: 15_000 })
-    .toContain("demo-rows-v2");
+    .toContain("plugin:demo-rows-v2");
   await newSession(page, "calls-a-tool");
   await say(page, "Use the Bash tool to run exactly: echo harnix-fixture");
   const row = page.getByTestId("demo-row");
@@ -54,7 +55,7 @@ test("package-ui: a v2 module draws its row on the shell's React, and the CSP ha
   await expect(row).toContainText(/demo-rows (v2|第二版)/);
   // Nothing of the v1 package registered.
   const owners = await page.evaluate(() => (window as any).harnix.app.registry.at("tool.row").map((c: any) => c.owner));
-  expect(owners).not.toContain("demo-rows");
+  expect(owners).not.toContain("plugin:demo-rows");
   expect(violations).toEqual([]);
   expect(errors).toEqual([]);
 });

@@ -218,4 +218,17 @@ describe("what a package's runtime module is handed", () => {
     (facade as unknown as Registry).register("flow.task.badge", { id: "mine", render: () => null }, "someone-else");
     expect(registry.list<{ owner: string }>("flow.task.badge").map((c) => c.owner)).toEqual(["acme.notes"]);
   });
+
+  it("takes an Agix plugin's language pack under the plugin's name, though it registers as plugin:<name>", async () => {
+    const { signed } = await import("../src/packages.ts");
+    const { translate } = await import("@harnix/react");
+    const registry = new Registry();
+    const facade = signed(registry, "plugin:acme-notes") as unknown as Registry;
+    facade.strings("en", { "acme-notes.label": "Notes", "other.label": "Not mine" }, "ignored");
+    expect(translate("en", "acme-notes.label")).toBe("Notes");
+    expect(translate("en", "other.label")).not.toBe("Not mine");
+    registry.definePoint("tool.row", { kind: "register" }, "builtin");
+    facade.register("tool.row", { id: "acme-notes.row", match: () => true, render: () => null }, "someone-else");
+    expect(registry.list<{ owner: string }>("tool.row").map((c) => c.owner)).toEqual(["plugin:acme-notes"]);
+  });
 });
