@@ -157,15 +157,26 @@ ${onCarrier(own)}${own}`,
 /**
  * The live run's main model (`mainProvider`) as a provider on the settings page, for an extension's own engine:
  * that engine has the product's providers and nothing of its environment, and the run hands `main`
- * its model by environment alone. A provider that changes is pushed to the engine at once.
- * (`provideModels` in `models.ts` is the general form; this adds the check that the extension's
- * engine was given it.)
+ * its model by environment alone. The product holds that engine to `main`'s providers from its
+ * `engine-held/` and the engine reads them as its process starts (harnix-ext-package.md §1), so the
+ * showcase is switched off and on and its engine waited for. (`provideModels` in `models.ts` is the
+ * general form; this adds the check that the extension's engine is held to it.)
  */
-export async function provideModel(api: TestClient): Promise<void> {
-  // Reloaded by the write that changed what it inherits: writing the same again changes nothing.
-  const reloaded: string[] = [];
-  await provideModels(api, [mainProvider()], { keyStored: true, reloaded });
-  expect(reloaded, "the extension's engine was not given the provider").toContain(`proc.${SHOWCASE_ID}`);
+export async function provideModel(api: TestClient, backend: Backend): Promise<void> {
+  const [provider] = Object.values(await provideModels(api, [mainProvider()], { keyStored: true }));
+  const managed = JSON.parse(readFileSync(join(backend.state, "ext", SHOWCASE_ID, "engine-held", "managed.json"), "utf8"));
+  expect((managed.providers ?? []).map((p: { id: string }) => p.id), "the extension's engine is not held to the provider").toContain(provider!.id);
+  const runtime = async () => (await api.call("packages.list")).packages.find((p: any) => p.id === SHOWCASE_ID)?.runtime;
+  const before = (await runtime())?.process?.pid;
+  await api.call("packages.disable", { id: SHOWCASE_ID });
+  await api.call("packages.enable", { id: SHOWCASE_ID });
+  const engine = `proc.${SHOWCASE_ID}`;
+  for (const deadline = Date.now() + 60_000; ; await sleep(100)) {
+    const rt = await runtime();
+    const row = (await api.call("harnix.instances.list")).instances.find((i: any) => i.id === engine);
+    if (rt?.state === "running" && rt.process?.pid !== before && row?.status?.state === "ready") return;
+    if (Date.now() > deadline) throw new Error(`its engine is not up again: ${JSON.stringify({ runtime: rt, engine: row?.status })}`);
+  }
 }
 
 /** What the showcase's last `recall {later}` timer came to (its `state.recalled`), once it fired. */

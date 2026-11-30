@@ -343,7 +343,7 @@ test.describe("packages in processes of their own, in their sandbox", () => {
   test("its engine's shell tool runs in its sandbox", TAGS, async () => {
     test.skip(modelMode() !== "live", "a turn on the extension's own engine calls the model: no fixture is recorded for it");
     test.skip(!sandboxed, "no sandbox on this machine");
-    await provideModel(api);
+    await provideModel(api, backend);
     const created = await api.call("harnix.session.create", { space: SHOWCASE_ID });
     const key = { instance: ENGINE, session_id: created.session_id, space: SHOWCASE_ID };
     await api.call("harnix.session.attach", key);
@@ -430,7 +430,7 @@ test.describe("an extension process's own engine", () => {
 
   test("a refresh catches up on a turn without losing a frame", TAGS, async () => {
     test.skip(modelMode() !== "live", "a turn on the extension's own engine calls the model: no fixture is recorded for it");
-    await provideModel(api);
+    await provideModel(api, backend);
     const created = await api.call("harnix.session.create", { space: SHOWCASE_ID });
     const key = { instance: ENGINE, session_id: created.session_id, space: SHOWCASE_ID };
     await api.call("harnix.session.attach", key);

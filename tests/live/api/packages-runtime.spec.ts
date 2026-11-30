@@ -494,7 +494,7 @@ test.describe("an application, against the model", () => {
       // On the process carrier its agent package is in its own engine, where a session of its
       // space runs; `main` has only its tools, over the wire.
       expect(main, "the QuickJS block is its own engine's").not.toContain(BLOCK_MARKER);
-      await provideModel(api);
+      await provideModel(api, backend);
       const own = await api.call("harnix.session.create", { space: SHOWCASE_ID });
       const ownEnvelope = await envelope({ instance: `proc.${SHOWCASE_ID}`, session_id: own.session_id, space: SHOWCASE_ID });
       expect(ownEnvelope).toContain(BLOCK_MARKER);
