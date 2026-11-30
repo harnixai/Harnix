@@ -517,7 +517,7 @@ impl BundleMeta {
 
 /// What a settings file's path may start from: the project's data directory, by the name the host
 /// lays it out under (`.harnix`), so that one bundle reads `.harnix/…` in one application and
-/// `.codix/…` in another.
+/// `.app/…` in another.
 pub const PROJECT_DIR_REF: &str = "${project_dir}";
 
 /// A bundle's `settings`: a file of the project, read when a

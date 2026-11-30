@@ -82,9 +82,10 @@ async fn fork(engine: &Engine, rec: &RunRecord, station: &str, task: &str, flow:
         Some(p) => (p.commit, p.children),
         None => {
             let (path, own, message) = (PathBuf::from(&w.path), layout.dir.clone(), fork_message(rec, station, &layout.commit_word));
+            let who = layout.commit_word.clone();
             let wkts = super::worktree::root_in_repo(Path::new(&root), &w.prefix, &layout.worktrees_root);
             let commit = super::worktree::blocking(move || {
-                git::snapshot(&path, Some(&own), wkts.as_deref(), &message)?;
+                git::snapshot(&path, Some(&own), wkts.as_deref(), &message, &who)?;
                 git::head(&path).ok_or_else(|| format!("{} has no commit checked out", path.display()))
             })
             .await
@@ -202,6 +203,7 @@ pub(crate) async fn run_join(rn: &Arc<Runner>, run: String, station: String, tas
         path: PathBuf::from(&w.path),
         branch: w.branch.clone(),
         own: layout.dir.clone(),
+        who: layout.commit_word.clone(),
         ours: layout.worktrees_root.clone(),
         wkts: super::worktree::root_in_repo(Path::new(&root), &w.prefix, &layout.worktrees_root),
         message: super::worktree::work_message(&c, &layout.commit_word),
@@ -236,6 +238,8 @@ struct Join {
     path: PathBuf,
     branch: String,
     own: String,
+    /// Who a commit is by where the repository has no identity: the host's commit word.
+    who: String,
     ours: PathBuf,
     wkts: Option<String>,
     message: String,
@@ -269,16 +273,16 @@ impl Join {
         };
         // Its work on its branch before anything: kept or merged, nothing it wrote is lost. A
         // worktree that cannot be committed stays where it is, for a person to look at.
-        if let Err(e) = git::snapshot(&self.path, Some(&self.own), self.wkts.as_deref(), &self.message) {
+        if let Err(e) = git::snapshot(&self.path, Some(&self.own), self.wkts.as_deref(), &self.message, &self.who) {
             return (WorktreeEnd::Kept, None, None, None, Some(format!("the child's work could not be committed on {}: {e}", self.branch)));
         }
         if !self.delivered {
             return kept(&self, None);
         }
-        if let Err(e) = git::snapshot(&self.parent, Some(&self.own), self.wkts.as_deref(), &self.parent_message) {
+        if let Err(e) = git::snapshot(&self.parent, Some(&self.own), self.wkts.as_deref(), &self.parent_message, &self.who) {
             return kept(&self, Some(format!("the parent's worktree could not be committed before merging {}: {e}", self.branch)));
         }
-        match git::merge(&self.parent, &self.branch, &git::scratch_for(&self.path), Some(&self.ours), &self.merge_message) {
+        match git::merge(&self.parent, &self.branch, &git::scratch_for(&self.path), Some(&self.ours), &self.merge_message, &self.who) {
             Ok(m) => {
                 // What git does not carry of the child's output directory (it ignores it): copied,
                 // over what an earlier round left there.

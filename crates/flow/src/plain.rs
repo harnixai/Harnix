@@ -50,6 +50,9 @@ pub async fn run_plain(req: ExecRequest, enforced: Enforcement) -> Result<ExecOu
     let started = Instant::now();
     let mut child = cmd.spawn().map_err(|e| ExecError::NotStarted(format!("{program}: {e}")))?;
     let pid = child.id();
+    // A future that is dropped (the caller gave up) kills the whole group, not only the child
+    // `kill_on_drop` knows of; a run that ends by itself or by its time disarms it.
+    let mut group = GroupGuard(pid);
     let feed = {
         let (text, pipe) = (req.stdin, child.stdin.take());
         // Written beside the reading: a process that answers as it reads would fill its pipe and
@@ -95,6 +98,7 @@ pub async fn run_plain(req: ExecRequest, enforced: Enforcement) -> Result<ExecOu
             }
         }
     };
+    group.0 = None;
     let ms = started.elapsed().as_millis() as u64;
     let (code, signal, timed_out) = match status {
         None => (None, None, true),
@@ -103,6 +107,15 @@ pub async fn run_plain(req: ExecRequest, enforced: Enforcement) -> Result<ExecOu
     };
     let truncated = o.cut || e.cut;
     Ok(ExecOutcome { code, signal, stdout: o.finish(), stderr: e.finish(), timed_out, truncated, ms, enforced })
+}
+
+/// Kills a process group when dropped while armed.
+struct GroupGuard(Option<u32>);
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        kill_group(self.0);
+    }
 }
 
 #[cfg(unix)]
@@ -217,6 +230,25 @@ mod tests {
         r.keep = OutputKeep::Tail(4);
         let got = PlainExec.run(r).await.unwrap();
         assert_eq!((got.stdout.as_slice(), got.truncated), (&b"6789"[..], true));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_run_that_is_dropped_kills_the_whole_group() {
+        let d = tempfile::tempdir().unwrap();
+        let mut r = req(&["sh", "-c", "sleep 30 & echo $! > pid; wait"], 60);
+        r.cwd = d.path().to_path_buf();
+        assert!(tokio::time::timeout(Duration::from_millis(500), PlainExec.run(r)).await.is_err(), "still running when given up on");
+        let pid: i32 = std::fs::read_to_string(d.path().join("pid")).unwrap().trim().parse().unwrap();
+        // SAFETY: signal 0 only asks whether the process is there.
+        let alive = || unsafe { libc::kill(pid, 0) == 0 };
+        for _ in 0..50 {
+            if !alive() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(!alive(), "the grandchild is gone with its group");
     }
 
     #[tokio::test]

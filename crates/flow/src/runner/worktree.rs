@@ -10,8 +10,8 @@
 //! The worktree is where the host's `ProjectLayout` says. Harnix keeps it out of the project, in
 //! its flow extension's state, apart from its engine's own worktrees in the repository's `.wkts/`
 //! (which the engine takes away what it does not know in) and from its branches
-//! `harnix/worktree-*`. A host may put it inside the project instead (Codix: `<repo>/.wkts/<run>`,
-//! beside its engine's): the repository must ignore that directory — the library says so in its
+//! `harnix/worktree-*`. A host may put it inside the project instead (`<repo>/.wkts/<run>`,
+//! beside its engine's own directory): the repository must ignore that directory — the library says so in its
 //! log when it does not — and the library neither commits what is there nor removes anything
 //! outside the worktrees root.
 //!
@@ -224,7 +224,7 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
     let rels = deliverable_rels(engine, &rec, &path_dir);
     let done = blocking(move || {
         let wkts = ours.as_deref().and_then(|r| root_in_repo(&project, &prefix, r));
-        let places = Places { own: own.as_deref(), ours: ours.as_deref(), wkts: wkts.as_deref() };
+        let places = Places { own: own.as_deref(), ours: ours.as_deref(), wkts: wkts.as_deref(), who: &word };
         // Not when the worktree is gone already: an earlier end got that far.
         if how != WorktreeEnd::Discarded && path_dir.is_dir() {
             bring_back_ignored(&path_dir, &project, &rels).map_err(MergeFailed::Other)?;
@@ -419,6 +419,8 @@ struct Places<'a> {
     own: Option<&'a str>,
     ours: Option<&'a Path>,
     wkts: Option<&'a str>,
+    /// Who a commit is by where the repository has no identity: the host's commit word.
+    who: &'a str,
 }
 
 /// The git side of [`end`]: what to record — the branch merged into, a commit, how it merged.
@@ -434,7 +436,7 @@ fn carry_out(
     let other = MergeFailed::Other;
     match how {
         WorktreeEnd::Kept => {
-            git::snapshot(path, at.own, at.wkts, message).map_err(other)?;
+            git::snapshot(path, at.own, at.wkts, message, at.who).map_err(other)?;
             git::remove_worktree(project, path, at.ours).map_err(other)?;
             let tip = git::tip(project, branch).ok();
             Ok((None, tip, None))
@@ -445,8 +447,8 @@ fn carry_out(
             Ok((None, None, None))
         }
         WorktreeEnd::Merged => {
-            git::snapshot(path, at.own, at.wkts, message).map_err(other)?;
-            let m = git::merge(project, branch, &git::scratch_for(path), at.ours, merge_message)?;
+            git::snapshot(path, at.own, at.wkts, message, at.who).map_err(other)?;
+            let m = git::merge(project, branch, &git::scratch_for(path), at.ours, merge_message, at.who)?;
             // Merged: the worktree has nothing left the project lacks. The branch stays until the
             // merge is recorded: ending again after a stop in between then finds its commits in the
             // project (`up_to_date`) instead of a branch that is gone.
@@ -710,7 +712,7 @@ mod tests {
         let (run, wt) = finished_with(&e, p, "b.txt", "b\n").await;
         let w = e.record(&run).await.unwrap().worktree.unwrap();
         // Everything `end` does but the recording.
-        let places = Places { own: Some(".harnix"), ours: None, wkts: None };
+        let places = Places { own: Some(".harnix"), ours: None, wkts: None, who: "Flow" };
         carry_out(p, &wt, &w.branch, &places, WorktreeEnd::Merged, "work", "merge").unwrap();
         assert!(!wt.exists());
         assert_eq!(e.record(&run).await.unwrap().worktree.unwrap().outcome, None);
@@ -831,7 +833,7 @@ mod tests {
         assert_eq!(e.record(&run).await.unwrap().worktree.unwrap().outcome, None);
     }
 
-    /// As Codix lays it out: the runs' worktrees in the repository's `.wkts/` (which it ignores),
+    /// As another host may lay it out: the runs' worktrees in the repository's `.wkts/` (which it ignores),
     /// beside the engine's own, and the process directories under the engine's `state/`.
     #[tokio::test]
     async fn worktrees_inside_the_repository_are_made_committed_and_taken_away_as_any() {

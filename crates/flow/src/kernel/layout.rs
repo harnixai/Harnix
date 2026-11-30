@@ -43,7 +43,7 @@ pub struct ProjectLayout {
     /// write there). The rest of the data directory is the host's, outside what the task works in.
     pub agent_dirs: Vec<String>,
     /// Where runs' process directories go in the data directory, as a relative path (`runs`,
-    /// [`RUNS_DIR`]; Codix: `state/codix/runs`): `<project>/<dir>/<runs>/<run>`.
+    /// [`RUNS_DIR`]; a host may use `state/<app>/runs`): `<project>/<dir>/<runs>/<run>`.
     pub runs: String,
     /// The project's directory of artifacts, by name (`out`, say): when set, a bundle's run's own
     /// directory is `<project>/<artifacts>/runs/<run>/` and a bundle's data

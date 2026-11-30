@@ -200,7 +200,12 @@ async fn delete_one(rn: &Arc<Runner>, engine: &Arc<Engine>, id: &str) -> Deleted
     }
 
     if let Some(o) = deliverables.as_deref().filter(|o| o.exists()) {
-        d.kept.push(Item::at("output_dir", o).because("deliverables are kept"));
+        // One with nothing in it (a run that delivered nothing) is no deliverable to keep.
+        let empty = std::fs::read_dir(o).is_ok_and(|mut e| e.next().is_none());
+        match empty.then(|| std::fs::remove_dir(o)) {
+            Some(Ok(())) => d.removed.push(Item::at("output_dir", o)),
+            _ => d.kept.push(Item::at("output_dir", o).because("deliverables are kept")),
+        }
     }
     if let Some(a) = archive {
         d.kept.push(Item::at("archive", &a).because("archives are kept"));

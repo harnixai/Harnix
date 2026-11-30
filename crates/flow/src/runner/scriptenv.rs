@@ -72,9 +72,12 @@ impl Modules {
         Self { entry, sources: Arc::new(sources), in_bundle: true }
     }
 
-    /// Whether any module's text mentions `word`: a cheap look before a snapshot is made for it.
-    fn mentions(&self, text: &str, word: &str) -> bool {
-        text.contains(word) || self.sources.values().any(|s| s.contains(word))
+    /// Whether any module's text uses `flow.runs`: a cheap look before a snapshot of the project's
+    /// runs is made for it. The word in a comment or a string does not count; `flow.runs` and a
+    /// `{ runs } = flow` do.
+    fn uses_runs(&self, text: &str) -> bool {
+        let uses = |t: &str| t.contains("flow.runs") || t.contains("flow[\"runs\"]") || t.contains("flow['runs']") || (t.contains("runs") && t.contains("} = flow"));
+        uses(text) || self.sources.values().any(|s| uses(s))
     }
 }
 
@@ -324,7 +327,7 @@ impl Env {
     /// git, its pinned settings, and — only when something in it says `runs` — the project's runs.
     pub async fn for_run(engine: &Engine, rec: &RunRecord, ws: PathBuf, entry: Option<String>, text: &str) -> Self {
         let modules = Modules::pinned(rec, entry);
-        let runs = if modules.mentions(text, "runs") { snapshot(engine, rec.project_root.as_deref()).await } else { vec![] };
+        let runs = if modules.uses_runs(text) { snapshot(engine, rec.project_root.as_deref()).await } else { vec![] };
         let git = Some(GitView::new(ws, rec.base_commit.clone(), engine));
         let project_dir = engine.project_dir().map(String::from);
         Self { modules, git, runs: Arc::new(runs), settings: Ok(rec.parts.settings.clone().unwrap_or_else(|| json!({}))), exec: None, project_dir }
@@ -357,7 +360,7 @@ impl Env {
     /// them now, git in the project with no base commit, and the project's runs when it says `runs`.
     pub async fn for_bundle(engine: &Engine, packs: &dyn Packs, bundle: &str, entry: String, text: &str, root: PathBuf) -> Self {
         let modules = Modules::from_packs(packs, bundle, entry, text);
-        let runs = if modules.mentions(text, "runs") { snapshot(engine, root.to_str()).await } else { vec![] };
+        let runs = if modules.uses_runs(text) { snapshot(engine, root.to_str()).await } else { vec![] };
         let settings = live_settings(packs, bundle, &root, engine.project_dir());
         let project_dir = engine.project_dir().map(String::from);
         Self { modules, git: Some(GitView::new(root, None, engine)), runs: Arc::new(runs), settings, exec: None, project_dir }
@@ -459,6 +462,14 @@ impl super::Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_script_that_uses_flow_runs_has_the_projects_runs_loaded() {
+        let m = Modules::none();
+        assert!(m.uses_runs("const r = flow.runs.list();"));
+        assert!(m.uses_runs("const { runs } = flow;"));
+        assert!(!m.uses_runs("// the runs are not read here\nexport default () => 1;"));
+    }
 
     #[test]
     fn an_import_is_resolved_against_the_importer_inside_the_bundle() {

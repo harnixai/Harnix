@@ -149,16 +149,17 @@ fn holds(dir: &Path, args: &[&str]) -> Result<bool, String> {
     Ok(output(c)?.status.success())
 }
 
-/// A committing command with an identity when the repository has none: the user's own
-/// otherwise.
-fn committing(dir: &Path) -> Command {
+/// A committing command with an identity when the repository has none (`who`: the host's word for
+/// what the library commits, `Flow` by default): the user's own otherwise.
+fn committing(dir: &Path, who: &str) -> Command {
     let mut c = git(dir);
     let has = |key: &str| run(dir, &["config", "--get", key]).is_ok_and(|v| !v.is_empty());
     if !has("user.name") {
-        c.env("GIT_AUTHOR_NAME", "Harnix").env("GIT_COMMITTER_NAME", "Harnix");
+        c.env("GIT_AUTHOR_NAME", who).env("GIT_COMMITTER_NAME", who);
     }
     if !has("user.email") {
-        c.env("GIT_AUTHOR_EMAIL", "harnix@localhost").env("GIT_COMMITTER_EMAIL", "harnix@localhost");
+        let email = format!("{}@localhost", who.to_lowercase().replace(char::is_whitespace, "-"));
+        c.env("GIT_AUTHOR_EMAIL", &email).env("GIT_COMMITTER_EMAIL", &email);
     }
     c
 }
@@ -259,7 +260,7 @@ pub(crate) fn ignored(dir: &Path, path: &str) -> Option<bool> {
 /// project's flows (the engine's own), and what is at `wkts` (the worktrees root's place in the
 /// repository, when it is inside: other worktrees, never the run's work). Answers the new commit,
 /// `None` when there was nothing to commit or no worktree any more.
-pub(crate) fn snapshot(dir: &Path, own: Option<&str>, wkts: Option<&str>, message: &str) -> Result<Option<String>, String> {
+pub(crate) fn snapshot(dir: &Path, own: Option<&str>, wkts: Option<&str>, message: &str, who: &str) -> Result<Option<String>, String> {
     if !dir.is_dir() {
         return Ok(None);
     }
@@ -270,7 +271,7 @@ pub(crate) fn snapshot(dir: &Path, own: Option<&str>, wkts: Option<&str>, messag
         return Ok(None);
     }
     let args = ["commit", "-q", "--no-verify", "-m", message];
-    let mut c = committing(dir);
+    let mut c = committing(dir, who);
     c.args(args);
     let o = output(c)?;
     if !o.status.success() {
@@ -392,7 +393,7 @@ pub(crate) fn tip(project: &Path, branch: &str) -> Result<String, String> {
 /// fast-forward when it can be, else a merge commit made in a scratch worktree at `scratch` and
 /// the project's branch fast-forwarded to it. On a conflict, or local changes in the way, nothing
 /// in the project changes.
-pub(crate) fn merge(project: &Path, branch: &str, scratch: &Path, ours: Option<&Path>, message: &str) -> Result<Merged, MergeFailed> {
+pub(crate) fn merge(project: &Path, branch: &str, scratch: &Path, ours: Option<&Path>, message: &str, who: &str) -> Result<Merged, MergeFailed> {
     let other = MergeFailed::Other;
     let into = run(project, &["symbolic-ref", "--short", "-q", "HEAD"])
         .ok()
@@ -412,7 +413,7 @@ pub(crate) fn merge(project: &Path, branch: &str, scratch: &Path, ours: Option<&
     let _ = remove_worktree(project, scratch, ours);
     let s = scratch.to_string_lossy();
     run(project, &["worktree", "add", "-q", "--detach", &s, &head]).map_err(other)?;
-    let made = merge_in(scratch, &theirs, message);
+    let made = merge_in(scratch, &theirs, message, who);
     let _ = remove_worktree(project, scratch, ours);
     let commit = made?;
     run(project, &["merge", "--ff-only", "-q", &commit]).map_err(|e| {
@@ -423,9 +424,9 @@ pub(crate) fn merge(project: &Path, branch: &str, scratch: &Path, ours: Option<&
 
 /// In the scratch worktree at `dir` (on the project's commit): merge `theirs` with a commit, or
 /// abort and say which files conflict.
-fn merge_in(dir: &Path, theirs: &str, message: &str) -> Result<String, MergeFailed> {
+fn merge_in(dir: &Path, theirs: &str, message: &str, who: &str) -> Result<String, MergeFailed> {
     let args = ["merge", "--no-ff", "--no-verify", "-q", "-m", message, theirs];
-    let mut c = committing(dir);
+    let mut c = committing(dir, who);
     c.args(args);
     let o = output(c).map_err(MergeFailed::Other)?;
     if o.status.success() {
@@ -587,7 +588,7 @@ pub(crate) mod tests {
         assert!(wt.join("a.txt").is_file());
         assert_eq!(probe(&wt).unwrap().branch.as_deref(), Some("harnix/flow/f-1"));
         // Nothing changed: nothing committed.
-        assert_eq!(snapshot(&wt, Some(".harnix"), None, "m").unwrap(), None);
+        assert_eq!(snapshot(&wt, Some(".harnix"), None, "m", "Flow").unwrap(), None);
         std::fs::write(wt.join("new.txt"), "new\n").unwrap();
         std::fs::create_dir_all(wt.join(".harnix/scratchpad/x")).unwrap();
         std::fs::write(wt.join(".harnix/scratchpad/x/notes.md"), "mine\n").unwrap();
@@ -596,7 +597,7 @@ pub(crate) mod tests {
         std::fs::write(wt.join(".harnix/settings.local.json"), "{}\n").unwrap();
         std::fs::create_dir_all(wt.join(".harnix/flows")).unwrap();
         std::fs::write(wt.join(".harnix/flows/f.yaml"), "name: f\n").unwrap();
-        let c = snapshot(&wt, Some(".harnix"), None, "the task's work").unwrap().unwrap();
+        let c = snapshot(&wt, Some(".harnix"), None, "the task's work", "Flow").unwrap().unwrap();
         assert_eq!(tip(p, "harnix/flow/f-1").unwrap(), c);
         let files = run(p, &["ls-tree", "-r", "--name-only", "harnix/flow/f-1"]).unwrap();
         assert_eq!(
@@ -628,7 +629,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(wt.join(".wkts/agent-1")).unwrap();
         std::fs::write(wt.join(".wkts/agent-1/x.txt"), "x\n").unwrap();
         std::fs::write(wt.join("work.txt"), "w\n").unwrap();
-        snapshot(&wt, Some(".codix"), Some(".wkts"), "work").unwrap().unwrap();
+        snapshot(&wt, Some(".codix"), Some(".wkts"), "work", "Flow").unwrap().unwrap();
         let files = run(p, &["ls-tree", "-r", "--name-only", "codix/flow/f-1"]).unwrap();
         assert_eq!(files.lines().collect::<Vec<_>>(), ["a.txt", "work.txt"]);
         remove_worktree(p, &wt, Some(&p.join(".wkts"))).unwrap();
@@ -647,22 +648,22 @@ pub(crate) mod tests {
         let out = tempfile::tempdir().unwrap();
         let wt = out.path().join("f-1");
         add_worktree(p, &wt, "harnix/flow/f-1", &head).unwrap();
-        let m = merge(p, "harnix/flow/f-1", &scratch_for(&wt), Some(out.path()), "merge").unwrap();
+        let m = merge(p, "harnix/flow/f-1", &scratch_for(&wt), Some(out.path()), "merge", "Flow").unwrap();
         assert_eq!((m.how, m.into.as_str(), m.commit.as_str()), ("up_to_date", "main", head.as_str()));
         // Ahead: a fast-forward brings the file.
         std::fs::write(wt.join("b.txt"), "b\n").unwrap();
-        let c = snapshot(&wt, Some(".harnix"), None, "b").unwrap().unwrap();
-        let m = merge(p, "harnix/flow/f-1", &scratch_for(&wt), Some(out.path()), "merge").unwrap();
+        let c = snapshot(&wt, Some(".harnix"), None, "b", "Flow").unwrap().unwrap();
+        let m = merge(p, "harnix/flow/f-1", &scratch_for(&wt), Some(out.path()), "merge", "Flow").unwrap();
         assert_eq!((m.how, m.commit.as_str()), ("fast_forward", c.as_str()));
         assert_eq!(std::fs::read_to_string(p.join("b.txt")).unwrap(), "b\n");
         // The project moved on meanwhile, elsewhere: a merge commit, both sides kept.
         let wt2 = out.path().join("f-2");
         add_worktree(p, &wt2, "harnix/flow/f-2", &probe(p).unwrap().head).unwrap();
         std::fs::write(wt2.join("c.txt"), "c\n").unwrap();
-        snapshot(&wt2, Some(".harnix"), None, "c").unwrap().unwrap();
+        snapshot(&wt2, Some(".harnix"), None, "c", "Flow").unwrap().unwrap();
         std::fs::write(p.join("d.txt"), "d\n").unwrap();
         commit_all(p, "d");
-        let m = merge(p, "harnix/flow/f-2", &scratch_for(&wt2), Some(out.path()), "Merge harnix/flow/f-2").unwrap();
+        let m = merge(p, "harnix/flow/f-2", &scratch_for(&wt2), Some(out.path()), "Merge harnix/flow/f-2", "Flow").unwrap();
         assert_eq!(m.how, "merge");
         assert_eq!(run(p, &["rev-parse", "HEAD"]).unwrap(), m.commit);
         assert_eq!(run(p, &["log", "-1", "--format=%P"]).unwrap().split(' ').count(), 2);
@@ -682,11 +683,11 @@ pub(crate) mod tests {
         let wt = out.path().join("f-1");
         add_worktree(p, &wt, "harnix/flow/f-1", &probe(p).unwrap().head).unwrap();
         std::fs::write(wt.join("a.txt"), "one\nTWO (task)\nthree\n").unwrap();
-        snapshot(&wt, Some(".harnix"), None, "task").unwrap().unwrap();
+        snapshot(&wt, Some(".harnix"), None, "task", "Flow").unwrap().unwrap();
         std::fs::write(p.join("a.txt"), "one\nTWO (person)\nthree\n").unwrap();
         commit_all(p, "person");
         let before = run(p, &["rev-parse", "HEAD"]).unwrap();
-        let e = merge(p, "harnix/flow/f-1", &scratch_for(&wt), Some(out.path()), "merge").unwrap_err();
+        let e = merge(p, "harnix/flow/f-1", &scratch_for(&wt), Some(out.path()), "merge", "Flow").unwrap_err();
         assert_eq!(e, MergeFailed::Conflict(vec!["a.txt".into()]));
         assert_eq!(run(p, &["rev-parse", "HEAD"]).unwrap(), before);
         assert_eq!(run(p, &["status", "--porcelain"]).unwrap(), "", "no merge state, no conflict markers");
@@ -698,9 +699,9 @@ pub(crate) mod tests {
         let wt2 = out.path().join("f-2");
         add_worktree(p, &wt2, "harnix/flow/f-2", &before).unwrap();
         std::fs::write(wt2.join("a.txt"), "task\n").unwrap();
-        snapshot(&wt2, Some(".harnix"), None, "task").unwrap().unwrap();
+        snapshot(&wt2, Some(".harnix"), None, "task", "Flow").unwrap().unwrap();
         std::fs::write(p.join("a.txt"), "uncommitted\n").unwrap();
-        let e = merge(p, "harnix/flow/f-2", &scratch_for(&wt2), Some(out.path()), "merge").unwrap_err();
+        let e = merge(p, "harnix/flow/f-2", &scratch_for(&wt2), Some(out.path()), "merge", "Flow").unwrap_err();
         assert!(matches!(e, MergeFailed::Other(ref m) if m.contains("overwritten")), "{e}");
         assert_eq!(run(p, &["rev-parse", "HEAD"]).unwrap(), before);
         assert_eq!(std::fs::read_to_string(p.join("a.txt")).unwrap(), "uncommitted\n");

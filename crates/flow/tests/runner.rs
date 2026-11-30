@@ -523,6 +523,7 @@ async fn a_deletion_that_fails_half_way_goes_on_when_asked_again() {
     let process = runs.join(&run);
     let output = std::path::PathBuf::from(rec.output_dir.clone().unwrap());
     assert!(process.join("task.json").is_file() && output.is_dir());
+    std::fs::write(output.join("report.md"), "done\n").unwrap();
 
     std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(0o555)).unwrap();
     let first = rn.delete_run(&run, Actor::device("d")).await.unwrap();
@@ -583,6 +584,25 @@ async fn a_run_of_no_projects_own_directory_goes_unless_it_holds_its_deliverable
     assert_eq!(whats(&d.kept), ["workspace", "output_dir"]);
     assert!(d.kept[0].why.as_deref().unwrap().contains("deliverables"));
     assert!(out.join("report.md").is_file());
+}
+
+/// An output directory with nothing in it is no deliverable: it goes with its run, where one with
+/// files stays.
+#[tokio::test(start_paused = true)]
+async fn an_empty_output_directory_goes_with_its_run() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let plain = MemPacks::new().flow("name: plain\nstations: [{id: a, exit: [{kind: confirm}]}]");
+    let (rn, engine) = runner(ScriptedHost::new(), Some(plain), data.path());
+    rn.start().await;
+    let run = start(&rn, "plain", Some(project.path())).await;
+    main_of(&engine, &run).await;
+    rn.settle(engine.cancel(&run, "x", Actor::device("d")).await).await.unwrap();
+    let output = std::path::PathBuf::from(engine.record(&run).await.unwrap().output_dir.unwrap());
+    assert!(output.is_dir());
+    let d = rn.delete_run(&run, Actor::device("d")).await.unwrap().runs.remove(0);
+    assert!(d.deleted && d.kept.is_empty(), "{d:?}");
+    assert!(whats(&d.removed).contains(&"output_dir") && !output.exists(), "{d:?}");
 }
 
 // ── sub-agents the host starts ──────────────────────────────────────────────────────────────
