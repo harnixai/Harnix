@@ -31,7 +31,7 @@ use crate::ui::UiModules;
 use crate::package_table::{Package, PackageTable, PackageTopic};
 
 /// The prefixes a carrier serves a package under: its interface's files.
-pub const CARRIER_ROUTES: &[&str] = &["ui"];
+pub const CARRIER_ROUTES: &[&str] = &["ui", "route"];
 
 /// The host's side of every host component's pipes.
 pub struct DynamicHost {
@@ -244,7 +244,7 @@ pub fn check(d: &ExtensionDescriptor, caps: &[Capability], router: &Router) -> R
         return Err(structure("a package gives no engine contribution and no instance template"));
     }
     if d.routes().iter().any(|r| r.static_dir().is_none() && !CARRIER_ROUTES.contains(&r.prefix().trim_matches('/'))) {
-        return Err(structure("a package's routes are a directory of its files and its carrier's (`ui`)"));
+        return Err(structure("a package's routes are a directory of its files and its carrier's (`ui`, `route`)"));
     }
     let table = router.table();
     for cap in caps {
@@ -451,5 +451,63 @@ impl RegisteredExtension for Registered {
         self.host.routes.set(self.id.as_str(), Vec::new());
         let gone = self.host.packages.withdraw(self.by.as_str(), self.id.as_str()).await?;
         Ok(Withdrawn::new(gone.methods, gone.topics, gone.spaces, gone.subscriptions_ended))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use harnix_authz::Audit;
+    use harnix_ext::{http::Body, DescriptorBuilder, Manifest};
+    use http_body_util::BodyExt;
+    use harnix_kernel::Access;
+    use harnix_router::RouteTable;
+
+    struct Page;
+
+    #[async_trait::async_trait]
+    impl harnix_ext::http::RouteHandler for Page {
+        async fn handle(&self, _cx: harnix_ext::http::RouteContext, _req: axum::http::Request<Body>) -> axum::http::Response<Body> {
+            axum::http::Response::new(http_body_util::Empty::new().map_err(|e| match e {}).boxed_unsync())
+        }
+    }
+
+    fn router() -> Router {
+        Router::new(RouteTable::new(), Arc::new(harnix_kernel::GrantTable::new()), Arc::new(Audit::default()))
+    }
+
+    fn package(routes: &[&str], dir: bool) -> ExtensionDescriptor {
+        let id = ExtId::package("acme.hooks").unwrap();
+        let mut d = DescriptorBuilder::new(id, Manifest::new("acme.hooks", "1.0.0"), Trust::consent([], PackageCarrier::Wasm));
+        for prefix in routes {
+            d.route(prefix, Access::device(), Page);
+        }
+        if dir {
+            d.static_dir("files", std::env::temp_dir(), Access::device());
+        }
+        d.build()
+    }
+
+    #[test]
+    fn a_package_may_carry_the_route_of_its_inbound_requests_and_no_other_carrier_prefix() {
+        let router = router();
+        assert!(check(&package(&["ui", "route"], false), &[], &router).is_ok());
+        let e = check(&package(&["ui", "admin"], false), &[], &router).unwrap_err();
+        assert!(e.message.contains("routes"), "{}", e.message);
+    }
+
+    async fn status(routes: &Arc<PackageRoutes>, path: &str) -> u16 {
+        let req = axum::http::Request::builder().uri(path).body(axum::body::Body::empty()).unwrap();
+        routes.serve(req).await.status().as_u16()
+    }
+
+    #[tokio::test]
+    async fn a_request_with_no_credential_reaches_the_route_of_a_package_and_not_a_directory_of_its_files() {
+        let routes = Arc::new(PackageRoutes::default());
+        routes.set("acme.hooks", package(&["ui", "route"], true).routes().to_vec());
+        // The route is found and handed on (not yet served here: the extension is not seated).
+        assert_eq!(status(&routes, "/ext/acme.hooks/route/hooks/github").await, 503);
+        assert_eq!(status(&routes, "/ext/acme.hooks/files/secret.txt").await, 404, "a directory of its files is a device's");
+        assert_eq!(status(&routes, "/ext/acme.hooks/other").await, 404);
     }
 }
