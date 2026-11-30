@@ -89,7 +89,18 @@ export function ScheduleRow({ host, r, schedule: s }: { host: HostApi; r: Regist
       <div className="hx-sched-line" data-testid="schedule-when">
         {describeTiming(s.timing, s.time_zone)}
         {zone ? <span className="hx-sched-faint"> · {tt("schedule.zoneNote", { zone })}</span> : null}
+        {s.time_zone_assumed ? (
+          <span className="hx-sched-faint" data-testid="schedule-zone-assumed">
+            {" "}
+            · {tt("schedule.zoneAssumed")}
+          </span>
+        ) : null}
       </div>
+      {s.stopped ? (
+        <div className="hx-sched-note is-warn" data-testid="schedule-stopped">
+          {tt("schedule.stopped", { why: s.stopped })}
+        </div>
+      ) : null}
       <div className="hx-sched-line hx-sched-faint">{targetText(host, s.target)}</div>
       <div className="hx-sched-line" data-testid="schedule-next" data-next={s.next_fire ?? undefined}>
         {s.next_fire != null ? tt("schedule.next", { when: whenText(s.next_fire) }) : tt("schedule.next.none")}

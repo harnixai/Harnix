@@ -14,16 +14,19 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::Value;
 
 use crate::day;
 use crate::ledger::{Parts, Place, Row, Tokens, TurnRow};
+use crate::wire;
 
 /// The most days a window may be.
 pub const MAX_DAYS: u32 = 366;
 const DEFAULT_DAYS: u32 = 30;
 /// The furthest an offset from UTC goes, in minutes.
 const MAX_OFFSET: i32 = 14 * 60;
+/// The most tables one `usage` call may ask for in `by_sets`.
+pub const MAX_BY_SETS: usize = 16;
 /// The most sessions a filter may name.
 pub const MAX_SESSION_IDS: usize = 5000;
 
@@ -33,6 +36,8 @@ fn default_days() -> u32 {
 
 /// What a row may be grouped by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "LedgerDim"))]
 #[serde(rename_all = "snake_case")]
 pub enum Dim {
     Day,
@@ -137,6 +142,9 @@ pub struct UsageParams {
     pub tz_offset_min: i32,
     #[serde(default)]
     pub by: Vec<Dim>,
+    /// More tables from the same scan: each set grouped as `by` is, answered in `sets`.
+    #[serde(default)]
+    pub by_sets: Vec<Vec<Dim>>,
     #[serde(default)]
     pub filter: Filter,
 }
@@ -151,6 +159,16 @@ pub struct ToolsParams {
     pub tz_offset_min: i32,
     #[serde(default)]
     pub filter: Filter,
+}
+
+impl UsageParams {
+    /// Whether the call is one a query may be made with.
+    pub fn checked(&self) -> Result<(), String> {
+        if self.by_sets.len() > MAX_BY_SETS {
+            return Err(format!("`by_sets` is at most {MAX_BY_SETS} tables"));
+        }
+        self.filter.checked()
+    }
 }
 
 /// The window's days and offset, checked.
@@ -229,25 +247,26 @@ impl Figures {
         }
     }
 
-    fn json(&self) -> Map<String, Value> {
-        let mut out = Map::new();
-        out.insert("turns".into(), json!(self.turns.len()));
-        out.insert("sessions".into(), json!(self.sessions.len()));
-        out.insert("tasks".into(), json!(self.tasks));
-        out.insert("api_calls".into(), json!(self.api_calls));
-        out.insert("tool_calls".into(), json!(self.tool_calls));
-        out.insert("errors".into(), json!(self.errors));
-        out.insert("partial".into(), json!(self.partial));
-        out.insert("usage".into(), json!(self.tokens));
-        out.insert("total_tokens".into(), json!(self.tokens.total()));
-        out.insert("model_ms".into(), json!(self.model_ms));
-        if !self.split {
-            out.insert(
-                "breakdown".into(),
-                json!({"own": self.own, "side": self.side, "delegates": self.delegates, "unsplit": self.unsplit, "tasks": self.of_tasks}),
-            );
+    fn wire(&self) -> wire::Figures {
+        wire::Figures {
+            turns: self.turns.len() as u64,
+            sessions: self.sessions.len() as u64,
+            tasks: self.tasks,
+            api_calls: self.api_calls,
+            tool_calls: self.tool_calls,
+            errors: self.errors,
+            partial: self.partial,
+            usage: self.tokens,
+            total_tokens: self.tokens.total(),
+            model_ms: self.model_ms,
+            breakdown: (!self.split).then_some(wire::Parts {
+                own: self.own,
+                side: self.side,
+                delegates: self.delegates,
+                unsplit: self.unsplit,
+                tasks: self.of_tasks,
+            }),
         }
-        out
     }
 }
 
@@ -354,21 +373,41 @@ fn session_key(at: &Place) -> String {
     format!("{}/{}", at.instance, at.session_id)
 }
 
-fn dim_value(atom: &Atom<'_>, dim: Dim) -> Value {
-    let text = |v: Option<&str>| v.map_or(Value::Null, |v| json!(v));
+fn dim_value(atom: &Atom<'_>, dim: Dim) -> Option<String> {
+    let text = |v: Option<&str>| v.map(str::to_string);
     match dim {
-        Dim::Day => json!(day::date(atom.day)),
+        Dim::Day => Some(day::date(atom.day)),
         Dim::Model => text(atom.model),
         Dim::Provider => text(atom.provider),
         Dim::Scene => text(atom.at.scene.as_deref()),
-        Dim::Space => json!(atom.at.space),
+        Dim::Space => Some(atom.at.space.clone()),
         Dim::Project => text(atom.at.project.as_deref()),
         Dim::Origin => text(atom.at.origin.as_deref()),
-        Dim::Session => json!(session_key(atom.at)),
+        Dim::Session => Some(session_key(atom.at)),
     }
 }
 
-/// `metrics.usage` over `rows`, the ledger's rows from the window's start on.
+/// The groups of `atoms` by `by`, each with its figures.
+/// A group's values by dimension name.
+type Key = BTreeMap<String, Option<String>>;
+
+fn grouped(atoms: &[Atom<'_>], by: &[Dim], split: bool, pass: &dyn Fn(&Atom<'_>) -> bool) -> Vec<wire::Group> {
+    if by.is_empty() {
+        return Vec::new();
+    }
+    let mut groups: BTreeMap<Vec<String>, (Key, Figures)> = BTreeMap::new();
+    for atom in atoms.iter().filter(|a| pass(a)) {
+        let key: Key = by.iter().map(|d| (d.name().to_string(), dim_value(atom, *d))).collect();
+        // Ordered as the key's values by dimension name, `null` last.
+        let sort: Vec<String> =
+            key.values().map(|v| v.as_ref().map_or("null".to_string(), |v| Value::from(v.as_str()).to_string())).collect();
+        groups.entry(sort).or_insert_with(|| (key, Figures { split, ..Figures::default() })).1.add(atom);
+    }
+    groups.into_values().map(|(key, figures)| wire::Group { key, figures: figures.wire() }).collect()
+}
+
+/// `metrics.usage` over `rows`, the ledger's rows from the window's start on. Every table asked
+/// for (`by` and each of `by_sets`) comes from the same atoms.
 pub fn usage(rows: &[Row], params: &UsageParams, since_ms: u64, days: &[String]) -> Value {
     let offset = params.tz_offset_min;
     let mut by: Vec<Dim> = params.by.clone();
@@ -377,37 +416,43 @@ pub fn usage(rows: &[Row], params: &UsageParams, since_ms: u64, days: &[String])
 
     let totals_split = params.filter.splits();
     let mut totals = Figures { split: totals_split, ..Figures::default() };
-    for atom in atoms(rows, offset, totals_split).iter().filter(|a| in_window(a)) {
+    let whole = atoms(rows, offset, totals_split);
+    for atom in whole.iter().filter(|a| in_window(a)) {
         totals.add(atom);
     }
 
-    let split = totals_split || by.iter().any(|d| d.splits());
-    let mut groups: BTreeMap<Vec<String>, (Map<String, Value>, Figures)> = BTreeMap::new();
-    if !by.is_empty() {
-        for atom in atoms(rows, offset, split).iter().filter(|a| in_window(a)) {
-            let key: Map<String, Value> = by.iter().map(|d| (d.name().to_string(), dim_value(atom, *d))).collect();
-            let sort: Vec<String> = key.values().map(Value::to_string).collect();
-            groups.entry(sort).or_insert_with(|| (key, Figures { split, ..Figures::default() })).1.add(atom);
-        }
-    }
-
-    let dropped: u64 = rows.iter().filter_map(|r| if let Row::Dropped { n, .. } = r { Some(*n) } else { None }).sum();
-    let groups: Vec<Value> = groups
-        .into_values()
-        .map(|(key, figures)| {
-            let mut row = figures.json();
-            row.insert("key".into(), Value::Object(key));
-            Value::Object(row)
+    // The atoms a table is made of: whole turns, or their steps when it is by model or provider.
+    let mut by_split: HashMap<bool, Vec<Atom<'_>>> = HashMap::new();
+    by_split.insert(totals_split, whole);
+    let mut table = |by: &[Dim]| -> Vec<wire::Group> {
+        let split = totals_split || by.iter().any(|d| d.splits());
+        let atoms = by_split.entry(split).or_insert_with(|| atoms(rows, offset, split));
+        grouped(atoms, by, split, &in_window)
+    };
+    let groups = table(&by);
+    let sets = params
+        .by_sets
+        .iter()
+        .map(|set| {
+            let mut set = set.clone();
+            set.dedup();
+            wire::GroupSet { groups: table(&set), by: set }
         })
         .collect();
-    json!({
-        "since_ms": since_ms,
-        "days": days,
-        "by": by,
-        "totals": Value::Object(totals.json()),
-        "groups": groups,
-        "dropped": dropped,
-    })
+
+    let dropped: u64 = rows.iter().filter_map(|r| if let Row::Dropped { n, .. } = r { Some(*n) } else { None }).sum();
+    let answer = wire::UsageAnswer {
+        since_ms,
+        days: days.to_vec(),
+        by,
+        totals: totals.wire(),
+        groups,
+        sets,
+        dropped,
+        enabled: true,
+        recorded_since_ms: None,
+    };
+    serde_json::to_value(answer).unwrap_or(Value::Null)
 }
 
 /// The value at the fraction `p` of sorted `values`, by nearest rank.
@@ -443,31 +488,28 @@ pub fn tools(rows: &[Row], params: &ToolsParams, since_ms: u64, days: &[String])
         }
         tool.ms.extend(call.ms);
     }
-    let mut out: Vec<(Option<u64>, Value)> = by_name
+    let mut out: Vec<(Option<u64>, wire::Tool)> = by_name
         .into_iter()
         .map(|(name, mut tool)| {
             tool.ms.sort_unstable();
             let (p50, p95) = (percentile(&tool.ms, 0.50), percentile(&tool.ms, 0.95));
-            let row = json!({
-                "name": name,
-                "calls": tool.calls,
-                "errors": tool.errors,
-                "unanswered": tool.unanswered,
-                "error_rate": tool.errors as f64 / tool.calls as f64,
-                "p50_ms": p50,
-                "p95_ms": p95,
-                "max_ms": tool.ms.last(),
-                "total_ms": tool.ms.iter().sum::<u64>(),
-            });
+            let row = wire::Tool {
+                name: name.to_string(),
+                calls: tool.calls,
+                errors: tool.errors,
+                unanswered: tool.unanswered,
+                error_rate: tool.errors as f64 / tool.calls as f64,
+                p50_ms: p50,
+                p95_ms: p95,
+                max_ms: tool.ms.last().copied(),
+                total_ms: tool.ms.iter().sum::<u64>(),
+            };
             (p95, row)
         })
         .collect();
     out.sort_by_key(|row| std::cmp::Reverse(row.0));
-    json!({
-        "since_ms": since_ms,
-        "days": days,
-        "tools": out.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),
-    })
+    let answer = wire::ToolsAnswer { since_ms, days: days.to_vec(), tools: out.into_iter().map(|(_, row)| row).collect() };
+    serde_json::to_value(answer).unwrap_or(Value::Null)
 }
 
 #[cfg(test)]
@@ -480,7 +522,7 @@ mod tests {
     use crate::ledger::{rows_of, Places};
 
     fn params(by: &[Dim], filter: Filter) -> UsageParams {
-        UsageParams { days: 30, tz_offset_min: 0, by: by.to_vec(), filter }
+        UsageParams { days: 30, tz_offset_min: 0, by: by.to_vec(), by_sets: Vec::new(), filter }
     }
 
     fn step(n: u64, model: &str, provider: &str, input: u64, ms: u64) -> StepRecord {
@@ -688,6 +730,46 @@ mod tests {
         let only_two = Filter { project: Some("/p/two".into()), ..Filter::default() };
         let answer = tools(&rows, &ToolsParams { days: 30, tz_offset_min: 0, filter: only_two }, 0, &[]);
         assert_eq!(answer["tools"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn several_tables_come_from_one_call_and_equal_what_separate_calls_give() {
+        let rows = ledger();
+        let sets: Vec<Vec<Dim>> = vec![vec![Dim::Day], vec![Dim::Model], vec![Dim::Project, Dim::Scene]];
+        let many = usage(&rows, &UsageParams { by_sets: sets.clone(), ..params(&[], Filter::default()) }, 0, &[]);
+        let listed = many["sets"].as_array().unwrap();
+        assert_eq!(listed.len(), 3);
+        for (set, got) in sets.iter().zip(listed) {
+            let alone = usage(&rows, &params(set, Filter::default()), 0, &[]);
+            assert_eq!(got["groups"], alone["groups"], "{set:?}");
+            assert_eq!(got["by"], json!(set));
+        }
+        assert_eq!(many["groups"], json!([]));
+        assert_eq!(many["totals"], usage(&rows, &params(&[], Filter::default()), 0, &[])["totals"]);
+        // The by-model table splits turns; the by-day one does not, in the same call.
+        assert!(listed[0]["groups"][0].get("breakdown").is_some());
+        assert!(listed[1]["groups"][0].get("breakdown").is_none());
+        let too_many = UsageParams { by_sets: vec![vec![Dim::Day]; MAX_BY_SETS + 1], ..params(&[], Filter::default()) };
+        assert!(too_many.checked().is_err());
+    }
+
+    #[test]
+    fn the_answers_carry_exactly_the_fields_the_declared_types_do() {
+        let rows = ledger();
+        let answer = usage(&rows, &params(&[Dim::Day], Filter::default()), 0, &["d".into()]);
+        let mut top: Vec<&str> = answer.as_object().unwrap().keys().map(String::as_str).collect();
+        top.sort_unstable();
+        assert_eq!(top, ["by", "days", "dropped", "enabled", "groups", "recorded_since_ms", "sets", "since_ms", "totals"]);
+        let mut group: Vec<&str> = answer["groups"][0].as_object().unwrap().keys().map(String::as_str).collect();
+        group.sort_unstable();
+        assert_eq!(
+            group,
+            ["api_calls", "breakdown", "errors", "key", "model_ms", "partial", "sessions", "tasks", "tool_calls", "total_tokens", "turns", "usage"]
+        );
+        let answer = tools(&rows, &ToolsParams { days: 30, tz_offset_min: 0, filter: Filter::default() }, 0, &[]);
+        let mut tool: Vec<&str> = answer["tools"][0].as_object().unwrap().keys().map(String::as_str).collect();
+        tool.sort_unstable();
+        assert_eq!(tool, ["calls", "error_rate", "errors", "max_ms", "name", "p50_ms", "p95_ms", "total_ms", "unanswered"]);
     }
 
     #[test]

@@ -38,7 +38,9 @@ const EMPTY: ScheduleList = { schedules: [], model: [], unreachable: [] };
 export function listOf(value: unknown): ScheduleList {
   if (!value || typeof value !== "object") return EMPTY;
   const v = value as Partial<ScheduleList>;
-  return { schedules: Array.isArray(v.schedules) ? v.schedules : [], model: Array.isArray(v.model) ? v.model : [], unreachable: Array.isArray(v.unreachable) ? v.unreachable : [] };
+  const list: ScheduleList = { schedules: Array.isArray(v.schedules) ? v.schedules : [], model: Array.isArray(v.model) ? v.model : [], unreachable: Array.isArray(v.unreachable) ? v.unreachable : [] };
+  if (typeof v.set_aside === "string") list.set_aside = v.set_aside;
+  return list;
 }
 
 /** A session's schedules — those that turn to it, on or not — and the models' jobs in it. */

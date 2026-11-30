@@ -1,7 +1,8 @@
 //! `schedules.json` in the extension's data directory: every schedule with its receipts, written
 //! whole to a temporary file and renamed over the old one, so a crash leaves one or the other.
 //! Not kept readable across versions: a file this version cannot read is set aside and the
-//! schedules start empty (concept §10).
+//! schedules start empty (concept §10); it is kept under a name with the time, never over an
+//! earlier one, and the list says where.
 
 use std::path::{Path, PathBuf};
 
@@ -54,6 +55,9 @@ pub struct Ledger {
     /// Bumped by every write.
     pub revision: u64,
     pub schedules: Vec<Kept>,
+    /// Where the file that did not read was kept, when this load set one aside.
+    #[serde(skip)]
+    pub set_aside: Option<PathBuf>,
 }
 
 /// Where the ledger is kept; none in tests that keep it in memory.
@@ -80,10 +84,10 @@ impl File {
         match serde_json::from_str(&text) {
             Ok(ledger) => ledger,
             Err(e) => {
-                let aside = path.with_extension("json.unread");
+                let aside = unused_name(path);
                 tracing::warn!(path = %path.display(), aside = %aside.display(), "schedules not read, set aside: {e}");
-                let _ = std::fs::rename(path, aside);
-                Ledger::default()
+                let set_aside = std::fs::rename(path, &aside).is_ok().then_some(aside);
+                Ledger { set_aside, ..Ledger::default() }
             }
         }
     }
@@ -94,6 +98,23 @@ impl File {
         let Some(path) = &self.path else { return Ok(()) };
         write_atomic(path, &serde_json::to_vec_pretty(ledger).map_err(std::io::Error::other)?)
     }
+}
+
+/// `<file>.unread-<ms>`, or the first of `-1`, `-2`… after it that is not there yet.
+fn unused_name(path: &Path) -> PathBuf {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(format!(".unread-{ms}"));
+    let base = path.with_file_name(name);
+    let mut candidate = base.clone();
+    let mut n = 0;
+    while candidate.exists() {
+        n += 1;
+        let mut name = base.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        name.push(format!("-{n}"));
+        candidate = base.with_file_name(name);
+    }
+    candidate
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -130,6 +151,9 @@ mod tests {
                 project: None,
                 created_by: "device:d".into(),
                 created_at: 0,
+                origin: None,
+                time_zone_assumed: None,
+                stopped: None,
                 revision: 1,
                 next_fire: None,
                 last_delivery: None,
@@ -182,7 +206,7 @@ mod tests {
         let path = dir.path().join("schedules.json");
         let file = File::at(Some(path.clone()));
         assert!(file.load().schedules.is_empty());
-        let mut ledger = Ledger { revision: 0, schedules: vec![kept()] };
+        let mut ledger = Ledger { revision: 0, schedules: vec![kept()], set_aside: None };
         file.save(&mut ledger).unwrap();
         file.save(&mut ledger).unwrap();
         let back = file.load();
@@ -191,7 +215,15 @@ mod tests {
         assert!(!path.with_extension("json.tmp").exists());
 
         std::fs::write(&path, "{not json").unwrap();
-        assert!(file.load().schedules.is_empty());
-        assert!(path.with_extension("json.unread").exists());
+        let loaded = file.load();
+        assert!(loaded.schedules.is_empty());
+        let aside = loaded.set_aside.expect("set aside");
+        assert!(aside.exists() && !path.exists());
+        assert!(aside.file_name().unwrap().to_string_lossy().starts_with("schedules.json.unread-"));
+        // A second one never lands on the first.
+        std::fs::write(&path, "{again").unwrap();
+        let second = file.load().set_aside.expect("set aside");
+        assert_ne!(second, aside);
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{not json");
     }
 }

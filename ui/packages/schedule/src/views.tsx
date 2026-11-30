@@ -124,12 +124,49 @@ export function AllSchedules({ host, r, store }: { host: HostApi; r: Registry; s
           <ScheduleRows host={host} r={r} schedules={[]} model={list.model} />
         </section>
       ) : null}
+      <SetAside path={list.set_aside} />
       {list.unreachable.length ? (
         <div className="hx-sched-note is-warn" data-testid="schedule-unreachable">
           {tt("schedule.unreachable", { instances: list.unreachable.join(", ") })}
         </div>
       ) : null}
       <div className="hint">{tt("schedule.notRunning")}</div>
+    </div>
+  );
+}
+
+const ASIDE_KEY = "harnix.schedule.setAside";
+
+/** The paths of set-aside files this page has already told about. */
+function toldAbout(): string[] {
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(ASIDE_KEY) ?? "[]") as unknown;
+    return Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** That the schedules file did not read and was kept aside, said until it is dismissed. */
+function SetAside({ path }: { path?: string }) {
+  const tt = useT();
+  const [gone, setGone] = useState<string[]>(toldAbout);
+  if (!path || gone.includes(path)) return null;
+  const dismiss = () => {
+    const next = [...gone, path].slice(-20);
+    setGone(next);
+    try {
+      globalThis.localStorage?.setItem(ASIDE_KEY, JSON.stringify(next));
+    } catch {
+      // A page that cannot keep it asks again next time.
+    }
+  };
+  return (
+    <div className="hx-sched-note is-warn" data-testid="schedule-set-aside">
+      <span>{tt("schedule.setAside", { path })}</span>
+      <button type="button" className="btn sm ghost" data-testid="schedule-set-aside-dismiss" onClick={dismiss}>
+        {tt("schedule.setAside.dismiss")}
+      </button>
     </div>
   );
 }

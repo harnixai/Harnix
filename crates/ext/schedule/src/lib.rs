@@ -100,7 +100,7 @@ impl Extension for Schedules {
         method(
             r,
             "create",
-            "a schedule: {space?, title, timing, time_zone?, target, missed?, concurrency?, enabled?}",
+            "a schedule: {space?, title, timing, time_zone?, target, missed?, concurrency?, enabled?, origin?: {bundle, job}}; one of the same origin that exists is answered instead of another",
             |s, call, p: CreateParams| async move { s.create(&call.subject().label(), p).await },
         );
         method(

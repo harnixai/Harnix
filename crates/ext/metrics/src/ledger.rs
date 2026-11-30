@@ -23,6 +23,8 @@ use crate::day;
 
 /// Four counts of tokens, as the engine reports a call's usage.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "LedgerTokens"))]
 pub struct Tokens {
     #[serde(default, rename = "input_tokens")]
     pub input: u64,
@@ -333,6 +335,17 @@ fn last_byte(path: &Path) -> Option<u8> {
 pub struct Ledger {
     dir: PathBuf,
     lock: Mutex<()>,
+    /// Each file's parsed rows, kept while its size and modification time stay: the home page asks
+    /// for several tables over the same files.
+    parsed: Mutex<HashMap<PathBuf, Parsed>>,
+    /// Files parsed from disk since this ledger was made.
+    parses: std::sync::atomic::AtomicU64,
+}
+
+struct Parsed {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    rows: std::sync::Arc<Vec<Row>>,
 }
 
 /// What [`Ledger::clear`] took out.
@@ -344,7 +357,7 @@ pub struct Cleared {
 
 impl Ledger {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into(), lock: Mutex::new(()) }
+        Self { dir: dir.into(), lock: Mutex::new(()), parsed: Mutex::new(HashMap::new()), parses: std::sync::atomic::AtomicU64::new(0) }
     }
 
     pub fn dir(&self) -> &Path {
@@ -407,22 +420,50 @@ impl Ledger {
     }
 
     /// Every row from `since_ms` to `until_ms`, both included, oldest file first. A line that does
-    /// not read (one being written, one from another version) is passed over.
+    /// not read (one being written, one from another version) is passed over. A file read before
+    /// and not changed since is not parsed again.
     pub fn read(&self, since_ms: u64, until_ms: u64) -> Vec<Row> {
         let (first, last) = (day::day_of(since_ms, 0), day::day_of(until_ms, 0));
         let mut rows = Vec::new();
-        for (_, path) in self.files().into_iter().filter(|(d, _)| (first..=last).contains(d)) {
-            let Ok(file) = fs::File::open(&path) else { continue };
-            for line in BufReader::new(file).lines() {
-                let Ok(line) = line else { break };
-                if let Ok(row) = serde_json::from_str::<Row>(&line) {
-                    if (since_ms..=until_ms).contains(&row.ts()) {
-                        rows.push(row);
-                    }
-                }
-            }
+        let files = self.files();
+        for (_, path) in files.iter().filter(|(d, _)| (first..=last).contains(d)) {
+            let Some(parsed) = self.parsed_rows(path) else { continue };
+            rows.extend(parsed.iter().filter(|row| (since_ms..=until_ms).contains(&row.ts())).cloned());
+        }
+        // Files that are gone are not kept.
+        let mut cache = self.parsed.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() > files.len() {
+            cache.retain(|path, _| files.iter().any(|(_, p)| p == path));
         }
         rows
+    }
+
+    fn parsed_rows(&self, path: &Path) -> Option<std::sync::Arc<Vec<Row>>> {
+        let meta = fs::metadata(path).ok()?;
+        let (modified, len) = (meta.modified().ok(), meta.len());
+        {
+            let cache = self.parsed.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(hit) = cache.get(path).filter(|p| p.len == len && p.modified == modified && modified.is_some()) {
+                return Some(hit.rows.clone());
+            }
+        }
+        let file = fs::File::open(path).ok()?;
+        self.parses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut rows = Vec::new();
+        for line in BufReader::new(file).lines() {
+            let Ok(line) = line else { break };
+            if let Ok(row) = serde_json::from_str::<Row>(&line) {
+                rows.push(row);
+            }
+        }
+        let rows = std::sync::Arc::new(rows);
+        self.parsed.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), Parsed { modified, len, rows: rows.clone() });
+        Some(rows)
+    }
+
+    /// How many files have been parsed from disk, as opposed to answered from what was kept.
+    pub fn files_parsed(&self) -> u64 {
+        self.parses.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// When the oldest row kept was written: since when the ledger has a record.
@@ -589,5 +630,25 @@ pub(crate) mod tests {
         assert_eq!(ledger.clear(None).unwrap(), Cleared { files: 3, rows: 3 });
         assert!(ledger.files().is_empty());
         assert_eq!(ledger.size(), (0, 0));
+    }
+
+    #[test]
+    fn a_file_read_before_and_unchanged_is_not_parsed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Ledger::new(dir.path());
+        let mut places = Places::default();
+        ledger.append(&rows_of(&SessionRecord::Turn(turn("s1", "t1", 5 * DAY + 1000)), &mut places)).unwrap();
+        ledger.append(&rows_of(&SessionRecord::Turn(turn("s1", "t2", 6 * DAY + 1000)), &mut places)).unwrap();
+        let first = ledger.read(0, u64::MAX);
+        assert_eq!(ledger.files_parsed(), 2);
+        assert_eq!(ledger.read(0, u64::MAX), first);
+        assert_eq!(ledger.files_parsed(), 2, "six queries over the same files read them once");
+        // Appended to: that file is read again, the other is not.
+        ledger.append(&rows_of(&SessionRecord::Turn(turn("s1", "t3", 6 * DAY + 2000)), &mut places)).unwrap();
+        assert!(ledger.read(0, u64::MAX).len() > first.len());
+        assert_eq!(ledger.files_parsed(), 3);
+        // Cleared: what is gone is gone.
+        ledger.clear(None).unwrap();
+        assert!(ledger.read(0, u64::MAX).is_empty());
     }
 }

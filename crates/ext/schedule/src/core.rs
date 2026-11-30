@@ -32,6 +32,9 @@ pub const MIN_INTERVAL_MS: u64 = 60_000;
 pub const GRACE_MS: u64 = 60_000;
 /// The longest the runner sleeps without looking again (a clock that jumps is seen within it).
 pub const MAX_SLEEP_MS: u64 = 30_000;
+/// The longest one delivery may take: a call that hangs (an instance that does not wake) fails
+/// the delivery and frees the lock the others wait on.
+pub const DELIVERY_TIMEOUT: Duration = Duration::from_secs(300);
 /// Titles are at most this many characters.
 pub const MAX_TITLE: usize = 120;
 
@@ -93,6 +96,8 @@ pub struct Scheduler {
     model: Mutex<(Vec<ModelJob>, Vec<String>)>,
     /// Deliveries to a new session found pending at start: done again on the first tick.
     interrupted: Mutex<Vec<(String, Receipt)>>,
+    /// Where an unreadable schedules file was kept at start.
+    set_aside: Option<String>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -162,9 +167,15 @@ fn anchored(timing: Timing, now: u64) -> Timing {
 }
 
 fn plan_of(s: &Schedule) -> Option<(Plan, TimeZone)> {
-    let tz = timing::zone(&s.time_zone).ok()?;
-    let plan = Plan::of(&s.timing, &tz, s.created_at).ok()?;
-    Some((plan, tz))
+    read_plan(s).ok()
+}
+
+/// A schedule's timing read in its zone, or why it does not read (the zone is gone from the
+/// system's database, the timing is no longer valid).
+fn read_plan(s: &Schedule) -> Result<(Plan, TimeZone), String> {
+    let tz = timing::zone(&s.time_zone).map_err(|e| format!("time zone unavailable: {e}"))?;
+    let plan = Plan::of(&s.timing, &tz, s.created_at).map_err(|e| format!("timing does not read: {e}"))?;
+    Ok((plan, tz))
 }
 
 impl Scheduler {
@@ -172,6 +183,7 @@ impl Scheduler {
     pub fn open(file: Option<PathBuf>, host: Arc<dyn Host>, now: Clock) -> Arc<Self> {
         let file = File::at(file);
         let mut ledger = file.load();
+        let set_aside = ledger.set_aside.take().map(|p| p.display().to_string());
         let at = now();
         let mut changed = false;
         let mut interrupted = Vec::new();
@@ -205,6 +217,7 @@ impl Scheduler {
             wake: tokio::sync::Notify::new(),
             model: Mutex::new((Vec::new(), Vec::new())),
             interrupted: Mutex::new(interrupted),
+            set_aside,
         })
     }
 
@@ -259,13 +272,13 @@ impl Scheduler {
         }
         // A project's own: the engines' jobs are per session, and their project is not read here.
         let model = if p.project.is_some() { Vec::new() } else { model };
-        ScheduleList { schedules, model, unreachable }
+        ScheduleList { schedules, model, unreachable, set_aside: self.set_aside.clone() }
     }
 
     /// Push the topic's value: every schedule, and the engines' jobs as last read.
     pub async fn publish(&self) {
         let (model, unreachable) = lock(&self.model).clone();
-        let list = ScheduleList { schedules: self.schedules(None, None), model, unreachable };
+        let list = ScheduleList { schedules: self.schedules(None, None), model, unreachable, set_aside: self.set_aside.clone() };
         self.host.publish(list).await;
     }
 
@@ -359,7 +372,15 @@ impl Scheduler {
     pub async fn create(&self, by: &str, p: CreateParams) -> Result<Schedule, RpcError> {
         let now = (self.now)();
         let title = title_of(&p.title)?;
-        let time_zone = p.time_zone.filter(|z| !z.trim().is_empty()).unwrap_or_else(timing::local_zone_name);
+        if let Some(origin) = &p.origin {
+            let found = lock(&self.ledger).schedules.iter().find(|k| k.schedule.origin.as_ref() == Some(origin)).map(|k| k.schedule.clone());
+            if let Some(found) = found {
+                return Ok(found);
+            }
+        }
+        let named_zone = p.time_zone.filter(|z| !z.trim().is_empty());
+        let time_zone_assumed = named_zone.is_none().then_some(true);
+        let time_zone = named_zone.unwrap_or_else(timing::local_zone_name);
         let timing = anchored(p.timing, now);
         let next_fire = Self::next_fire(&timing, &time_zone, now, now)?;
         if next_fire.is_none() {
@@ -384,12 +405,21 @@ impl Scheduler {
             project,
             created_by: by.to_string(),
             created_at: now,
+            origin: p.origin,
+            time_zone_assumed,
+            stopped: None,
             revision: 1,
             next_fire: next_fire.filter(|_| enabled),
             last_delivery: None,
         };
         {
             let mut ledger = lock(&self.ledger);
+            // Checked again: another call of the same origin may have made it meanwhile.
+            if let Some(origin) = &schedule.origin {
+                if let Some(found) = ledger.schedules.iter().find(|k| k.schedule.origin.as_ref() == Some(origin)) {
+                    return Ok(found.schedule.clone());
+                }
+            }
             ledger.schedules.push(Kept { schedule: schedule.clone(), history: Vec::new(), last_delivered_at: None });
             self.save(&mut ledger);
         }
@@ -448,6 +478,7 @@ impl Scheduler {
             }
             if let Some(next) = next {
                 s.next_fire = next.filter(|_| s.enabled);
+                s.stopped = None;
             }
             s.revision += 1;
             Ok(s.clone())
@@ -482,6 +513,9 @@ impl Scheduler {
                 s.enabled = enabled;
                 s.revision += 1;
                 s.next_fire = if enabled { plan_of(s).and_then(|(plan, tz)| plan.next_after(&tz, now)) } else { None };
+                if enabled && plan_of(s).is_some() {
+                    s.stopped = None;
+                }
             }
             Ok(s.clone())
         })?;
@@ -522,9 +556,26 @@ impl Scheduler {
             for kept in &mut ledger.schedules {
                 let s = &mut kept.schedule;
                 let Some(first) = s.next_fire.filter(|t| s.enabled && *t <= now) else { continue };
-                let Some((plan, tz)) = plan_of(s) else {
-                    s.next_fire = None;
-                    continue;
+                let (plan, tz) = match read_plan(s) {
+                    Ok(read) => read,
+                    Err(why) => {
+                        // Stopped for good, and said: a receipt, a log line, and the row's own reason.
+                        tracing::warn!(schedule = %s.id, "stopped: {why}");
+                        s.next_fire = None;
+                        s.stopped = Some(why.clone());
+                        let receipt = Receipt {
+                            id: receipt_id(),
+                            scheduled_at: first,
+                            delivered_at: Some(now),
+                            manual: false,
+                            outcome: Outcome::Failed,
+                            reason: Some(format!("not delivered, and stopped: {why}")),
+                            target: None,
+                        };
+                        kept.record(receipt, now);
+                        skipped = true;
+                        continue;
+                    }
                 };
                 let latest = plan.latest_until(&tz, first, now);
                 s.next_fire = plan.next_after(&tz, now);
@@ -645,18 +696,21 @@ impl Scheduler {
         }
         // Pending, before anything is opened or sent.
         self.record(id, receipt.clone(), |_| {}).await;
-        let delivered = match &s.target {
-            Target::Session(t) => {
-                let key = SessionKey { instance: t.instance.clone(), session_id: t.session_id.clone() };
-                self.host.send(&s.space, &key, &t.prompt).await.map(|item| sent_to(&key, item, false))
+        let attempt = async {
+            match &s.target {
+                Target::Session(t) => {
+                    let key = SessionKey { instance: t.instance.clone(), session_id: t.session_id.clone() };
+                    self.host.send(&s.space, &key, &t.prompt).await.map(|item| sent_to(&key, item, false))
+                }
+                Target::NewSession(t) => self.new_session(id, &s, t, &mut receipt, scheduled_at).await,
+                Target::Task(t) => self
+                    .host
+                    .start_task(t, &s.id, scheduled_at)
+                    .await
+                    .map(|run| DeliveredTo { run: Some(run), ..DeliveredTo::default() }),
             }
-            Target::NewSession(t) => self.new_session(id, &s, t, &mut receipt, scheduled_at).await,
-            Target::Task(t) => self
-                .host
-                .start_task(t, &s.id, scheduled_at)
-                .await
-                .map(|run| DeliveredTo { run: Some(run), ..DeliveredTo::default() }),
         };
+        let delivered = timed_out(attempt).await;
         receipt.delivered_at = Some((self.now)());
         match delivered {
             Ok(to) => {
@@ -751,7 +805,9 @@ impl Scheduler {
         let session_id = receipt.target.as_ref().and_then(|t| t.session_id.clone()).unwrap_or_default();
         let scheduled_at = receipt.scheduled_at;
         let delivered = match &s.target {
-            Target::NewSession(t) => self.open_and_send(id, &s, t, &mut receipt, scheduled_at, &session_id).await,
+            Target::NewSession(t) => {
+                timed_out(self.open_and_send(id, &s, t, &mut receipt, scheduled_at, &session_id)).await
+            }
             _ => Err(RpcError::new(codes::INTERNAL_ERROR, "the schedule no longer opens a new session")),
         };
         receipt.delivered_at = Some((self.now)());
@@ -771,6 +827,17 @@ impl Scheduler {
     /// The schedules' ids, for tests.
     pub fn ids(&self) -> BTreeSet<String> {
         lock(&self.ledger).schedules.iter().map(|k| k.schedule.id.clone()).collect()
+    }
+}
+
+/// `attempt`, failed when it takes longer than [`DELIVERY_TIMEOUT`].
+async fn timed_out<T>(attempt: impl std::future::Future<Output = Result<T, RpcError>>) -> Result<T, RpcError> {
+    match tokio::time::timeout(DELIVERY_TIMEOUT, attempt).await {
+        Ok(done) => done,
+        Err(_) => Err(RpcError::new(
+            codes::INTERNAL_ERROR,
+            format!("timed out: no answer within {} minutes", DELIVERY_TIMEOUT.as_secs() / 60),
+        )),
     }
 }
 

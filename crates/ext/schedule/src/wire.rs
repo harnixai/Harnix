@@ -29,6 +29,19 @@ pub struct Schedule {
     /// Who made it: `device:<id>`, `ext:<id>`.
     pub created_by: String,
     pub created_at: u64,
+    /// The bundle's job that proposed it, when one did: a second proposal of the same job finds
+    /// this schedule instead of making another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, inline))]
+    pub origin: Option<Origin>,
+    /// The call named no zone and this machine's was taken: the interface says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub time_zone_assumed: Option<bool>,
+    /// Why nothing is due any more though it is on: its zone or timing no longer reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub stopped: Option<String>,
     /// Bumped by every change made to it; an update names the revision it read.
     pub revision: u64,
     /// When it is next due; absent while it is off or once nothing more is.
@@ -38,6 +51,15 @@ pub struct Schedule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub last_delivery: Option<Receipt>,
+}
+
+/// What proposed a schedule: a flow bundle and the job of its that did. Declared inline where it
+/// is a field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Origin {
+    pub bundle: String,
+    pub job: String,
 }
 
 /// When a schedule is due. Every wall-clock time is in the schedule's zone: a time a
@@ -299,6 +321,11 @@ pub struct ScheduleList {
     /// The instances whose jobs could not be read.
     #[serde(default)]
     pub unreachable: Vec<String>,
+    /// Where the schedules file was set aside at start because it did not read; the interface
+    /// tells the person once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub set_aside: Option<String>,
 }
 
 /// `schedule.list`'s params. `space` filters, as every `schedule.*` call's `space` is checked:
@@ -349,6 +376,10 @@ pub struct CreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub enabled: Option<bool>,
+    /// The bundle job proposing it: one that has a schedule already is answered with that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, inline))]
+    pub origin: Option<Origin>,
 }
 
 /// `schedule.update`'s params: what is given changes, the rest stays. `revision` is the one the

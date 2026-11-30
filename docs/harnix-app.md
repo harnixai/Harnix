@@ -755,7 +755,7 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 | 最小间隔 | 同一条定时两次投递至少隔 60 秒，「立即执行」也算；不到就记 `skipped`、`min_interval` |
 | 回执（`Receipt`） | `scheduled_at`（计划时间；立即执行是按下的时间）、`delivered_at`、`manual`、`outcome`（`pending` · `delivered` · `skipped` · `failed`）、`reason`（跳过的四种理由，或失败的错误）、`target`（`{instance, session_id, created, item?}` 或 `{run}`）。只说明交出去了，不说明模型做得怎样。**失败不重试**（只有上面「幂等」说的那一种重投）。每条留最近 200 条、30 天以内的，最近一条总留着 |
 | 幂等 | 投递一条一条来。先写下 `pending` 回执。新会话的 id 在建之前就定下：由定时的 id 和计划时间推出（v5 UUID，写成引擎的 BASE58），先写进回执，再带着它 `harnix.session.create`（`session_id`，引擎对已有的 id 答那个会话）；建好后 `new_once_then_reuse` 还写进 `target.session`，再起名、发提示词。启动时还是 `pending` 的回执：正在开新会话的那条**重投一次**——同一个 id 建出来的就是上次那个会话，不会多出一个；它已经收到过东西（有消息或有一轮在跑）就不再发提示词，记 `delivered`。别的目标（往已有会话发、起任务）改成 `failed`（`interrupted…`），不重投，因为不知道那一轮、那个运行发出去没有 |
-| 存储 | 扩展数据目录下的 `schedules.json`：整份写到临时文件再改名，带版本号；读不了的放到一边（`.json.unread`），从空开始，不迁移旧格式 |
+| 存储 | 扩展数据目录下的 `schedules.json`：整份写到临时文件再改名，带版本号；读不了的放到一边（`.json.unread-<毫秒>`，不覆盖更早的），从空开始，不迁移旧格式；`schedule.list` 的 `set_aside` 写明放在哪，界面提示一次 |
 | 归属与授权 | 一条定时属于一个 space（`space`，建时声称的，缺省是缺省 space）；带 `space` 的调用只够得着那个 space 的定时（不是的答 `SPACE_MISMATCH`），不带的够得着全部（首页的「定时」一块这样调，§10.2）。会话目标建时核对会话属于这个 space。设备不要能力：人管自己的定时，不审批；别的扩展要被授予 `schedule.manage`（定时扩展声明的） |
 | 改 | `update` 带读到的 `revision`；别人改过了答 `CONFLICT`，`data.revision` 是现在的。改了时间就从现在重新算下一次；`every`、`after` 原样送回不会重新起算。开关（`enable`、`disable`）也算一次改；重新打开从现在算，关着期间到期的不补 |
 | 模型建的 | 模型用引擎的 `CronCreate` 建的（存在引擎里，按会话、按 UTC）也列在 `schedule.list` 的 `model` 里，标「模型建的」，只能删（`schedule.model.delete {instance, id}`）。读、删走 `engine.schedule.list`、`engine.schedule.delete`，定时扩展为此被授予 `engine.inspect`、`engine.control`；够不着的实例列在 `unreachable` |
@@ -766,7 +766,7 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 |---|---|
 | `schedule.list` | `{space?, project?}` → `{schedules, model, unreachable}`：按下一次时间排，不再到期的排在后面 |
 | `schedule.get` | `{id, space?}` → `Schedule`（`next_fire`、`last_delivery`、`revision`、`created_by`……） |
-| `schedule.create` | `{space?, title, timing, time_zone?, target, missed?, concurrency?, enabled?}` → `Schedule`；一次性的时间已经过了、cron 永远不到期、项目目录不在，答 `INVALID_PARAMS` |
+| `schedule.create` | `{space?, title, timing, time_zone?, target, missed?, concurrency?, enabled?, origin?: {bundle, job}}` → `Schedule`（同一个 `origin` 已有定时就返回它，不重复建；没给 `time_zone` 取本机的，记录里 `time_zone_assumed` 为真）；一次性的时间已经过了、cron 永远不到期、项目目录不在，答 `INVALID_PARAMS` |
 | `schedule.update` | `{id, revision, space?, title?, timing?, time_zone?, target?, missed?, concurrency?}` → `Schedule` |
 | `schedule.delete` | `{id, space?}` → `{deleted}`：连同回执，不删它开过的会话 |
 | `schedule.enable` / `disable` | `{id, space?}` → `Schedule` |

@@ -41,6 +41,8 @@ struct Fake {
     /// The ledger as it was when each prompt was sent.
     seen_at_send: Mutex<Vec<Value>>,
     published: AtomicU64,
+    /// `send` never answers, as an instance that does not wake would.
+    hang_send: AtomicBool,
 }
 
 impl Fake {
@@ -73,6 +75,9 @@ impl Host for Fake {
             self.seen_at_send.lock().unwrap().push(serde_json::from_str(&text).unwrap_or(Value::Null));
         }
         self.log(format!("send {space} {}/{} {prompt}", s.instance, s.session_id));
+        if self.hang_send.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         if self.fail_send.load(Ordering::SeqCst) {
             return Err(RpcError::new(-32000, "session not found"));
         }
@@ -198,6 +203,7 @@ fn params(timing: Timing, target: Target) -> CreateParams {
         missed: None,
         concurrency: None,
         enabled: None,
+        origin: None,
     }
 }
 
@@ -677,4 +683,100 @@ async fn the_runner_wakes_for_what_is_due() {
     assert_eq!(r.fake.sent().len(), 1, "{:?}", r.fake.calls());
     assert_eq!(r.s.get(&id(&s)).unwrap().next_fire, None);
     runner.abort();
+}
+
+#[tokio::test]
+async fn a_zone_that_no_longer_reads_stops_the_schedule_with_a_failed_receipt() {
+    let mut r = Rig::new();
+    let s = r.create(daily("09:00"), session("s1")).await;
+    r.s.set_enabled(&id(&s), false).await.unwrap();
+    r.s.set_enabled(&id(&s), true).await.unwrap();
+    // The system's tz database lost the zone: the file still names it.
+    let path = r.dir.path().join("schedules.json");
+    let text = std::fs::read_to_string(&path).unwrap().replace("\"UTC\"", "\"Nowhere/Else\"");
+    std::fs::write(&path, text).unwrap();
+    r.restart();
+    r.at(T0 + 9 * 60 * MIN + 100);
+    r.s.tick().await;
+    assert!(r.fake.sent().is_empty());
+    let got = r.s.get(&id(&s)).unwrap();
+    assert_eq!(got.next_fire, None);
+    assert!(got.stopped.as_deref().is_some_and(|w| w.contains("Nowhere/Else")), "{:?}", got.stopped);
+    let receipts = r.history(&s.id);
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].outcome, Outcome::Failed);
+    assert!(receipts[0].reason.as_deref().unwrap().contains("time zone"));
+    // Said once: the next look adds nothing.
+    r.s.tick().await;
+    assert_eq!(r.history(&s.id).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delivery_that_hangs_is_failed_after_its_time_and_the_next_one_goes() {
+    let r = Rig::new();
+    let slow = r.create(daily("09:00"), session("s1")).await;
+    let other = r.create(daily("09:00"), session("s2")).await;
+    r.fake.hang_send.store(true, Ordering::SeqCst);
+    r.at(T0 + 9 * 60 * MIN + 100);
+    let tick = tokio::spawn({
+        let s = r.s.clone();
+        async move { s.tick().await }
+    });
+    // Let the first hang, then stop hanging for the second one; the timeout frees the lock.
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    r.fake.hang_send.store(false, Ordering::SeqCst);
+    tick.await.unwrap();
+    let first = r.history(&slow.id);
+    assert_eq!(first[0].outcome, Outcome::Failed);
+    assert!(first[0].reason.as_deref().unwrap().contains("timed out"), "{:?}", first[0].reason);
+    assert_eq!(r.history(&other.id)[0].outcome, Outcome::Delivered);
+}
+
+#[tokio::test]
+async fn a_proposal_of_the_same_origin_finds_the_schedule_it_made() {
+    let r = Rig::new();
+    let origin = Origin { bundle: "xforge".into(), job: "nightly".into() };
+    let mut p = params(daily("09:00"), session("s1"));
+    p.origin = Some(origin.clone());
+    let first = r.s.create("ext:flow", p.clone()).await.unwrap();
+    assert_eq!(first.origin.as_ref(), Some(&origin));
+    let again = r.s.create("ext:flow", p.clone()).await.unwrap();
+    assert_eq!(again.id, first.id);
+    assert_eq!(r.s.ids().len(), 1);
+    // Another job of the bundle is another schedule; none given never matches.
+    p.origin = Some(Origin { bundle: "xforge".into(), job: "weekly".into() });
+    assert_ne!(r.s.create("ext:flow", p).await.unwrap().id, first.id);
+    let a = r.create(daily("09:00"), session("s1")).await;
+    let b = r.create(daily("09:00"), session("s1")).await;
+    assert_ne!(a.id, b.id);
+}
+
+#[tokio::test]
+async fn a_zone_not_named_is_the_machines_and_the_record_says_so() {
+    let r = Rig::new();
+    let mut p = params(daily("09:00"), session("s1"));
+    p.time_zone = None;
+    let assumed = r.s.create("device:d1", p).await.unwrap();
+    assert_eq!(assumed.time_zone_assumed, Some(true));
+    let named = r.create(daily("09:00"), session("s1")).await;
+    assert_eq!(named.time_zone_assumed, None);
+}
+
+#[tokio::test]
+async fn a_file_set_aside_at_start_is_told_in_the_list_and_never_overwrites_an_earlier_one() {
+    let mut r = Rig::new();
+    let path = r.dir.path().join("schedules.json");
+    std::fs::write(&path, "{not json").unwrap();
+    r.restart();
+    let first = r.s.list(ListParams::default()).await.set_aside.expect("told");
+    assert!(std::path::Path::new(&first).exists());
+    assert!(r.s.list(ListParams::default()).await.schedules.is_empty());
+    std::fs::write(&path, "{still not").unwrap();
+    r.restart();
+    let second = r.s.list(ListParams::default()).await.set_aside.expect("told");
+    assert_ne!(first, second);
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "{not json");
+    // Nothing set aside: nothing told.
+    let fresh = Rig::new();
+    assert_eq!(fresh.s.list(ListParams::default()).await.set_aside, None);
 }

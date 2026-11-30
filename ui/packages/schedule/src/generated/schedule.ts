@@ -30,6 +30,19 @@ project?: string,
  */
 created_by: string, created_at: number, 
 /**
+ * The bundle's job that proposed it, when one did: a second proposal of the same job finds
+ * this schedule instead of making another.
+ */
+origin?: { bundle: string, job: string, }, 
+/**
+ * The call named no zone and this machine's was taken: the interface says so.
+ */
+time_zone_assumed?: boolean, 
+/**
+ * Why nothing is due any more though it is on: its zone or timing no longer reads.
+ */
+stopped?: string, 
+/**
  * Bumped by every change made to it; an update names the revision it read.
  */
 revision: number, 
@@ -181,7 +194,12 @@ model: Array<ModelJob>,
 /**
  * The instances whose jobs could not be read.
  */
-unreachable: Array<string>, };
+unreachable: Array<string>, 
+/**
+ * Where the schedules file was set aside at start because it did not read; the interface
+ * tells the person once.
+ */
+set_aside?: string, };
 
 /**
  * `schedule.list`'s params. `space` filters, as every `schedule.*` call's `space` is checked:
@@ -213,7 +231,11 @@ time_zone?: string, target: Target, missed?: Missed, concurrency?: Concurrency,
 /**
  * Absent: on.
  */
-enabled?: boolean, };
+enabled?: boolean, 
+/**
+ * The bundle job proposing it: one that has a schedule already is answered with that one.
+ */
+origin?: { bundle: string, job: string, }, };
 
 /**
  * `schedule.update`'s params: what is given changes, the rest stays. `revision` is the one the

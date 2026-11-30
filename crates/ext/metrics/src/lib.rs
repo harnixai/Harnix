@@ -9,9 +9,10 @@
 //! turn it off, change how long it keeps, and clear it from the settings (`metrics.configure`,
 //! `metrics.clear`), which a file of its own (`settings.json`) keeps over the profile's.
 //!
-//! - `metrics.usage {days, tz_offset_min, by, filter?}` — totals and rows grouped by `day`,
-//!   `model`, `provider`, `scene`, `space`, `project`, `origin`, `session` (`query.rs` says what is
-//!   counted); `filter.session_ids` keeps to some sessions.
+//! - `metrics.usage {days, tz_offset_min, by, by_sets?, filter?}` — totals and rows grouped by
+//!   `day`, `model`, `provider`, `scene`, `space`, `project`, `origin`, `session` (`query.rs` says
+//!   what is counted); `by_sets` asks for several such tables from one scan; `filter.session_ids`
+//!   keeps to some sessions. The answers are `wire.rs`'s types.
 //! - `metrics.tools {days, tz_offset_min, filter?}` — each tool's calls, failures and times.
 //! - `metrics.status` — whether it records, how long it keeps, since when it has a record, its
 //!   files, and the records the feed lost since the process started.
@@ -23,6 +24,7 @@
 pub mod day;
 pub mod ledger;
 pub mod query;
+pub mod wire;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -122,17 +124,35 @@ impl State {
     fn status(&self) -> Value {
         let choices = self.choices();
         let (files, bytes) = self.ledger.size();
-        json!({
-            "enabled": self.enabled(),
-            "retention_days": self.retention_days(),
-            "set": {"enabled": choices.enabled.is_some(), "retention_days": choices.retention_days.is_some()},
-            "defaults": {"enabled": self.profile.enabled, "retention_days": self.profile.retention_days},
-            "recorded_since_ms": self.ledger.since(),
-            "files": files,
-            "bytes": bytes,
-            "dir": self.ledger.dir().display().to_string(),
-            "dropped": self.dropped.load(Ordering::Relaxed),
-        })
+        let status = wire::Status {
+            enabled: self.enabled(),
+            retention_days: self.retention_days(),
+            set: wire::Choice { enabled: choices.enabled.is_some(), retention_days: choices.retention_days.is_some() },
+            defaults: wire::Defaults { enabled: self.profile.enabled, retention_days: self.profile.retention_days },
+            recorded_since_ms: self.ledger.since(),
+            files: files as u64,
+            bytes,
+            dir: self.ledger.dir().display().to_string(),
+            dropped: self.dropped.load(Ordering::Relaxed),
+        };
+        serde_json::to_value(status).unwrap_or(Value::Null)
+    }
+
+    /// `choices` written whole to a temporary file and renamed over `settings.json`, so a crash
+    /// leaves the old one or the new one.
+    fn save_choices(&self, choices: &Choices) -> std::io::Result<()> {
+        use std::io::Write;
+        let text = serde_json::to_vec_pretty(choices).map_err(std::io::Error::other)?;
+        if let Some(dir) = self.choices_path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let temp = self.choices_path.with_extension("json.tmp");
+        {
+            let mut file = std::fs::File::create(&temp)?;
+            file.write_all(&text)?;
+            file.sync_all()?;
+        }
+        std::fs::rename(&temp, &self.choices_path)
     }
 }
 
@@ -180,11 +200,11 @@ impl Extension for Metrics {
         let device = Access::device;
         r.method("usage")
             .access(device())
-            .describe("what turns and tasks used over the last `days` days (30; at most 366) at `tz_offset_min` east of UTC: totals with usage_breakdown's parts, and rows grouped `by` day, model, provider, scene, space, project, origin or session (`<instance>/<session_id>`); `filter` by any of those but session, by instance or session_id, or to session_ids (at most 5000, each `<instance>/<session_id>` or bare)")
+            .describe("what turns and tasks used over the last `days` days (30; at most 366) at `tz_offset_min` east of UTC: totals with usage_breakdown's parts, and rows grouped `by` day, model, provider, scene, space, project, origin or session (`<instance>/<session_id>`); `by_sets` asks for several such tables at once, from one scan (at most 16; each in `sets`); `filter` by any of those but session, by instance or session_id, or to session_ids (at most 5000, each `<instance>/<session_id>` or bare)")
             .handler(|call, p: UsageParams| async move {
                 let state = call.state::<State>()?;
                 let (days, offset) = query::checked(p.days, p.tz_offset_min).map_err(RpcError::invalid_params)?;
-                p.filter.checked().map_err(RpcError::invalid_params)?;
+                p.checked().map_err(RpcError::invalid_params)?;
                 let (since, dates) = day::window(days, offset, now_ms());
                 let rows = read_window(&state, since).await?;
                 let mut answer = query::usage(&rows, &p, since, &dates);
@@ -228,10 +248,11 @@ impl Extension for Metrics {
                     }
                     choices.clone()
                 };
-                let text = serde_json::to_vec_pretty(&choices).map_err(internal)?;
-                std::fs::create_dir_all(state.ledger.dir()).map_err(internal)?;
-                std::fs::write(&state.choices_path, text).map_err(internal)?;
-                state.expire();
+                // Off the runtime's threads: it is file IO.
+                let saver = state.clone();
+                tokio::task::spawn_blocking(move || saver.save_choices(&choices)).await.map_err(internal)?.map_err(internal)?;
+                let expirer = state.clone();
+                tokio::task::spawn_blocking(move || expirer.expire()).await.map_err(internal)?;
                 Ok(state.status())
             });
         r.method("clear")
@@ -344,5 +365,22 @@ mod tests {
         let status = state.status();
         assert_eq!((status["set"]["enabled"].as_bool(), status["defaults"]["retention_days"].as_u64()), (Some(true), Some(90)));
         assert_eq!(status["recorded_since_ms"], Value::Null);
+    }
+
+    #[test]
+    fn the_choices_are_written_whole_over_the_old_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State {
+            ledger: Arc::new(Ledger::new(dir.path())),
+            profile: Config::default(),
+            choices: Mutex::new(Choices::default()),
+            choices_path: dir.path().join("sub").join("settings.json"),
+            dropped: AtomicU64::new(0),
+        };
+        state.save_choices(&Choices { enabled: Some(false), retention_days: None }).unwrap();
+        state.save_choices(&Choices { enabled: None, retention_days: Some(7) }).unwrap();
+        let back: Choices = serde_json::from_slice(&std::fs::read(&state.choices_path).unwrap()).unwrap();
+        assert_eq!(back, Choices { enabled: None, retention_days: Some(7) });
+        assert!(!state.choices_path.with_extension("json.tmp").exists(), "no temporary file is left");
     }
 }
