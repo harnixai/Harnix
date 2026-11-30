@@ -40,7 +40,7 @@ static GIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const TRIES: usize = 8;
 
 /// `f` off the async threads, holding [`GIT`].
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tokio::task::spawn_blocking(move || {
         let _one = GIT.lock().unwrap_or_else(|e| e.into_inner());
         f()
@@ -64,21 +64,30 @@ fn needs_git(no: &NoRepo) -> FlowError {
     FlowError::Invalid(format!("workspace worktree needs a git repository with a commit: {no}"))
 }
 
-/// Make the worktree a run of `flow` in `root` will work in, from the project's `HEAD`, under an id
-/// allocated for it now: `<worktrees_root>/<id>` on `<branch_prefix>/<id>`. The project's
-/// `<dir>/.gitignore` is written first, so the run's process directory is not something the
-/// project's tree shows. Returns the id and the worktree.
-pub(crate) async fn make(engine: &Engine, root: &str, flow: &str) -> crate::Result<(String, WorktreeRec)> {
+/// Make the worktree a run of `flow` in `root` will work in, from `base` (the project's `HEAD`
+/// when none; a child's: its parent's fork commit, `fork.rs`), under an id allocated for it now:
+/// `<worktrees_root>/<id>` on `<branch_prefix>/<id>` — a child's beside its parent's, never in it.
+/// The project's `<dir>/.gitignore` is written first, so the run's process directory is not
+/// something the project's tree shows. Returns the id and the worktree.
+///
+/// `taken`: the id the run is to have, taken already (a child's, when its round forked): its
+/// worktree is where its siblings are kept from reading. What is there under it was left by a
+/// fork stopped before it was recorded — no run has the id — and is made again; a new id instead
+/// would put the child where its siblings may read it.
+pub(crate) async fn make(engine: &Engine, root: &str, flow: &str, base: Option<&str>, taken: Option<&str>) -> crate::Result<(String, WorktreeRec)> {
     let project = PathBuf::from(root);
     let probed = {
         let project = project.clone();
         blocking(move || git::probe(&project)).await.map_err(FlowError::Invalid)?
     };
-    let repo = probed.map_err(|no| needs_git(&no))?;
+    let mut repo = probed.map_err(|no| needs_git(&no))?;
+    if let Some(base) = base {
+        repo.head = base.to_string();
+    }
     let layout = engine
         .layout()
         .ok_or_else(|| FlowError::Invalid("this host makes no worktrees".into()))?;
-    if let Err(e) = super::project::ensure_gitignore(&project, layout) {
+    if let Err(e) = super::project::ensure_gitignore(&project, layout, false) {
         tracing::warn!(root, error = %e, "the project's data directory's .gitignore not written");
     }
     if let Ok(rel) = layout.worktrees_root.strip_prefix(&project) {
@@ -87,14 +96,23 @@ pub(crate) async fn make(engine: &Engine, root: &str, flow: &str) -> crate::Resu
             tracing::warn!(root, worktrees = rel, "the runs' worktrees are in the project and its repository does not ignore them");
         }
     }
-    for _ in 0..TRIES {
-        let id = engine.alloc_id(flow, Some(root)).await?;
+    let tries = if taken.is_some() { 1 } else { TRIES };
+    for _ in 0..tries {
+        let id = match taken {
+            Some(id) => id.to_string(),
+            None => engine.alloc_id(flow, Some(root)).await?,
+        };
         let path = layout.worktree_dir(&id);
         let branch = layout.worktree_branch(&id);
         let (p, b, head, project) = (path.clone(), branch.clone(), repo.head.clone(), project.clone());
+        let (ours, again) = (layout.worktrees_root.clone(), taken.is_some());
         let made = blocking(move || {
             if p.exists() || git::has_branch(&project, &b)? {
-                return Ok(false);
+                if !again {
+                    return Ok(false);
+                }
+                git::remove_worktree(&project, &p, Some(&ours))?;
+                git::delete_branch(&project, &b, true)?;
             }
             git::add_worktree(&project, &p, &b, &head).map(|()| true)
         })
@@ -108,6 +126,7 @@ pub(crate) async fn make(engine: &Engine, root: &str, flow: &str) -> crate::Resu
                 branch,
                 base: repo.head.clone(),
                 outcome: None,
+                fork: None,
             };
             // A project in a directory of its repository that git does not track yet: made, so
             // the run has its place in the worktree.
@@ -140,10 +159,10 @@ pub(crate) async fn unmake(engine: &Engine, root: &str, w: &WorktreeRec) {
 }
 
 /// The commit message for what a task left in its worktree.
-fn work_message(rec: &RunRecord) -> String {
+pub(super) fn work_message(rec: &RunRecord, word: &str) -> String {
     let what = if rec.title.is_empty() { &rec.subject } else { &rec.title };
     let line = what.lines().next().unwrap_or_default().trim();
-    format!("Harnix task {} ({}): {line}", rec.id, rec.flow)
+    format!("{word} {} ({}): {line}", rec.id, rec.flow)
 }
 
 /// Why a worktree could not be ended.
@@ -192,8 +211,9 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
     let Some(root) = rec.project_root.clone() else {
         return Err(FlowError::Invalid(format!("run {run} has no project")).into());
     };
-    let message = work_message(&rec);
-    let merge_message = format!("Merge {} (Harnix task {})", w.branch, rec.id);
+    let word = engine.layout().map_or_else(|| crate::kernel::layout::DEFAULT_COMMIT_WORD.to_string(), |l| l.commit_word.clone());
+    let message = work_message(&rec, &word);
+    let merge_message = format!("Merge {} ({word} {})", w.branch, rec.id);
     let (project, path, branch) = (PathBuf::from(&root), PathBuf::from(&w.path), w.branch.clone());
     // The project's data directory in the worktree is the engine's, but for the project's flows.
     let own = engine.layout().map(|l| l.dir.clone());
@@ -233,21 +253,23 @@ pub(crate) enum Tidied {
     Nothing,
     /// Taken away: the worktree when it was still there, the branch when it was.
     Removed { worktree: Option<String>, branch: Option<String> },
-    /// Left, and why — as the engine says of a sub-agent's: `uncommitted changes`, `<n> commit(s)
-    /// not merged`, `a state git could not read`.
+    /// Left, and why: `uncommitted changes`, `<n> commit(s) not merged`, `files git ignores in its
+    /// output directory`, `a state git could not read`.
     Kept { worktree: Option<String>, branch: String, why: String },
     /// git refused to take it away.
     Failed { worktree: Option<String>, branch: String, why: String },
 }
 
 /// Take away a deleted run's worktree and its branch, when nothing would be lost: no work left
-/// uncommitted (nor files git ignores in its output directory), and no commit on the branch the
-/// project's `HEAD` lacks. Otherwise both are left, and why. A child run's is its parent's.
-pub(crate) async fn tidy(engine: &Engine, rec: &RunRecord) -> Tidied {
+/// uncommitted (nor files git ignores in `deliverables`, the output directory when it holds what
+/// the run delivered), and no commit on the branch the project's `HEAD` lacks. Otherwise both are
+/// left, and why. A child run that holds its parent's has nothing of its own; one in a worktree of
+/// its own (a fork) has, its branch kept after it ended among it.
+pub(crate) async fn tidy(engine: &Engine, rec: &RunRecord, deliverables: Option<&Path>) -> Tidied {
     let Some(w) = rec.worktree.clone().filter(|_| rec.workspace == crate::kernel::run::Workspace::Worktree) else {
         return Tidied::Nothing;
     };
-    if rec.parent.is_some() || w.settled() {
+    if (rec.parent.is_some() && w.fork.is_none()) || w.settled() {
         return Tidied::Nothing;
     }
     let Some(root) = rec.project_root.clone() else {
@@ -255,10 +277,8 @@ pub(crate) async fn tidy(engine: &Engine, rec: &RunRecord) -> Tidied {
     };
     let own = engine.layout().map(|l| l.dir.clone());
     let ours = engine.layout().map(|l| l.worktrees_root.clone());
-    let out = rec
-        .output_dir
-        .as_deref()
-        .and_then(|o| Path::new(o).strip_prefix(&w.path).ok())
+    let out = deliverables
+        .and_then(|o| o.strip_prefix(&w.path).ok())
         .map(|r| r.to_string_lossy().into_owned())
         .filter(|r| !r.is_empty());
     let r = blocking(move || {
@@ -301,7 +321,7 @@ pub(crate) async fn tidy(engine: &Engine, rec: &RunRecord) -> Tidied {
 }
 
 /// The worktrees root's place in the project's repository (`.wkts`), when it is inside it.
-fn root_in_repo(project: &Path, prefix: &str, root: &Path) -> Option<String> {
+pub(super) fn root_in_repo(project: &Path, prefix: &str, root: &Path) -> Option<String> {
     let mut top = project.canonicalize().ok()?;
     for _ in Path::new(prefix).components() {
         top.pop();
@@ -420,6 +440,7 @@ mod tests {
         assert_eq!((rec.workspace, Path::new(&w.path)), (Workspace::Worktree, wt.as_path()));
         assert_eq!(w.branch, format!("harnix/flow/{run}"));
         assert_eq!(w.base, git_out(p, &["rev-parse", "HEAD"]));
+        assert_eq!(rec.base_commit.as_deref(), Some(w.base.as_str()));
         assert_eq!(git_out(&wt, &["symbolic-ref", "--short", "HEAD"]), w.branch);
         // Its sessions and gates work there; its deliverables go there.
         assert_eq!(e.workspace_for(&rec), Some(wt.clone()));
@@ -495,6 +516,30 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_run_records_the_commit_its_workspace_stood_at_and_a_later_commit_does_not_move_it() {
+        if !have_git() {
+            return;
+        }
+        let r = repo();
+        let p = r.path();
+        let head = git_out(p, &["rev-parse", "HEAD"]);
+        let data = tempfile::tempdir().unwrap();
+        let e = engine(data.path());
+        let run = started(&e, "f", p, Some(Workspace::Project)).await.unwrap();
+        std::fs::write(p.join("b.txt"), "x").unwrap();
+        commit_all(p, "second");
+        assert_eq!(e.record(&run).await.unwrap().base_commit.as_deref(), Some(head.as_str()));
+        // The next run starts from the new commit.
+        let later = started(&e, "f", p, Some(Workspace::Project)).await.unwrap();
+        assert_eq!(e.record(&later).await.unwrap().base_commit, Some(git_out(p, &["rev-parse", "HEAD"])));
+        assert_ne!(e.record(&later).await.unwrap().base_commit.as_deref(), Some(head.as_str()));
+        // A project that is no repository has none.
+        let plain = tempfile::tempdir().unwrap();
+        let run = started(&e, "f", plain.path(), Some(Workspace::Project)).await.unwrap();
+        assert_eq!(e.record(&run).await.unwrap().base_commit, None);
+    }
+
     async fn info_of(p: &Path) -> Value {
         info(p.to_path_buf()).await
     }
@@ -549,7 +594,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(p.join("b.txt")).unwrap(), "b\n");
         assert!(!wt.exists());
         assert_eq!(git_out(p, &["branch", "--list", "harnix/*"]), "");
-        assert_eq!(git_out(p, &["log", "-1", "--format=%s"]), format!("Harnix task {run} (f): the subject"));
+        assert_eq!(git_out(p, &["log", "-1", "--format=%s"]), format!("Flow run {run} (f): the subject"));
         // Decided: nothing more to do.
         assert!(invalid(&end(&e, &run, WorktreeEnd::Discarded, by()).await.unwrap_err()));
         let history = e.history(&run).await.unwrap();
@@ -758,6 +803,7 @@ mod tests {
         assert_eq!(what(&d.removed).iter().filter(|w| *w == "worktree" || *w == "branch").count(), 1, "{d:?}");
         assert_eq!(git_out(p, &["branch", "--list", &branch]), "");
     }
+
 
     #[tokio::test]
     async fn a_run_of_no_worktree_has_nothing_to_decide() {

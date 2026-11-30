@@ -317,7 +317,7 @@ export interface TurnCompleteEvent {
   context?: ContextUsage;
   /** 本轮模型最后一次成功交给 StructuredOutput 的内容。 */
   structured_output?: unknown;
-  /** 截停这一轮的一方给的理由（例如 hook 的 message）。 */
+  /** 截停这一轮的一方给的理由（例如 hook 的 message），或宿主工具结束这一轮时给的话（`ended_by_tool`）。 */
   message?: string;
 }
 /** 本轮出错结束。只发给发起这一轮之外的订阅者；发起者（中枢）从 run_turn 的错误应答得知，经 harnix.turn_settled 转告。 */

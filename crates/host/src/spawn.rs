@@ -47,8 +47,22 @@ pub const SUBCOMMAND: &str = "ext-proc";
 /// with.
 pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
-/// What of this process's environment an extension process is handed, when it is set.
-const PASSED: &[&str] = &["LANG", "RUST_LOG"];
+/// What of this process's environment an extension process is handed, when it is set: the locale,
+/// the product's log filter, and how this machine reaches the network — a process with an engine of
+/// its own calls the model through the same proxy the product's engine does (where the endpoint is
+/// reached only through one, without it every call is refused).
+const PASSED: &[&str] = &[
+    "LANG",
+    "RUST_LOG",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
 
 /// The key in a component's own section that turns its processes' sandbox off: `sandbox = "off"`.
 const SANDBOX_KEY: &str = "sandbox";
@@ -279,6 +293,23 @@ mod tests {
         assert_eq!(get("LANG"), Some("en_US.UTF-8"));
         assert_eq!(get("RUST_LOG"), None);
         assert_eq!(env.len(), 4, "{env:?}");
+    }
+
+    #[test]
+    fn the_process_reaches_the_network_as_this_one_does() {
+        let env = environment(Path::new("/run"), |name| match name {
+            "HTTPS_PROXY" | "http_proxy" => Some("http://127.0.0.1:7890".into()),
+            "NO_PROXY" => Some("localhost".into()),
+            "ANTHROPIC_API_KEY" | "HARNIX_CREDENTIAL_X" => Some("secret".into()),
+            _ => None,
+        });
+        let get = |name: &str| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+        assert_eq!(get("HTTPS_PROXY"), Some("http://127.0.0.1:7890"));
+        assert_eq!(get("http_proxy"), Some("http://127.0.0.1:7890"));
+        assert_eq!(get("NO_PROXY"), Some("localhost"));
+        // Keys are not the environment's to pass: the product hands its engine one over the wire.
+        assert_eq!(get("ANTHROPIC_API_KEY"), None);
+        assert_eq!(get("HARNIX_CREDENTIAL_X"), None);
     }
 
     #[test]

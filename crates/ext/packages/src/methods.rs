@@ -15,7 +15,7 @@ pub(crate) const METHODS: &[(&str, &str)] = &[
     ("list", "every installed package, what its carrier says of it, and every extension registered while the process runs"),
     ("enable", "switch a package on and start it"),
     ("disable", "stop a package and switch it off"),
-    ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one; under dev `replace` puts it over the installed one of its id"),
+    ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one; with `ask`, disclosed first and installed on consent to that digest; under dev `replace` puts it over the installed one of its id"),
     ("uninstall", "stop a package, take back what it put in place, delete its directory"),
     ("catalog", "what the store offers this Harnix, and what of it is installed"),
     ("install", "install from the store: disclosed first, installed on consent to that digest"),
@@ -43,7 +43,10 @@ pub(crate) async fn answer(name: &'static str, call: Call, params: Value) -> Rpc
     answer
 }
 
-/// `packages.installFile {path, replace?}`.
+/// `packages.installFile {path, replace?, ask?, consent?}`. With `ask: true` (or a `consent`), the
+/// way `install` goes: the first call answers the disclosure and its digest and installs nothing,
+/// the same call with `consent: <digest>` installs exactly that file, or is disclosed afresh if it
+/// changed since. Without either, it installs at once, as the developer's tools have it.
 async fn install_file(state: &State, params: Value) -> Rpc<Value> {
     let path = params
         .get("path")
@@ -51,6 +54,11 @@ async fn install_file(state: &State, params: Value) -> Rpc<Value> {
         .map(PathBuf::from)
         .ok_or_else(|| RpcError::invalid_params("missing path"))?;
     let replace = params.get("replace").and_then(Value::as_bool) == Some(true);
+    let consent = params.get("consent").and_then(Value::as_str);
+    let ask = consent.is_some() || params.get("ask").and_then(Value::as_bool) == Some(true);
+    if replace && ask {
+        return Err(RpcError::invalid_params("`replace` is not asked: it is the developer's reinstall"));
+    }
     if replace && !state.dev {
         return Err(RpcError::refused(
             "`replace` puts a package over the installed one of its id, and needs \
@@ -78,6 +86,18 @@ async fn install_file(state: &State, params: Value) -> Rpc<Value> {
         }
     }
     refuse_installed(&state.dir, &disclosed.id)?;
+    if ask && disclosed.needs_consent && consent != Some(disclosed.digest.as_str()) {
+        // Disclosed, and nothing done: the same call with the digest goes ahead.
+        return Ok(json!({
+            "id": disclosed.id,
+            "version": disclosed.version,
+            "consent": "required",
+            "digest": disclosed.digest,
+            "disclosure": disclosed.disclosure,
+            // A digest that was passed and is not this one was consent to something else.
+            "changed": consent.is_some(),
+        }));
+    }
     starting::install(state, &path, &disclosed, "file").await
 }
 

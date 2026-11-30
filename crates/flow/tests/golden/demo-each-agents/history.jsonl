@@ -8,9 +8,9 @@
 {"at":1794787201000,"by":{"id":"dispatch","kind":"flow"},"detail":{"attempt":1,"by":{"id":"dispatch","kind":"flow"}},"op":"claim","run":"demo-each-1","seq":8,"station":"analyze","task":"core"}
 {"at":1794787201000,"by":{"id":"dispatch","kind":"flow"},"detail":{"attempt":1,"by":{"id":"dispatch","kind":"flow"}},"op":"claim","run":"demo-each-1","seq":9,"station":"analyze","task":"ui"}
 {"at":1794787201500,"by":{"id":"dispatch","kind":"flow"},"detail":{"session":"agent-core"},"op":"attach_session","run":"demo-each-1","seq":10,"station":"analyze","task":"core"}
-{"at":1794787201500,"by":{"id":"dispatch","kind":"flow"},"op":"submit","run":"demo-each-1","seq":11,"station":"analyze","task":"core"}
+{"agent_session":"agent-core","agent_task":"t-core","at":1794787201500,"by":{"id":"dispatch","kind":"flow"},"op":"submit","run":"demo-each-1","seq":11,"station":"analyze","task":"core"}
 {"at":1794787201500,"by":{"id":"dispatch","kind":"flow"},"detail":{"session":"agent-ui"},"op":"attach_session","run":"demo-each-1","seq":12,"station":"analyze","task":"ui"}
-{"at":1794787201500,"by":{"id":"dispatch","kind":"flow"},"op":"submit","run":"demo-each-1","seq":13,"station":"analyze","task":"ui"}
+{"agent_session":"agent-ui","agent_task":"t-ui","at":1794787201500,"by":{"id":"dispatch","kind":"flow"},"op":"submit","run":"demo-each-1","seq":13,"station":"analyze","task":"ui"}
 {"at":1794787201500,"by":{"id":"dispatch","kind":"flow"},"detail":{"forced":false,"round":1},"op":"pass","run":"demo-each-1","seq":14,"station":"analyze"}
 {"at":1794787201500,"by":{"id":"dispatch","kind":"flow"},"detail":{"round":1,"tasks":["report"]},"op":"enter","run":"demo-each-1","seq":15,"station":"report"}
 {"at":1794787201500,"by":{"id":"dispatch","kind":"flow"},"detail":{"attempt":1,"by":{"id":"dispatch","kind":"flow"}},"op":"claim","run":"demo-each-1","seq":16,"station":"report","task":"report"}

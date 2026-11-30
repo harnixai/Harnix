@@ -53,6 +53,7 @@ pub(crate) struct AgentJob {
     pub(crate) skill_digest: Option<String>,
     pub(crate) rules: Vec<(String, Option<String>)>,
     pub(crate) permissions: Vec<crate::kernel::parts::Granted>,
+    pub(crate) writes: Option<crate::kernel::parts::WriteScope>,
     pub(crate) protocol: String,
     pub(crate) output_schema: Option<Value>,
     pub(crate) placement: Placement,
@@ -95,6 +96,7 @@ pub(crate) async fn agent_task(rn: &Arc<Runner>, job: AgentJob) {
         task: key.task.clone(),
         token: job.token.clone(),
         permissions: job.permissions.clone(),
+        writes: job.writes.clone(),
     };
     // Waited for before it is started, so nothing it reports is missed.
     let mut news = rn.state.wait_agent(&tag, &parent, binding.clone());
@@ -140,7 +142,7 @@ impl Agent<'_> {
         // After a restart: the sub-agent this claim started, if the host still has it.
         let mut current = None;
         if self.job.resume {
-            match rn.host().agent_task(self.parent, self.tag).await {
+            match self.newest().await {
                 Ok(t) => current = t,
                 Err(e) => tracing::info!(run = key.run, tag = self.tag, error = %e, "the claim's sub-agent not looked up"),
             }
@@ -154,7 +156,15 @@ impl Agent<'_> {
         }
         let packs = engine.packs_for(rec.project_root.as_deref());
         let skill = self.job.skill.as_ref().map(|s| (s.as_str(), self.job.skill_digest.as_deref()));
-        let message = task_message_from(&self.job.protocol, &self.job.rules, skill, packs.as_ref(), rec.output_dir.as_deref());
+        super::project::place_templates(rec, packs.as_ref(), &key.station);
+        let parent_out = crate::kernel::refs::parent_output_dir(rec);
+        let message = task_message_from(
+            &self.job.protocol,
+            &self.job.rules,
+            skill,
+            packs.as_ref(),
+            &super::session::SkillDirs::of(rec, parent_out.as_deref(), engine.project_dir()),
+        );
         let slots = rn.state.agent_slots(&key.run, rn.agents_per_run());
         let Some(_slot) = self.slot(slots).await else {
             if let Some(t) = current.filter(|t| !t.status.is_over()) {
@@ -295,6 +305,10 @@ impl Agent<'_> {
         spec.output_schema = Some(job.output_schema.clone().unwrap_or_else(|| json!({"type": "object"})));
         spec.disallowed_tools = vec![TOOL_SUBMIT.to_string()];
         spec.token_budget = self.budget_left().await;
+        spec.writes = job.writes.clone();
+        if let Ok(rec) = rn.engine().record(&key.run).await {
+            spec.deny_read = super::fork::deny_read(rn.engine(), &rec).await;
+        }
         let mut backoff = BUSY_FIRST;
         loop {
             match rn.host().start_agent(spec.clone()).await {
@@ -420,9 +434,9 @@ impl Agent<'_> {
             match heard {
                 // The run is forgotten (deleted): nothing more to wait for.
                 None => return Waited::Left,
-                Some(AgentNews::Task(t)) if t.task == task && t.status.is_over() => return Waited::Over(t),
+                Some(AgentNews::Task(t)) if t.task == task && t.status.is_over() => return Waited::Over(*t),
                 Some(AgentNews::Task(_)) => {}
-                Some(AgentNews::Lagged) => match self.rn.host().agent_task(self.parent, self.tag).await {
+                Some(AgentNews::Lagged) => match self.newest().await {
                     Ok(Some(t)) if t.task == task && t.status.is_over() => return Waited::Over(t),
                     Ok(Some(t)) if t.task == task => {}
                     Ok(Some(t)) => return Waited::Instead(t),
@@ -433,9 +447,23 @@ impl Agent<'_> {
         }
     }
 
+    /// The newest sub-agent under the claim's tag, as the host has it now; none when it has none,
+    /// or cannot tell (a host that starts sub-agents tells).
+    async fn newest(&self) -> Result<Option<AgentTask>, super::host::HostError> {
+        Ok(self.rn.host().agent_tasks(self.parent, self.tag).await?.and_then(|ts| ts.into_iter().last()))
+    }
+
+    /// Stop sub-agent `task`, its claim lost: what it spent until then is counted on the task
+    /// (nothing else will count it), as the host has it once stopped.
     async fn stop(&self, task: &str) {
         if let Err(e) = self.rn.host().stop_agent(self.parent, task).await {
             tracing::debug!(tag = self.tag, error = %e, "the sub-agent not stopped");
+        }
+        let Ok(Some(t)) = self.newest().await else { return };
+        if let (true, Some(u)) = (t.task == task, t.usage.clone()) {
+            let key = self.key();
+            let r = self.rn.engine().account_from(&key.run, Some((&key.station, &key.task)), u, &self.from(&t)).await;
+            settle_quiet(self.rn, &key.run, r).await;
         }
     }
 }

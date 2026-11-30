@@ -74,6 +74,11 @@ pub struct EngineConfig {
     /// engine's own name is left at its default (`agix`): a plugin written for Agix finds its
     /// script library where it looks.
     pub names: ProductNames,
+    /// The host may run its own commands in the engine's sandbox (`exec.run`), on a connection
+    /// it serves in this process: the product's own engines, never an extension process's, whose
+    /// connection is the product's. A spawned daemon's socket never offers it. Whether an engine
+    /// does is in its identity's capabilities ([`HOST_EXEC`](crate::HOST_EXEC)).
+    pub host_exec: bool,
 }
 
 impl EngineConfig {
@@ -94,6 +99,7 @@ impl EngineConfig {
             socket: None,
             groups_file: None,
             names: ProductNames::default(),
+            host_exec: false,
         }
     }
 
@@ -131,6 +137,7 @@ impl EngineConfig {
         config.instance = None;
         config.socket = self.socket.clone();
         config.groups_file = self.groups_file.clone();
+        config.host_exec = self.host_exec;
         config
     }
 }
@@ -455,6 +462,70 @@ mod tests {
             assert!(has.contains(&json!(needed)), "{needed} in {has:?}");
         }
         assert_eq!(here.carrier(), InstanceCarrier::InProcess);
+        here.shutdown().await;
+    }
+
+    /// An engine started to run the host's commands says so in its identity and runs one in its
+    /// sandbox; one started without says nothing of it and has no such method.
+    #[tokio::test]
+    async fn an_engine_runs_the_hosts_commands_only_when_started_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut with = config(&dir.path().join("with"));
+        with.host_exec = true;
+        let here = started_with(with).await;
+        let has = here.identity().capabilities.as_array().cloned().unwrap_or_default();
+        assert!(has.contains(&json!(crate::HOST_EXEC)), "{has:?}");
+        let ran = here
+            .link()
+            .ops()
+            .passthrough(crate::translate::EXEC_RUN, json!({"argv": ["echo", "hi"], "cwd": dir.path(), "allow_unconfined": true}))
+            .await
+            .unwrap();
+        assert_eq!((&ran["code"], ran["stdout"].as_str().map(str::trim)), (&json!(0), Some("hi")), "{ran}");
+        here.shutdown().await;
+
+        let here = started(&dir.path().join("without")).await;
+        let has = here.identity().capabilities.as_array().cloned().unwrap_or_default();
+        assert!(!has.contains(&json!(crate::HOST_EXEC)), "{has:?}");
+        let refused = here.link().ops().passthrough(crate::translate::EXEC_RUN, json!({"argv": ["true"], "cwd": dir.path()})).await;
+        assert_eq!(refused.unwrap_err().code, agix::rpc::codes::METHOD_NOT_FOUND);
+        here.shutdown().await;
+    }
+
+    /// An engine built with its MCP module lets the host list and call its servers' tools: with
+    /// none configured, a pair has nothing to list, and a call to a server it has not is refused
+    /// before anything is called.
+    #[tokio::test]
+    async fn the_host_lists_and_calls_mcp_tools_where_the_build_has_mcp() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = started(dir.path()).await;
+        let identity = here.identity();
+        let has = identity.capabilities.as_array().cloned().unwrap_or_default();
+        if !crate::translate::has_mcp(&identity.modules) {
+            assert!(!has.contains(&json!(crate::MCP_CALL)), "{has:?}");
+            return here.shutdown().await;
+        }
+        assert!(has.contains(&json!(crate::MCP_CALL)), "{has:?}");
+        let ops = here.link().ops();
+        let listed = ops.passthrough("mcp.tools", json!({"project_root": dir.path()})).await.unwrap();
+        assert_eq!(listed, json!({"servers": []}));
+        let call = json!({"server": "nobody", "tool": "t", "project_root": dir.path()});
+        let refused = ops.passthrough(crate::translate::MCP_CALL_TOOL, call).await.unwrap_err();
+        assert_eq!(refused.code, agix::rpc::codes::INVALID_PARAMS, "{refused:?}");
+        here.shutdown().await;
+    }
+
+    /// A session may turn off drawing memory from its turns: the engine takes the setting from
+    /// the session's own layer, which can only narrow it.
+    #[tokio::test]
+    async fn a_session_turns_memory_extraction_off_in_its_own_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = started(dir.path()).await;
+        let ops = here.link().ops();
+        let created = ops.passthrough("session.create", json!({"options": {"settings": {"memory": {"extract": false}}}})).await.unwrap();
+        let session = created["session_id"].as_str().unwrap();
+        let explained = ops.passthrough("config.explain", json!({"key": "memory.extract", "session_id": session})).await.unwrap();
+        assert_eq!(explained["keys"][0]["value"], json!(false), "{explained}");
         here.shutdown().await;
     }
 

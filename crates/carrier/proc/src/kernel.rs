@@ -36,7 +36,7 @@ use harnix_pkg_port::socket::{Answer, Hello, Inbound, KernelAnswer, SocketWire, 
 use harnix_ext::DefaultInstance;
 use harnix_pkg_port::{
     CallAs, CallFunction, Control, Fetch, Fetched, Kernel, MethodCall, MethodDecl, Progress, Publish, Registration, SpaceDecl, Subscription,
-    ToolDef, TopicValue, TurnChain, TurnRef,
+    ToolDef, TopicValue, TurnChain, SessionTurn,
 };
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
@@ -516,7 +516,7 @@ impl Kernel for Connection {
 
     /// A turn on its own engine, as the hub runs it; none for any other instance's — the chains
     /// of the product's turns reach the process with each tool call.
-    async fn turn_chain(&self, _meta: CallMeta, t: TurnRef) -> Result<TurnChain, RpcError> {
+    async fn turn_chain(&self, _meta: CallMeta, t: SessionTurn) -> Result<TurnChain, RpcError> {
         let chain = match &self.engine {
             Some(engine) if engine.instance() == t.instance => engine.turn_chain(&t.session_id),
             _ => Vec::new(),

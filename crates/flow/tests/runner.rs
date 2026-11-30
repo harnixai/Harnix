@@ -1,6 +1,7 @@
 //! The runner end to end: a flow pack driven from start to finish by the real kernel over a memory
 //! store, its sessions played by `ScriptedHost` — no model, no Harnix, no network. What the LIVE
 //! flow specs see through a whole backend, here in a second.
+#![cfg(feature = "runner")]
 
 use std::path::Path;
 use std::sync::Arc;
@@ -118,7 +119,7 @@ async fn the_example_pack_runs_from_start_to_finish_in_the_main_session() {
     assert_eq!(main.delivery, Delivery::FlowSubmit);
     assert!(main.title.as_deref().unwrap().contains(&run), "{:?}", main.title);
     assert!(main.asks.iter().any(|a| a == "Write") && main.asks.iter().any(|a| a == "Bash"), "{:?}", main.asks);
-    assert_eq!(main.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["flow_state", TOOL_SUBMIT, "flow_propose"]);
+    assert_eq!(main.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["flow_state", TOOL_SUBMIT, "flow_propose", "flow_command"]);
     let main_id = host.session_of(&main.key).unwrap();
     assert_eq!(rec.main_session(), Some(main_id.as_str()));
     // The task's message: the protocol layer, the rule, the skill.
@@ -274,6 +275,62 @@ async fn a_restart_takes_up_the_work_in_the_sessions_the_records_name() {
     assert!(again.stop(Duration::from_secs(5)).await);
 }
 
+/// The last task hands in mid-turn in the main session: the run is over then, and the session is
+/// stopped and closed — after its turn has settled and been counted, the turn's tokens come with
+/// its settlement (the engine's settle a moment after the interrupt). Closed at once, the last
+/// station of every run counted nothing.
+#[tokio::test(start_paused = true)]
+async fn the_turn_a_run_ends_in_is_counted_before_its_session_is_closed() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.main(vec![Turn::Runs]);
+    let mut spent = Usage::of_turn(&json!({"input_tokens": 40, "output_tokens": 7}));
+    spent.by_model.insert("m-1".into(), Tokens { input_tokens: 40, output_tokens: 7, ..Default::default() });
+    host.interrupted_turns_spend(spent);
+    let extra = MemPacks::new().skill("do", "Do it.").flow(
+        "{name: f, stations: [{id: a, executor: {kind: session}, skill: do, output: {type: object}, exit: [{kind: output}]}]}",
+    );
+    let (rn, engine) = runner(host.clone(), Some(extra), data.path());
+    rn.start().await;
+    let run = start(&rn, "f", None).await;
+    let sid = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(m) = host.opened().into_iter().find(|s| s.main) {
+                if let Some(id) = host.session_of(&m.key).filter(|id| !host.sent_to(id).is_empty()) {
+                    return id;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the task was sent");
+    let r = rn.tools().call(&sid, TOOL_SUBMIT, json!({"output": {}})).await;
+    assert!(!r.is_error, "{}", r.text);
+    settled(&engine, &run, RunStatus::Finished).await;
+    let usage = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let u = engine.record(&run).await.unwrap().stations["a"].usage();
+            if u.turns > 0 {
+                return u;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the turn's tokens were counted on the task");
+    assert_eq!((usage.input_tokens, usage.by_model["m-1"].output_tokens), (40, 7));
+    assert_eq!(host.interrupts(), std::slice::from_ref(&sid));
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while host.lookup(&sid).await.unwrap().is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("closed after");
+    assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
 /// A host that cannot open a session fails the attempt with why, and the run says so.
 #[tokio::test(start_paused = true)]
 async fn a_session_the_host_refuses_fails_the_attempt_with_why() {
@@ -369,6 +426,12 @@ async fn a_run_of_a_plugins_flow_outlives_the_plugin() {
     };
     reviewed(1).await;
 
+    // The host replaces the plugin layer while the packs are in use, through the catalog's packs.
+    engine.packs().set_plugins(vec![]);
+    assert!(!engine.packs().flows().contains(&"plugged".to_string()));
+    engine.packs().set_plugins(vec![PluginPack::new("acme", &plugin)]);
+    assert_eq!(engine.packs().source("plugged").as_deref(), Some("acme"));
+
     // The plugin goes.
     std::fs::remove_dir_all(&plugin).unwrap();
     assert!(!engine.packs().flows().contains(&"plugged".to_string()));
@@ -387,6 +450,27 @@ async fn a_run_of_a_plugins_flow_outlives_the_plugin() {
     rn.settle(engine.confirm(&run, "approve", true, None, by).await).await.unwrap();
     let done = settled(&engine, &run, RunStatus::Finished).await;
     assert_eq!(done.stations["review"].task("review").unwrap().output.as_ref().unwrap()["again"], true);
+}
+
+/// A run of no project's on an engine that keeps no directories of runs' own has nowhere to put
+/// its output directory: it stays a relative name and nothing is made for it — not under whatever
+/// directory this process works in.
+#[tokio::test(start_paused = true)]
+async fn a_run_with_no_place_of_its_own_makes_no_directory_where_the_process_works() {
+    let host = ScriptedHost::new();
+    let cfg = RunnerConfig { main_profile: Some("flow-harnix".into()), tick_ms: 1000, ..Default::default() };
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("packs/examples");
+    let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([examples])));
+    let engine = Arc::new(
+        Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
+            .with_clock(Arc::new(ManualClock::new(T0)))
+            .with_main_scene("flow-harnix"),
+    );
+    let rn = Runner::new(engine.clone(), host, cfg);
+    let run = start(&rn, "example-review", None).await;
+    let dir = engine.record(&run).await.unwrap().output_dir.expect("an output directory named");
+    assert!(Path::new(&dir).is_relative(), "{dir}");
+    assert!(!std::env::current_dir().unwrap().join(&dir).exists(), "{dir} made where the process works");
 }
 
 /// The main session's id, once the runner opened it.
@@ -541,13 +625,15 @@ async fn station_is(engine: &Engine, run: &str, station: &str, status: StationSt
 }
 
 /// The host starts each item's sub-agent under the run's main session, at most `agents_per_run`
-/// at once; none takes a turn of the main session, and each hands in by structured output.
+/// at once; none takes a turn of the main session, and each hands in by structured output, its
+/// task's delivery naming it.
 #[tokio::test(start_paused = true)]
 async fn sub_agents_the_host_starts_run_side_by_side_at_most_so_many_at_once() {
     let data = tempfile::tempdir().unwrap();
     let host = ScriptedHost::new();
     host.agent("check", vec![runner::AgentScript::Runs, runner::AgentScript::Runs, runner::AgentScript::Runs]);
-    let (rn, engine) = runner_with(host.clone(), Some(fan_packs()), data.path(), true);
+    let written = MemPacks::new().skill("report", "Report what you found.").flow(&FAN.replace("skill: report,", "skill: report, writes: ['notes/${item}.md'],"));
+    let (rn, engine) = runner_with(host.clone(), Some(written), data.path(), true);
     rn.set_agents_per_run(2);
     rn.start().await;
     let run = start_fan(&rn, json!(["a", "b", "c"])).await;
@@ -566,9 +652,12 @@ async fn sub_agents_the_host_starts_run_side_by_side_at_most_so_many_at_once() {
     assert_eq!(spec.model.as_deref(), Some("small"));
     assert_eq!(spec.disallowed_tools, [TOOL_SUBMIT]);
     assert_eq!(spec.output_schema, Some(json!({"type": "object", "required": ["ok"]})));
+    let writes = spec.writes.as_ref().expect("the station's writes");
+    assert!(writes.globs.len() == 1 && writes.globs[0].starts_with("notes/") && writes.globs[0].ends_with(".md"), "{writes:?}");
+    assert!(spec.deny_read.is_empty(), "a run of no worktree is kept from nothing");
     assert!(spec.prompt.contains("You are a sub-agent of this run's main agent") && spec.prompt.contains("Report what you found."), "{}", spec.prompt);
     // Its own session is the task's, recorded on it.
-    let first = host.agent_tasks()[0].clone();
+    let first = host.agents_now()[0].clone();
     let task_of = |rec: &RunRecord| rec.stations["check"].tasks.iter().find(|t| t.session == first.agent).cloned();
     assert!(task_of(&rec).is_some(), "{:?}", rec.stations["check"].tasks);
 
@@ -576,32 +665,21 @@ async fn sub_agents_the_host_starts_run_side_by_side_at_most_so_many_at_once() {
     host.finish_agent(&first.task, Some(json!({"ok": true})));
     until("the third started", || host.agents_started().len() == 3).await;
     assert_eq!(host.agents_running(), 2);
-    for t in host.agent_tasks().into_iter().filter(|t| !t.status.is_over()) {
+    for t in host.agents_now().into_iter().filter(|t| !t.status.is_over()) {
         host.finish_agent(&t.task, Some(json!({"ok": true})));
     }
     let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
     assert!(rec.stations["check"].tasks.iter().all(|t| t.output == Some(json!({"ok": true})) && t.attempt == 1));
+    // Each task's output came from its sub-agent: the host's task and its own session.
+    for t in &rec.stations["check"].tasks {
+        let a = t.delivery.as_ref().and_then(|d| d.agent.clone()).expect("the sub-agent it came from");
+        let started = host.agents_now().into_iter().find(|s| s.task == a.task).expect("one the host started");
+        assert_eq!((a.session.as_ref(), t.session.as_ref()), (started.agent.as_ref(), started.agent.as_ref()));
+        assert!(rec.sessions().contains(t.session.as_ref().unwrap()), "the run's sessions name it");
+    }
     let agents = rn.agents_of(&run);
     assert_eq!(agents.len(), 3, "{agents:#?}");
     assert!(agents.iter().all(|a| a["status"] == "done" && a["flow"]["station"] == "check" && a["agent_type"] == "reviewer"), "{agents:#?}");
-    // Each task's history names its sub-agent, by the host's task and its own session: part of
-    // no turn. The station's own entries name none.
-    let history = engine.history(&run).await.unwrap();
-    for t in &rec.stations["check"].tasks {
-        let theirs: Vec<_> = history.iter().filter(|h| h.task.as_deref() == Some(t.id.as_str())).collect();
-        let agent = host.agent_tasks().into_iter().find(|a| a.agent == t.session).expect("its sub-agent");
-        for op in ["attach_session", "submit"] {
-            let h = theirs.iter().find(|h| h.op == op).unwrap_or_else(|| panic!("{op} of {}: {theirs:#?}", t.id));
-            assert_eq!(h.agent_task.as_deref(), Some(agent.task.as_str()), "{h:?}");
-            assert_eq!(h.agent_session, agent.agent, "{h:?}");
-            assert_eq!(h.turn, None, "{h:?}");
-        }
-    }
-    assert!(history.iter().filter(|h| h.task.is_none()).all(|h| h.agent_task.is_none() && h.agent_session.is_none()), "{history:#?}");
-    // A list names the run's sessions: its main session and each sub-agent's own.
-    let sessions = rec.summary().sessions;
-    assert!(sessions.contains(&main), "{sessions:?}");
-    assert!(rec.stations["check"].tasks.iter().all(|t| t.session.as_ref().is_some_and(|s| sessions.contains(s))), "{sessions:?}");
     assert!(rn.stop(Duration::from_secs(5)).await);
 }
 
@@ -653,14 +731,14 @@ async fn a_sub_agents_usage_and_the_main_sessions_turns_are_each_counted_once() 
     rn.start().await;
     let run = start_fan(&rn, json!(["a"])).await;
     until("the sub-agent started", || host.agents_running() == 1).await;
-    let task = host.agent_tasks()[0].task.clone();
+    let task = host.agents_now()[0].task.clone();
     let main = main_of(&engine, &run).await;
     let so_far = Usage { input_tokens: 100, output_tokens: 20, cache_creation_input_tokens: 5, ..Default::default() };
     host.spend_agent(&task, so_far);
     // A person talks to the main Agent while the sub-agent works.
     let person = Usage { input_tokens: 40, output_tokens: 8, cache_read_input_tokens: 300, turns: 1, ..Default::default() };
     host.push(&main, runner::Frame::TurnStarted { turn: "p1".into(), text: "How is it going?".into() });
-    host.push(&main, runner::Frame::TurnSettled { turn: "p1".into(), end: runner::TurnEnd::Done, output: None, usage: Some(person) });
+    host.push(&main, runner::Frame::TurnSettled { turn: "p1".into(), end: runner::TurnEnd::Done, output: None, usage: Some(person.clone()) });
     let whole = Usage {
         input_tokens: 260,
         output_tokens: 70,
@@ -668,7 +746,7 @@ async fn a_sub_agents_usage_and_the_main_sessions_turns_are_each_counted_once() 
         cache_creation_input_tokens: 9,
         ..Default::default()
     };
-    host.spend_agent(&task, whole);
+    host.spend_agent(&task, whole.clone());
     host.finish_agent(&task, Some(json!({"ok": true})));
     let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
     let t = &rec.stations["check"].tasks[0];
@@ -803,7 +881,7 @@ async fn a_restart_finds_each_claims_sub_agent_by_its_tag() {
     let run = start_fan(&rn, json!(["a", "b", "c"])).await;
     until("three sub-agents started", || host.agents_running() == 3).await;
     assert!(rn.stop(Duration::from_secs(5)).await);
-    let tasks = host.agent_tasks();
+    let tasks = host.agents_now();
     // While nobody watches: one is over, one runs on, the host forgets the third.
     host.finish_agent(&tasks[0].task, Some(json!({"ok": true})));
     host.forget_agent(&tasks[2].task);
@@ -820,7 +898,7 @@ async fn a_restart_finds_each_claims_sub_agent_by_its_tag() {
     let done: Vec<&TaskRec> = rec.stations["check"].tasks.iter().filter(|t| t.status == TaskStatus::Submitted).collect();
     assert_eq!(done.len(), 1, "the one over was taken: {:?}", rec.stations["check"].tasks);
     assert_eq!(host.agents_started().len(), 4, "the one running was not started again");
-    for t in host.agent_tasks().into_iter().filter(|t| !t.status.is_over()) {
+    for t in host.agents_now().into_iter().filter(|t| !t.status.is_over()) {
         host.finish_agent(&t.task, Some(json!({"ok": true})));
     }
     let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
@@ -830,7 +908,8 @@ async fn a_restart_finds_each_claims_sub_agent_by_its_tag() {
     assert!(again.stop(Duration::from_secs(5)).await);
 }
 
-/// A run cancelled while its sub-agent works stops it.
+/// A run cancelled while its sub-agent works stops it, and what it spent until then is counted on
+/// its task.
 #[tokio::test(start_paused = true)]
 async fn cancelling_a_run_stops_its_sub_agents() {
     let data = tempfile::tempdir().unwrap();
@@ -840,12 +919,23 @@ async fn cancelling_a_run_stops_its_sub_agents() {
     rn.start().await;
     let run = start_fan(&rn, json!(["a"])).await;
     until("the sub-agent started", || host.agents_running() == 1).await;
+    let spent = Usage { input_tokens: 30, output_tokens: 4, ..Default::default() };
+    host.spend_agent(&host.agents_now()[0].task, spent.clone());
     let o = engine.cancel(&run, "enough", Actor::device("d")).await.unwrap();
     rn.apply(o).await;
     until("the sub-agent was stopped", || !host.agent_stops().is_empty()).await;
     let main = main_of(&engine, &run).await;
-    assert_eq!(host.agent_stops(), [(main, host.agent_tasks()[0].task.clone())]);
+    assert_eq!(host.agent_stops(), [(main, host.agents_now()[0].task.clone())]);
     assert_eq!(host.agents_running(), 0);
+    let mut counted = Usage::default();
+    for _ in 0..50 {
+        counted = engine.record(&run).await.unwrap().stations["check"].tasks[0].usage.clone();
+        if !counted.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(counted, spent, "once, on its task");
     assert!(rn.stop(Duration::from_secs(5)).await);
 }
 
@@ -886,7 +976,7 @@ async fn after_dropped_frames_the_host_is_asked_for_the_sub_agent() {
     let run = start_fan(&rn, json!(["a"])).await;
     until("the sub-agent started", || host.agents_running() == 1).await;
     let main = main_of(&engine, &run).await;
-    host.forget_agent(&host.agent_tasks()[0].task);
+    host.forget_agent(&host.agents_now()[0].task);
     host.push(&main, runner::Frame::Lagged);
     let rec = station_is(&engine, &run, "sign", StationStatus::Working).await;
     assert_eq!(rec.stations["check"].tasks[0].attempt, 1);

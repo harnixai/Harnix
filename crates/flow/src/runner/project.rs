@@ -15,6 +15,10 @@
 //!     flow.yaml                           the definition and the parts pinned when it started
 //!     stations/<station>/                 output.json (one task) or <task>.json each,
 //!                                         gate-<gate>.log, context.json (a command gate's)
+//! <project>/<artifacts>/                  the directory of artifacts, when the host keeps one:
+//!   .gitignore                            runs/, added on a bundle's first run
+//!   runs/<run>/                           a bundle's run's own directory, its output directory
+//!   <bundle>/                             the bundle's data, its archives
 //! ```
 //!
 //! A worktree run's worktree is where the host's `ProjectLayout` says (`worktree.rs`) — out of the
@@ -34,7 +38,6 @@ use serde_json::{json, Value};
 use crate::kernel::def::{Work, DEFAULT_OUTPUT_DIR};
 use crate::kernel::engine::{CreateIn, Engine, Prepared};
 use crate::kernel::output::{has_seq, render, OutputVars};
-use crate::kernel::refs::workspace_of;
 use crate::kernel::run::{RunRecord, TaskStatus, Workspace, WorktreeRec};
 use crate::kernel::host::Outcome;
 use crate::kernel::layout::ProjectLayout;
@@ -75,14 +78,34 @@ pub(crate) async fn start(rn: &Arc<Runner>, mut input: CreateIn, by: Actor) -> c
         // In a project a name means the project's own flow: not run until it is trusted.
         super::trust::withheld(engine.packs_for(Some(root)).as_ref(), &input.flow)?;
     }
+    // A bundle's name is the flow it routes to, before anything is made for that flow.
+    let named = input.flow.clone();
+    input = engine.resolve_start(input)?;
+    if let Some(root) = root.as_ref().filter(|_| input.flow != named) {
+        super::trust::withheld(engine.packs_for(Some(root)).as_ref(), &input.flow)?;
+    }
     let mut prepared = Prepared::default();
+    // The bundle's settings, read once here and pinned: before anything is made, so a file that
+    // does not read refuses the start with nothing to take back. The project's root, not a
+    // worktree's copy: what the project says now, committed or not, is what this run goes by.
+    {
+        let packs = engine.packs_for(root.as_deref());
+        if let Some(bundle) = packs.flow(&input.flow).and_then(|(d, _)| d.bundle) {
+            prepared.settings = crate::bundle::read_settings(packs.as_ref(), &bundle, root.as_deref().map(Path::new), engine.project_dir())
+                .map_err(crate::kernel::FlowError::Invalid)?;
+        }
+    }
     if let Some(root) = &root {
         let def = engine.packs_for(Some(root)).flow(&input.flow).map(|(d, _)| d);
         let workspace = Workspace::chosen(input.workspace, def.as_ref().and_then(|d| d.workspace), Some(root));
         input.workspace = Some(workspace);
         if workspace == Workspace::Worktree && def.is_some() {
-            let (id, w) = super::worktree::make(engine, root, &input.flow).await?;
-            prepared = Prepared { id: Some(id), worktree: Some(w) };
+            let (id, w) = super::worktree::make(engine, root, &input.flow, None, None).await?;
+            prepared = Prepared { base_commit: Some(w.base.clone()), id: Some(id), worktree: Some(w), ..prepared };
+        } else if workspace.in_project() {
+            // Where the run works is the project itself: what its `HEAD` is now.
+            let dir = std::path::PathBuf::from(root);
+            prepared.base_commit = tokio::task::spawn_blocking(move || super::git::head(&dir)).await.ok().flatten();
         }
     }
     let claimed = match prepare(engine, &mut input, prepared.worktree.as_ref()) {
@@ -135,6 +158,11 @@ pub(crate) fn prepare(engine: &Engine, input: &mut CreateIn, worktree: Option<&W
     let Some((def, _)) = engine.packs_for(input.project_root.as_deref()).flow(&input.flow) else {
         return Ok(None);
     };
+    // A bundle's flow works in the run's own directory, known once the run has its id (the kernel
+    // sets it).
+    if def.bundle.is_some() && engine.layout().is_some_and(|l| l.artifacts.is_some()) {
+        return Ok(None);
+    }
     let template = input
         .output_dir
         .clone()
@@ -177,18 +205,25 @@ pub(crate) fn prepare(engine: &Engine, input: &mut CreateIn, worktree: Option<&W
     }
 }
 
-/// After a run was made: its output directory where it does not exist yet (a run of no project's),
-/// and the project's `<dir>/.gitignore`. Neither failing undoes the run.
+/// After a run was made: its output directory where it does not exist yet (a run of no project's,
+/// a bundle's run's own directory of artifacts), and the project's `.gitignore` lines
+/// ([`ensure_gitignore`]). Neither failing undoes the run. A directory still relative is one the
+/// run has no place for (no project, and the engine keeps no directories of runs' own): it is not
+/// made, since made here it would land wherever this process happens to be working.
 pub(crate) async fn made(engine: &Engine, run: &str) {
     let Ok(rec) = engine.record(run).await else { return };
-    if let Some(dir) = &rec.output_dir {
+    if let Some(dir) = rec.output_dir.as_deref().filter(|d| Path::new(d).is_absolute()) {
         if let Err(e) = std::fs::create_dir_all(dir) {
             tracing::warn!(run, dir, error = %e, "the run's output directory not made");
         }
     }
     if let (Some(root), Some(layout)) = (&rec.project_root, engine.layout()) {
-        if let Err(e) = ensure_gitignore(Path::new(root), layout) {
-            tracing::warn!(run, root, error = %e, "the project's data directory's .gitignore not written");
+        // A bundle's run works in its own directory of artifacts: the directory of artifacts is
+        // made then, not for every run.
+        let own_dir = engine.workspace_for(&rec).and_then(|b| layout.run_dir(&b, &rec.id));
+        let own = own_dir.is_some_and(|d| rec.output_dir.as_deref().map(Path::new) == Some(d.as_path()));
+        if let Err(e) = ensure_gitignore(Path::new(root), layout, own) {
+            tracing::warn!(run, root, error = %e, "the project's .gitignore lines not written");
         }
     }
 }
@@ -291,7 +326,18 @@ fn inside(real_base: &Path, dir: &Path) -> Result<(), String> {
 /// there, the rest of it untouched. A data directory that is a link, or leads out of the project,
 /// is not written in, nor a `.gitignore` that is a link (a cloned repository may point either
 /// anywhere): the file is opened without following links.
-pub(crate) fn ensure_gitignore(project: &Path, layout: &ProjectLayout) -> std::io::Result<()> {
+///
+/// `own`: the run has its own directory in the directory of artifacts (a bundle's): its `runs/`
+/// is ignored too, in `<artifacts>/.gitignore` — the bundle's data beside it is the project's to
+/// commit or not. With the process directories there ([`ProjectLayout::process_in_artifacts`])
+/// that line is the only one, for every run, and the data directory is not written in.
+pub(crate) fn ensure_gitignore(project: &Path, layout: &ProjectLayout, own: bool) -> std::io::Result<()> {
+    if layout.artifacts.is_some() && (own || layout.process_in_artifacts) {
+        ignore_own_dirs(project, layout)?;
+        if layout.process_in_artifacts {
+            return Ok(());
+        }
+    }
     let dir = layout.data_dir(project);
     std::fs::create_dir_all(&dir)?;
     let own_dir = dir.symlink_metadata().is_ok_and(|m| m.is_dir());
@@ -307,11 +353,48 @@ pub(crate) fn ensure_gitignore(project: &Path, layout: &ProjectLayout) -> std::i
     }
     // Relative to the project: git says nothing of an absolute path spelled other than it knows
     // the repository's (a link on the way, `/var` and `/private/var`).
-    let runs = format!("{}/{}/", layout.dir.trim_end_matches('/'), layout.runs);
-    if super::git::ignored(project, &runs) == Some(true) {
+    if super::git::ignored(project, &runs_rel(layout)) == Some(true) {
         return Ok(());
     }
     append_line(&dir.join(".gitignore"), &format!("{}/", layout.runs))
+}
+
+/// What the library writes in `project` that its repository must not take in, each relative to the
+/// project with whether git ignores it there (`None`: not a repository, or git could not say): the
+/// runs' process directories (`<dir>/<runs>/`, or `<artifacts>/runs/` where the host puts them
+/// there), and the bundles' runs' own directories (`<artifacts>/runs/`) when there is a directory of
+/// artifacts. A host's checkup tells a person about one that is not ignored — a task writes the
+/// line on its first start ([`ensure_gitignore`]), so one missing after that was taken out.
+pub fn ignored_places(project: &Path, layout: &ProjectLayout) -> Vec<(String, Option<bool>)> {
+    let mut places = vec![];
+    if !layout.process_in_artifacts || layout.artifacts.is_none() {
+        places.push(runs_rel(layout));
+    }
+    if let Some(a) = &layout.artifacts {
+        places.push(format!("{}/{}/", a.trim_end_matches('/'), crate::kernel::layout::ARTIFACT_RUNS));
+    }
+    places.into_iter().map(|rel| {
+        let ignored = super::git::ignored(project, &rel);
+        (rel, ignored)
+    }).collect()
+}
+
+/// The process directories' place, relative to the project: `<dir>/<runs>/`.
+pub(crate) fn runs_rel(layout: &ProjectLayout) -> String {
+    format!("{}/{}/", layout.dir.trim_end_matches('/'), layout.runs)
+}
+
+/// `<artifacts>/runs/` ignored by `<project>/<artifacts>/.gitignore`, unless the repository's rules
+/// ignore it already; the directory of artifacts made for it.
+fn ignore_own_dirs(project: &Path, layout: &ProjectLayout) -> std::io::Result<()> {
+    let Some(a) = &layout.artifacts else { return Ok(()) };
+    let rel = format!("{}/{}/", a.trim_end_matches('/'), crate::kernel::layout::ARTIFACT_RUNS);
+    if super::git::ignored(project, &rel) == Some(true) {
+        return Ok(());
+    }
+    let dir = project.join(a);
+    std::fs::create_dir_all(&dir)?;
+    append_line(&dir.join(".gitignore"), &format!("{}/", crate::kernel::layout::ARTIFACT_RUNS))
 }
 
 /// `line` at the end of the file at `path` unless one of its lines is it already; the file made
@@ -341,13 +424,14 @@ fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
 }
 
 /// Where the runner shows what a run is doing: `<project>/<dir>/<runs>/<run>/` — the project's
-/// own, a worktree's run's too — or the same under a run of no project's own directory.
+/// own, a worktree's run's too — or the same under a run of no project's own directory
+/// (`_run/` in the run's own directory of artifacts when the host puts it there).
 pub(crate) fn process_dir(engine: &Engine, rec: &RunRecord) -> Option<PathBuf> {
     let base = match &rec.project_root {
         Some(root) => PathBuf::from(root),
         None => engine.workspace(&rec.id)?,
     };
-    Some(workspace_of(&engine.layout()?.runs_dir(&base), &rec.id))
+    Some(engine.layout()?.process_dir(&base, &rec.id))
 }
 
 /// A station's directory in the process directory.
@@ -356,7 +440,7 @@ pub(crate) fn station_dir(engine: &Engine, rec: &RunRecord, station: &str) -> Op
 }
 
 /// A name as one file name: what a path cannot hold made `-`, never `.` or `..`.
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     let s: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
@@ -369,11 +453,13 @@ fn file_name(name: &str) -> String {
 }
 
 /// Write the run's projection into its process directory, after a change. A failure is logged.
-pub(crate) fn project_run(engine: &Engine, rec: &RunRecord) {
-    let Some(dir) = process_dir(engine, rec) else { return };
+/// What archiving the run just made, for the ledger (`Engine::note_archive`).
+pub(crate) fn project_run(engine: &Engine, rec: &RunRecord) -> Option<crate::kernel::run::ArchiveRef> {
+    let dir = process_dir(engine, rec)?;
     if let Err(e) = write_projection(&dir, rec) {
         tracing::warn!(run = rec.id, dir = %dir.display(), error = %e, "the run's process directory not written");
     }
+    super::archive::archive(engine, rec, &dir)
 }
 
 fn write_projection(dir: &Path, rec: &RunRecord) -> std::io::Result<()> {
@@ -466,6 +552,30 @@ fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::write(path, text)
 }
 
+/// Put a station's deliverables' skeletons (its bundle's `templates/`) into the run's directory,
+/// each where no file is yet: a rework keeps what was written. A skeleton without the mark gets it
+/// at the top, so a station is not met while one is left as it was.
+pub(crate) fn place_templates(rec: &RunRecord, packs: &dyn crate::kernel::host::Packs, station: &str) {
+    let (Some(bundle), Some(dir)) = (&rec.def.bundle, &rec.output_dir) else { return };
+    let Some(st) = rec.def.stations.iter().find(|s| s.id == station) else { return };
+    for d in &st.deliverables {
+        let Some(t) = &d.template else { continue };
+        let dest = Path::new(dir).join(&d.path);
+        if dest.exists() {
+            continue;
+        }
+        let Some(text) = packs.bundle_file(bundle, &format!("templates/{t}")) else {
+            tracing::warn!(run = rec.id, template = t, "the deliverable's template is not in the bundle");
+            continue;
+        };
+        let text = if text.contains(crate::bundle::TEMPLATE_MARK) { text } else { format!("{}\n{text}", crate::bundle::TEMPLATE_MARK) };
+        let made = dest.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&dest, text));
+        if let Err(e) = made {
+            tracing::warn!(run = rec.id, path = %dest.display(), error = %e, "the deliverable's template not put in place");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -536,13 +646,13 @@ mod tests {
     fn the_gitignore_is_written_once_and_never_clobbered() {
         let p = tempfile::tempdir().unwrap();
         let layout = layout(p.path());
-        ensure_gitignore(p.path(), &layout).unwrap();
+        ensure_gitignore(p.path(), &layout, false).unwrap();
         let file = p.path().join(".harnix/.gitignore");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "runs/\n");
-        ensure_gitignore(p.path(), &layout).unwrap();
+        ensure_gitignore(p.path(), &layout, false).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "runs/\n");
         std::fs::write(&file, "# mine\nsettings.local.json").unwrap();
-        ensure_gitignore(p.path(), &layout).unwrap();
+        ensure_gitignore(p.path(), &layout, false).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "# mine\nsettings.local.json\nruns/\n");
     }
 
@@ -555,14 +665,31 @@ mod tests {
         std::fs::write(&theirs, "# not the project's\n").unwrap();
         std::fs::create_dir_all(p.path().join(".harnix")).unwrap();
         std::os::unix::fs::symlink(&theirs, p.path().join(".harnix/.gitignore")).unwrap();
-        assert!(ensure_gitignore(p.path(), &layout(p.path())).is_err());
+        assert!(ensure_gitignore(p.path(), &layout(p.path()), false).is_err());
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "# not the project's\n");
         assert!(p.path().join(".harnix/.gitignore").symlink_metadata().unwrap().file_type().is_symlink());
         // A data directory that is a link, out of the project or not, is not written in.
         let q = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(elsewhere.path(), q.path().join(".harnix")).unwrap();
-        assert!(ensure_gitignore(q.path(), &layout(q.path())).is_err());
+        assert!(ensure_gitignore(q.path(), &layout(q.path()), false).is_err());
         assert!(!elsewhere.path().join(".gitignore").exists());
+    }
+
+    #[test]
+    fn the_places_a_repository_must_ignore_are_asked_of_git() {
+        if !crate::runner::git::tests::have_git() {
+            return;
+        }
+        let r = crate::runner::git::tests::repo();
+        let p = r.path();
+        let l = layout(p).with_artifacts_dir("out");
+        assert_eq!(ignored_places(p, &l), [(".harnix/runs/".to_string(), Some(false)), ("out/runs/".to_string(), Some(false))]);
+        ensure_gitignore(p, &l, true).unwrap();
+        assert_eq!(ignored_places(p, &l), [(".harnix/runs/".to_string(), Some(true)), ("out/runs/".to_string(), Some(true))]);
+        let all_there = l.with_process_in_artifacts(true);
+        assert_eq!(ignored_places(p, &all_there), [("out/runs/".to_string(), Some(true))]);
+        let plain = tempfile::tempdir().unwrap();
+        assert_eq!(ignored_places(plain.path(), &layout(plain.path())), [(".harnix/runs/".to_string(), None)], "not a repository");
     }
 
     #[test]
@@ -576,19 +703,19 @@ mod tests {
         std::fs::create_dir_all(p.join(".codix")).unwrap();
         std::fs::write(p.join(".codix/.gitignore"), "state/\nsettings.local.json\n").unwrap();
         let codix = ProjectLayout::new(".codix", p.join(".wkts"), "codix/flow").with_runs_dir("state/codix/runs");
-        ensure_gitignore(p, &codix).unwrap();
+        ensure_gitignore(p, &codix, false).unwrap();
         assert_eq!(std::fs::read_to_string(p.join(".codix/.gitignore")).unwrap(), "state/\nsettings.local.json\n");
         // Ignored by the repository's own rules: the same.
         std::fs::write(p.join(".gitignore"), ".harnix/runs/\n").unwrap();
-        ensure_gitignore(p, &layout(p)).unwrap();
+        ensure_gitignore(p, &layout(p), false).unwrap();
         assert!(!p.join(".harnix/.gitignore").exists());
         // Not ignored: the line it needs, its own path, the rest of the file untouched.
         std::fs::write(p.join(".codix/.gitignore"), "settings.local.json").unwrap();
-        ensure_gitignore(p, &codix).unwrap();
+        ensure_gitignore(p, &codix, false).unwrap();
         assert_eq!(std::fs::read_to_string(p.join(".codix/.gitignore")).unwrap(), "settings.local.json\nstate/codix/runs/\n");
         let o = std::process::Command::new("git").arg("-C").arg(p).args(["check-ignore", "-q", ".codix/state/codix/runs/x/task.json"]).status().unwrap();
         assert!(o.success(), "the line written keeps the runs out");
-        ensure_gitignore(p, &codix).unwrap();
+        ensure_gitignore(p, &codix, false).unwrap();
         assert_eq!(std::fs::read_to_string(p.join(".codix/.gitignore")).unwrap(), "settings.local.json\nstate/codix/runs/\n");
     }
 
@@ -617,7 +744,8 @@ mod tests {
             Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
                 .with_clock(Arc::new(ManualClock::new(1_794_787_200_000)))
                 .with_workspaces(data.path().join("workspaces"))
-                .with_layout(layout(data.path())),
+                // A directory of artifacts is a bundle's: a task of another flow makes nothing there.
+                .with_layout(layout(data.path()).with_artifacts_dir("arts")),
         );
         let rn = Runner::for_tests(engine.clone(), ScriptedHost::new());
         let root = project.path().to_string_lossy().into_owned();

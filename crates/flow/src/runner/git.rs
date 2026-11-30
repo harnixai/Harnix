@@ -90,7 +90,11 @@ impl std::fmt::Display for MergeFailed {
 
 fn git(dir: &Path) -> Command {
     let mut c = Command::new("git");
-    c.arg("-C").arg(dir);
+    // The repository's own config is the project's: `core.fsmonitor` there names a program git
+    // starts for any command that looks at the tree, which would let a checkout run code on this
+    // machine whether the project is trusted or not. No pager either, though nothing here has a
+    // terminal: a pager configured to be some program is a program all the same.
+    c.arg("--no-pager").args(["-c", "core.fsmonitor=false"]).arg("-C").arg(dir);
     c.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").env("LANG", "C");
     c
 }
@@ -165,6 +169,45 @@ pub(crate) fn probe(project: &Path) -> Result<Repo, NoRepo> {
     Ok(Repo { prefix, branch, head })
 }
 
+/// The commit `HEAD` is at in `dir`; `None` when `dir` is in no repository or the repository has no
+/// commit.
+pub(crate) fn head(dir: &Path) -> Option<String> {
+    run(dir, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]).ok().filter(|h| !h.is_empty())
+}
+
+/// The files of `dir`'s tree that differ from the commit `since`, as paths relative to `dir`, sorted
+/// and without duplicates: what was committed since, what is staged, what is changed and not staged,
+/// and what is new and not tracked (but not what git ignores). The paths under one of `exclude`
+/// (names relative to `dir`) are left out.
+///
+/// `git diff <commit>` already folds the committed, staged and unstaged changes into one answer
+/// against the working tree, so the three need no merging; the untracked files are the one thing it
+/// does not know. `-z` because a name may hold any byte but NUL.
+pub(crate) fn changed_since(dir: &Path, since: &str, exclude: &[String]) -> Result<Vec<String>, String> {
+    let list = |args: &[&str]| -> Result<Vec<String>, String> {
+        let mut c = git(dir);
+        c.args(args);
+        let o = output(c)?;
+        if !o.status.success() {
+            return Err(said(args, &o));
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).split('\0').filter(|p| !p.is_empty()).map(String::from).collect())
+    };
+    if !holds(dir, &["rev-parse", "--verify", "-q", &format!("{since}^{{commit}}")])? {
+        return Err(format!("{since:?} is not a commit of this repository"));
+    }
+    let mut all = list(&["diff", "--no-ext-diff", "--no-textconv", "--name-only", "--no-renames", "--relative", "-z", since, "--"])?;
+    all.extend(list(&["ls-files", "--others", "--exclude-standard", "-z"])?);
+    all.sort();
+    all.dedup();
+    let under = |p: &str, x: &str| {
+        let x = x.trim_matches('/');
+        !x.is_empty() && (p == x || p.strip_prefix(x).is_some_and(|r| r.starts_with('/')))
+    };
+    all.retain(|p| !exclude.iter().any(|x| under(p, x)));
+    Ok(all)
+}
+
 /// Make a worktree of `project` at `path` on a new branch `branch` from the commit `head`.
 pub(crate) fn add_worktree(project: &Path, path: &Path, branch: &str, head: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
@@ -204,7 +247,7 @@ pub(crate) fn snapshot(dir: &Path, own: Option<&str>, wkts: Option<&str>, messag
     let mut args = vec!["add".to_string(), "-A".into(), "--".into(), ".".into()];
     args.extend(not_the_runs(dir, own, wkts)?);
     run(dir, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
-    if holds(dir, &["diff", "--cached", "--quiet"])? {
+    if holds(dir, &["diff", "--no-ext-diff", "--no-textconv", "--cached", "--quiet"])? {
         return Ok(None);
     }
     let args = ["commit", "-q", "--no-verify", "-m", message];
@@ -354,7 +397,7 @@ fn merge_in(dir: &Path, theirs: &str, message: &str) -> Result<String, MergeFail
     if o.status.success() {
         return run(dir, &["rev-parse", "HEAD"]).map_err(MergeFailed::Other);
     }
-    let files: Vec<String> = run(dir, &["diff", "--name-only", "--diff-filter=U"])
+    let files: Vec<String> = run(dir, &["diff", "--no-ext-diff", "--no-textconv", "--name-only", "--diff-filter=U"])
         .unwrap_or_default()
         .lines()
         .map(String::from)
@@ -401,6 +444,33 @@ pub(crate) mod tests {
     pub(crate) fn commit_all(dir: &Path, message: &str) {
         run(dir, &["add", "-A", "--", ".", ":(exclude).harnix"]).unwrap();
         run(dir, &["commit", "-q", "-m", message]).unwrap();
+    }
+
+    /// A repository's own config may name programs git starts (an fsmonitor, an external diff, a
+    /// textconv): none of them runs for the library's reads.
+    #[cfg(unix)]
+    #[test]
+    fn the_programs_a_repositorys_config_names_are_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+        if !have_git() {
+            return;
+        }
+        let r = repo();
+        let p = r.path();
+        let mark = p.join("ran");
+        let prog = p.join("prog.sh");
+        std::fs::write(&prog, format!("#!/bin/sh\necho x >> {}\n", mark.display())).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let prog = prog.to_string_lossy().into_owned();
+        run(p, &["config", "core.fsmonitor", &prog]).unwrap();
+        run(p, &["config", "diff.external", &prog]).unwrap();
+        run(p, &["config", "diff.x.textconv", &prog]).unwrap();
+        std::fs::write(p.join(".gitattributes"), "*.txt diff=x\n").unwrap();
+        let base = head(p).unwrap();
+        std::fs::write(p.join("a.txt"), "changed\n").unwrap();
+        let changed = changed_since(p, &base, &[]).unwrap();
+        assert!(changed.contains(&"a.txt".to_string()), "{changed:?}");
+        assert!(!mark.exists(), "a program of the repository's config ran");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-/** A space's second side panel (xops-04 §7): beside the conversation, resizable, closable. */
+/** A space's second side panel: beside the conversation, resizable, closable. */
 
 import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";

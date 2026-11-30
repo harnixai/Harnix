@@ -175,24 +175,26 @@ test("a sub-agent station: the host starts the task's sub-agent under the main s
   expect(summary.usage.input_tokens).toBeGreaterThanOrEqual(station(counted, "check").tasks[0].usage.input_tokens);
 });
 
-// NEEDS A RECORDING: the main session of a flow that calls `flow_propose`. `harnix-testapp` has no
-// such flow yet (`demo-main-propose`: one main-session station, guard strict) nor its recording
-// `flow-main-propose` (one turn: `flow_propose {kind: rework, to: <station>, reason}`, then
-// `flow_submit`); made from `flow-main` by hand (docs/testing.md, "手做一份录像"), named in
-// `main_recording` of crates/testapp/src/flow_demo.rs. The case is written for them.
-test.fixme("a proposal of the main session is written into it as a card, and flow.proposal reads it", TAGS, async () => {
+// `demo-main-propose`: its one station is a turn of the run's main session, replaying the hand-made
+// `flow-main-propose` (`flow_propose {kind: rework, to: draft}`, then `flow_submit`).
+test("a proposal of the main session is the run's, open while its station waits; accepted, the main session's station goes again, once", TAGS, async () => {
   const run = await start("demo-main-propose");
-  const v = await until(run, (v) => !!main(v) && station(v, "draft")?.tasks?.[0]?.status === "submitted", "the turn handed in");
-  const session = ref(main(v)!);
-  const { entries } = await api.call("engine.session.entries", session);
-  const proposal = entries.find((e: any) => e.ns === "flow" && e.event === "proposal");
-  expect(proposal, JSON.stringify(entries).slice(0, 600)).toBeTruthy();
-  // The card is in the main session, naming the run and the station that proposed.
-  expect(proposal.payload).toMatchObject({ run, station: "draft", kind: "rework", session });
-  const at = { ...session, entry: proposal.id };
-  expect((await api.call("flow.proposal", at)).handled).toBeNull();
-  await api.call("flow.rework", { run, to: proposal.payload.to, reason: proposal.payload.reason, proposal: at });
-  expect((await api.call("flow.proposal", at)).handled).toMatchObject({ action: "rework" });
+  const v = await until(run, (v) => !!main(v) && station(v, "draft")?.tasks?.[0]?.status === "submitted" && v.record.proposals?.length > 0, "the turn handed in with a proposal");
+  const session = main(v)!;
+  // Proposed by the main session, for the station it worked on; open, the station waiting for its confirmation.
+  expect(v.record.proposals[0]).toMatchObject({ id: "p1", station: "draft", kind: "rework", to: "draft", status: "open", by: { kind: "agent", id: session } });
+  expect(v.unmet.draft.map((c: any) => c.kind)).toEqual(["confirm"]);
+  // The conversation has the card, naming the run's proposal.
+  const { entries } = await api.call("engine.session.entries", ref(session));
+  const card = entries.find((e: any) => e.ns === "flow" && e.event === "proposal");
+  expect(card, JSON.stringify(entries).slice(0, 600)).toBeTruthy();
+  expect(card.payload).toMatchObject({ run, station: "draft", kind: "rework", id: "p1" });
+
+  expect(await api.call("flow.proposal.accept", { run, id: "p1" })).toEqual({ run, proposal: "p1", did: "rework" });
+  const again = await until(run, (v) => station(v, "draft").round === 2, "the station goes again");
+  expect(again.record.proposals[0]).toMatchObject({ id: "p1", status: "accepted" });
+  expect((await api.call("flow.history", { run })).filter((h: any) => h.op === "rework")).toHaveLength(1);
+  await api.call("flow.cancel", { run, reason: "done" });
 });
 
 test("each flow has a conversation of its own, the general one is apart; the guide is there in two languages", TAGS, async () => {

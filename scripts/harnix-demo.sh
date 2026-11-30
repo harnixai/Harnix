@@ -11,7 +11,7 @@
 # `start` builds first when there is no binary, or when the interface or the Rust sources are newer
 # than it (`pnpm --filter @harnix/shell build`, then `cargo build --release -p harnix-cli`).
 #
-# The first `start` in a fresh directory brings in demo data (xops-03 §7, xops-04 §8): the pack of
+# The first `start` in a fresh directory brings in demo data: the pack of
 # `scripts/demo/` (flows, skills, rules, policies, gates, hooks) into the flow extension's writable
 # packs; a few runs in different states — finished, waiting for a confirmation, paused, cancelled,
 # waiting for an external hand-in — made by the real kernel (`crates/flow/examples/demo_seed.rs`);
@@ -91,7 +91,7 @@ seed() {
   touch "$DIR/.seeded"
 }
 
-# The conversations (xops-04 §8): the application once under --replay-dir, the demo's script said
+# The conversations: the application once under --replay-dir, the demo's script said
 # to it (each flow's conversation, the general one, each run's main session), then stopped. The
 # sessions are real; only the model's answers come from the recordings made from the same script.
 talk() {

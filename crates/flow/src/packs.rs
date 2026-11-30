@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use crate::kernel::def::FlowDef;
-use crate::kernel::host::{digest, Catalog, Origin, Packs, Withheld};
+use crate::kernel::host::{digest, Catalog, Governed, Origin, Packs, PluginPack, Withheld};
 use crate::kernel::layout::ProjectLayout;
 use crate::kernel::parts::PartKind;
 use crate::kernel::validate::is_part_name;
+use crate::bundle;
 
 /// A flow's name as a pack stores it: `[a-z][a-z0-9-]*`.
 fn is_flow_name(s: &str) -> bool {
@@ -348,6 +349,27 @@ impl Packs for MemPacks {
     }
 }
 
+/// A YAML text with its top-level `name:` line saying `name`, the rest as written.
+fn rename_top(yaml: &str, name: &str) -> String {
+    let mut done = false;
+    let lines: Vec<String> = yaml
+        .lines()
+        .map(|l| {
+            if !done && l.starts_with("name:") {
+                done = true;
+                format!("name: {name}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    let mut out = lines.join("\n");
+    if yaml.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
 /// The `name:` a YAML text declares, if any.
 fn yaml_name(yaml: &str) -> String {
     serde_yaml::from_str::<serde_yaml::Value>(yaml)
@@ -369,8 +391,9 @@ fn yaml_name(yaml: &str) -> String {
 pub struct DirPacks {
     dirs: Vec<PathBuf>,
     builtin: Option<MemPacks>,
-    /// By name, sorted: the first that has a name offers it.
-    plugins: std::sync::RwLock<Vec<(String, PathBuf)>>,
+    /// By name, sorted: the first that has a name offers it. Replaced whole while the packs are
+    /// in use ([`DirPacks::set_plugins`]).
+    plugins: RwLock<Vec<PluginPack>>,
     top: Option<PathBuf>,
     catalog: Catalog,
 }
@@ -428,31 +451,69 @@ impl DirPacks {
     /// flows and parts off offer: runs already started keep the definition, policies and gates
     /// they pinned, and run on (a skill or rule is read when a task is sent: one the plugin took
     /// with it is missing from that task's message).
+    /// What it governs stays as it was ([`DirPacks::with_governed`]).
     pub fn with_plugin(self, name: impl Into<String>, dir: impl Into<PathBuf>) -> Self {
-        let mut list = self.plugin_list();
         let name = name.into();
-        list.retain(|(n, _)| *n != name);
-        list.push((name, dir.into()));
+        let mut list = self.plugin_list();
+        let governed = list.iter().find(|p| p.name == name).map(|p| p.governed.clone()).unwrap_or_default();
+        list.retain(|p| p.name != name);
+        list.push(PluginPack::new(name, dir).governed(governed));
         self.set_plugins(list);
         self
     }
 
-    /// Every plugin's directory at once, replacing what was mounted: for a host whose plugins
-    /// come and go while the packs stay in use. Names and directories as in
-    /// [`DirPacks::with_plugin`]; a name given twice keeps the last.
-    pub fn set_plugins(&self, plugins: Vec<(String, PathBuf)>) {
-        let mut list: Vec<(String, PathBuf)> = vec![];
-        for (name, dir) in plugins {
-            list.retain(|(n, _)| *n != name);
-            list.push((name, dir));
+    /// A plugin's flows governed: all of them (`flows: None`), or those named. Its parts are then
+    /// governed too: a project cannot put its own in their place. For a plugin mounted before
+    /// ([`DirPacks::with_plugin`]); one not mounted is not governed.
+    pub fn with_governed(self, plugin: impl Into<String>, flows: Option<Vec<String>>) -> Self {
+        let plugin = plugin.into();
+        let governed = match flows {
+            None => Governed::All,
+            Some(f) => Governed::Only(f.into_iter().collect()),
+        };
+        if let Some(p) = self.plugins.write().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|p| p.name == plugin) {
+            p.governed = governed;
         }
-        list.sort_by(|a, b| a.0.cmp(&b.0));
+        self
+    }
+
+    /// Every plugin's pack at once, replacing what was mounted, what they govern with them: for a
+    /// host whose plugins come and go while the packs stay in use. Names and directories as in
+    /// [`DirPacks::with_plugin`]; a name given twice keeps the last.
+    pub fn set_plugins(&self, plugins: Vec<PluginPack>) {
+        let mut list: Vec<PluginPack> = vec![];
+        for p in plugins {
+            list.retain(|q| q.name != p.name);
+            list.push(p);
+        }
+        list.sort_by(|a, b| a.name.cmp(&b.name));
         *self.plugins.write().unwrap_or_else(|e| e.into_inner()) = list;
     }
 
     /// The plugins mounted now, by name.
-    pub fn plugin_list(&self) -> Vec<(String, PathBuf)> {
+    pub fn plugin_list(&self) -> Vec<PluginPack> {
         self.plugins.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The mounted plugins' (name, directory), by name.
+    fn plugin_dirs(&self) -> Vec<(String, PathBuf)> {
+        self.plugins
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|p| (p.name.clone(), p.dir.clone()))
+            .collect()
+    }
+
+    /// What the plugin of that name governs.
+    fn governs(&self, plugin: &str) -> Governed {
+        self.plugins
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|p| p.name == plugin)
+            .map(|p| p.governed.clone())
+            .unwrap_or_default()
     }
 
     /// The names the application registered (directories cannot say).
@@ -464,7 +525,7 @@ impl DirPacks {
     /// What one plugin has that another plugin's of the same name hides: flows (`kind: None`),
     /// then parts kind by kind, each in name order.
     pub fn shadowed(&self) -> Vec<Shadowing> {
-        let plugins = self.plugin_list();
+        let plugins = self.plugin_dirs();
         let mut out = vec![];
         let mut each = |kind: Option<PartKind>, names_in: &dyn Fn(&Path) -> BTreeSet<String>| {
             let mut first: BTreeMap<String, &str> = BTreeMap::new();
@@ -499,7 +560,7 @@ impl DirPacks {
         self.dirs
             .iter()
             .cloned()
-            .chain(self.plugin_list().into_iter().map(|(_, d)| d))
+            .chain(self.plugin_dirs().into_iter().map(|(_, d)| d))
             .chain(self.top.iter().cloned())
             .collect()
     }
@@ -507,7 +568,7 @@ impl DirPacks {
     /// The read-only directories in the order a name is looked up in: the plugins by name, then
     /// the directories, last given first.
     fn lookup_dirs(&self) -> Vec<PathBuf> {
-        self.plugin_list()
+        self.plugin_dirs()
             .into_iter()
             .map(|(_, d)| d)
             .chain(self.dirs.iter().rev().cloned())
@@ -519,7 +580,7 @@ impl DirPacks {
         if !safe(name) {
             return None;
         }
-        self.plugin_list()
+        self.plugin_dirs()
             .into_iter()
             .find(|(_, d)| Self::text_in(d, name).is_some())
             .map(|(n, _)| n)
@@ -530,7 +591,7 @@ impl DirPacks {
         if !safe(name) {
             return None;
         }
-        self.plugin_list()
+        self.plugin_dirs()
             .into_iter()
             .find(|(_, d)| Self::part_in(d, kind, name).is_some())
             .map(|(n, _)| n)
@@ -572,6 +633,41 @@ impl DirPacks {
     fn top_dir(&self) -> Result<&Path, String> {
         self.top.as_deref().ok_or_else(|| "read-only".to_string())
     }
+
+    /// The bundle of that name below the writable layer, as a name is looked up (plugins by name,
+    /// then the directories, last given first), with the plugin that offers it.
+    fn bundle(&self, name: &str) -> Option<(PathBuf, Option<String>)> {
+        self.plugin_dirs()
+            .into_iter()
+            .find_map(|(p, d)| bundle::bundle_in(&d, name).map(|b| (b, Some(p))))
+            .or_else(|| self.dirs.iter().rev().find_map(|d| bundle::bundle_in(d, name).map(|b| (b, None))))
+    }
+
+    /// Every bundle offered, once a name (the first as looked up).
+    fn bundles(&self) -> Vec<(String, PathBuf)> {
+        let mut seen = BTreeSet::new();
+        let mut out = vec![];
+        for d in &self.lookup_dirs() {
+            for (n, b) in bundle::bundles_in(d) {
+                if seen.insert(n.clone()) {
+                    out.push((n, b));
+                }
+            }
+        }
+        out
+    }
+
+    /// A bundle's flow by its full name: the definition, its text, and the plugin offering it. A
+    /// flow of the old layout of the same name comes first.
+    fn bundle_flow(&self, name: &str) -> Option<(FlowDef, String, Option<String>)> {
+        if safe(name) && self.flow_text(name).is_some() {
+            return None;
+        }
+        let (b, stem) = bundle::flow_file_of(name)?;
+        let (dir, plugin) = self.bundle(b)?;
+        let (def, text) = bundle::read_flow(b, &dir, stem)?;
+        Some((def, text, plugin))
+    }
 }
 
 fn safe(name: &str) -> bool {
@@ -604,8 +700,8 @@ fn part_names(dir: &Path, kind: PartKind) -> BTreeSet<String> {
             match kind {
                 PartKind::Skill => e.path().join("SKILL.md").is_file().then_some(n),
                 _ => {
-                    let ext = if kind == PartKind::Rule { ".md" } else { ".yaml" };
-                    n.strip_suffix(ext).filter(|s| !s.starts_with('.')).map(String::from)
+                    let ext = kind.file("");
+                    n.strip_suffix(ext.as_str()).filter(|s| !s.starts_with('.')).map(String::from)
                 }
             }
         })
@@ -637,6 +733,9 @@ impl Packs for DirPacks {
         if let Some(b) = &self.builtin {
             names.extend(b.flows());
         }
+        for (n, dir) in self.bundles() {
+            names.extend(bundle::flow_names(&n, &dir));
+        }
         names
             .into_iter()
             .filter(|n| self.flow(n).is_some())
@@ -644,12 +743,24 @@ impl Packs for DirPacks {
     }
 
     fn flow(&self, name: &str) -> Option<(FlowDef, String)> {
-        let text = self.flow_text(name)?;
+        if let Some((def, text, _)) = self.bundle_flow(name) {
+            return Some((def, digest(&text)));
+        }
+        let text = DirPacks::flow_text(self, name)?;
         let def = FlowDef::parse(&text).ok()?;
         Some((def, digest(&text)))
     }
 
+    fn bundle_file(&self, name: &str, rel: &str) -> Option<String> {
+        bundle::file(&self.bundle(name)?.0, rel)
+    }
+
     fn part(&self, kind: PartKind, name: &str) -> Option<(String, String)> {
+        if let Some((b, local)) = bundle::split(name) {
+            let body = bundle::part_text(&self.bundle(b)?.0, kind, local)?;
+            let d = digest(&body);
+            return Some((body, d));
+        }
         if !safe(name) {
             return None;
         }
@@ -691,7 +802,7 @@ impl Packs for DirPacks {
     }
 
     fn flow_text(&self, name: &str) -> Option<String> {
-        DirPacks::flow_text(self, name)
+        DirPacks::flow_text(self, name).or_else(|| self.bundle_flow(name).map(|(_, t, _)| t))
     }
 
     fn parts(&self, kind: PartKind) -> Vec<String> {
@@ -702,10 +813,19 @@ impl Packs for DirPacks {
         if let Some(b) = &self.builtin {
             names.extend(b.parts(kind));
         }
+        for (n, dir) in self.bundles() {
+            names.extend(bundle::part_names(&n, &dir, kind));
+        }
         names.into_iter().collect()
     }
 
     fn part_origin(&self, kind: PartKind, name: &str) -> Origin {
+        if let Some((b, _)) = bundle::split(name) {
+            return match self.bundle(b) {
+                Some((_, Some(_))) => Origin::Plugin,
+                _ => Origin::Builtin,
+            };
+        }
         let saved = safe(name)
             && self
                 .top
@@ -725,6 +845,9 @@ impl Packs for DirPacks {
     }
 
     fn part_source(&self, kind: PartKind, name: &str) -> Option<String> {
+        if let Some((b, _)) = bundle::split(name) {
+            return self.bundle(b).and_then(|(_, p)| p);
+        }
         self.part_plugin(kind, name)
     }
 
@@ -732,11 +855,14 @@ impl Packs for DirPacks {
         self.top.is_some()
     }
 
-    fn set_plugins(&self, plugins: Vec<(String, PathBuf)>) {
+    fn set_plugins(&self, plugins: Vec<PluginPack>) {
         DirPacks::set_plugins(self, plugins);
     }
 
     fn origin(&self, flow: &str) -> Origin {
+        if let Some((_, _, plugin)) = self.bundle_flow(flow) {
+            return if plugin.is_some() { Origin::Plugin } else { Origin::Builtin };
+        }
         let saved = safe(flow)
             && self
                 .top
@@ -751,7 +877,26 @@ impl Packs for DirPacks {
     }
 
     fn source(&self, flow: &str) -> Option<String> {
+        if let Some((_, _, plugin)) = self.bundle_flow(flow) {
+            return plugin;
+        }
         self.flow_plugin(flow)
+    }
+
+    fn governed(&self, flow: &str) -> bool {
+        let plugin = match self.bundle_flow(flow) {
+            Some((_, _, p)) => p,
+            None => self.flow_plugin(flow),
+        };
+        plugin.is_some_and(|p| self.governs(&p).flow(flow))
+    }
+
+    fn governed_part(&self, kind: PartKind, name: &str) -> bool {
+        let plugin = match bundle::split(name) {
+            Some((b, _)) => self.bundle(b).and_then(|(_, p)| p),
+            None => self.part_plugin(kind, name),
+        };
+        plugin.is_some_and(|p| self.governs(&p).any())
     }
 
     /// A plugin's flow another plugin's of the same name is offered over, once a name.
@@ -918,6 +1063,11 @@ impl ProjectPacks {
             .collect()
     }
 
+    /// A name the project may have a flow of: not one a governed plugin's flow has.
+    fn may_own(&self, name: &str) -> bool {
+        !self.base.governed(name)
+    }
+
     /// The project's definition of `name`, when trusted and it is one, of that name.
     fn own_flow(&self, name: &str) -> Option<(FlowDef, String)> {
         let text = self.own_text(name)?;
@@ -926,14 +1076,14 @@ impl ProjectPacks {
     }
 
     fn own_text(&self, name: &str) -> Option<String> {
-        if !self.trusted {
+        if !self.trusted || !self.may_own(name) {
             return None;
         }
         std::fs::read_to_string(self.flow_file(name)?).ok()
     }
 
     fn own_part(&self, kind: PartKind, name: &str) -> Option<String> {
-        if !self.trusted || !safe(name) {
+        if !self.trusted || !safe(name) || self.base.governed_part(kind, name) {
             return None;
         }
         DirPacks::part_in(&self.dir, kind, name)
@@ -944,6 +1094,82 @@ impl ProjectPacks {
             return BTreeSet::new();
         }
         part_names(&self.dir, kind)
+    }
+
+    /// The project's bundle of that name (it has a `bundle.yaml`): it stands for the whole bundle,
+    /// whatever else offers one of that name. Whether or not the project is trusted.
+    fn own_bundle(&self, name: &str) -> Option<PathBuf> {
+        bundle::bundle_in(&self.dir, name)
+    }
+
+    /// The project's bundles, by name.
+    fn own_bundles(&self) -> Vec<(String, PathBuf)> {
+        bundle::bundles_in(&self.dir)
+    }
+
+    /// The project's own flow of a bundle, by its full name: `Some(None)` when the bundle is the
+    /// project's but the flow cannot be offered (not trusted, governed, unreadable, not there).
+    fn own_bundle_flow(&self, name: &str) -> Option<Option<(FlowDef, String)>> {
+        if self.flow_file(name).is_some() {
+            return None;
+        }
+        let (b, stem) = bundle::flow_file_of(name)?;
+        let dir = self.own_bundle(b)?;
+        if !self.trusted || !self.may_own(name) {
+            return Some(None);
+        }
+        Some(bundle::read_flow(b, &dir, stem))
+    }
+
+    /// The `local.md` the project adds to a skill of a bundle offered below it: in its directory of
+    /// the bundle's name that is not a bundle of its own.
+    fn local_skill(&self, name: &str) -> Option<String> {
+        let (b, local) = bundle::split(name)?;
+        if !self.trusted || !bundle::segment(b) || self.own_bundle(b).is_some() {
+            return None;
+        }
+        bundle::local_skill(&self.dir.join(b), local)
+    }
+
+    /// The bundle and local name of a full name to save in the project: its bundle must be the
+    /// project's (copy a bundle into the project whole before changing it there).
+    fn bundle_to_save<'n>(&self, name: &'n str) -> Result<Option<(&'n str, &'n str, PathBuf)>, String> {
+        let Some((b, local)) = bundle::split(name) else { return Ok(None) };
+        match self.own_bundle(b) {
+            Some(dir) => Ok(Some((b, local, dir))),
+            None => Err(format!(
+                "bundle {b} is not the project's: a bundle is changed as a whole — copy it into {} first, or create a flow {b}/<name> to start one",
+                self.dir.display()
+            )),
+        }
+    }
+
+    /// Save a flow of a bundle under its file's own name, the bundle made when it is new.
+    fn save_bundle_flow(&self, b: &str, stem: &str, yaml: &str) -> Result<String, String> {
+        if !bundle::segment(b) || !is_flow_name(b) || !is_flow_name(stem) {
+            return Err(format!("name {b}/{stem} must be <bundle>/<flow>, each matching [a-z][a-z0-9-]*"));
+        }
+        let name = bundle::qualified(b, stem);
+        if !self.may_own(&name) {
+            return Err(format!("flow {name} is governed by plugin {}: the project cannot have its own flow of that name", self.base.source(&name).unwrap_or_default()));
+        }
+        let dir = self.dir.join(b);
+        if self.own_bundle(b).is_none() {
+            if dir.exists() && std::fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(false) && !dir.join(bundle::BUNDLE_FILE).exists() {
+                // A directory that only adds local.md to a bundle offered below: making it a bundle
+                // would hide that one whole.
+                if self.base.flows().iter().any(|f| bundle::flow_file_of(f).is_some_and(|(x, _)| x == b)) {
+                    return Err(format!("{} adds to the bundle {b} offered below: copy that bundle in whole to change its flows", dir.display()));
+                }
+            }
+            self.write(&dir.join(bundle::BUNDLE_FILE), &format!("name: {b}\n"))?;
+        }
+        // On disk a flow says its file's name; it is offered under the full one.
+        let own = if stem == bundle::MAIN_FLOW { b } else { stem };
+        let text = rename_top(yaml, own);
+        self.write(&dir.join(format!("{stem}.yaml")), &text)?;
+        let _ = std::fs::remove_file(dir.join(format!("{stem}.yml")));
+        Ok(digest(yaml))
     }
 
     /// Why nothing is written: the project is not trusted.
@@ -977,19 +1203,46 @@ impl ProjectPacks {
 }
 
 impl Packs for ProjectPacks {
+    fn set_plugins(&self, plugins: Vec<PluginPack>) {
+        self.base.set_plugins(plugins);
+    }
+
     fn flows(&self) -> Vec<String> {
-        let own = self.own_names();
+        let own: BTreeSet<String> = self.own_names().into_iter().filter(|n| self.may_own(n)).collect();
+        let bundles: BTreeSet<String> = self.own_bundles().into_iter().map(|(n, _)| n).collect();
+        let of_own_bundle = |n: &str| bundle::flow_file_of(n).is_some_and(|(b, _)| bundles.contains(b));
         let mut names: BTreeSet<String> =
-            self.base.flows().into_iter().filter(|n| !own.contains(n)).collect();
+            self.base.flows().into_iter().filter(|n| !own.contains(n) && !of_own_bundle(n)).collect();
         names.extend(own.into_iter().filter(|n| self.own_flow(n).is_some()));
+        for (b, dir) in self.own_bundles() {
+            names.extend(bundle::flow_names(&b, &dir).into_iter().filter(|n| matches!(self.own_bundle_flow(n), Some(Some(_)))));
+        }
         names.into_iter().collect()
     }
 
     fn flow(&self, name: &str) -> Option<(FlowDef, String)> {
-        if self.flow_file(name).is_some() {
+        if self.flow_file(name).is_some() && self.may_own(name) {
             return self.own_flow(name);
         }
+        if let Some(own) = self.own_bundle_flow(name) {
+            return own.map(|(def, text)| (def, digest(&text)));
+        }
         self.base.flow(name)
+    }
+
+    fn bundle_file(&self, name: &str, rel: &str) -> Option<String> {
+        match self.own_bundle(name) {
+            Some(dir) => self.trusted.then(|| bundle::file(&dir, rel)).flatten(),
+            None => self.base.bundle_file(name, rel),
+        }
+    }
+
+    fn governed(&self, flow: &str) -> bool {
+        self.base.governed(flow)
+    }
+
+    fn governed_part(&self, kind: PartKind, name: &str) -> bool {
+        self.base.governed_part(kind, name)
     }
 
     fn catalog(&self) -> Catalog {
@@ -997,13 +1250,32 @@ impl Packs for ProjectPacks {
     }
 
     fn flow_text(&self, name: &str) -> Option<String> {
-        if self.flow_file(name).is_some() {
+        if self.flow_file(name).is_some() && self.may_own(name) {
             return self.own_text(name);
+        }
+        if let Some(own) = self.own_bundle_flow(name) {
+            let (b, stem) = bundle::flow_file_of(name)?;
+            return own.and_then(|_| bundle::flow_text(&self.own_bundle(b)?, stem));
         }
         self.base.flow_text(name)
     }
 
     fn part(&self, kind: PartKind, name: &str) -> Option<(String, String)> {
+        if let Some((b, local)) = bundle::split(name) {
+            let text = match self.own_bundle(b) {
+                Some(dir) if self.trusted && !self.base.governed_part(kind, name) => bundle::part_text(&dir, kind, local)?,
+                Some(_) => return None,
+                None => {
+                    let (text, d) = self.base.part(kind, name)?;
+                    match (kind, self.local_skill(name)) {
+                        (PartKind::Skill, Some(l)) => bundle::with_local(text, Some(&l)),
+                        _ => return Some((text, d)),
+                    }
+                }
+            };
+            let d = digest(&text);
+            return Some((text, d));
+        }
         match self.own_part(kind, name) {
             Some(text) => {
                 let d = digest(&text);
@@ -1014,8 +1286,19 @@ impl Packs for ProjectPacks {
     }
 
     fn parts(&self, kind: PartKind) -> Vec<String> {
-        let mut names: BTreeSet<String> = self.base.parts(kind).into_iter().collect();
+        let bundles: BTreeSet<String> = self.own_bundles().into_iter().map(|(n, _)| n).collect();
+        let mut names: BTreeSet<String> = self
+            .base
+            .parts(kind)
+            .into_iter()
+            .filter(|n| !bundle::split(n).is_some_and(|(b, _)| bundles.contains(b)))
+            .collect();
         names.extend(self.own_parts(kind));
+        if self.trusted {
+            for (b, dir) in self.own_bundles() {
+                names.extend(bundle::part_names(&b, &dir, kind));
+            }
+        }
         names.into_iter().collect()
     }
 
@@ -1024,7 +1307,7 @@ impl Packs for ProjectPacks {
     }
 
     fn origin(&self, flow: &str) -> Origin {
-        if self.flow_file(flow).is_some() {
+        if (self.flow_file(flow).is_some() && self.may_own(flow)) || self.own_bundle_flow(flow).is_some() {
             Origin::Project
         } else {
             self.base.origin(flow)
@@ -1032,7 +1315,7 @@ impl Packs for ProjectPacks {
     }
 
     fn part_origin(&self, kind: PartKind, name: &str) -> Origin {
-        if self.own_part(kind, name).is_some() {
+        if self.own_part(kind, name).is_some() || bundle::split(name).is_some_and(|(b, _)| self.own_bundle(b).is_some()) {
             Origin::Project
         } else {
             self.base.part_origin(kind, name)
@@ -1040,7 +1323,7 @@ impl Packs for ProjectPacks {
     }
 
     fn source(&self, flow: &str) -> Option<String> {
-        if self.flow_file(flow).is_some() {
+        if (self.flow_file(flow).is_some() && self.may_own(flow)) || self.own_bundle_flow(flow).is_some() {
             None
         } else {
             self.base.source(flow)
@@ -1048,7 +1331,7 @@ impl Packs for ProjectPacks {
     }
 
     fn part_source(&self, kind: PartKind, name: &str) -> Option<String> {
-        if self.own_part(kind, name).is_some() {
+        if self.own_part(kind, name).is_some() || bundle::split(name).is_some_and(|(b, _)| self.own_bundle(b).is_some()) {
             None
         } else {
             self.base.part_source(kind, name)
@@ -1057,7 +1340,16 @@ impl Packs for ProjectPacks {
 
     fn save_flow(&self, yaml: &str) -> Result<String, String> {
         self.must_trust()?;
+        if let Some((b, stem)) = FlowDef::parse(yaml).ok().and_then(|d| bundle::split(&d.name).map(|(b, l)| (b.to_string(), l.to_string()))) {
+            return self.save_bundle_flow(&b, &stem, yaml);
+        }
         let name = name_to_save(yaml)?;
+        if !self.may_own(&name) {
+            return Err(format!(
+                "flow {name} is governed by plugin {}: the project cannot have its own flow of that name",
+                self.base.source(&name).unwrap_or_default()
+            ));
+        }
         self.write(&self.dir.join(format!("{name}.yaml")), yaml)?;
         let _ = std::fs::remove_file(self.dir.join(format!("{name}.yml")));
         Ok(digest(yaml))
@@ -1065,6 +1357,14 @@ impl Packs for ProjectPacks {
 
     fn delete_flow(&self, name: &str) -> Result<(), String> {
         self.must_trust()?;
+        if let Some((b, stem)) = bundle::split(name) {
+            let dir = self.own_bundle(b).ok_or_else(|| format!("flow {name} is not the project's: there is nothing of the project's to delete"))?;
+            let mut removed = false;
+            for ext in ["yaml", "yml"] {
+                removed |= std::fs::remove_file(dir.join(format!("{stem}.{ext}"))).is_ok();
+            }
+            return if removed { Ok(()) } else { Err(format!("flow {name} is not the project's: there is nothing of the project's to delete")) };
+        }
         let mut removed = false;
         if safe(name) {
             for ext in ["yaml", "yml"] {
@@ -1083,12 +1383,30 @@ impl Packs for ProjectPacks {
         if !is_part_name(kind, name) {
             return Err(format!("{kind} name {name:?} must match [a-z][a-z0-9-]*"));
         }
+        if let Some((_, local, dir)) = self.bundle_to_save(name)? {
+            self.write(&dir.join(kind.dir()).join(kind.file(local)), text)?;
+            return Ok(digest(text));
+        }
+        if self.base.governed_part(kind, name) {
+            return Err(format!(
+                "{kind} {name} is governed by plugin {}: the project cannot have its own of that name",
+                self.base.part_source(kind, name).unwrap_or_default()
+            ));
+        }
         self.write(&self.dir.join(kind.dir()).join(kind.file(name)), text)?;
         Ok(digest(text))
     }
 
     fn delete_part(&self, kind: PartKind, name: &str) -> Result<(), String> {
         self.must_trust()?;
+        if let Some((_, local, dir)) = self.bundle_to_save(name)? {
+            let path = match kind {
+                PartKind::Skill => dir.join(kind.dir()).join(local),
+                _ => dir.join(kind.dir()).join(kind.file(local)),
+            };
+            let r = if kind == PartKind::Skill { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            return r.map_err(|e| format!("{kind} {name} is not the project's: {e}"));
+        }
         if !is_part_name(kind, name) || self.own_part(kind, name).is_none() {
             return Err(format!("{kind} {name} is not the project's: there is nothing of the project's to delete"));
         }
@@ -1115,12 +1433,25 @@ impl Packs for ProjectPacks {
             .filter(|(n, _)| !own.contains(n))
             .collect();
         out.extend(own.into_iter().filter_map(|n| {
-            if !self.trusted {
+            if !self.may_own(&n) {
+                Some((n, Withheld::Governed))
+            } else if !self.trusted {
                 Some((n, Withheld::Untrusted))
             } else {
                 self.own_flow(&n).is_none().then_some((n, Withheld::Unreadable))
             }
         }));
+        for (b, dir) in self.own_bundles() {
+            out.extend(bundle::flow_names(&b, &dir).into_iter().filter_map(|n| {
+                if !self.may_own(&n) {
+                    Some((n, Withheld::Governed))
+                } else if !self.trusted {
+                    Some((n, Withheld::Untrusted))
+                } else {
+                    matches!(self.own_bundle_flow(&n), Some(None)).then_some((n, Withheld::Unreadable))
+                }
+            }));
+        }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
     }
@@ -1447,5 +1778,104 @@ mod plugin_tests {
         assert!(p.flow("both").is_some());
         #[cfg(feature = "runner")]
         assert!(crate::runner::withheld(&p, "both").is_ok());
+    }
+
+    /// A governed plugin's flows and parts are the plugin's in every project: the project's own of
+    /// those names are not read, and none can be saved.
+    #[test]
+    fn a_governed_plugins_flows_and_parts_are_not_the_projects_to_replace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base: Arc<dyn Packs> = Arc::new(layered(tmp.path()).with_governed("beta", Some(vec!["shared".into()])));
+        let root = tmp.path().join("project");
+        let layout = ProjectLayout::new(".harnix", "/state/worktrees", "harnix/flow");
+        let dir = project_pack_dir(&root, &layout);
+        std::fs::create_dir_all(dir.join("rules")).unwrap();
+        std::fs::write(dir.join("shared.yaml"), flow("shared", "The project's")).unwrap();
+        std::fs::write(dir.join("beta-own.yaml"), flow("beta-own", "The project's")).unwrap();
+        std::fs::write(dir.join("rules/tone.md"), "# The project's").unwrap();
+        let p = ProjectPacks::new(base, &root, &layout, true);
+        // Governed: the plugin's, said so; the project's is withheld for it.
+        assert!(p.governed("shared"));
+        assert_eq!(p.flow("shared").unwrap().0.title, "Beta's");
+        assert_eq!((p.origin("shared"), p.source("shared").as_deref()), (Origin::Plugin, Some("beta")));
+        assert!(p.withheld_flows().contains(&("shared".to_string(), Withheld::Governed)));
+        #[cfg(feature = "runner")]
+        assert!(crate::runner::withheld(&p, "shared").is_ok());
+        assert!(p.save_flow(&flow("shared", "Mine")).unwrap_err().contains("governed by plugin beta"));
+        // The plugin's parts too, whichever flow uses them.
+        assert_eq!(p.rule("tone").unwrap().0, "# Beta");
+        assert!(p.save_part(PartKind::Rule, "tone", "# Mine").is_err());
+        // A flow of the plugin's it does not govern is the project's to replace.
+        assert!(!p.governed("beta-own"));
+        assert_eq!(p.flow("beta-own").unwrap().0.title, "The project's");
+    }
+    /// The plugin layer is replaced whole while the packs are in use, what each plugin governs
+    /// with it: a project over them sees the change at once.
+    #[test]
+    fn the_plugin_layer_is_replaced_while_in_use_governed_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = Arc::new(layered(tmp.path()));
+        let base: Arc<dyn Packs> = dir.clone();
+        let root = tmp.path().join("project");
+        let layout = ProjectLayout::new(".harnix", "/state/worktrees", "harnix/flow");
+        let own = project_pack_dir(&root, &layout);
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("shared.yaml"), flow("shared", "The project's")).unwrap();
+        let p = ProjectPacks::new(base.clone(), &root, &layout, true);
+        assert_eq!(p.flow("shared").unwrap().0.title, "The project's");
+        let names = |d: &DirPacks| d.plugin_list().into_iter().map(|p| p.name).collect::<Vec<_>>();
+        assert_eq!(names(&dir), ["alpha", "beta"]);
+
+        // beta again, now governing `shared`; alpha gone: through the trait, as a host calls it.
+        let governed: Governed = serde_json::from_value(serde_json::json!(["shared"])).unwrap();
+        p.set_plugins(vec![PluginPack::new("beta", tmp.path().join("beta")).governed(governed)]);
+        assert_eq!(names(&dir), ["beta"]);
+        assert!(p.governed("shared") && !p.governed("beta-own"));
+        assert_eq!(p.flow("shared").unwrap().0.title, "Beta's");
+        assert!(p.withheld_flows().contains(&("shared".to_string(), Withheld::Governed)));
+        assert!(dir.shadowed().is_empty());
+        assert_eq!(p.flow("both").unwrap().0.title, "Beta's");
+
+        // A name given twice keeps the last; none at all takes every plugin's off offer.
+        base.set_plugins(vec![
+            PluginPack::new("beta", tmp.path().join("beta")).governed(Governed::All),
+            PluginPack::new("beta", tmp.path().join("beta")),
+        ]);
+        assert!(!p.governed("shared"));
+        assert_eq!(p.flow("shared").unwrap().0.title, "The project's");
+        base.set_plugins(vec![]);
+        assert!(dir.plugin_list().is_empty());
+        assert!(p.flow("beta-own").is_none());
+        assert_eq!((p.origin("base"), p.source("base")), (Origin::Builtin, None));
+    }
+
+    /// A host's manifest writes what is governed as `false`, `true` or a list of flow names.
+    #[test]
+    fn governed_reads_as_a_manifest_writes_it() {
+        let read = |v: serde_json::Value| serde_json::from_value::<Governed>(v).unwrap();
+        assert_eq!(read(serde_json::json!(false)), Governed::No);
+        assert_eq!(read(serde_json::json!(true)), Governed::All);
+        assert_eq!(read(serde_json::json!(["a", "b"])), Governed::Only(["a".to_string(), "b".to_string()].into()));
+        assert!(serde_json::from_value::<Governed>(serde_json::json!("all")).is_err());
+        assert_eq!(serde_json::to_value(Governed::All).unwrap(), serde_json::json!(true));
+    }
+
+    /// A run of a governed flow is marked so, and no station of it is forced.
+    #[tokio::test]
+    async fn a_run_of_a_governed_flow_cannot_be_forced() {
+        use crate::{Actor, CreateIn, Engine, MemStore};
+        let tmp = tempfile::tempdir().unwrap();
+        let packs = layered(tmp.path()).with_governed("beta", None);
+        let engine = Engine::new(Arc::new(MemStore::new()), Arc::new(packs));
+        let start = |flow: &str| CreateIn { flow: flow.into(), subject: "s".into(), ..Default::default() };
+        let o = engine.create(start("beta-own"), Actor::device("d")).await.unwrap();
+        let run = o.value["run"].as_str().unwrap().to_string();
+        assert!(engine.record(&run).await.unwrap().governed);
+        let e = engine.force(&run, "a", "in a hurry", Actor::device("d")).await.unwrap_err();
+        assert!(e.to_string().contains("cannot be forced"), "{e}");
+        // One not governed is forced as before.
+        let o = engine.create(start("base"), Actor::device("d")).await.unwrap();
+        let run = o.value["run"].as_str().unwrap().to_string();
+        assert!(engine.force(&run, "a", "in a hurry", Actor::device("d")).await.is_ok());
     }
 }

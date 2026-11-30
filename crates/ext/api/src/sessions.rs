@@ -43,6 +43,7 @@ pub struct SessionSpec {
     recording: Option<String>,
     session_id: Option<String>,
     token_budget: Option<u64>,
+    no_memory_extraction: bool,
 }
 
 impl SessionSpec {
@@ -144,10 +145,23 @@ impl SessionSpec {
         self
     }
 
+    /// No memory is drawn from this session's conversation as its turns end (the engine's
+    /// `memory.extract: false`): a session used once and closed — a flow's step, a check — need
+    /// not pay for a model call after each turn to remember it. What memory already holds is
+    /// still recalled. It can only be narrower than the settings: there is no way to turn
+    /// extraction on from here.
+    pub fn without_memory_extraction(mut self) -> Self {
+        self.no_memory_extraction = true;
+        self
+    }
+
     /// What the session decides for itself over the settings: its reasoning effort, its
-    /// permission mode and rules, its token budget.
+    /// permission mode and rules, its token budget, whether memory is drawn from it.
     fn settings(&self) -> Option<Value> {
         let mut settings = serde_json::Map::new();
+        if self.no_memory_extraction {
+            settings.insert("memory".into(), json!({"extract": false}));
+        }
         if let Some(effort) = &self.effort {
             settings.insert("model".into(), json!({"effort": effort}));
         }
@@ -938,6 +952,11 @@ mod tests {
         assert_eq!(
             SessionSpec::new().token_budget(300_000).effort("low").params(),
             json!({"options": {"settings": {"model": {"effort": "low"}, "session": {"token_budget": 300_000}}}})
+        );
+        // And whether memory is drawn from it as its turns end.
+        assert_eq!(
+            SessionSpec::new().without_memory_extraction().effort("low").params(),
+            json!({"options": {"settings": {"memory": {"extract": false}, "model": {"effort": "low"}}}})
         );
     }
 

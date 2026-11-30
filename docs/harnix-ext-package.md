@@ -663,10 +663,12 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
   点了带 `allow_downgrade` 去问，披露里那条降级警示同意了才回去。
 - **卸载**：`packages.uninstall {id}`：停下，撤掉安装放进去的一切（Agix 插件、skill、界面），删掉它的目录，连同数据。
 - **清数据**：`packages.clearData {id}`：只删它存的东西（`run/` 下的数据目录与 kv）；在跑的先停、清完再起（`init` 从空开始）。
-- **从文件装**：`packages.installFile {path, replace?}`：签了的验签后装；未签名的只在 `[ext.packages] dev = true` 时装。`replace: true` 也只在 `dev` 时认：同 id 已装就走更新的路换上这个文件（版本号相同也行），数据与记录里的同意保留；没开 `dev` 就拒。
-- **界面**：设置 → 扩展包（`@harnix/packages`：装、升、卸、启停、同意、数据大小与清空；披露是一个模态框），设置 → 诊断里的「扩展包运行状况」（只看，[Harnix app](harnix-app.md) §12.1）。
+- **从文件装**：`packages.installFile {path, replace?, ask?, consent?}`：签了的验签后装；未签名的只在 `[ext.packages] dev = true` 时装。带 `ask: true` 就照商店的 `install` 走：
+  第一次只答披露与 digest（`consent: "required"`），什么都不装；带上 `consent: <digest>` 再调一次才装，文件在这之间变了就重新披露（`changed: true`）。设置里从文件装走的就是这条路；
+  不带 `ask` 与 `consent` 就直接装（开发工具与测试用）。`replace: true` 也只在 `dev` 时认，不和 `ask` 一起用：同 id 已装就走更新的路换上这个文件（版本号相同也行），数据与记录里的同意保留；没开 `dev` 就拒。
+- **界面**：设置 → 扩展（`@harnix/packages`：从商店或本机的 `.hxext` 文件装、升、卸、启停、同意、数据大小与清空；披露是一个模态框，两种装法同一个，[Harnix app](harnix-app.md) §7.6），设置 → 诊断里的「扩展包运行状况」（只看，[Harnix app](harnix-app.md) §12.1）。
   模式 3 的行带「无沙箱」标记（沙箱没套上时），`off` 与 `unavailable` 标红并带原因。
-- 产品可以换自己的商店（`[ext.packages] store`）与受信发布者，也可以不开商店，只用开发模式的 `installFile`。
+- 产品可以换自己的商店（`[ext.packages] store`）与受信发布者，也可以不开商店，只用 `installFile` 装本地文件（签了名的照样验签，未签名的只在开发模式；设置 → 扩展的「安装…」就是它）。
 
 ## 10. `harnix-pack` 工具
 

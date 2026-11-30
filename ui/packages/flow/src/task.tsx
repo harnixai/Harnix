@@ -8,7 +8,9 @@
  * opened as its main session in the middle with the 流程 tab (`TaskTab.tsx`) in the right column.
  *
  * The project's waiting tasks are also a source of the Harnix app's 待我处理 (`harnix-app.inbox`):
- * a run waiting on a confirm, a hold or an external task, opened as a task is; and the project's
+ * a run waiting on a confirm, a hold or an external task, a station left unmet by a gate that
+ * reached no verdict, a proposal of its sessions, a worktree over and not yet decided — opened as a
+ * task is (an outside approval is decided elsewhere, and is not one); and the project's
  * overview has a block of its tasks (`harnix-app.project.panels`): how many run, wait and are over,
  * the latest, and "新任务". The home page has the same block over every project
  * (`harnix-app.home.panels`): the latest tasks wherever they run, each with its project.
@@ -26,12 +28,12 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { t, useT, type HostApi, type HostSessionRef as SessionRef, type MenuItem, type Registry } from "@harnix/react";
 
-import { useDefs, useRunView } from "./hooks";
-import { isDryRun, mainSessionOf, methodName, phaseOf, runLive, runsOf, runsTopic, sameRoot } from "./model";
-import { newTaskDialog } from "./NewTask";
+import { errorText, useDefs, useRunView } from "./hooks";
+import { confirmExits, isDryRun, isPersonConfirm, mainSessionOf, methodName, nestRuns, phaseOf, proposalsOf, runLive, runsOf, runTopic, runsTopic, sameRoot } from "./model";
+import { newTaskDialog, type NewTaskOptions } from "./NewTask";
 import { TaskBadges } from "./points";
 import { PhaseBadge, taskStep } from "./RunPanel";
-import { authorMenuItem } from "./slash";
+import { authorMenuItem, triageInProject } from "./slash";
 import type { FlowSpace } from "./space";
 import type { RunSummary, RunView } from "./types";
 
@@ -45,6 +47,12 @@ export const HOME_PANELS = "harnix-app.home.panels";
 export const INBOX = "harnix-app.inbox";
 /** Why a run waits that is a person's to act on: a confirm, a hold, an external task to claim. */
 export const WAITING_ON_A_PERSON = ["confirm", "held", "external"] as const;
+/**
+ * What else of a run is a person's to act on, read off its record: a station left unmet by a gate
+ * that reached no verdict (nothing sends it back by itself), a proposal of its sessions, its
+ * worktree over and not yet decided.
+ */
+export const ALSO_ON_A_PERSON = ["no_verdict", "proposal", "worktree"] as const;
 /** This package's kind there. */
 export const TASK_KIND = "flow.task";
 /** The right column's page type for a task: `openTab("flow", { params: { run } })`. */
@@ -87,24 +95,67 @@ export interface WaitingItem {
   data?: unknown;
 }
 
-/** The runs waiting on a person, as items of 待我处理: why, the task, its flow and the stations. Dry runs left out. */
-export function waitingItems(runs: RunSummary[]): WaitingItem[] {
+/**
+ * What of a run waits on a person, the first first: why its phase waits (a confirm, a hold, an
+ * external task) — a confirm only when one of the confirms it waits on is a person's, as far as
+ * its view says — then, from its view, a station unmet by a gate with no verdict and an open
+ * proposal, and from its summary a worktree to decide. A dry run, none; a child run's worktree is
+ * its parent's.
+ */
+export function personWaits(r: RunSummary, view?: RunView | null): string[] {
+  if (r.dry || isDryRun(r.id)) return [];
+  const out: string[] = [];
+  const phase = phaseOf(view ? { phase: view.phase, status: view.record.status } : r);
+  const reason = phase.reason ?? "";
+  if (phase.state === "waiting" && (WAITING_ON_A_PERSON as readonly string[]).includes(reason)) {
+    if (reason !== "confirm" || !view || personConfirmWaits(view, phase.stations ?? [])) out.push(reason);
+  }
+  if (view && runLive({ phase: view.phase, status: view.record.status })) {
+    const noVerdict = Object.values(view.record.stations ?? {}).some((s) => s.status === "unmet" && (s.checks ?? []).some((c) => c.status === "error" && c.round === s.round));
+    if (noVerdict) out.push("no_verdict");
+    if (proposalsOf(view).open.length) out.push("proposal");
+  }
+  if (!r.parent && !runLive(r) && r.worktree && !r.worktree.outcome) out.push("worktree");
+  return out;
+}
+
+/** Whether one of the confirms the stations wait on is decided by a person here, not an outside approval system. */
+function personConfirmWaits(view: RunView, stations: string[]): boolean {
+  const def = view.record.def;
+  // A phase that names no station: whose confirm it is cannot be told, so a person's.
+  if (!stations.length) return true;
+  return stations.some((id) => {
+    const s = def?.stations.find((x) => x.id === id);
+    const rec = view.record.stations[id];
+    if (!s || !rec) return true;
+    const waiting = (rec.checks ?? []).filter((c) => c.kind === "confirm" && c.status === "wait" && c.round === rec.round);
+    // A wait the record does not tie to an exit: the person's, to be safe.
+    if (!waiting.length) return confirmExits(s).some((c) => isPersonConfirm(c.exit));
+    return waiting.some((c) => {
+      const exit = typeof c.cond === "number" ? s.exit?.[c.cond] : undefined;
+      return !exit || exit.kind !== "confirm" || isPersonConfirm(exit);
+    });
+  });
+}
+
+/**
+ * The runs waiting on a person, as items of 待我处理: why, the task, its flow and the stations —
+ * one item for each thing of a run waiting (`personWaits`); the first is the run's own id. Dry runs left out.
+ */
+export function waitingItems(runs: RunSummary[], views: ReadonlyMap<string, RunView> = new Map()): WaitingItem[] {
   return runs.flatMap((r) => {
-    const phase = phaseOf(r);
-    const reason = phase.reason ?? "";
-    if (r.dry || isDryRun(r.id) || phase.state !== "waiting" || !(WAITING_ON_A_PERSON as readonly string[]).includes(reason)) return [];
+    const view = views.get(r.id) ?? null;
+    const phase = phaseOf(view ? { phase: view.phase, status: view.record.status } : r);
     const stations = phase.stations?.length ? phase.stations.join(", ") : null;
-    return [
-      {
-        id: r.id,
-        kind: reason,
-        label: t(`flowui.inbox.${reason}`),
-        title: r.title || r.subject || r.id,
-        detail: stations ? `${r.flow} · ${stations}` : r.flow,
-        project_root: r.project_root ?? null,
-        data: r,
-      },
-    ];
+    return personWaits(r, view).map((kind, i) => ({
+      id: i === 0 ? r.id : `${r.id}#${kind}`,
+      kind,
+      label: t(`flowui.inbox.${kind}`),
+      title: r.title || r.subject || r.id,
+      detail: stations && (WAITING_ON_A_PERSON as readonly string[]).includes(kind) ? `${r.flow} · ${stations}` : r.flow,
+      project_root: r.project_root ?? null,
+      data: r,
+    }));
   });
 }
 
@@ -112,7 +163,8 @@ export function waitingItems(runs: RunSummary[]): WaitingItem[] {
 export function taskCounts(runs: RunSummary[], root: string | null): { running: number; waiting: number; finished: number } {
   const counts = { running: 0, waiting: 0, finished: 0 };
   for (const r of runs) {
-    if ((root !== null && !sameRoot(r.project_root, root)) || r.dry || isDryRun(r.id)) continue;
+    // A child run is part of the task that started it: only what a person started is counted.
+    if ((root !== null && !sameRoot(r.project_root, root)) || r.dry || isDryRun(r.id) || r.parent) continue;
     const state = phaseOf(r).state;
     if (state === "waiting") counts.waiting += 1;
     else if (state === "finished" || state === "cancelled") counts.finished += 1;
@@ -121,18 +173,22 @@ export function taskCounts(runs: RunSummary[], root: string | null): { running: 
   return counts;
 }
 
-/** The tasks of a project among the runs: those of its root, dry runs left out; newest activity first. */
+/**
+ * The tasks of a project among the runs: those of its root, dry runs left out; newest activity
+ * first, a child run right under the run it serves.
+ */
 export function taskRows(runs: RunSummary[], root: string, sessions: ReadonlyMap<string, SessionRef> = new Map()): ItemRow[] {
-  return runs
+  const rows = runs
     .filter((r) => sameRoot(r.project_root, root) && !r.dry && !isDryRun(r.id))
     .map((r) => ({ id: r.id, title: r.title || r.subject || r.id, at: activityOf(r), running: runLive(r), session: sessions.get(r.id) ?? null, data: r }))
     .sort((a, b) => (b.at ?? -1) - (a.at ?? -1) || b.id.localeCompare(a.id));
+  return nestRuns(rows, (row) => row.id, (row) => row.data.parent).map(({ row }) => row);
 }
 
-/** The latest tasks of every project, newest activity first; dry runs left out. */
+/** The latest tasks of every project, newest activity first; dry runs and child runs (parts of a task) left out. */
 export function recentTaskRows(runs: RunSummary[], limit = 8): ItemRow[] {
   return runs
-    .filter((r) => !r.dry && !isDryRun(r.id))
+    .filter((r) => !r.dry && !isDryRun(r.id) && !r.parent)
     .map((r) => ({ id: r.id, title: r.title || r.subject || r.id, at: activityOf(r), running: runLive(r), data: r }))
     .sort((a, b) => (b.at ?? -1) - (a.at ?? -1) || b.id.localeCompare(a.id))
     .slice(0, limit);
@@ -148,6 +204,9 @@ export class ProjectTasks {
   private readonly sessions = new Map<string, SessionRef>();
   private readonly listeners = new Set<() => void>();
   private off: (() => void) | null = null;
+  /** The views of the runs still going, followed while someone listens: what waits on a person in them. */
+  private readonly views = new Map<string, RunView>();
+  private readonly following = new Map<string, () => void>();
 
   /**
    * @param registry where the rows' badges from other packages are (`flow.task.badge`); none, none drawn.
@@ -163,6 +222,7 @@ export class ProjectTasks {
     if (!this.off) {
       this.off = this.host.subscribe(runsTopic(this.module), {}, (value) => {
         this.runs = runsOf(value);
+        this.follow();
         this.changed();
       });
     }
@@ -171,12 +231,42 @@ export class ProjectTasks {
       if (!this.listeners.size) {
         this.off?.();
         this.off = null;
+        for (const off of this.following.values()) off();
+        this.following.clear();
+        this.views.clear();
       }
     };
   };
 
+  /** Follow the `run {run}` topic of each run still going (topics are counted by the host: a drawn row shares it); let the others go. */
+  private follow(): void {
+    const live = new Set(this.runs.filter((r) => runLive(r) && !r.dry && !isDryRun(r.id)).map((r) => r.id));
+    for (const [run, off] of this.following) {
+      if (live.has(run)) continue;
+      off();
+      this.following.delete(run);
+      this.views.delete(run);
+    }
+    for (const run of live) {
+      if (this.following.has(run)) continue;
+      this.following.set(
+        run,
+        this.host.subscribe(runTopic(this.module), { run }, (value) => {
+          if (!value || typeof value !== "object" || !(value as RunView).record) return;
+          this.views.set(run, value as RunView);
+          this.changed();
+        }),
+      );
+    }
+  }
+
   all(): RunSummary[] {
     return this.runs;
+  }
+
+  /** What waits on a person among the runs, as 待我处理's items. */
+  waiting(): WaitingItem[] {
+    return waitingItems(this.runs, this.views);
   }
 
   rows(root: string): ItemRow[] {
@@ -214,13 +304,23 @@ export function TaskRow({ run, module, tasks }: { run: RunSummary; module: strin
   return (
     <>
       {runLive(run) ? <span className="live" /> : null}
-      <span className="tt name hx-flow-task-title" title={`${run.title || run.subject || run.id} · ${flow}`}>
+      <span className="tt name hx-flow-task-title" title={`${run.title || run.subject || run.id} · ${flow}`} data-parent={run.parent ?? undefined}>
+        {run.parent ? (
+          <span className="hx-flow-child-mark" aria-label={t("flowui.runs.childOf", { run: run.parent })}>
+            ↳
+          </span>
+        ) : null}
         {run.title || run.subject || run.id}
       </span>
       <span className="meta hx-flow-task-meta" data-testid="task-meta" data-phase={phase.state} data-step={step ? `${step.k}/${step.n}` : undefined}>
         <span className="hx-flow-task-flow">{flow}</span>
         <PhaseBadge phase={phase} />
         {step ? <span className="hx-flow-task-step">{t("flowui.task.step", { k: step.k, n: step.n })}</span> : null}
+        {view?.record.pace === "step" ? (
+          <span className="hx-flow-task-step" data-testid="task-pace" title={t("flowui.pace.stepHint")}>
+            {t("flowui.pace.step")}
+          </span>
+        ) : null}
         {branch ? (
           <span className="hx-flow-task-branch" data-testid="task-branch" data-outcome={run.worktree?.outcome?.kind ?? undefined} title={t("flowui.task.inWorktree", { branch })}>
             {branch}
@@ -326,6 +426,23 @@ async function openMain(host: HostApi, main: SessionRef, run: string): Promise<v
 export function registerTaskItems(r: Registry, host: HostApi, module: string, space: () => FlowSpace | null, owner: string): ProjectTasks {
   const tasks = new ProjectTasks(host, module, r);
   const flowOf = (row: ItemRow) => (row.data as RunSummary | undefined)?.flow ?? "";
+  // The new-task dialog for a project: its trust (what will not run), and a bundle's triage taken to the flows' conversation there.
+  const taskOptions = (context: ItemContext): NewTaskOptions => ({
+    root: context.root,
+    space: context.space,
+    runs: () => tasks.all(),
+    registry: r,
+    trust: context.trust,
+    onTriage: async (triage, draft) => {
+      const view = space();
+      if (!view) return;
+      try {
+        await triageInProject(host, r, view, context.root, triage, draft);
+      } catch (e) {
+        host.shell.notice(errorText(e), "error");
+      }
+    },
+  });
   r.register(
     PROJECT_ITEMS,
     {
@@ -356,7 +473,7 @@ export function registerTaskItems(r: Registry, host: HostApi, module: string, sp
         label: () => t("flowui.task.new"),
         icon: "fork",
         run: (context: ItemContext) =>
-          newTaskDialog(host, module, { root: context.root, space: context.space, runs: () => tasks.all(), registry: r }, async (run, flow) => {
+          newTaskDialog(host, module, taskOptions(context), async (run, flow) => {
             const view = space();
             if (view) await openTask(host, r, view, run, flow);
           }),
@@ -370,11 +487,12 @@ export function registerTaskItems(r: Registry, host: HostApi, module: string, sp
     INBOX,
     {
       id: "flow.waiting",
-      items: () => waitingItems(tasks.all()),
+      items: () => tasks.waiting(),
       subscribe: tasks.subscribe,
       open: async (item: WaitingItem) => {
         const view = space();
-        if (view) await openTask(host, r, view, item.id, (item.data as RunSummary | undefined)?.flow ?? "");
+        const run = item.data as RunSummary | undefined;
+        if (view) await openTask(host, r, view, run?.id ?? item.id, run?.flow ?? "");
       },
     },
     owner,
@@ -397,7 +515,7 @@ export function registerTaskItems(r: Registry, host: HostApi, module: string, sp
             if (view) await openTask(host, r, view, run.id, run.flow);
           }}
           create={() =>
-            newTaskDialog(host, module, { root: context.root, space: context.space, runs: () => tasks.all(), registry: r }, async (run, flow) => {
+            newTaskDialog(host, module, taskOptions(context), async (run, flow) => {
               const view = space();
               if (view) await openTask(host, r, view, run, flow);
             })

@@ -1,11 +1,13 @@
 /**
- * A proposal in a flow, in the flow space: a station's session proposed to send the work back (`flow_propose`),
- * and the person sees it as a card in that session — accepts it, which reworks the run once and
- * leaves a line saying so, or dismisses the one the next round makes.
+ * A proposal in a flow, in the flow space: a station's session proposed to send the work back (`flow_propose`).
+ * The run records it (`RunRecord.proposals`), open until a person decides; the person sees it as a
+ * card in that session and as a line on the run's panel — accepts it, which reworks the run once,
+ * the card and the panel saying so after a reload too, or dismisses the one the next round makes,
+ * which does nothing to the run.
  *
  * The test application's `demo-propose` (crates/testapp/src/flow_demo.rs): its `propose` station
  * replays `flow-propose` — a guarded write refused, `flow_propose {kind: rework, to: propose}`,
- * `flow_submit` — and `approve` waits for a confirmation behind it.
+ * `flow_submit` — and then waits for a confirmation, so the proposal stays open while it does.
  */
 
 import type { Page } from "@playwright/test";
@@ -52,41 +54,57 @@ async function openProposeSession(page: Page, run: string): Promise<void> {
   await panel(page).getByTestId("flow-open-session-propose").click();
 }
 
-test("a proposal is a card in its session: accepted once, it reworks the run and says so; the next is dismissed", TAGS, async ({ page }) => {
+test("a proposal is a card in its session and a line on the run: accepted once, it reworks the run and says so; the next is dismissed", TAGS, async ({ page }) => {
   test.setTimeout(150_000);
   const errors = watchConsole(page);
   await open(page, backend.url);
   const run = await page.evaluate(async () => (await (window as any).harnix.app.call("flow.start", { flow: "demo-propose", subject: "the page" })).run as string);
-  const first = await until(page, run, (r) => r.stations.approve?.status === "working");
+  // Handed in, the station waits for its confirmation with the proposal open.
+  const first = await until(page, run, (r) => r.stations.propose.tasks?.[0]?.status === "submitted" && r.proposals?.length === 1);
+  expect(first.proposals[0]).toMatchObject({ id: "p1", kind: "rework", to: "propose", status: "open" });
   const firstSession = first.stations.propose.tasks[0].session as string;
 
+  // The run's panel lists it, open.
+  await openRun(page, run);
+  await expect(page.getByTestId("flow-run-proposals")).toHaveAttribute("data-open", "1");
+  await expect(page.getByTestId("flow-run-proposal-p1")).toHaveAttribute("data-status", "open");
+
+  // In the session that proposed it, the card; accepted there.
   await openProposeSession(page, run);
   await expect.poll(() => page.evaluate(() => (window as any).harnix.app.snapshot.current?.sessionId)).toBe(firstSession.split("/")[1]);
-  const card = page.getByTestId("flow-proposal");
+  const card = page.locator('[data-testid="flow-proposal"][data-proposal="p1"]');
   await expect(card).toHaveAttribute("data-kind", "rework", { timeout: 15_000 });
+  await expect(card).toHaveAttribute("data-state", "open");
   await card.getByTestId("flow-proposal-accept").click();
   await expect(card.getByTestId("flow-proposal-accepted")).toBeVisible();
-  // Once: the run went back to `propose` a single time.
-  const second = await until(page, run, (r) => r.stations.propose.round === 2 && r.stations.approve?.status === "working");
+  // Once: the run went back to `propose` a single time, and the second round proposed again.
+  const second = await until(page, run, (r) => r.stations.propose.round === 2 && r.proposals?.length === 2);
+  expect(second.proposals.map((p: any) => p.status)).toEqual(["accepted", "open"]);
   const history = await page.evaluate(async (r) => (window as any).harnix.app.call("flow.history", { run: r }), run);
   expect(history.filter((h: any) => h.op === "rework")).toHaveLength(1);
 
-  // Opened again, the session says the proposal was taken up, and by whom.
+  // Opened again, the session's card says the proposal was taken up: its state is the run's.
   await page.reload();
   await connected(page);
   const [instance, sessionId] = firstSession.split("/");
   await page.evaluate(({ instance, sessionId }) => (window as any).harnix.app.open({ instance, sessionId }, { switchSpace: true }), { instance, sessionId });
-  await expect(page.getByTestId("flow-proposal-handled")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-testid="flow-proposal"][data-proposal="p1"]')).toHaveAttribute("data-state", "accepted", { timeout: 15_000 });
 
-  // The second round proposed again; this one is dismissed, and nothing happens to the run.
+  // The second round's, dismissed in its session: marked so, and nothing happens to the run.
   await openProposeSession(page, run);
   await expect.poll(() => page.evaluate(() => (window as any).harnix.app.snapshot.current?.sessionId)).toBe(second.stations.propose.tasks[0].session.split("/")[1]);
-  const again = page.getByTestId("flow-proposal");
+  const again = page.locator('[data-testid="flow-proposal"][data-proposal="p2"]');
   await expect(again).toBeVisible({ timeout: 15_000 });
   await again.getByTestId("flow-proposal-dismiss").click();
-  await expect(page.getByTestId("flow-proposal")).toHaveCount(0);
-  const after = await page.evaluate(async (r) => (window as any).harnix.app.call("flow.history", { run: r }), run);
-  expect(after.filter((h: any) => h.op === "rework")).toHaveLength(1);
+  await expect(again.getByTestId("flow-proposal-dismissed")).toBeVisible();
+  const after = await until(page, run, (r) => r.proposals?.[1]?.status === "dismissed");
+  expect(after.stations.propose.round).toBe(2);
+  const reworks = await page.evaluate(async (r) => (window as any).harnix.app.call("flow.history", { run: r }), run);
+  expect(reworks.filter((h: any) => h.op === "rework")).toHaveLength(1);
+  // The panel has none open, both decided.
+  await openRun(page, run);
+  await expect(page.getByTestId("flow-run-proposals")).toHaveAttribute("data-open", "0");
+  await expect(page.getByTestId("flow-run-proposals-decided").locator("li")).toHaveCount(2);
   await page.evaluate((r) => (window as any).harnix.app.call("flow.cancel", { run: r, reason: "done" }), run);
   expect(errors).toEqual([]);
 });

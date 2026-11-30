@@ -3,13 +3,18 @@
 //! The kernel marks the run and every run under it first (`Engine::mark_deleted`), so nothing
 //! else is done with them; then, a run at a time and children first, the runner takes away what
 //! the run left — what it holds for the run in memory, the run's sessions (the host's, through
-//! `SessionHost::run_deleted`), its process directory, its own directory when it had no project,
-//! its worktree and branch when nothing would be lost — and the kernel forgets the record last
-//! (`Engine::forget`). A step that fails leaves the record marked: deleting it again goes on from
-//! where it stopped, each step finding done what was done. Output directories are the run's
-//! deliverables, and are never taken away.
+//! `SessionHost::run_deleted`), its process directory, its own directory in the project's
+//! directory of artifacts (`<artifacts>/runs/<run>/`), its own directory when it had no project,
+//! its worktree and branch when nothing would be lost (a child's of its own, and the branch a
+//! child's end kept, among them) — and the kernel forgets the record last (`Engine::forget`). A
+//! step that fails leaves the record marked: deleting it again goes on from where it stopped,
+//! each step finding done what was done.
+//!
+//! Output directories are the run's deliverables and are never taken away — but a run's own
+//! directory once the run is archived: the archive holds what it delivered then. Archives, in the
+//! bundle's data directory, are never touched; nor is a run deleted while that directory is being
+//! written (a command, an archive: `commands::data_lock`).
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -38,14 +43,16 @@ pub struct DeletedRun {
     /// in `failed` stopped it — the run stays marked, and deleting it again goes on.
     pub deleted: bool,
     pub removed: Vec<Item>,
-    /// Left on purpose, each with why: deliverables, a worktree holding work.
+    /// Left on purpose, each with why: deliverables, an archive, a worktree holding work.
     pub kept: Vec<Item>,
     /// Not taken away though it should have been, each with why.
     pub failed: Vec<Item>,
 }
 
-/// One thing a run left. `what`: `record`, `history`, `sessions`, `process_dir`, `workspace` (a
-/// run of no project's own directory), `worktree`, `branch`, `output_dir`.
+/// One thing a run left. `what`: `record`, `history`, `sessions`, `process_dir`, `run_dir` (its
+/// own directory in the project's directory of artifacts), `workspace` (a run of no project's own
+/// directory), `worktree`, `branch`, `output_dir`, `archive`, `data_dir` (the bundle's, while it
+/// is being written).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Item {
@@ -107,10 +114,27 @@ async fn delete_one(rn: &Arc<Runner>, engine: &Arc<Engine>, id: &str) -> Deleted
         }
     };
 
+    // The bundle's data directory is written one at a time (its commands, its archive): what the
+    // run left is not taken away while it is, nor is anything archived meanwhile.
+    let _data = match rec.data_dir.as_deref().filter(|_| rec.def.bundle.is_some()) {
+        Some(dir) => match super::commands::data_lock(Path::new(dir)).try_lock_owned() {
+            Ok(held) => Some(held),
+            Err(_) => {
+                d.failed.push(
+                    Item::at("data_dir", Path::new(dir))
+                        .because("the bundle's data directory is being written (a command, an archive): delete again once it is done"),
+                );
+                return d;
+            }
+        },
+        None => None,
+    };
+
     rn.state.forget_run(id);
     rn.host().run_over(id).await;
 
-    let sessions = sessions_of(&rec);
+    // Its main one, those shared by key, and each task's own.
+    let sessions: Vec<SessionId> = rec.sessions();
     if !sessions.is_empty() {
         match rn.host().run_deleted(id, &sessions).await {
             Ok(()) | Err(HostError::Gone(_)) => d.removed.push(Item::new("sessions")),
@@ -118,25 +142,50 @@ async fn delete_one(rn: &Arc<Runner>, engine: &Arc<Engine>, id: &str) -> Deleted
         }
     }
 
-    if let Some(dir) = super::project::process_dir(engine, &rec) {
-        let runs = rec
-            .project_root
-            .as_deref()
-            .map(PathBuf::from)
-            .or_else(|| engine.workspace(id))
-            .zip(engine.layout())
-            .map(|(base, l)| l.runs_dir(&base));
-        remove_dir(&mut d, "process_dir", &dir, runs.as_deref(), None);
+    let process = super::project::process_dir(engine, &rec);
+    let archive = archived(&rec, process.as_deref());
+    // The run's own directory in the directory of artifacts, where it works: the archive holds
+    // what lasts of it once there is one.
+    let own_here = engine.workspace_for(&rec).zip(engine.layout()).and_then(|(b, l)| l.run_dir(&b, id));
+    let deliverables = rec
+        .output_dir
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|o| !(archive.is_some() && own_here.as_deref() == Some(o.as_path())));
+    // A directory holding them is kept; one they leave empty is not.
+    let holding = |dir: &Path| deliverables.as_deref().filter(|o| o.starts_with(dir) && !empty(o));
+
+    // In the project (or a run of no project's own directory): `<runs>/<run>/`, or `_run/` in the
+    // run's own directory of artifacts when the host puts it there; then that directory unless it
+    // holds the deliverables.
+    let base = rec.project_root.as_deref().map(PathBuf::from).or_else(|| engine.workspace(id));
+    let own = base.as_deref().zip(engine.layout()).and_then(|(b, l)| l.run_dir(b, id));
+    if let Some(dir) = &process {
+        let parent = match &own {
+            Some(own) if dir.starts_with(own) => Some(own.clone()),
+            _ => base.as_deref().zip(engine.layout()).map(|(b, l)| l.runs_dir(b)),
+        };
+        remove_dir(&mut d, "process_dir", dir, parent.as_deref(), None);
+    }
+    if let Some(own) = own.filter(|o| o.exists()) {
+        remove_dir(&mut d, "run_dir", &own, own.parent(), holding(&own));
     }
 
     if !rec.workspace.in_project() || rec.project_root.is_none() {
         if let Some(ws) = engine.workspace(id) {
-            let holds = rec.output_dir.as_deref().map(Path::new).filter(|o| o.starts_with(&ws) && !empty(o));
-            remove_dir(&mut d, "workspace", &ws, ws.parent(), holds);
+            let holds = holding(&ws);
+            // The bundle's data directory of a run of no project is in it, its archives with it.
+            let data = rec.data_dir.as_deref().map(Path::new).filter(|o| o.starts_with(&ws) && !empty(o));
+            match (holds, data) {
+                (None, Some(data)) => d.kept.push(
+                    Item::at("workspace", &ws).because(format!("it holds the bundle's data directory ({})", data.display())),
+                ),
+                _ => remove_dir(&mut d, "workspace", &ws, ws.parent(), holds),
+            }
         }
     }
 
-    match super::worktree::tidy(engine, &rec).await {
+    match super::worktree::tidy(engine, &rec, deliverables.as_deref()).await {
         Tidied::Nothing => {}
         Tidied::Removed { worktree, branch } => {
             if let Some(p) = worktree {
@@ -150,8 +199,11 @@ async fn delete_one(rn: &Arc<Runner>, engine: &Arc<Engine>, id: &str) -> Deleted
         Tidied::Failed { worktree, branch, why } => d.failed.push(worktree_item(worktree, branch).because(why)),
     }
 
-    if let Some(o) = rec.output_dir.as_deref().map(Path::new).filter(|o| o.exists()) {
+    if let Some(o) = deliverables.as_deref().filter(|o| o.exists()) {
         d.kept.push(Item::at("output_dir", o).because("deliverables are kept"));
+    }
+    if let Some(a) = archive {
+        d.kept.push(Item::at("archive", &a).because("archives are kept"));
     }
 
     if d.failed.is_empty() {
@@ -171,11 +223,17 @@ async fn delete_one(rn: &Arc<Runner>, engine: &Arc<Engine>, id: &str) -> Deleted
     d
 }
 
-/// Every session the run had: its main one, those shared by key, and each task's own.
-fn sessions_of(rec: &RunRecord) -> Vec<SessionId> {
-    let mut all: BTreeSet<SessionId> = rec.session_keys.values().map(|b| b.id.clone()).collect();
-    all.extend(rec.stations.values().flat_map(|s| &s.tasks).filter_map(|t| t.session.clone()));
-    all.into_iter().collect()
+/// Where the run was archived, if it was: as its process directory notes it (`archived.json`),
+/// else as the ledger does (relative to the project, as it records it).
+fn archived(rec: &RunRecord, process: Option<&Path>) -> Option<PathBuf> {
+    process.and_then(super::archive::archived_to).or_else(|| {
+        let a = rec.archive.as_ref()?;
+        let dir = Path::new(&a.dir);
+        Some(match &rec.project_root {
+            Some(root) if dir.is_relative() => Path::new(root).join(dir),
+            _ => dir.to_path_buf(),
+        })
+    })
 }
 
 fn worktree_item(worktree: Option<String>, branch: String) -> Item {
@@ -210,5 +268,63 @@ fn remove_dir(d: &mut DeletedRun, what: &str, dir: &Path, parent: Option<&Path>,
     match std::fs::remove_dir_all(dir) {
         Ok(()) => d.removed.push(Item::at(what, dir)),
         Err(e) => d.failed.push(Item::at(what, dir).because(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::engine::CreateIn;
+    use crate::runner::ScriptedHost;
+    use crate::{DirPacks, MemStore, ProjectLayout};
+
+    fn whats(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|i| i.what.as_str()).collect()
+    }
+
+    /// Not while the bundle's data directory is being written: the run stays marked, and is
+    /// deleted once it is not. Not archived, its own directory holds what it delivered: kept.
+    #[tokio::test]
+    async fn a_bundles_run_waits_for_its_data_directory_and_keeps_what_it_delivered_unarchived() {
+        let (packs, data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for (p, t) in [("bundle.yaml", "name: dev\n"), ("work.yaml", "name: work\nstations: [{id: a, exit: [{kind: confirm}]}]\n")] {
+            let f = packs.path().join("dev").join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, t).unwrap();
+        }
+        let layout = ProjectLayout::new(".app", data.path().join("worktrees"), "app/flow").with_artifacts_dir("work");
+        let engine = Arc::new(
+            Engine::new(Arc::new(MemStore::new()), Arc::new(DirPacks::new([packs.path()])))
+                .with_workspaces(data.path().join("workspaces"))
+                .with_layout(layout),
+        );
+        let rn = Runner::for_tests(engine.clone(), ScriptedHost::new());
+        let by = || Actor::device("d");
+        let root = project.path().canonicalize().unwrap();
+        let start = CreateIn { flow: "dev/work".into(), subject: "s".into(), project_root: Some(root.to_string_lossy().into()), ..Default::default() };
+        let run = engine.create(start, by()).await.unwrap().value["run"].as_str().unwrap().to_string();
+        engine.cancel(&run, "not needed", by()).await.unwrap();
+        let rec = engine.record(&run).await.unwrap();
+        let (own, data_dir) = (PathBuf::from(rec.output_dir.unwrap()), PathBuf::from(rec.data_dir.unwrap()));
+        assert_eq!(own, root.join("work/runs").join(run.replace('.', "-")));
+        // Its process directory is the project's data directory's, not in its own.
+        let process = root.join(".app/runs").join(run.replace('.', "-"));
+        std::fs::create_dir_all(&process).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("report.md"), "r\n").unwrap();
+
+        let held = super::super::commands::data_lock(&data_dir).lock_owned().await;
+        let d = rn.delete_run(&run, by()).await.unwrap().runs.remove(0);
+        assert!(!d.deleted && d.removed.is_empty(), "{d:?}");
+        assert_eq!(whats(&d.failed), ["data_dir"]);
+        assert!(engine.record(&run).await.unwrap().deleting.is_some() && process.is_dir());
+        drop(held);
+
+        let d = rn.delete_run(&run, by()).await.unwrap().runs.remove(0);
+        assert!(d.deleted, "{d:?}");
+        assert_eq!(whats(&d.removed), ["process_dir", "record", "history"]);
+        assert_eq!(whats(&d.kept), ["run_dir", "output_dir"]);
+        assert!(d.kept[0].why.as_deref().unwrap().contains("deliverables"));
+        assert!(own.join("report.md").is_file() && !process.exists());
     }
 }

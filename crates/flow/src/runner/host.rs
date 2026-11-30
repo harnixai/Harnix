@@ -1,5 +1,4 @@
-//! What the runner asks of its host: sessions ([`SessionHost`]) and a command gate's command
-//! ([`Commands`]).
+//! What the runner asks of its host about sessions: [`SessionHost`].
 //!
 //! The runner knows runs, stations, tasks, profiles (the scene names definitions write), how a
 //! task hands in and what a permission question is; it does not know what a session is made of.
@@ -31,13 +30,13 @@
 
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::time::Duration;
 
 use futures::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::kernel::host::{Delivery, Placement};
+use crate::kernel::parts::WriteScope;
 use crate::kernel::run::Usage;
 
 /// A session as the host names it. The runner keeps it in run records and tells it back to the
@@ -87,6 +86,11 @@ pub struct OpenSpec {
     /// for the host to register; it answers each call through `FlowTools::call`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolSpec>,
+    /// Directories the session must not read, absolute: a child run in a worktree of its own is
+    /// kept from its parent's worktree and its siblings' (`fork.rs`) — what it shares with them is
+    /// its fork commit. The host denies reading each, in its sandbox too, not only its file tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_read: Vec<PathBuf>,
     /// The tokens the session may spend, for an engine that holds a session to a limit: a task's
     /// session of its own gets its station's `token_budget` (the same for each attempt, so a
     /// session opened again is opened alike); the kernel holds the task to it across attempts
@@ -112,6 +116,7 @@ impl OpenSpec {
             shown_in: None,
             recording: None,
             tools: vec![],
+            deny_read: vec![],
             token_budget: None,
         }
     }
@@ -256,7 +261,7 @@ pub struct AgentSpec {
     pub run: String,
     /// The session it is started under: the run's main session.
     pub parent: SessionId,
-    /// What the host tags the sub-agent with, and finds it by again ([`SessionHost::agent_task`]):
+    /// What the host tags the sub-agent with, and finds it by again ([`SessionHost::agent_tasks`]):
     /// `flow:<run>/<station>/<task>@<token>`, one for each claim. A sub-agent started again under
     /// the same claim (to fix its output) has the same tag; the newest one is the claim's.
     pub tag: String,
@@ -281,6 +286,14 @@ pub struct AgentSpec {
     /// one; the kernel holds the task to it either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_budget: Option<u64>,
+    /// Directories it must not read, absolute, as [`OpenSpec::deny_read`]: the run's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_read: Vec<PathBuf>,
+    /// What it may write, the station's `writes` resolved for the task: the runner answers its
+    /// questions about writes by it (they come as [`Frame::AgentAsked`]), and a host that can hold
+    /// a sub-agent to it in its sandbox too does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writes: Option<WriteScope>,
 }
 
 impl AgentSpec {
@@ -298,6 +311,8 @@ impl AgentSpec {
             output_schema: None,
             disallowed_tools: vec![],
             token_budget: None,
+            deny_read: vec![],
+            writes: None,
         }
     }
 }
@@ -355,11 +370,13 @@ impl AgentStatus {
     }
 }
 
-/// A sub-agent the runner started, as the host knows it.
+/// A sub-agent under a session, as the host knows it: one the runner started
+/// ([`SessionHost::start_agent`]), reported on [`Frame::AgentTask`], or one the main Agent started
+/// for a sub-agent task ([`SessionHost::agent_tasks`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AgentTask {
-    /// The task, as [`AgentStarted::task`] named it.
+    /// The engine's task id ([`AgentStarted::task`] for one the runner started).
     pub task: String,
     /// The tag it was started with ([`AgentSpec::tag`]), when the host has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -371,7 +388,8 @@ pub struct AgentTask {
     /// What it handed in by structured output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<Value>,
-    /// What its own model calls spent (not those of sub-agents it started).
+    /// What its own model calls spent (not those of sub-agents it started), by model when the host
+    /// can tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
     /// Why it failed.
@@ -466,6 +484,17 @@ pub trait SessionHost: Send + Sync {
     async fn note(&self, id: &SessionId, note: Note) -> Result<(), HostError>;
     /// Whether the project at `root` is trusted (an `Err` counts as not).
     async fn project_trusted(&self, root: &Path) -> Result<bool, HostError>;
+    /// The sub-agents under session `parent` tagged `tag`, as they are now, oldest first (the
+    /// newest is the one that counts). Two kinds are asked about: one the main Agent started for a
+    /// sub-agent task, tagged by the `Agent` tool's `description` ([`crate::agent_tag`]) — its
+    /// output is not taken from the main session's `flow_submit` before it has answered — and one
+    /// the runner had the host start ([`SessionHost::start_agent`]), tagged [`AgentSpec::tag`] —
+    /// found again after a restart, or after frames were dropped. `None`: the host cannot tell; a
+    /// sub-agent station's submission is then taken at the session's word, and a host that starts
+    /// sub-agents must tell (the default).
+    async fn agent_tasks(&self, _parent: &SessionId, _tag: &str) -> Result<Option<Vec<AgentTask>>, HostError> {
+        Ok(None)
+    }
     /// The run is over: whatever the host made for it alone can go. Nothing by default.
     async fn run_over(&self, _run: &str) {}
     /// The run is being deleted (`Runner::delete_run`): its sessions — the main one, those its
@@ -486,81 +515,10 @@ pub trait SessionHost: Send + Sync {
     async fn start_agent(&self, _spec: AgentSpec) -> Result<AgentStarted, AgentError> {
         Err(AgentError::Host(HostError::Refused("this host starts no sub-agents".into())))
     }
-    /// The newest sub-agent started under `parent` with `tag`, as it is now; `None` when there is
-    /// none (it never started, or the host no longer knows it). `None` by default.
-    async fn agent_task(&self, _parent: &SessionId, _tag: &str) -> Result<Option<AgentTask>, HostError> {
-        Ok(None)
-    }
     /// Stop the sub-agent `task` under `parent`; one that is over already is `Ok`. Nothing by default.
     async fn stop_agent(&self, _parent: &SessionId, _task: &str) -> Result<(), HostError> {
         Ok(())
     }
-}
-
-/// How a `command` gate's command runs: the host's to decide — on this machine, in an engine's
-/// sandbox, nowhere. The library runs no program itself. The runner does the rest around it: it
-/// resolves where the command runs and makes the directory, writes the station's `context.json`,
-/// puts the run in the environment, keeps the output as `gate-<gate>.log` and judges the result
-/// (exit status 0 passes).
-#[async_trait::async_trait]
-pub trait Commands: Send + Sync {
-    async fn run(&self, c: CommandRun) -> CommandResult;
-}
-
-/// A command gate's command, to run.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct CommandRun {
-    pub run: String,
-    pub station: String,
-    pub gate: String,
-    /// The command line, for `sh -c` or the like. It holds no references: the run reaches it in
-    /// [`CommandRun::env`].
-    pub command: String,
-    /// Where it runs, made already: the gate's `cwd` resolved, else the run's workspace.
-    pub cwd: PathBuf,
-    /// What the run puts in its environment: `FLOW_RUN`, `FLOW_STATION`, `FLOW_WORKSPACE`,
-    /// `FLOW_CONTEXT_FILE` and, when the context is small, `FLOW_CONTEXT`. Of the host's own
-    /// environment the command needs only the basics (`PATH`, `HOME`, the locale…): no provider
-    /// key, no hook secret.
-    pub env: Vec<(String, String)>,
-    /// How long it may run; stopped after, with whatever it started.
-    pub timeout: Duration,
-    /// The run's project, when it has one.
-    pub project_root: Option<PathBuf>,
-}
-
-impl CommandRun {
-    /// `command` of gate `gate` of run `run`'s station `station`, to run in `cwd` for at most
-    /// `timeout`, with nothing in its environment yet and no project: what a host's tests of its
-    /// own `Commands` start from.
-    pub fn new(run: &str, station: &str, gate: &str, command: &str, cwd: impl Into<PathBuf>, timeout: Duration) -> Self {
-        Self {
-            run: run.into(),
-            station: station.into(),
-            gate: gate.into(),
-            command: command.into(),
-            cwd: cwd.into(),
-            env: vec![],
-            timeout,
-            project_root: None,
-        }
-    }
-}
-
-/// What became of a command.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CommandResult {
-    /// Its exit status; `None` when it did not exit of itself (a signal, stopped for its time).
-    pub exit: Option<i32>,
-    /// What it printed, its output then its errors; a host may keep only the end of a long one.
-    pub output: String,
-    /// It ran out of time and was stopped.
-    pub timed_out: bool,
-    /// Why it did not run, or was lost.
-    pub error: Option<String>,
-    /// A line the host adds to the gate's detail: where or how the command ran.
-    pub note: Option<String>,
 }
 
 #[cfg(test)]

@@ -141,16 +141,21 @@ Harnix 的骨架是四件事：**传输、路由与准入、中枢、装配**。
   能调的名字、`fs` 预开目录）。
 - **QuickJS**：扩展包的 Agent 部分可以带 QuickJS 脚本，它们挂在 Agix 的扩展点上、在引擎里跑、没有 I/O。Agix 明说 QuickJS 只限资源、
   **不是隔离边界**，所以它的信任来自签名：商店审核时按「脚本即代码」对待。
-- **不执行的**：原生动态库、包里的任意进程、Harnix 自己的脚本解释器。Harnix 侧没有一个能跑包里脚本的地方：扩展 Agent 的脚本是 Agix 的。
+- **不执行的**：原生动态库、包里的任意进程、能跑扩展包脚本的解释器。Harnix 侧没有一个能跑扩展包里脚本的地方：扩展 Agent 的脚本是 Agix 的。
   模式 3 的扩展进程不是包里的进程：它是产品二进制自己（§4.6）。
+- **流程包的脚本**（唯一的例外，在流程库里）：流程库 `harnix-flow` 带一个 QuickJS，跑流程包的门禁脚本、`plan`、`foreach`、自检与包的命令。
+  它们是流程定义的一部分，和 YAML 一样随运行钉住；碰得到的只有库交给它的——读运行工作目录里的文件，包的命令另能写运行自己的目录与包的数据目录，
+  起进程只经宿主的 `Exec`（Harnix 是引擎的沙箱，§4.9）——没有网络，没有环境。它同样不是隔离边界，信任来自流程包的来源：随应用带的、人存下的、
+  启用了的 Agix 插件带的、受信的项目带的（项目不受信就不读）。它用的是 Agix 链进来的那一份 `rquickjs`：二进制里只有一个 QuickJS。
 
-由 `crates/harnix/tests/layering.rs` 盯着：整个 crate 树里不许出现任何解释器；wasmtime 只许出现在 `harnix-pkg-vm` 里，外面经它的 API 碰组件，
-那个 API 叫不出 wasmtime 的类型。
+由 `crates/harnix/tests/layering.rs` 盯着：除了流程库，整个 crate 树里不许点名任何解释器，锁文件里只许有一份 `rquickjs`；wasmtime 只许出现在 `harnix-pkg-vm` 里，
+外面经它的 API 碰组件，那个 API 叫不出 wasmtime 的类型。
 
 **为什么不是更宽的规则。** 早先有过一个例外：Agix 包的 `[[host]]` 段里的投影，一个折叠会话事件流的纯函数，由 Harnix 执行。它让规则必须写成
-「Harnix 执行包里的代码，但只执行什么都做不了的那种」，而**一条带例外的规则是会被人加宽的**，所以它被撤掉了。今天的规则也不带例外：
-包里的代码要在 Harnix 这边跑，只有一种跑法，就是 WASM 沙箱；要的每一项能力都在同意记录里、在宿主函数里查。原生扩展不受这条约束——
-它不是包里的东西，是应用本身。
+「Harnix 执行包里的代码，但只执行什么都做不了的那种」，而**一条带例外的规则是会被人加宽的**，所以它被撤掉了。今天的规则对扩展包不带例外：
+扩展包里的代码要在 Harnix 这边跑，只有一种跑法，就是 WASM 沙箱；要的每一项能力都在同意记录里、在宿主函数里查。原生扩展不受这条约束——
+它不是包里的东西，是应用本身。流程包的脚本是另一回事：它不是扩展、不进路由表、不拿能力，是流程定义里的一段判定或数据处理，
+能做的由流程库一处定（只读、只写运行的目录与包的数据、进程经宿主），所以放在流程库里，不放进引擎绕一圈；与 Conix 的流程库一致。
 
 #### 2.2.2 为什么是这个形状
 
@@ -750,10 +755,12 @@ fn main() -> anyhow::Result<()> {
 | `engine.control` | 改任何会话的内部：后台任务、在它下面起子 Agent（`startAgent`）、消息、压缩、清空、模型、名字、目标；读、改项目的信任 | ✔ | | flow（给它开的会话改名、起子 Agent 站的子 Agent）、schedule（删模型建的定时）、harnix-app（项目信任，可选）、observability（替人停后台任务、改写或去掉人说的话，可选） |
 | `engine.config.read` / `engine.config.write` | 读 / 写引擎设置与 provider；后者含重读设置、交给继承 provider 的实例 | ✔ | | settings · settings |
 | `engine.plugins` | Agix 插件的装、卸、启停、重读 | ✔ | | plugins、packages |
-| `engine.functions` | 调 Agix 插件的 `[[function]]`（`engine.plugin.call`）：在一个会话的环境里、走它整条工具管线，算宿主的调用；每次都进时间线 | ✔ | | packages（包调自己 A 部分的函数）、flow（命令门禁）、devtools |
+| `engine.functions` | 调 Agix 插件的 `[[function]]`（`engine.plugin.call`）：在一个会话的环境里、走它整条工具管线，算宿主的调用；每次都进时间线 | ✔ | | packages（包调自己 A 部分的函数）、flow（插件带来的检查与程序步骤）、devtools |
+| `engine.exec` | 在引擎的沙箱里跑宿主自己的命令（`engine.exec.run`）：不经模型、不问权限、不进会话，可写的目录与联网由调用方声明；每次都进时间线。只有产品在进程内起的引擎有（自述里有 `host_exec`） | ✔ | | flow（命令门禁、plan、`flow.exec`） |
 | `sessions.observe` | 收到中枢对每个会话每一轮、每件任务的记录：名字、次数、用量、耗时，**不含说了什么**（§5.5） | ✔ | | metrics、packages（告诉包自己 space 的一轮怎么结束）、devtools |
 | `engine.export` | 导出、导入会话 | ✔ | | harnix-app |
 | `engine.mcp` | 在引擎的任一层加、改、删、停用 MCP 服务器，重连它，登录远端的 | ✔ | | settings（可选） |
+| `engine.mcp.call` | 以宿主的名义调引擎 MCP 服务器的工具（`engine.mcp.callTool`）：不在任何一轮里，走会话或项目与场景的工具管线，会话要问的视同允许；每次都进时间线 | ✔ | | flow（`via: mcp` 的确认） |
 | `recordings.read` · `transcripts.read` | 录像与用量的读者 · 转录的读者；都经引擎的协议读（`session.calls`、`call`、`callBlob`、`search`），每台实例各有一套，实例连不上读者返回 `Unavailable` | ✔ | | observability · harnix-app |
 | `recordings.rerun` | 录像里的一次调用改了系统块或删了消息后重发给真实 provider，看新旧回答的差异（`engine.session.rerunCall`）；不写录像、不改会话 | ✔ | | devtools（只在开发用的 profile 里） |
 | `process.observe` | 版本、运行时长、内存、线程、已连接的客户端；各扩展的日志 | ✔ | | observability（可选） |
@@ -860,7 +867,7 @@ Harnix 发布时变，商店为每个 wasmtime 版本编一遍。
 - **只能 fork + exec**：异步运行时是多线程的，裸 `fork()` 之后只剩一个线程、锁的状态不定。产品可以用 `[ext.packages] proc_program` 指向另外构建的、
   更瘦的二进制，只要它也带 `proc`。
 - **没有监听套接字。** 两条线都是继承的 socketpair，别的进程没有东西可以连；身份不靠凭据，它就是拉起时拿到 fd 3 的那个子进程。stdin 断了（产品没了）它就退出。
-- **环境清空**，只留几个必需的变量（系统的 `PATH`、`LANG`，产品有时的 `RUST_LOG`）；`HOME`、`TMPDIR`、工作目录都在它自己的运行目录下。它不读 profile、不碰状态目录（沙箱也不让）。
+- **环境清空**，只留几个必需的变量（系统的 `PATH`、`LANG`，产品有时的 `RUST_LOG`，以及本机上网用的代理 `HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY`、`NO_PROXY` 与小写的同名变量：自带引擎的扩展进程经同一个代理调模型）；`HOME`、`TMPDIR`、工作目录都在它自己的运行目录下。它不读 profile、不碰状态目录（沙箱也不让）。
 - **沙箱在 exec 之前就套好**：由产品套（§6.6），进程自己不套、也跳不过；套不上就不拉起。
 - **版本逐字相等**：进程的第一帧报它的版本、它链的 Agix 版本、虚拟机引擎的指纹，三样都必须与产品相同，否则拒绝，理由「不是同一次构建」。
   指纹单列，是因为版本串相同不保证产品预编译的 `.cwasm` 在这台引擎上能加载。
@@ -951,47 +958,55 @@ Harnix 不定义它的包格式、不校验、不解包、不判定能力。第�
 
 流程是 Harnix 内置的应用开发工具链：让 Agent 按一套定义好的过程干活，判定只看结构化信号；流程本身也在它自己的对话里由 Agent 编写、试运行。
 它不进骨架，是一个**只用公开扩展接口写的可选第一方扩展**（crate `harnix-ext-flow`，界面 `@harnix/flow`）：产品链它就有，不链什么都不变；
-Harnix 自己的二进制 `harnix` 链了它。它被授予 `engine.inspect`、`engine.control`（给它开的会话改名、在主会话下起子 Agent 站的子 Agent）与 `engine.functions`（命令门禁）。它的界面是一个自己的
+Harnix 自己的二进制 `harnix` 链了它，并开箱带两个流程包（xforge、xreport）。它被授予 `engine.inspect`、`engine.control`（给它开的会话改名、在主会话下起子 Agent 站的子 Agent）、
+`engine.functions`（插件带来的检查与程序步骤）、`engine.exec`（命令门禁、`plan`、包脚本的 `flow.exec` 起的进程）与 `engine.mcp.call`（外部审批）。它的界面是一个自己的
 `flow` space：流程 space，入口在左栏底部（[Harnix app](harnix-app.md) §11）。
 
 流程也在项目里跑：带 `project_root` 的运行是**项目任务**（界面上叫「任务」），主会话在项目（或它的一个 worktree）里干活，
-交付物落在项目的**输出目录**，软件用的过程落在 `<项目>/.harnix/runs/<运行>/`。它从项目的「新任务」、项目里对话的 `/flow`、或一条定时起；
+交付物落在项目的**输出目录**，软件用的过程落在项目数据目录的 `.harnix/runs/<运行>/`（被 ignore）；包的运行在项目的**制品目录**（缺省 `<项目>/harnix/`）里有自己的 `runs/<运行>/`、在里面干活，包的数据与归档也在制品目录里。它从项目的「新任务」、项目里对话的 `/flow`、或一条定时起；
 `flow` 拥有主会话，把它**展示**给发起的 space（§5.4），项目 space 在自己的中区打开它，右栏的「流程」页签跟着它走到哪一站。
 项目还可以带自己的流程（`<项目>/.harnix/flows/`，项目受信才读）；Agix 插件也可以带流程包（`[x-harnix-flows]`，§4.7）。见 [Harnix app](harnix-app.md) §3.2。
 
 ```
- 流程包（内置层 + 可写层）     flows · skills · rules · policies · gates · hooks
-          │ 校验、建运行时钉住定义与策略、门禁
+ 流程包（内置层 + 可写层      bundle.yaml · flows · skills · rules · policies · gates · hooks
+   + 插件层 + 项目层）         · scripts · commands · templates
+          │ 校验、建运行时钉住定义与策略、门禁、包的设置与脚本
           ▼
- 内核（库 harnix-flow，纯）   站的有向无环图：进站、派工、租约、出站判定、返工、暂停；
+ 内核（库 harnix-flow，纯）   站的有向无环图：进站、派工、租约、出站判定、返工、暂停、选路与换路；
           │                   只经宿主 trait 读写（RunStore、Packs、Authorizer、Tools）
           ▼ 工作项
  派工器（库 harnix-flow 的 runner）  会话工作项交给会话（主会话 = 主 Agent；宿主起的子 Agent；独立会话），
-          │                   答流程会话的权限询问，门禁交出去，钩子交出去，开、收 worktree；
-          │                   会话只经 trait SessionHost、命令只经 Commands、投递只经 HookTransport
+          │                   答流程会话的权限询问，判门禁、跑包的脚本（库里的 QuickJS），开、收 worktree；
+          │                   会话只经 trait SessionHost、进程只经 Exec、外部审批只经 Approvals、
+          │                   投递只经 HookTransport
           ▼ 开、看、发、答
- 宿主（harnix-ext-flow）      HarnixSessionHost：会话经中枢；程序与宿主门禁交给应用；
-                              命令门禁经引擎跑（自带的 Agix 插件 harnix-flow）；钩子由扩展自己投；
-                              flow.* 方法与主题、作者场景、实例模板、流程 space
+ 宿主（harnix-ext-flow）      HarnixSessionHost：会话经中枢；程序与宿主门禁交给应用或插件的函数；
+                              进程经引擎的 exec.run（引擎的沙箱）；外部审批经引擎的 mcp.callTool；
+                              钩子由扩展自己投；flow.* 方法与主题、作者场景、实例模板、流程 space
 ```
 
 **分层**：流程的内核不建会话、不碰磁盘、不知道谁是用户——存储、授权、应用的程序与检查都由应用以 trait 交进来，
 所以同一个内核也跑在试运行的沙箱里（外面的一切模拟）。派工器把内核交出的工作项做掉，它认识的会话只有 trait `SessionHost`
-（开、看帧、发消息、打断、答权限，以及在主会话下起、停子 Agent：`start_agent`）；库自己不跑流程的命令、不出网：命令门禁的命令由宿主的 `Commands` 跑，钩子由宿主的
-`HookTransport` 投。Harnix 把命令交给引擎——扩展的 Agent 部分是一个 Agix 插件 `harnix-flow`，只有一个给宿主调的函数
-`harnix-flow.command`，经 `engine.plugin.call` 在引擎的沙箱里、按引擎与项目的权限跑 Bash；引擎一次调用至多 600 秒，门禁的时限至多也是 600 秒，
-所以每个命令门禁都经引擎跑。内核、派工器连同存储、流程包、试运行是一个单独的库 `harnix-flow`（`crates/flow`），
+（开、看帧、发消息、打断、答权限，以及在主会话下起、停子 Agent：`start_agent`）；库自己不起进程、不出网：命令门禁、`plan` 的 run、包脚本的 `flow.exec` 都经宿主的 `Exec` 起，钩子由宿主的
+`HookTransport` 投。Harnix 的 `Exec` 是引擎的 `exec.run`：宿主自己的命令在引擎的沙箱里跑，不经模型、不问权限、不进会话，档位
+（只读，或可写的目录）与网络由库按门禁与包的声明定，环境不继承，应用的密钥不给。**为什么经引擎的沙箱**：Harnix 不另做一套隔离，
+模型的 `Bash` 被怎样关着，流程起的进程就怎样关着，同一套设置、同一处审计，也不用借插件函数、自己拼环境的白名单。
+包的脚本（门禁、`plan`、`foreach`、自检、包的命令）在库里的 QuickJS 跑（§2.2.1 的那一个例外）。内核、派工器连同存储、流程包、试运行是一个单独的库 `harnix-flow`（`crates/flow`），
 不链 Harnix 也不链 Agix，别的宿主可以整个拷走，拿按脚本答话的 `ScriptedHost` 与一致性测试 `harnix_flow::conformance` 单独验证
 （[嵌入指南](../crates/flow/docs/embed.zh-CN.md)）。库写在项目里的东西放哪由宿主以 `ProjectLayout` 交进来，库里不写死目录名。
 扩展那一层是 Harnix 的宿主：用中枢实现 `SessionHost`、原生工具（`flow_submit`、
-`flow_state`、`flow_propose`，用 `Tool` 写）、作者场景 `flow-author`（用 `SceneLayer` 包在一个底版场景上）、实例模板、方法与主题、流程 space。
+`flow_state`、`flow_propose`、`flow_command`，用 `Tool` 写）、作者场景 `flow-author`（用 `SceneLayer` 包在一个底版场景上）、实例模板、方法与主题、流程 space。
 
 **每个时间点只有一处能拦**：干活过程中是**权限**——流程会话对受限工具和权限提到的工具都 `ask`，`flow` 按这一轮所属
 工作项的权限判（`deny` > `ask` > `allow`，作者写的 `ask` 留给人）；没有权限说话的，按流程的执行语义 `guard`：缺省 `auto` 不审批，
 项目里放行、项目之外的路径拒绝，`strict` 受限工具拒绝、项目之外转给人。任务里的会话没有提问工具，要人拍板的地方写 `confirm` 站；出站时是**出口条件**——输出契约、门禁（`tool` / `command` /
 `host`）、人的确认。**规则**与 skill 只告诉 Agent，不拦。**钩子**是旁观者：不写在流程里，从不阻塞运行。
 
-**不进 Harnix 的**：审批策略（几个人批、批与做不能是同一人）归应用——流程把 `who` 交给应用的授权方。
+**确认是用户的，一个人就够。** 确认、驳回、强制放行、放行搁置的站只能由人做：能调这些的模型就能给自己的活放行，所以库按 actor 的种类拒绝，
+不管授权方怎么说，作者场景里也没有这些工具。Harnix 一个进程服务一个人（§6.3），人就是「用户」：在哪台设备上做都记成 `Actor::person("user")`，
+不记本机账户、不分设备。于是 Harnix 打开库的**一人审批**：用户确认一次就过这道确认出口，出口写的票数、`distinct`、`not: [author]`、`separate`、`who`
+都不计——这些是企业里分得清人、要计票的宿主的规则，留在定义里给它们（关掉一人审批、换上自己的授权方）。要几个人批，走**外部审批**（`via: mcp`）：
+审批系统在外面管人与票，流程只建单、查单、记它的决定。
 对象与写法见流程 space 右栏的参考页（`crates/flow/docs/guide.*.md`）；构建器、方法与主题见 [原生扩展](harnix-ext.md)。
 
 ---
@@ -1375,11 +1390,13 @@ profile 的 `[brand]`：`name`（页面标题、左栏产品名）、`icon`（SV
 | `ext/<id>/<version>/` | `packages` | 解开、验过签的包 |
 | `ext/<id>/run/` | 载体 | 扩展包的数据、kv，模式 3 里它自己 Agix 的根、它的会话的项目目录、`HOME`、`TMPDIR` |
 | `ext/flow/data/worktrees/<运行>/` | 流程扩展 | worktree 任务的 worktree（分支 `harnix/flow/<运行>`），在项目之外 |
+| `ext/flow/data/bundles/` | 流程扩展（Harnix 的二进制） | 每次启动写出的内置流程包（xforge、xreport），流程包最底下的一层 |
 
 | 其余路径 | 是什么 |
 |---|---|
 | `~/Documents/`（`--data-dir` / `HARNIX_DATA_DIR`） | **只放项目**。选项目从这里开始，新建项目建在这里；里面没有隐藏目录 |
-| `<项目>/.harnix/`（带品牌的应用 `.<product_id>/`） | 项目数据目录：项目自己的数据与配置，**一律**放这里，不另开：引擎的项目层（设置、agents、hooks、rules；本机数据在其中的 `state/`：记忆、scratchpad、遥测）与 Harnix 写的（流程的 `runs/`、项目的 `flows/`，与 `state/` 平级）同在一处。它是工具的，不是任务的：流程任务的会话写它算写项目之外，引擎沙箱让会话写的 `state/scratchpad/`、`state/memory/` 除外；引擎往它的 `.gitignore` 里加本机的条目（`state/`、`settings.local.json`、`mcp.local.json`），流程只加 `runs/`。引擎的 worktree 不在这里，在仓库根的 `.wkts/` |
+| `<项目>/.harnix/`（带品牌的应用 `.<product_id>/`） | 项目数据目录：项目自己的数据与配置，**一律**放这里，不另开：引擎的项目层（设置、agents、hooks、rules；本机数据在其中的 `state/`：记忆、scratchpad、遥测）与 Harnix 写的（项目的 `flows/`、流程的过程目录 `runs/`，与 `state/` 平级）同在一处。它是工具的，不是任务的：流程任务的会话写它算写项目之外，引擎沙箱让会话写的 `state/scratchpad/`、`state/memory/` 除外；引擎往它的 `.gitignore` 里加本机的条目（`state/`、`settings.local.json`、`mcp.local.json`），流程只加 `runs/`。引擎的 worktree 不在这里，在仓库根的 `.wkts/` |
+| `<项目>/harnix/`（带品牌的应用 `<product_id>/`） | 流程包的制品目录：包的运行自己的目录 `runs/<运行>/`（`runs/` 由这个目录的 `.gitignore` 挡掉），包的数据、基线与归档 `<包>/`；第一个包的运行时才建。它是用户能看、能提交的东西，所以不在工具的 `.harnix/` 里；应用可以改名或不要（`FlowBuilder::artifacts_dir`） |
 
 为什么这样分：状态目录按产品 id 命名，同一台机器上装两个产品不会抢令牌和账本；每一处一个所有者，一个扩展停用或卸载时清掉的就是它自己那一处；
 Documents 是用户的，不该藏着程序的东西；项目里只有一个属于工具的目录，引擎与 Harnix 共用它（引擎启动时带 `project_dir = ".harnix"`、`product_name = "Harnix"`；带品牌的应用带 `.<product_id>` 与它的名字，二开的产品在用户的项目里留下的是自己的名字，不是 Harnix 的）。流程的 worktree 不在项目里：引擎会清掉它的 worktree 目录（仓库根的 `.wkts/`）下它不认识的目录，所以它们在流程扩展的数据目录里。Harnix 只认这一种布局，不读、不迁移别的布局留下的文件。
@@ -1727,6 +1744,7 @@ Harnix 依赖 Agix 提供的、并且已经由它提供的：
 | 扩展的 Agent 部分 | 宿主自带插件（`EmbedConfig.plugins`、daemon 的 `--plugin`）；宿主调插件的 `[[function]]`（`plugin.call`，能力位 `plugin_functions`）；manifest 里引擎不读的 `x-` 段 |
 | 流程的子 Agent 站、预算 | 宿主在一个会话下起子 Agent（`session.startAgent`，能力位 `host_agents`，带 `tag`、`output_schema`、`notify_parent`、`token_budget`，能力位 `agent_token_budget`；子 Agent 的询问带 `task_id`、`agent_session_id`，能力位 `prompt_task`）；`session.token_budget`、`turn_complete` 的 `usage_breakdown` |
 | 关联键 | 宿主开一轮时给的 `turn_id` 进录像、遥测，宿主工具的调用带它所属的那一轮 |
+| 流程的进程、外部审批、交活 | 宿主的命令在引擎的沙箱里跑（`exec.run` / `exec.cancel`，`EmbedConfig.host_exec`，能力位 `host_exec`）；宿主在轮外调 MCP 工具（`mcp.tools`、`mcp.callTool`，能力位 `mcp_call`）；工具的答结束这一轮（`end_turn`，`ended_by_tool`）；会话不提取记忆（`memory.extract: false`）；`step_end` 带每次调用的用量与实际去的模型，被打断的那次也算 |
 
 这些曾经一条条是给 Agix 提的 issue。
 

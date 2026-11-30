@@ -93,6 +93,10 @@ fn all_packs() -> MemPacks {
         .flow(
             "name: parent\ninputs: {items: {schema: {type: array}}}\nstations: [{id: split, foreach: '${inputs.items}', executor: {kind: subflow, flow: child}, exit: [{kind: children}]}]",
         )
+        .flow("name: rchild\nresult: {from: {verdict: '${stations.do.output.v}', of: '${subject}'}, schema: {type: object, required: [verdict], properties: {verdict: {enum: [ok]}}}}\nstations: [{id: do, executor: {kind: program, step: work}, output: {type: object}, exit: [{kind: output}]}]")
+        .flow(
+            "name: rparent\ninputs: {items: {schema: {type: array}}}\nstations: [{id: split, foreach: '${inputs.items}', executor: {kind: subflow, flow: rchild}, exit: [{kind: children, require: any}]}]",
+        )
         .flow(
             "name: chat\nstations:\n  - {id: one, executor: {kind: session, scene: harnix, session: per_run}, skill: analyze, output: {type: object}, exit: [{kind: confirm}]}\n  - {id: two, executor: {kind: session, scene: harnix, session: per_run}, skill: report, output: {type: object}, exit: [{kind: confirm}]}",
         )
@@ -555,7 +559,7 @@ async fn expired_lease_rejects_the_old_token_and_allows_a_new_claim() {
     let h = h();
     let (run, o) = start(&h, "ext").await;
     assert!(jobs(&o).is_empty() && has(&o, "task.ready:sign/sign"));
-    let bob = Actor::new("user", "bob");
+    let bob = Actor::person("bob");
     let c = h
         .eng
         .claim(&run, "sign", "sign", bob.clone(), 1000)
@@ -736,6 +740,34 @@ async fn subflow_station_passes_when_every_child_finished() {
 }
 
 #[tokio::test]
+async fn a_childs_declared_result_is_what_its_parent_task_gets_and_any_child_may_do() {
+    let h = h();
+    let (run, o) = start_with(&h, "rparent", json!({"items": ["x", "y"]})).await;
+    let js = jobs(&o);
+    submit(&h, &js[0], json!({"v": "ok"})).await;
+    assert_eq!(
+        task(&h, &run, "split", "x").await.output,
+        Some(json!({"verdict": "ok", "of": "x"}))
+    );
+    let o = submit(&h, &js[1], json!({"v": "bad"})).await;
+    let failed = task(&h, &run, "split", "y").await;
+    assert_eq!(failed.status, TaskStatus::Failed);
+    assert!(
+        failed.error.as_deref().unwrap_or("").contains("result schema"),
+        "{:?}",
+        failed.error
+    );
+    // One of two delivered is enough for `require: any`.
+    assert!(
+        o.events.iter().any(|e| e.kind == "run.finished" && e.run == run),
+        "{:?}",
+        kinds(&o)
+    );
+    let st = h.eng.get(&run).await.unwrap().record.stations["split"].clone();
+    assert!(st.checks.iter().all(|c| c.kind != "task"), "{:?}", st.checks);
+}
+
+#[tokio::test]
 async fn cancelling_a_parent_cancels_its_children() {
     let h = h();
     let (run, _) = start_with(&h, "parent", json!({"items": ["x"]})).await;
@@ -908,10 +940,7 @@ async fn gate_results_are_per_round() {
         gate: "lint".into()
     }));
     assert_eq!(status(&h, &run, "lint").await, StationStatus::Working);
-    let fail = GateResult {
-        pass: false,
-        detail: "3 warnings".into(),
-    };
+    let fail = GateResult::failed("3 warnings");
     let wrong = h
         .eng
         .gate_result(&run, "lint", 7, "lint", fail.clone())
@@ -947,10 +976,7 @@ async fn gate_results_are_per_round() {
             "lint",
             2,
             "lint",
-            GateResult {
-                pass: true,
-                detail: String::new(),
-            },
+            GateResult::passed(""),
         )
         .await
         .unwrap();
@@ -964,12 +990,44 @@ fn flaky() -> (Arc<Hooked<MemStore>>, Arc<AtomicUsize>) {
     let conflicts = Arc::new(AtomicUsize::new(0));
     let left = conflicts.clone();
     let store = Hooked::new(MemStore::new()).check_commits(move |_| {
-        match left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)) {
-            Ok(_) => Err(StoreError::Conflict("injected".into())),
-            Err(_) => Ok(()),
+        // Not `fetch_update`: deprecated on newer toolchains, and its successor is not on older ones.
+        let mut n = left.load(Ordering::SeqCst);
+        loop {
+            if n == 0 {
+                break Ok(());
+            }
+            match left.compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break Err(StoreError::Conflict("injected".into())),
+                Err(now) => n = now,
+            }
         }
     });
     (Arc::new(store), conflicts)
+}
+
+/// A run's bookkeeping holds out through a burst of commits: a turn's tokens, counted as a station's
+/// gates commit one after another, used to be lost after five conflicts in a row.
+#[tokio::test(start_paused = true)]
+async fn a_turns_tokens_are_counted_through_a_burst_of_conflicts() {
+    let (store, conflicts) = flaky();
+    let eng =
+        Engine::new(store.clone(), Arc::new(all_packs())).with_clock(Arc::new(FixedClock(T0)));
+    let o = eng
+        .create(
+            CreateIn {
+                flow: "ok".into(),
+                subject: "s".into(),
+                ..Default::default()
+            },
+            me(),
+        )
+        .await
+        .unwrap();
+    let run = o.value["run"].as_str().unwrap().to_string();
+    conflicts.store(DEFAULT_RETRIES - 1, Ordering::SeqCst);
+    let u = harnix_flow::Usage { input_tokens: 43_093, ..Default::default() };
+    eng.account(&run, None, u).await.unwrap();
+    assert_eq!(eng.record(&run).await.unwrap().usage_other.input_tokens, 43_093);
 }
 
 #[tokio::test]
@@ -1071,7 +1129,7 @@ async fn the_authorizer_can_say_no() {
     let r = eng.force(&run, "a", "because", me()).await;
     assert!(matches!(r, Err(FlowError::Denied(_))), "{r:?}");
     let o = eng
-        .confirm(&run, "a", true, None, Actor::new("user", "carol"))
+        .confirm(&run, "a", true, None, Actor::person("carol"))
         .await
         .unwrap();
     assert!(has(&o, "run.finished"));
@@ -1149,10 +1207,7 @@ fn operations_are_send(e: &Engine) {
         "s",
         1,
         "g",
-        GateResult {
-            pass: true,
-            detail: String::new(),
-        },
+        GateResult::passed(""),
     ));
 }
 
@@ -1237,10 +1292,7 @@ async fn dispatched_work_includes_gates_still_waiting() {
             "lint",
             1,
             "lint",
-            GateResult {
-                pass: true,
-                detail: String::new(),
-            },
+            GateResult::passed(""),
         )
         .await
         .unwrap();
@@ -1382,8 +1434,9 @@ async fn a_child_run_works_where_its_parent_does() {
         branch: format!("harnix/flow/{id}"),
         base: "0123".into(),
         outcome: None,
+        fork: None,
     };
-    let prepared = Prepared { id: Some(id.clone()), worktree: Some(worktree.clone()) };
+    let prepared = Prepared { id: Some(id.clone()), worktree: Some(worktree.clone()), ..Default::default() };
     let o = h
         .eng
         .create_prepared(
@@ -1440,6 +1493,48 @@ fn a_run_record_from_before_reads_as_a_manual_run_in_scratch() {
     assert!(rec.trigger.is_manual());
 }
 
+// ── what the history names ───────────────────────────────────────────────────
+
+/// A step the host says came from a turn and a sub-agent: the turn on every entry it leaves, the
+/// sub-agent only on its task's; the plain methods name nothing.
+#[tokio::test]
+async fn the_history_names_the_turn_and_the_sub_agent_a_step_came_from() {
+    let h = h();
+    let (run, o) = start(&h, "seq").await;
+    let j = jobs(&o)[0].clone();
+    let from = Correlation::agent("t7", Some("side-7".into())).in_turn(Some("turn-1"));
+    let o = h
+        .eng
+        .submit_from(&run, "a", "a", &j.token, json!({"n": 1}), Actor::flow("dispatch"), &from)
+        .await
+        .unwrap();
+    let next = jobs(&o)[0].clone();
+    assert_eq!(next.station, "b");
+    let history = h.eng.history(&run).await.unwrap();
+    let submitted = history.iter().find(|e| e.op == "submit").expect("a submit entry");
+    assert_eq!(
+        (submitted.turn.as_deref(), submitted.agent_task.as_deref(), submitted.agent_session.as_deref()),
+        (Some("turn-1"), Some("t7"), Some("side-7"))
+    );
+    let after: Vec<_> = history.iter().filter(|e| e.seq >= submitted.seq).collect();
+    assert!(after.len() > 1, "{after:#?}");
+    for e in &after {
+        assert_eq!(e.turn.as_deref(), Some("turn-1"), "{e:?}");
+        let own = e.station.as_deref() == Some("a") && e.task.as_deref() == Some("a");
+        assert_eq!(e.agent_task.is_some(), own, "{e:?}");
+    }
+    assert!(history.iter().filter(|e| e.seq < submitted.seq).all(|e| e.turn.is_none() && e.agent_task.is_none()));
+
+    // The next step, plain: nothing named.
+    let before = history.len();
+    h.eng.fail(&run, "b", "b", &next.token, "no", Actor::flow("dispatch")).await.unwrap();
+    let history = h.eng.history(&run).await.unwrap();
+    assert!(history[before..].iter().all(|e| e.turn.is_none() && e.agent_task.is_none() && e.agent_session.is_none()));
+    // Written down only when named: an entry from before reads back as it was.
+    let line = serde_json::to_value(&history[0]).unwrap();
+    assert!(line.get("turn").is_none() && line.get("agent_task").is_none(), "{line}");
+}
+
 // ── token budgets ────────────────────────────────────────────────────────────
 
 const BUDGETED: &str = r#"
@@ -1482,7 +1577,7 @@ async fn a_run_over_its_flows_budget_is_paused_once() {
     let o = h.eng.account(&run, Some(("a", "a")), Usage { input_tokens: 290, ..Default::default() }).await.unwrap();
     assert!(!has(&o, "run.paused"));
     let person = Usage { input_tokens: 600, output_tokens: 150, turns: 1, ..Default::default() };
-    let o = h.eng.account(&run, None, person).await.unwrap();
+    let o = h.eng.account(&run, None, person.clone()).await.unwrap();
     let paused = o.events.iter().find(|e| e.kind == "run.paused").expect("paused");
     assert_eq!(paused.data, json!({"reason": "budget", "used": 1040, "budget": 1000}));
     let rec = h.eng.record(&run).await.unwrap();

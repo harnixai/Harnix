@@ -1,4 +1,4 @@
-//! Dry runs (xops-02 §5): the kernel, for real, in a sandbox where everything outside it is
+//! Dry runs: the kernel, for real, in a sandbox where everything outside it is
 //! mocked. No session is opened, none of the application's programs, gates or tools is called,
 //! no model is paid for.
 //!
@@ -10,9 +10,10 @@
 //! | work | in a dry run |
 //! |---|---|
 //! | a session or program task | handed in by the dispatcher: `mocks.stations.<id>` (one value, or a table by task id for a station of several tasks), else the contract's `examples` / `default`, else [`minimal`] of the contract; a session task first records the message its session would have been sent (`preview`) |
-//! | a gate | passes, unless `mocks.gates.<gate>` is `false` |
+//! | a gate | passes, unless `mocks.gates.<gate>` is `false`; gives the facts `mocks.facts.<gate>`, none when not given (an exit whose `when` reads one is then required) |
 //! | a `tool` exit | answers `mocks.tools.<tool>`, `{}` when not given |
 //! | a confirmation, an external task | waits for a person, through the same methods as a real run |
+//! | an input the start does not give | a sample of its schema ([`minimal`]): a required one too, so any flow can be tried without filling a form first |
 //! | a subflow | a child run in the sandbox |
 //!
 //! A definition that names programs, gates, tools or actions the application does not have
@@ -54,6 +55,25 @@ pub fn is_dry(run: &str) -> bool {
     run.starts_with(PREFIX)
 }
 
+/// The inputs a dry run starts with: those given, and for each input of `def` not given that has
+/// no default, a sample of its schema ([`minimal`]). A dry run tries the flow's structure with
+/// everything outside it mocked; what a run is about is one more thing to mock, not a form to fill
+/// before anything can be tried. Inputs that are given are checked as a real run checks them.
+fn sample_inputs(def: Option<FlowDef>, given: Value) -> Value {
+    let Some(def) = def else { return given };
+    let mut out = match given {
+        Value::Object(m) => m,
+        Value::Null => Map::new(),
+        other => return other,
+    };
+    for (k, d) in &def.inputs {
+        if d.default.is_none() && !out.contains_key(k) {
+            out.insert(k.clone(), minimal(&d.schema));
+        }
+    }
+    Value::Object(out)
+}
+
 /// What a dry run's outside answers.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -63,8 +83,12 @@ pub struct Mocks {
     pub stations: BTreeMap<String, Value>,
     /// Gate → whether a `command` or `host` gate passes (`true` when absent).
     pub gates: BTreeMap<String, bool>,
+    /// Gate → the facts its result gives (none when absent: a `when` that reads one is required).
+    pub facts: BTreeMap<String, Map<String, Value>>,
     /// Tool → what a `tool` gate's tool gets back (`{}` when absent).
     pub tools: BTreeMap<String, Value>,
+    /// Station id → the items a `foreach: {script}` gives (`[]` when absent).
+    pub items: BTreeMap<String, Value>,
 }
 
 /// Starting a dry run: a pack's flow by name, or a definition text not saved anywhere.
@@ -95,7 +119,7 @@ pub struct DryRunSummary {
     pub created_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<u64>,
-    /// What it is doing (xops-03 §3): a dry run's work is mocked, so it is never `running`
+    /// What it is doing: a dry run's work is mocked, so it is never `running`
     /// for long — it waits for the next step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<crate::kernel::run::Phase>,
@@ -173,7 +197,7 @@ fn take_in(c: &mut Catalog, def: &FlowDef, packs: &dyn Packs) {
     }
     c.command_gates = true;
     for s in &def.stations {
-        for e in &s.exit {
+        for e in s.exit.iter().chain(s.task_exit.iter()) {
             if let ExitCond::Gate { gate, .. } = e {
                 c.gates.insert(gate.clone());
                 if let Some(t) = packs.gate(gate).and_then(|g| g.tool) {
@@ -220,6 +244,9 @@ fn take_in(c: &mut Catalog, def: &FlowDef, packs: &dyn Packs) {
 }
 
 impl Packs for SandboxPacks {
+    fn bundle_file(&self, bundle: &str, rel: &str) -> Option<String> {
+        self.base.bundle_file(bundle, rel)
+    }
     fn flows(&self) -> Vec<String> {
         let mut names = self.base.flows();
         if let Some((n, _)) = &self.extra {
@@ -321,6 +348,12 @@ impl Sandbox {
     /// Start a dry run; its first work is queued, not taken. `value`: the run id. Starting one
     /// beyond [`KEEP`] drops the oldest.
     pub async fn start(&self, input: StartIn, by: Actor) -> Result<String> {
+        self.start_in(input, by, self.packs.clone()).await
+    }
+
+    /// [`Sandbox::start`] over other packs than the sandbox's own: a project's, whose flows and
+    /// parts the application's packs do not have.
+    pub async fn start_in(&self, input: StartIn, by: Actor, base: Arc<dyn Packs>) -> Result<String> {
         let extra = match (&input.flow, &input.yaml) {
             (_, Some(text)) => {
                 let def = FlowDef::parse(text)
@@ -342,9 +375,10 @@ impl Sandbox {
             (None, None) => unreachable!(),
         };
         let packs: Arc<dyn Packs> = Arc::new(SandboxPacks {
-            base: self.packs.clone(),
+            base,
             extra,
         });
+        let inputs = sample_inputs(packs.flow(&flow).map(|(def, _)| def), input.inputs.clone());
         let seq = self.seq.clone();
         let store = Arc::new(Hooked::new(MemStore::new()).ids(move |flow| {
             let n = seq.fetch_add(1, Ordering::SeqCst) + 1;
@@ -363,7 +397,7 @@ impl Sandbox {
                 CreateIn {
                     flow: flow.clone(),
                     subject: input.subject.clone().unwrap_or_else(|| "dry run".into()),
-                    inputs: input.inputs.clone(),
+                    inputs,
                     title: input.title.clone(),
                     parent: None,
                     ..Default::default()
@@ -632,18 +666,9 @@ impl Sandbox {
                 } else {
                     "mocked: does not pass"
                 };
-                let r = engine
-                    .gate_result(
-                        &run,
-                        &station,
-                        round,
-                        &gate,
-                        GateResult {
-                            pass,
-                            detail: detail.into(),
-                        },
-                    )
-                    .await;
+                let mut result = if pass { GateResult::passed(detail) } else { GateResult::failed(detail) };
+                result.facts = d.mocks.facts.get(&gate).cloned().unwrap_or_default();
+                let r = engine.gate_result(&run, &station, round, &gate, result).await;
                 let stepped = Stepped {
                     kind: "gate".into(),
                     run,
@@ -654,6 +679,70 @@ impl Sandbox {
                 };
                 (stepped, r.map(|o| o.work).unwrap_or_default())
             }
+            WorkItem::TaskGate { run, station, round, task, seq, cond, gate } => {
+                let pass = d.mocks.gates.get(&gate).copied().unwrap_or(true);
+                let detail = if pass { "mocked: passes" } else { "mocked: does not pass" };
+                let result = if pass { GateResult::passed(detail) } else { GateResult::failed(detail) };
+                let r = engine.task_gate_result(&run, &station, round, &task, seq, cond, result).await;
+                let stepped = Stepped {
+                    kind: "task_gate".into(),
+                    run,
+                    station: Some(station),
+                    task: Some(task),
+                    gate: Some(gate),
+                    result: if pass { "passed" } else { "not passed" }.into(),
+                };
+                (stepped, r.map(|o| o.work).unwrap_or_default())
+            }
+            WorkItem::Items { run, station, round, script } => {
+                let items = d.mocks.items.get(&station).cloned().unwrap_or_else(|| json!([]));
+                let n = items.as_array().map_or(0, Vec::len);
+                let r = engine.foreach_items(&run, &station, round, Ok(items)).await;
+                let stepped = Stepped {
+                    kind: "items".into(),
+                    run,
+                    station: Some(station),
+                    task: None,
+                    gate: None,
+                    result: format!("mocked: script {script} gives {n} items"),
+                };
+                (stepped, r.map(|o| o.work).unwrap_or_default())
+            }
+            WorkItem::Approval { run, station, .. } => (
+                Stepped {
+                    kind: "approval".into(),
+                    run,
+                    station: Some(station),
+                    task: None,
+                    gate: None,
+                    result: "waits for an outside approval, as a confirmation waits for a person".into(),
+                },
+                vec![],
+            ),
+            // A worktree of its own is git work on a real project: a dry run makes none, and the
+            // child is not started.
+            WorkItem::Fork { run, station, task, .. } => (
+                Stepped {
+                    kind: "fork".into(),
+                    run,
+                    station: Some(station),
+                    task: Some(task),
+                    gate: None,
+                    result: "waits: a child in a worktree of its own is not forked in a dry run".into(),
+                },
+                vec![],
+            ),
+            WorkItem::Join { run, station, task, .. } => (
+                Stepped {
+                    kind: "join".into(),
+                    run,
+                    station: Some(station),
+                    task: Some(task),
+                    gate: None,
+                    result: "ignored: nothing to merge back in a dry run".into(),
+                },
+                vec![],
+            ),
             WorkItem::CloseSession { session } => (
                 Stepped {
                     kind: "close_session".into(),

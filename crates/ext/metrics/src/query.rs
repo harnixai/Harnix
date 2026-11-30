@@ -4,7 +4,8 @@
 //! **What is counted.** A turn's usage is the engine's for the whole turn: its own calls, its side
 //! calls, its sub-agents' (a background one's up to the turn's end). A task a tool call of a turn
 //! started is in that turn's usage and is not counted again; a task no turn started (a sub-agent
-//! the host started itself) is counted on its own, as `tasks`.
+//! the host started itself, the engine's memory extraction after a turn) is counted on its own,
+//! as `tasks`.
 //!
 //! **By model or provider.** A turn's steps say which model and provider served each of its own
 //! calls; what the turn used past its steps (side calls, sub-agents) is put under no model. So
@@ -565,6 +566,26 @@ mod tests {
         assert_eq!(b["tasks"]["output_tokens"], 7);
         assert_eq!(answer["dropped"], 4);
         assert!(answer["groups"].as_array().unwrap().is_empty());
+    }
+
+    /// The engine's memory extraction after a turn is a task no turn started: counted on its own,
+    /// under the model that served it.
+    #[test]
+    fn a_memory_extraction_is_counted_on_its_own() {
+        let mut rows = ledger();
+        let mut places = Places::default();
+        rows_of(&SessionRecord::Turn(turn("s1", "t1", 10 * DAY + 3_600_000)), &mut places);
+        let mut memory = TaskRecord::new("main", "s1", "memory:t1");
+        memory.kind = "memory".into();
+        memory.status = "saved".into();
+        memory.usage = json!({"input_tokens": 300, "output_tokens": 20});
+        memory.model = Some("m1".into());
+        memory.ended_ms = 10 * DAY + 3_700_000;
+        rows.extend(rows_of(&SessionRecord::Task(memory), &mut places));
+        let answer = usage(&rows, &params(&[Dim::Model], Filter::default()), 0, &[]);
+        assert_eq!(answer["totals"]["total_tokens"], 667 + 320);
+        assert_eq!(answer["totals"]["tasks"], 2);
+        assert_eq!(group(&answer, json!({"model": "m1"}))["total_tokens"], 40 + 550 + 320);
     }
 
     #[test]

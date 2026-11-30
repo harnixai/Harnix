@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useHost, useT } from "@harnix/react";
 
 import { errorText, useMethod, useTopic } from "./hooks";
-import { formatTime, methodName, openOf, runIdOf, runTone, runsOf, runsTopic } from "./model";
+import { formatTime, methodName, nestRuns, openOf, runIdOf, runTone, runsOf, runsTopic } from "./model";
 import type { DefSummary, RunStatus } from "./types";
 
 export interface RunListProps {
@@ -36,10 +36,12 @@ export function RunList({ module = "flow", selected, onSelect, flow, onSelectFlo
 
   const shown = useMemo(() => {
     const q = text.trim().toLowerCase();
-    return runs
+    const kept = runs
       .filter((r) => (!byFlow || r.flow === byFlow) && (!byStatus || r.status === byStatus))
       .filter((r) => !q || [r.id, r.subject, r.title ?? ""].some((x) => String(x).toLowerCase().includes(q)))
       .sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0) || String(b.id).localeCompare(String(a.id)));
+    // A child run under the run it serves, when both are listed.
+    return nestRuns(kept, (r) => r.id, (r) => r.parent).map(({ row, depth }) => ({ ...row, depth }));
   }, [runs, byFlow, byStatus, text]);
 
   return (
@@ -122,6 +124,7 @@ export function RunList({ module = "flow", selected, onSelect, flow, onSelectFlo
                 className={`hx-flow-row${selected === r.id ? " on" : ""}`}
                 data-testid={`flow-run-${r.id}`}
                 data-status={r.status}
+                data-depth={r.depth || undefined}
                 aria-current={selected === r.id ? "true" : undefined}
                 onClick={() => onSelect?.(r.id)}
               >

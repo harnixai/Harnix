@@ -223,7 +223,7 @@ mod tests {
     use harnix_pkg::signature::Trust;
     use harnix_pkg_port::{
         Control, MethodCall, Place, Placement, RpcError, Start, Started, Stop, ToolCall, ToolReply, TopicValue,
-        TurnChain, TurnRef, Unplace,
+        TurnChain, SessionTurn, Unplace,
     };
 
     use super::*;
@@ -277,7 +277,7 @@ mod tests {
             Ok(())
         }
         fn turn_started(&self, _: TurnChain) {}
-        fn turn_settled(&self, _: TurnRef) {}
+        fn turn_settled(&self, _: SessionTurn) {}
     }
 
     fn package(id: &str, events: EventScope) -> Arc<Loaded> {

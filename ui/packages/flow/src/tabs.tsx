@@ -1,20 +1,21 @@
 /**
- * The flow space's right column (xops-03 §6): it shows, it does not edit a definition — that is
+ * The flow space's right column: it shows, it does not edit a definition — that is
  * done in the conversation, by the Agent's tools. What is selected here is what the middle talks to
  * (`FlowSpaceState`).
  *
  *   流程 / Flows      first row: add (the general conversation, the composer started) · filter, sort;
- *                     the flows (title, origin, valid)
+ *                     the flows (title, origin, valid), under their bundles' headings
  *   运行 / Runs       first row: filter (state, flow, kind), sort (start, duration, tokens); every
  *                     run and dry run
  *   参考 / Reference  the framework of a flow in one picture (`FlowFramework`), coloured by the
  *                     guide's five groups; the guide below it, in those groups (an element clicked
  *                     goes to its row); then this application's catalog and the fields
  *
- * What is selected opens in the shell's second side panel, beside the conversation (xops-04 §7,
- * `FlowSecondary`): a flow — its diagram (a station picked there opens below it), its definition
- * station by station, its 配套 (skills, rules, policies, gates, the hooks over it), its YAML, and a
- * dry run or a run of it started from there; a run — its graph with each station's time and tokens,
+ * What is selected opens in the shell's second side panel, beside the conversation
+ * (`FlowSecondary`): a flow — its diagram (a station picked there opens below it), its definition
+ * station by station, its 配套 (skills, rules, policies, gates — each tried once on request — the
+ * hooks over it), its bundle (`bundles.tsx`: what it is, its commands, a project's checkup), its
+ * YAML, what its command gates need, and a dry run or a run of it started from there; a run — its graph with each station's time and tokens,
  * its stations' details and their hands, pause / resume / cancel, its sub-agents and tasks (the
  * run's parts are `RunPanel.tsx`'s, shared with the right column's 流程 tab).
  *
@@ -25,13 +26,16 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useHost, useT, type HostSessionRef as SessionRef } from "@harnix/react";
 
+import { bundleGroups, bundleOf, commandGates } from "./actions";
+import { BundleDetail } from "./bundles";
 import { FlowFramework, type FrameworkPick } from "./FlowFramework";
 import { FlowGraph } from "./FlowGraph";
 import { FlowReference } from "./FlowReference";
-import { errorText, useDefs, useDryRuns, useMethod, useRunView, useTopic } from "./hooks";
+import { errorText, useDefs, useDryRuns, useMethod, useRunHistory, useRunView, useTopic } from "./hooks";
 import {
   MAIN_SESSION_KEY,
   PHASE_STATES,
+  confirmRules,
   defOf,
   formatDuration,
   gateTitle,
@@ -43,6 +47,7 @@ import {
   inlineOf,
   isDryRun,
   methodName,
+  nestRuns,
   phaseOf,
   permissionsOf,
   problemText,
@@ -62,10 +67,10 @@ import {
 import { FlowParts, PermissionList, RuleChips } from "./parts";
 import { StartActions } from "./points";
 import { StartForm } from "./RunList";
-import { DryControls, PhaseBadge, RunHead, RunSessionsList, useNow } from "./RunPanel";
+import { DryControls, PhaseBadge, RunCommands, RunExecs, RunHead, RunSessionsList, useNow } from "./RunPanel";
 import type { FlowSelection, FlowSpaceState } from "./state";
 import { executorText, StationPanel, stationPermissions } from "./StationPanel";
-import type { DefInfo, DefSummary, FlowDef, Guide, Phase, Station } from "./types";
+import type { BundleRow, Catalog, DefInfo, DefSummary, FlowDef, Guide, Phase, Station } from "./types";
 
 // Shared with the right column's 流程 tab, and still named here.
 export { DryControls, PhaseBadge } from "./RunPanel";
@@ -143,6 +148,8 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
   const nest = useHost();
   const sel = useSelection(state);
   const defs = useDefs(state.module);
+  // The bundles, read again whenever the flows change: the flows are listed under theirs.
+  const bundles = useMethod<BundleRow[]>(state.module, "bundles", {}, defs.list.map((d) => d.digest).join(","));
   const [origin, setOrigin] = useState("");
   const [valid, setValid] = useState("");
   const [text, setText] = useState("");
@@ -194,7 +201,23 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
         {defs.loaded && !defs.list.length ? <p className="hx-flow-hint">{t("flowui.list.noFlows")}</p> : null}
         {defs.list.length && !shown.length ? <p className="hx-flow-hint">{t("flowui.list.noFlowMatch")}</p> : null}
         <ul className="hx-flow-rows" data-testid="flow-def-list">
-          {shown.map((d) => (
+          {bundleGroups(shown, bundles.value).flatMap((g) => [
+            g.bundle ? (
+              <li key={`bundle:${g.bundle.name}`} className="hx-flow-group-head" data-testid={`flow-bundle-head-${g.bundle.name}`} data-flows={g.flows.length}>
+                <span className="hx-flow-label">{g.bundle.title || g.bundle.name}</span> <code className="hx-flow-id">{g.bundle.name}</code>
+                {g.bundle.version ? <span className="hx-flow-badge">{g.bundle.version}</span> : null}
+                {g.bundle.unmet?.length ? (
+                  <span className="hx-flow-badge hx-flow-tone-error" title={g.bundle.unmet.join("\n")}>
+                    {t("flowui.bundle.unmetBadge")}
+                  </span>
+                ) : null}
+              </li>
+            ) : bundles.value?.length ? (
+              <li key="bundle:" className="hx-flow-group-head" data-testid="flow-bundle-head-">
+                <span className="hx-flow-label">{t("flowui.bundle.loose")}</span>
+              </li>
+            ) : null,
+            ...g.flows.map((d) => (
             <li key={d.name}>
               <button
                 type="button"
@@ -221,7 +244,8 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
                 <span className="hx-flow-faint">{d.name}</span>
               </button>
             </li>
-          ))}
+            )),
+          ])}
         </ul>
       </section>
       {sel.flow ? null : (
@@ -313,9 +337,17 @@ function StationSummary({ def, s, info, picked, onPick }: { def: FlowDef; s: Sta
         <dt>{t("flowui.def.exit")}</dt>
         <dd>
           {(s.exit ?? []).map((c, i) => (
-            <span key={i} className="hx-flow-chip" data-kind={c.kind}>
+            <span
+              key={i}
+              className="hx-flow-chip"
+              data-kind={c.kind}
+              data-when={c.when ? "true" : undefined}
+              title={c.kind === "confirm" ? confirmRules(c, !!info?.one_approver).map((r) => t("flowui.confirm.rule." + r.key, r.vars)).join("\n") : undefined}
+            >
               {t("flowui.exit." + c.kind)}
               {c.kind === "gate" ? ` ${c.gate}${gateTitle(c.gate, info) ? ` · ${gateTitle(c.gate, info)}` : ""}` : c.kind === "confirm" && c.who ? ` · ${c.who}` : ""}
+              {c.kind === "confirm" && c.via === "mcp" ? ` · ${t("flowui.confirm.viaMcp")}` : ""}
+              {c.when ? ` · ${t("flowui.def.conditional")}` : ""}
             </span>
           ))}
         </dd>
@@ -341,6 +373,10 @@ export function FlowDetail({ state, tabs, flow, summary, station }: TabProps & {
   const dry = useDryStart(state, tabs);
   const [starting, setStarting] = useState(false);
   const defs = useDefs(state.module);
+  const bundles = useMethod<BundleRow[]>(state.module, "bundles", {}, digest);
+  const bundle = bundleOf(bundles.value, flow);
+  const gates = commandGates(info.value);
+  const catalog = useMethod<Catalog>(state.module, "catalog", gates.length ? {} : null);
   return (
     <section className="hx-flow-section" data-testid="flow-detail" data-flow={flow} data-digest={digest}>
       <div className="hx-flow-head">
@@ -364,6 +400,11 @@ export function FlowDetail({ state, tabs, flow, summary, station }: TabProps & {
         {state.registry ? <StartActions registry={state.registry} draft={() => ({ flow })} disabled={summary?.valid === false} testid="flow-action" /> : null}
       </div>
       {def?.description ? <p className="hx-flow-desc">{def.description}</p> : null}
+      {gates.length ? (
+        <div className="hx-flow-task-note hx-flow-faint" data-testid="flow-command-gates" data-off={catalog.value?.command_gates === false ? "true" : undefined}>
+          {t(catalog.value?.command_gates === false ? "flowui.trust.commandGatesOff" : "flowui.trust.commandGates", { list: gates.join(", ") })}
+        </div>
+      ) : null}
       {dry.error ? <div className="hx-flow-error">{dry.error}</div> : null}
       {starting ? (
         <StartForm
@@ -436,6 +477,12 @@ export function FlowDetail({ state, tabs, flow, summary, station }: TabProps & {
       ) : null}
       <div className="hx-flow-section-head">{t("flowui.detail.parts")}</div>
       <FlowParts module={state.module} info={info.value ?? null} flow={flow} />
+      {bundle ? (
+        <>
+          <div className="hx-flow-section-head">{t("flowui.bundle.title")}</div>
+          <BundleDetail module={state.module} row={bundle} />
+        </>
+      ) : null}
       {info.value?.yaml ? (
         <details className="hx-flow-details" data-testid="flow-yaml">
           <summary>{t("flowui.flows.yaml")}</summary>
@@ -482,6 +529,8 @@ interface Row {
   elapsed: number | null;
   tokens: number;
   dry: boolean;
+  /** The run a child run serves. */
+  parent: string | null;
 }
 
 type RunSort = "start" | "duration" | "tokens";
@@ -499,7 +548,7 @@ export function RunsTab({ state, onPick }: ListProps) {
   const live = runs.some((r) => phaseOf(r).state !== "finished" && phaseOf(r).state !== "cancelled");
   const now = useNow(live);
 
-  const rows = useMemo<Row[]>(() => {
+  const rows = useMemo<{ row: Row; depth: number }[]>(() => {
     const all: Row[] = [
       ...runs.map((r) => ({
         id: r.id,
@@ -510,6 +559,7 @@ export function RunsTab({ state, onPick }: ListProps) {
         elapsed: runElapsed(r, now),
         tokens: tokensOf(r.usage),
         dry: !!r.dry || isDryRun(r.id),
+        parent: r.parent ?? null,
       })),
       ...dry.map((d) => ({
         id: d.id,
@@ -520,6 +570,7 @@ export function RunsTab({ state, onPick }: ListProps) {
         elapsed: runElapsed(d, now),
         tokens: 0,
         dry: true,
+        parent: null,
       })),
     ];
     const by: Record<RunSort, (a: Row, b: Row) => number> = {
@@ -527,11 +578,13 @@ export function RunsTab({ state, onPick }: ListProps) {
       duration: (a, b) => (b.elapsed ?? 0) - (a.elapsed ?? 0),
       tokens: (a, b) => b.tokens - a.tokens,
     };
-    return all
+    const shown = all
       .filter((r) => !byState || r.phase.state === byState)
       .filter((r) => !byFlow || r.flow === byFlow)
       .filter((r) => !kind || (kind === "dry") === r.dry)
       .sort((a, b) => by[sort](a, b) || b.id.localeCompare(a.id));
+    // A child run under the run it serves, when both are shown.
+    return nestRuns(shown, (r) => r.id, (r) => r.parent);
   }, [runs, dry, byState, byFlow, kind, sort, now]);
   const flows = [...new Set([...defs.list.map((d) => d.name), ...runs.map((r) => r.flow), ...dry.map((d) => d.flow)])];
 
@@ -569,7 +622,7 @@ export function RunsTab({ state, onPick }: ListProps) {
         </div>
         {rows.length === 0 ? <p className="hx-flow-hint">{t(runs.length || dry.length ? "flowui.list.noMatch" : "flowui.list.noRuns")}</p> : null}
         <ul className="hx-flow-rows" data-testid="flow-run-list">
-          {rows.map((r) => (
+          {rows.map(({ row: r, depth }) => (
             <li key={r.id}>
               <button
                 type="button"
@@ -577,10 +630,17 @@ export function RunsTab({ state, onPick }: ListProps) {
                 data-testid={`flow-run-${r.id}`}
                 data-phase={r.phase.state}
                 data-dry={r.dry ? "true" : undefined}
+                data-depth={depth || undefined}
+                data-parent={r.parent ?? undefined}
                 aria-current={sel.run === r.id ? "true" : undefined}
                 onClick={() => (onPick ? onPick(r.id, r.flow) : state.showRun(sel.run === r.id ? null : r.id, r.flow))}
               >
                 <span className="hx-flow-row-title">
+                  {r.parent ? (
+                    <span className="hx-flow-child-mark" aria-label={t("flowui.runs.childOf", { run: r.parent })}>
+                      ↳
+                    </span>
+                  ) : null}
                   <PhaseBadge phase={r.phase} />
                   {r.title}
                   {r.dry ? <span className="hx-flow-badge">{t("flowui.dry.badge")}</span> : null}
@@ -605,6 +665,7 @@ export function RunsTab({ state, onPick }: ListProps) {
 export function RunDetail({ state, run, station }: { state: FlowSpaceState; run: string; station: string | null }) {
   const t = useT();
   const view = useRunView(state.module, run);
+  const history = useRunHistory(state.module, run, view?.record.rev);
   // A run just started has its main session a moment later: the middle goes to it then.
   const main = view?.record.session_keys?.[MAIN_SESSION_KEY]?.id ?? null;
   useEffect(() => {
@@ -614,11 +675,13 @@ export function RunDetail({ state, run, station }: { state: FlowSpaceState; run:
   const def = defOf(view);
   return (
     <section className="hx-flow-section" data-testid="flow-run-detail" data-run={view.record.id}>
-      <RunHead view={view} module={state.module} />
+      <RunHead view={view} module={state.module} onRun={(id, flow) => state.showRun(id, flow)} />
       {isDryRun(run) ? <DryControls module={state.module} run={run} status={view.record.status} /> : null}
-      {def ? <FlowGraph def={def} view={view} selected={station} onSelect={(s) => state.pick(station === s ? null : s)} /> : null}
+      {def ? <FlowGraph def={def} view={view} selected={station} onSelect={(s) => state.pick(station === s ? null : s)} history={history} /> : null}
       {def && station ? <StationPanel key={`${run}/${station}`} station={station} def={def} view={view} module={state.module} initialTab="run" /> : null}
       {isDryRun(run) ? null : <RunSessionsList module={state.module} run={run} rev={view.record.rev} />}
+      <RunCommands view={view} module={state.module} />
+      <RunExecs history={history} />
     </section>
   );
 }

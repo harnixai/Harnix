@@ -30,7 +30,7 @@ pub(crate) fn task_work(
 ) -> WorkItem {
     let (guarded, submit_scenes, main_scene) = (&eng.guarded, &eng.submit_scenes, eng.main_scene.as_deref());
     let workspace = eng.workspace_for(rec);
-    let ctx = context_in(rec, item.as_ref(), Some(tid), workspace.as_ref().and_then(|p| p.to_str()));
+    let ctx = eng.context_for(rec, item.as_ref(), Some(tid));
     // A sub-agent the host starts is no turn of the main session: it takes no session's lock.
     let host_agent = eng.host_agents && matches!(spec.executor, Executor::Agent { .. });
     let session_key = match &spec.executor {
@@ -51,7 +51,7 @@ pub(crate) fn task_work(
         .as_ref()
         .and_then(|k| rec.session_keys.get(k).map(|b| b.id.clone()));
     let st = rec.def.station(sid);
-    // What the task works under, fixed now (xops-04 §3).
+    // What the task works under, fixed now.
     let permissions: Vec<super::parts::Granted> = match (&spec.executor, st) {
         (Executor::Session { .. } | Executor::Agent { .. }, Some(st)) => {
             super::parts::permissions_of(&rec.def, st, &rec.parts.policies)
@@ -64,12 +64,18 @@ pub(crate) fn task_work(
         }
         _ => vec![],
     };
+    let writes = match (&spec.executor, st) {
+        (Executor::Session { .. } | Executor::Agent { .. }, Some(st)) if !st.writes.is_empty() => {
+            Some(super::parts::resolve_writes(&st.writes, &ctx, rec.output_dir.as_deref()))
+        }
+        _ => None,
+    };
     let (placement, delivery, scene) = match &spec.executor {
         // Started under the main session, on its scene; it hands in by structured output, the
         // station's contract held by the engine.
         Executor::Agent { model, provider, .. } if host_agent => {
             let (_, scene) = main_placement(rec, main_scene, &ctx);
-            let placement = Placement { model: model.clone(), provider: provider.clone(), ..Default::default() };
+            let placement = Placement { model: named(model, &ctx), provider: named(provider, &ctx), ..Default::default() };
             (Some(placement), Some(Delivery::StructuredOutput), scene)
         }
         e if e.in_main() => {
@@ -88,8 +94,8 @@ pub(crate) fn task_work(
             ..
         } => (
             Some(Placement {
-                model: model.clone(),
-                provider: provider.clone(),
+                model: named(model, &ctx),
+                provider: named(provider, &ctx),
                 effort: effort.clone(),
                 instance: instance.clone(),
                 template: template.clone(),
@@ -105,6 +111,18 @@ pub(crate) fn task_work(
         ),
         _ => (None, None, None),
     };
+    let commands: Vec<String> = rec.parts.commands.keys().cloned().collect();
+    // A sub-agent's model, provider and type as the task is told them: what the run's settings
+    // name.
+    let executor = match &spec.executor {
+        Executor::Agent { agent_type, model, provider, description } => Executor::Agent {
+            agent_type: named(agent_type, &ctx),
+            model: named(model, &ctx),
+            provider: named(provider, &ctx),
+            description: description.clone(),
+        },
+        e => e.clone(),
+    };
     let protocol = match (&spec.executor, st) {
         (Executor::Session { .. } | Executor::Agent { .. }, Some(st)) => Some(protocol::render(&protocol::TaskContext {
             def: &rec.def,
@@ -116,12 +134,16 @@ pub(crate) fn task_work(
             item: item.as_ref(),
             guarded,
             permissions: &permissions,
+            writes: writes.as_ref(),
             gates: &rec.parts.gates,
             delivery: delivery.unwrap_or(Delivery::StructuredOutput),
-            executor: Some(&spec.executor),
+            executor: Some(&executor),
             guard: rec.def.guard,
             root: workspace.as_ref().and_then(|p| p.to_str()),
             output_dir: rec.output_dir.as_deref(),
+            data_dir: rec.data_dir.as_deref(),
+            commands: &commands,
+            reworked: rec.stations.get(sid).and_then(|s| s.reworked.as_ref()),
         })),
         _ => None,
     };
@@ -135,6 +157,21 @@ pub(crate) fn task_work(
             .collect(),
         _ => vec![],
     };
+    // A command step's arguments are handed out as they read for this task.
+    let executor = match &spec.executor {
+        Executor::Command { command, args } => Executor::Command {
+            command: command.clone(),
+            args: args
+                .iter()
+                .map(|a| match resolve_str(a, &ctx) {
+                    Value::String(s) => s,
+                    Value::Null => String::new(),
+                    v => v.to_string(),
+                })
+                .collect(),
+        },
+        e => e.clone(),
+    };
     WorkItem::Task {
         run: rec.id.clone(),
         station: sid.to_string(),
@@ -142,11 +179,12 @@ pub(crate) fn task_work(
         task: tid.to_string(),
         token,
         attempt,
-        executor: spec.executor.clone(),
+        executor,
         skill: spec.skill.clone(),
         skill_digest: digest,
         rules,
         permissions,
+        writes,
         item,
         output_schema: st.and_then(|s| s.output.clone()),
         protocol,
@@ -159,6 +197,54 @@ pub(crate) fn task_work(
 }
 
 /// Template parameters, their references resolved against `ctx`.
+/// A model, provider or agent type as written, or what its `${settings.<path>}` names: nothing
+/// there (or not a word) leaves it unset, the host's default — a line of the governance file left
+/// out is the instance's model, not an error at dispatch.
+pub(crate) fn named(v: &Option<String>, ctx: &Value) -> Option<String> {
+    let v = v.as_deref()?;
+    if !v.contains("${") {
+        return Some(v.to_string());
+    }
+    match resolve_str(v, ctx) {
+        Value::String(s) if !s.trim().is_empty() => Some(s),
+        _ => None,
+    }
+}
+
+/// What a task's failure reads better with: the bundle's setting that chose a model or provider the
+/// failure names (`${settings.lines.build.model}` → `gpt-x`). A model the application does not have
+/// fails at its provider, a provider it does not have when the session opens; either way the
+/// setting is where a person changes it. The task's own executor and the flow's `main` are looked
+/// at; nothing when none of theirs came from a setting the error names.
+#[cfg(feature = "runner")]
+pub(crate) fn settings_hint(rec: &RunRecord, station: &str, task: &str, error: &str) -> Option<String> {
+    let mut raw: Vec<(&str, Option<String>)> = vec![];
+    if let Some(spec) = rec.def.station(station).and_then(|s| s.task_spec(task)) {
+        if let Executor::Session { model, provider, .. } | Executor::Agent { model, provider, .. } = spec.executor {
+            raw.push(("model", model));
+            raw.push(("provider", provider));
+        }
+    }
+    let main = rec.def.main.clone().unwrap_or_default();
+    raw.push(("model", main.model));
+    raw.push(("provider", main.provider));
+    let ctx = context_in(rec, None, Some(task), None);
+    let mut said: Vec<String> = vec![];
+    for (what, r) in raw {
+        let Some(path) = r.as_deref().and_then(|r| r.trim().strip_prefix("${settings.")).and_then(|p| p.strip_suffix('}')) else {
+            continue;
+        };
+        let Some(value) = named(&r, &ctx).filter(|v| v.chars().count() > 1 && error.contains(v.as_str())) else {
+            continue;
+        };
+        let line = format!("the {what} `{value}` is the bundle's setting {path}");
+        if !said.contains(&line) {
+            said.push(line);
+        }
+    }
+    (!said.is_empty()).then(|| format!("{}: check that this application has it configured, or change the setting", said.join("; ")))
+}
+
 fn resolve_params(params: &BTreeMap<String, String>, ctx: &Value) -> BTreeMap<String, String> {
     params
         .iter()
@@ -189,8 +275,8 @@ pub(crate) fn main_placement(
     let m = rec.def.main.clone().unwrap_or_default();
     (
         Placement {
-            model: m.model,
-            provider: m.provider,
+            model: named(&m.model, ctx),
+            provider: named(&m.provider, ctx),
             effort: m.effort,
             instance: m.instance,
             template: m.template,
@@ -216,8 +302,18 @@ pub(crate) fn dispatched_work_with(rec: &RunRecord, eng: &Engine, now: u64) -> V
         let Some(sdef) = rec.def.station(sid) else {
             continue;
         };
+        // Hand-ins waiting on their `task_exit` gates, items a script is working out.
+        out.extend(super::handin::pending_work(rec, sid, st));
+        out.extend(super::items::pending_work(rec, sid, st));
+        // Children in worktrees of their own still to be forked, or over and to be merged back.
+        out.extend(super::fork::pending_work(rec, sid, st));
         if matches!(st.status, StationStatus::Working | StationStatus::Unmet) {
-            for c in &st.checks {
+            // A check a `when` holds back asked for nothing: there is nothing to hand out again.
+            for c in st.checks.iter().filter(|c| !c.held_by_when()) {
+                if let Some(w) = super::confirm::pending(rec, sid, st, c) {
+                    out.push(w);
+                    continue;
+                }
                 let gate = c.cond.and_then(|i| sdef.exit.get(i));
                 if let (Some(ExitCond::Gate { gate, .. }), CheckStatus::Wait, true) =
                     (gate, c.status, c.round == st.round)
@@ -231,6 +327,18 @@ pub(crate) fn dispatched_work_with(rec: &RunRecord, eng: &Engine, now: u64) -> V
                         round: st.round,
                         gate: gate.clone(),
                     });
+                }
+            }
+        }
+        if st.status == StationStatus::Working {
+            for c in st.checks.iter().filter(|c| !c.held_by_when()) {
+                let Some(i) = c.cond else { continue };
+                let mcp = matches!(
+                    sdef.exit.get(i),
+                    Some(ExitCond::Confirm { via: Some(crate::kernel::def::ConfirmVia::Mcp), .. })
+                );
+                if mcp && c.status == CheckStatus::Wait && c.round == st.round {
+                    out.push(WorkItem::Approval { run: rec.id.clone(), station: sid.clone(), round: st.round, cond: i });
                 }
             }
         }
@@ -248,6 +356,11 @@ pub(crate) fn dispatched_work_with(rec: &RunRecord, eng: &Engine, now: u64) -> V
                 continue;
             };
             if !spec.executor.is_push() {
+                continue;
+            }
+            // A program or command that handed in has nothing more to do while its hand-in is
+            // checked; running it again would only hand in twice. A session is still talked to.
+            if t.checking() && matches!(spec.executor, Executor::Program { .. } | Executor::Command { .. }) {
                 continue;
             }
             let digest = spec

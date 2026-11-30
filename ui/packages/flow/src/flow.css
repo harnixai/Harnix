@@ -415,6 +415,28 @@
   list-style: none;
 }
 
+/* A bundle's heading over its flows in the flows tab. */
+.hx-flow-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 2px;
+}
+
+.hx-flow-group-head:first-child {
+  padding-top: 2px;
+}
+
+/* A bundle's suggested job: its name, when it runs, and what can be done with it, on one line. */
+.hx-flow-job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
 .hx-flow-row {
   display: flex;
   flex-direction: column;
@@ -517,7 +539,7 @@
   font-weight: 600;
 }
 
-/* ── the first row of a tab: add · filter, sort (xops-03 §6) ─────────── */
+/* ── the first row of a tab: add · filter, sort ───────────────────────── */
 
 .hx-flow-toolbar {
   display: flex;
@@ -961,3 +983,44 @@
   align-items: center;
   gap: 6px;
 }
+
+/* ── what a run record carries: verdicts, votes, warnings, processes ── */
+
+/* A gate's `error`: it reached no verdict — neither a failure (red) nor a wait. */
+.hx-flow-tone-alert:not(.hx-flow-node) { color: var(--state-warn-label); }
+.hx-flow-pill.hx-flow-tone-alert,
+.hx-flow-chip.hx-flow-tone-alert { background: var(--hx-warn-soft); border: 1px dashed var(--hx-danger); }
+.hx-flow-pill.hx-flow-tone-alert { margin-left: 6px; }
+.hx-flow-node .hx-flow-box.hx-flow-box-alert { stroke: var(--hx-danger); stroke-dasharray: 5 3; }
+
+.hx-flow-back-count { font-size: 10.5px; font-weight: 600; fill: var(--hx-warn); }
+
+.hx-flow-finding-counts { margin-left: 6px; }
+.hx-flow-finding-counts .hx-flow-chip { margin: 0 4px 0 0; font-family: var(--font-sans); font-size: 11px; }
+.hx-flow-task-gates .hx-flow-finding-counts .hx-flow-chip { border: 0; padding: 0 2px; }
+.hx-flow-finding-place { font-size: 11.5px; overflow-wrap: anywhere; }
+.hx-flow-finding-message { overflow-wrap: anywhere; }
+.hx-flow-findings td:first-child { white-space: nowrap; }
+
+.hx-flow-check > summary { list-style-position: outside; }
+.hx-flow-verdict { margin: 4px 0 6px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.hx-flow-kv { display: contents; }
+.hx-flow-when { margin-left: 6px; font-size: 12px; }
+.hx-flow-rules { margin: 2px 0 0 14px; font-size: 12px; }
+.hx-flow-task-exit { margin: 4px 0; font-size: 12.5px; }
+
+.hx-flow-run-notes,
+.hx-flow-run-warnings,
+.hx-flow-run-proposals { margin: 4px 0; font-size: 12.5px; display: flex; flex-direction: column; gap: 2px; }
+.hx-flow-run-notes .hx-flow-id + .hx-flow-id { margin-left: 6px; }
+.hx-flow-run-proposal { padding: 4px 8px; border: 1px solid var(--border-l2); border-radius: var(--radius-sm); }
+.hx-flow-run-proposal .hx-flow-actions { align-items: center; }
+
+/* A child run under the run it serves. */
+.hx-flow-child-mark { margin-right: 4px; color: var(--label-tertiary); }
+.hx-flow-row[data-depth="1"] { padding-left: 20px; }
+.hx-flow-row[data-depth="2"] { padding-left: 32px; }
+.hx-flow-row[data-depth="3"] { padding-left: 44px; }
+
+.hx-flow-execs td { overflow-wrap: anywhere; }
+.hx-flow-exec-argv { font-size: 11.5px; }

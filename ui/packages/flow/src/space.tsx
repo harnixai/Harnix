@@ -1,17 +1,17 @@
 /**
- * `registerFlowSpace()`: the flow module's components put together as one space (xops-02 §7), the
+ * `registerFlowSpace()`: the flow module's components put together as one space, the
  * place flows are managed — listed at the bottom of the left column, as it is about the
  * application's toolchain and not one of its surfaces. The shell registers it itself when the
  * backend has the flow module; an application that builds its own shell may call it too.
  *
  *   left    the flows, the selected one's runs and its own conversation, the general
  *           conversation; the way back while a task was entered from elsewhere    (`FlowSidebar`)
- *   centre  the conversation of what is selected (xops-03 §6): a flow's own (`flow-author`, whose
+ *   centre  the conversation of what is selected: a flow's own (`flow-author`, whose
  *           tools write and run it), a run's main session, or the general one; the line over the
  *           composer names its flow                                          (`composerNotice`)
  *   right   flows · runs · reference: the lists, filtered and sorted, never edited here  (`tabs`)
  *   beside  the selected flow's or run's details, between the centre and the right column
- *           (`secondary`, xops-04 §7); closing it keeps the selection and only hides the panel
+ *           (`secondary`); closing it keeps the selection and only hides the panel
  *
  * An empty conversation says what it is for (`emptyConversation`).
  *

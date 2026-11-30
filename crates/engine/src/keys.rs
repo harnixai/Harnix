@@ -133,13 +133,61 @@ fn write_file(path: &Path, keys: &BTreeMap<String, String>) -> Result<(), String
 /// The login keychain, through `security`: no library linked, and the item's access list is the
 /// tool's, so neither this binary's signature nor its path decides who reads it.
 mod keychain {
-    use std::process::Command;
+    use std::io::Read;
+    use std::path::Path;
+    use std::process::{Command, Output, Stdio};
+    use std::time::{Duration, Instant};
 
     /// `security`'s exit status when there is no such item.
     const NOT_FOUND: i32 = 44;
 
-    fn run(args: &[&str]) -> Result<std::process::Output, String> {
-        Command::new("/usr/bin/security").args(args).output().map_err(|e| format!("the keychain: {e}"))
+    /// How long `security` may take. With no login keychain it waits for ever; a locked one asks
+    /// the person to unlock it, which takes a moment, not minutes.
+    const WAIT: Duration = Duration::from_secs(30);
+
+    fn run(args: &[&str]) -> Result<Output, String> {
+        run_bounded(Path::new("/usr/bin/security"), args, WAIT)
+    }
+
+    /// `program` with `args`, its standard input closed, given `wait` to finish: past that it is
+    /// killed and the answer is why.
+    pub(super) fn run_bounded(program: &Path, args: &[&str], wait: Duration) -> Result<Output, String> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("the keychain: {e}"))?;
+        // Drained as it writes, so a long answer cannot keep it from finishing.
+        let drain = |pipe: Option<Box<dyn Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        };
+        let stdout = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+        let stderr = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+        let deadline = Instant::now() + wait;
+        let status = loop {
+            match child.try_wait().map_err(|e| format!("the keychain: {e}"))? {
+                Some(status) => break status,
+                None if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "the keychain: `{}` gave no answer in {} s — is there a login keychain, and is it unlocked?",
+                        program.display(),
+                        wait.as_secs_f32()
+                    ));
+                }
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
     }
 
     pub(super) fn get(service: &str, account: &str) -> Result<Option<String>, String> {
@@ -204,5 +252,21 @@ mod tests {
             assert_eq!(KeyPlace::from_arg(&place.to_arg()).unwrap(), place);
         }
         assert!(KeyPlace::from_arg("vault:x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_keychain_tool_that_does_not_answer_is_stopped_and_says_so() {
+        use std::path::Path;
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let err = keychain::run_bounded(Path::new("/bin/sleep"), &["30"], Duration::from_millis(200)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(err.contains("gave no answer in 0.2 s") && err.contains("login keychain"), "{err}");
+
+        let out = keychain::run_bounded(Path::new("/bin/echo"), &["sk-1"], Duration::from_secs(5)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"sk-1\n");
     }
 }

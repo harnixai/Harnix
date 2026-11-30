@@ -5,9 +5,9 @@
 
 import { describe, expect, it } from "vitest";
 
-import { backEdgePath, countCrossings, edgePath, forwardEdges, layersOf, layoutFlow, needsOf, type LayoutStation } from "../src/layout";
+import { backEdgeApex, backEdgePath, countCrossings, edgePath, forwardEdges, layersOf, layoutFlow, needsOf, type LayoutStation } from "../src/layout";
 
-/** The issue's demo flow (xops-01 §3), as far as layout reads it. */
+/** The demo review flow, as far as layout reads it. */
 const DEMO: LayoutStation[] = [
   { id: "collect" },
   { id: "analyze" },
@@ -128,5 +128,19 @@ describe("geometry", () => {
     }
     expect(backEdgePath(l, { from: "review", to: "review", kind: "rework" })).toMatch(/^M/);
     expect(edgePath(l, { from: "ghost", to: "review" })).toBe("");
+  });
+
+  it("a back edge's apex is over both its ends, between them: where its count is written", () => {
+    const l = layoutFlow(DEMO);
+    for (const e of l.back) {
+      const at = backEdgeApex(l, e)!;
+      const a = l.byId[e.from]!;
+      const b = l.byId[e.to]!;
+      expect(at.y).toBeLessThan(Math.min(a.y, b.y));
+      expect(at.y).toBeGreaterThanOrEqual(0);
+      expect(at.x).toBeGreaterThanOrEqual(Math.min(a.x, b.x));
+      expect(at.x).toBeLessThanOrEqual(Math.max(a.x + a.width, b.x + b.width));
+    }
+    expect(backEdgeApex(l, { from: "ghost", to: "review", kind: "rework" })).toBeNull();
   });
 });

@@ -28,7 +28,13 @@ pub(crate) fn dispatcher() -> Actor {
 
 fn run_of(w: &WorkItem) -> Option<&str> {
     match w {
-        WorkItem::Task { run, .. } | WorkItem::Gate { run, .. } => Some(run),
+        WorkItem::Task { run, .. }
+        | WorkItem::Gate { run, .. }
+        | WorkItem::Approval { run, .. }
+        | WorkItem::TaskGate { run, .. }
+        | WorkItem::Items { run, .. }
+        | WorkItem::Fork { run, .. }
+        | WorkItem::Join { run, .. } => Some(run),
         WorkItem::CloseSession { .. } => None,
     }
 }
@@ -83,6 +89,12 @@ pub(crate) async fn settle(rn: &Arc<Runner>, run: &str, what: &str, r: crate::Re
         Ok(o) => {
             apply(rn, Some(run), o).await;
             true
+        }
+        // Out of retries against concurrent commits: what it would have written is lost, which the
+        // other refusals (a claim taken back, a run over) are not.
+        Err(e @ crate::FlowError::Conflict(_)) => {
+            tracing::warn!(run, what, error = %e, "not applied: lost to concurrent commits");
+            false
         }
         Err(e) => {
             tracing::debug!(run, what, error = %e, "not applied");
@@ -163,6 +175,7 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
                 skill_digest,
                 rules,
                 permissions,
+                writes,
                 item,
                 protocol,
                 session_key,
@@ -183,6 +196,12 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
                 Executor::Program { step } => program_task(&rn, &key, &token, &step, item.as_ref()).await,
                 // No session key: the host starts its sub-agent (`Engine::with_host_agents`).
                 Executor::Agent { agent_type, description, .. } if session_key.is_none() => {
+                    // A write scope no reference could be expanded for is a failed task, not an open door.
+                    if let Some(e) = writes.as_ref().and_then(|w| w.error.clone()) {
+                        fail(&rn, &key, &token, &e).await;
+                        rn.state.end(&key, &token);
+                        return;
+                    }
                     let job = AgentJob {
                         key: key.clone(),
                         token: token.clone(),
@@ -190,6 +209,7 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
                         skill_digest,
                         rules,
                         permissions,
+                        writes,
                         protocol: protocol.unwrap_or_default(),
                         output_schema,
                         placement: placement.unwrap_or_default(),
@@ -199,7 +219,16 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
                     };
                     super::agent::agent_task(&rn, job).await
                 }
+                Executor::Command { command, args } => {
+                    super::steps::command_task(&rn, &key, &token, &command, &args, item.as_ref()).await
+                }
                 Executor::Session { .. } | Executor::Agent { .. } => {
+                    // A write scope no reference could be expanded for is a failed task, not an open door.
+                    if let Some(e) = writes.as_ref().and_then(|w| w.error.clone()) {
+                        fail(&rn, &key, &token, &e).await;
+                        rn.state.end(&key, &token);
+                        return;
+                    }
                     let main = session_key.as_deref() == Some(MAIN_SESSION_KEY);
                     let scene = match (scene, executor) {
                         (Some(s), _) => s,
@@ -219,6 +248,7 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
                         skill_digest,
                         rules,
                         permissions,
+                        writes,
                         protocol: protocol.unwrap_or_default(),
                         session_key,
                         recording,
@@ -234,14 +264,30 @@ async fn run_work(rn: Arc<Runner>, w: WorkItem, resume: bool) {
             rn.state.end(&key, &token);
         }
         WorkItem::Gate { run, station, round, gate } => super::gate::run_gate(&rn, run, station, round, gate).await,
-        WorkItem::CloseSession { session } => {
-            rn.state.unbind_session(&session);
-            let host = rn.host();
-            let _ = host.interrupt(&session).await;
-            if let Err(e) = host.close(&session).await {
-                tracing::debug!(session, error = %e, "session not closed");
-            }
+        WorkItem::Approval { run, station, round, cond } => super::approvals::run_approval(&rn, run, station, round, cond).await,
+        WorkItem::TaskGate { run, station, round, task, seq, cond, gate } => {
+            super::steps::run_task_gate(&rn, run, station, round, task, seq, cond, gate).await
         }
+        WorkItem::Items { run, station, round, script } => super::steps::run_items(&rn, run, station, round, script).await,
+        WorkItem::Fork { run, station, task, token, .. } => super::fork::run_fork(&rn, run, station, task, token).await,
+        WorkItem::Join { run, station, task, child } => super::fork::run_join(&rn, run, station, task, child).await,
+        WorkItem::CloseSession { session } => close_session(&rn, &session).await,
+    }
+}
+
+/// Close a session whose work is over: stop its turn, and — a watched one — wait for that turn to
+/// settle and be counted first. Its run is over once its last task hands in, mid-turn; closed at
+/// once, the turn's settlement, which carries its tokens, never comes.
+async fn close_session(rn: &Arc<Runner>, session: &super::host::SessionId) {
+    rn.state.unbind_session(session);
+    let host = rn.host();
+    let _ = host.interrupt(session).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
+    while rn.state.is_turning(session) && tokio::time::Instant::now() < until && !rn.stopping() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if let Err(e) = host.close(session).await {
+        tracing::debug!(session, error = %e, "session not closed");
     }
 }
 
@@ -303,15 +349,29 @@ pub(crate) async fn fail(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &s
     fail_from(rn, key, token, error, &Correlation::default()).await;
 }
 
-/// [`fail`], for an attempt `from` failed (a turn, a sub-agent the host started).
+/// [`fail`], for an attempt `from` failed (a turn, a sub-agent).
 pub(crate) async fn fail_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
-    let r = rn.engine().fail_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
+    let error = with_settings_hint(rn, key, error).await;
+    let r = rn.engine().fail_from(&key.run, &key.station, &key.task, token, &error, dispatcher(), from).await;
     settle(rn, &key.run, "fail", r).await;
+}
+
+/// `error`, and which of the bundle's settings chose the model or provider it names, when one did.
+async fn with_settings_hint(rn: &Runner, key: &TaskKey, error: &str) -> String {
+    let hint = match rn.engine().record(&key.run).await {
+        Ok(rec) => crate::kernel::work::settings_hint(&rec, &key.station, &key.task, error),
+        Err(_) => None,
+    };
+    match hint {
+        Some(h) => format!("{error} ({h})"),
+        None => error.to_string(),
+    }
 }
 
 /// [`fail_from`] with no attempt after this one, whatever the station's retries say.
 pub(crate) async fn fail_for_good_from(rn: &Arc<Runner>, key: &TaskKey, token: &str, error: &str, from: &Correlation) {
-    let r = rn.engine().fail_for_good_from(&key.run, &key.station, &key.task, token, error, dispatcher(), from).await;
+    let error = with_settings_hint(rn, key, error).await;
+    let r = rn.engine().fail_for_good_from(&key.run, &key.station, &key.task, token, &error, dispatcher(), from).await;
     settle(rn, &key.run, "fail", r).await;
 }
 
@@ -344,6 +404,7 @@ mod tests {
             skill_digest: None,
             rules: vec![],
             permissions: vec![],
+            writes: None,
             item: None,
             output_schema: None,
             protocol: None,

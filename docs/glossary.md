@@ -229,16 +229,17 @@
 | 术语 | 代码 | 意思 |
 |---|---|---|
 | **流程库** | crate `harnix-flow`（`crates/flow`），`FLOW_API_VERSION` | 流程本身：定义、运行记录、内核、派工器、存储、流程包、试运行。不链 Harnix 也不链 Agix，别的宿主可以整个拷走；见它的嵌入指南 `crates/flow/docs/embed.zh-CN.md` |
-| **派工器** | runner，`harnix_flow::runner::Runner` | 流程库里把内核交出的工作项做掉的那一层：开会话、发消息、判权限询问、跑门禁、投钩子、开收 worktree。只经 `SessionHost` 认识会话；命令门禁的命令交给宿主的 `Commands`，钩子交给宿主的 `HookTransport`，库自己不跑命令、不出网 |
+| **派工器** | runner，`harnix_flow::runner::Runner` | 流程库里把内核交出的工作项做掉的那一层：开会话、发消息、判权限询问、跑门禁、投钩子、开收 worktree。只经 `SessionHost` 认识会话；要起的进程交给宿主的 `Exec`，外部审批交给 `Approvals`，钩子交给 `HookTransport`，库自己不起进程、不出网；包的脚本在库里的 QuickJS 跑 |
 | **宿主**（流程库的） | `SessionHost`；Harnix 的是 `HarnixSessionHost`（`harnix-ext-flow`） | 把会话交给派工器的那一方：开（同一个键再开是同一个会话）、看帧、发、打断、答权限。Harnix 的经中枢；测试与 `flowctl` 用按脚本答话的 `ScriptedHost`，每个宿主都要过一致性测试 `harnix_flow::conformance` |
-| **项目布局** | `ProjectLayout {dir, worktrees_root, branch_prefix, agent_dirs}` | 宿主告诉流程库它在项目里写到哪：项目数据目录的名字（Harnix `.harnix`，带品牌的应用 `.<product_id>`；库只用里面的 `flows/`、`runs/`）、worktree 的根（Harnix：流程扩展的数据目录下 `worktrees/`）、分支前缀（Harnix `harnix/flow`，带品牌的应用 `<产品名小写>/flow`）、数据目录里任务的会话能当作自己的写的子目录（Harnix：`state/scratchpad`、`state/memory`）。库里没有缺省 |
+| **项目布局** | `ProjectLayout {dir, worktrees_root, branch_prefix, agent_dirs, runs, artifacts, process_in_artifacts, commit_word}` | 宿主告诉流程库它在项目里写到哪：项目数据目录的名字（Harnix `.harnix`，带品牌的应用 `.<product_id>`；库只用里面的 `flows/` 和过程目录的 `runs/`）、制品目录（Harnix 缺省 `harnix/`）、运行的提交开头的词（Harnix `Harnix run`）、worktree 的根（Harnix：流程扩展的数据目录下 `worktrees/`）、分支前缀（Harnix `harnix/flow`，带品牌的应用 `<产品名小写>/flow`）、数据目录里任务的会话能当作自己的写的子目录（Harnix：`state/scratchpad`、`state/memory`）。库里没有缺省 |
 | **格式号** | `format`；`DEFINITION_FORMAT`、`RUN_FORMAT`，存储目录的 `FORMAT` 文件 | 定义与件、运行记录各自的格式，缺省 1；比库新的整份拒读，不读半份。没有 `FORMAT` 却有运行的存储目录也拒 |
 | **流程 space** | space `flow`（场景 `flow-author`），`registerFlowSpace` | 流程自己的 space，入口在左栏底部（`place: "bottom"`）：左栏是通用会话、流程与它们的运行，中区是选中项的对话，右栏是流程、运行、参考。见 [Harnix app](harnix-app.md) §11 |
 | **流程** | `FlowDef` | 站组成的有向无环图，一份 YAML，随流程包分发 |
 | **运行** | `RunRecord`，`run` | 一条流程的一次执行，处理一个对象（`subject`）。不叫「实例」：实例只指 Agix 实例 |
 | **项目任务** | `RunRecord.project_root`，`flow.start {project_root}` | 在一个项目里按指定流程执行的运行，界面上简称「**任务**」：带 `project_root`（已存在的绝对目录），`workspace` 是 `project`（缺省）或 `worktree`；`trigger` 记下是手动还是定时起的。从项目的「新任务」、项目里对话的 `/flow`、或定时起；主会话展示给发起它的 space，在项目 space 的中区打开。不带项目的运行在自己的 `scratch` 目录里干活。和流程里的**工作项**（`TaskRec`）、引擎的**后台任务**都不是一回事 |
 | **输出目录** | `output_dir`，`RunRecord.output_dir` | 一个运行的交付物放的地方，属于用户、不加 ignore：相对项目的路径模板（`${flow}`、`${date}`、`${seq}`、`${title}`、`${inputs.<k>}`），这次启动给的 > 流程写的 > 缺省 `flows/${flow}-${date}${seq}`；启动时解析、建好，必须落在项目（或 worktree）里。站的消息里告诉 Agent，skill、权限、门禁里写 `${output_dir}` |
-| **过程目录** | `<项目>/.harnix/runs/<运行>/` | 软件用的中间过程与状态：`task.json`、钉住的 `flow.yaml`、各站的输出与命令门禁的上下文和日志。`<项目>/.harnix/.gitignore` 把它挡在版本库外（`.harnix/` 与引擎共用，引擎的条目由引擎自己加）。只是投影，权威的是数据目录里的账本 |
+| **过程目录** | `<项目>/.harnix/runs/<运行>/` | 软件用的中间过程与状态：`task.json`、钉住的 `flow.yaml`、各站的输出与命令门禁的上下文和日志。被 ignore：`<项目>/.harnix/.gitignore` 里的 `runs/`（`.harnix/` 与引擎共用，引擎的条目由引擎自己加）。只是投影，权威的是数据目录里的账本。宿主可以把它放进运行在制品目录里自己的目录（`_run/`，`ProjectLayout::with_process_in_artifacts`），Harnix 不这样做 |
+| **制品目录** | `ProjectLayout::artifacts`，`FlowBuilder::artifacts_dir`；Harnix `<项目>/harnix/`（带品牌的应用 `<product_id>/`） | 项目里放流程包制品的目录，用户看得到、能提交：包的运行自己的目录 `runs/<运行>/`（被 ignore；包的运行在这里干活，它就是 `${output_dir}`），包的数据目录 `<包>/`（`${data_dir}`：基线、台账、归档 `archive/<名>/`）。不叫「输出目录」：输出目录是一个运行的交付物，制品目录装着包的运行与包的数据；第一个包的运行时才建，别的流程的运行不碰它 |
 | **站** | `Station` | 流程里的判定单位：出口条件、返工、确认、强制通过都按站算 |
 | **工作项** | `TaskRec`，`tasks` | 流程里一站的执行单位：一站 0..N 个，每个交一份结构化输出。界面与文档里说「工作项」，代码、协议、事件名（`task.asking`）里仍是 task |
 | **执行者** | `Executor` | 做一个工作项的那一方：`session`（会话）· `agent`（主会话下的子 Agent）· `program`（应用代码）· `external`（人或外部 Agent 来认领）· `subflow`（子运行） |
@@ -248,11 +249,13 @@
 | **token 预算** | 流程与站的 `token_budget` | 一个运行、一个工作项至多花的 token，内核按记下的用量软执行：工作项超了就失败、不再尝试，运行超了暂停一次。Harnix 另把站的预算作为任务会话的引擎预算（`SessionSpec::token_budget`）交出去 |
 | **运行状态** | `Phase` | 读者看到的：`running` · `waiting`（`reason`：approval / confirm / held / unmet / failed / external / children / work）· `pausing` · `paused` · `finished` · `cancelled`。由 `RunStatus` 与「此刻有没有活在手上」推出 |
 | **暂停** | `pause` / `resume`，`RunRecord.paused` | 手上的活跑完、照常记下，不进下一站、不派新工作项；恢复后接着走。状态仍是 `active` |
-| **用量** | `Usage` | 一个工作项各轮的 token 合计（`TaskRec.usage`；宿主起的子 Agent 结束时记一次它自己的）；主会话里不属于工作项的轮次记在运行的 `usage_other` |
+| **用量** | `Usage` | 一个工作项各轮的 token 合计（`TaskRec.usage`；宿主起的子 Agent 结束时记一次它自己的）；主会话里不属于工作项的轮次记在运行的 `usage_other`；`by_model` 按实际去的模型拆，被打断的那次调用也算 |
 | **流程会话** / **通用会话** | `flow.session {flow?}` | 每条流程一个 `flow-author` 对话，它的当前流程就是这条、改不了；里面的编写与运行操作直接执行，不审批；不属于哪条流程的是通用会话（新建流程、问帮助），在里面新建的流程把它认作自己的会话 |
 | **纯关卡** | — | 没有工作项的站，进站就判出口 |
 | **出口条件** | `ExitCond` | 出站要满足的结构化条件：`output` · `gate` · `confirm` · `children` |
-| **门禁** | `GateDef`，`gates/<名>.yaml` | 流程包里有名字的确定性检查，`{kind: gate, gate: <名>}` 引用它：`tool`（调应用的只读工具、对结果断言，判站时当场判）· `command`（在运行工作目录跑命令，退出码 0 为过；应用 `command_gates(true)` 才有；Harnix 经引擎在沙箱里跑；`timeout_seconds` 缺省 600、至多 600）· `host`（应用自己的检查 `Gates`，按名字）。运行建立时连同定义一起钉住 |
+| **门禁** | `GateDef`，`gates/<名>.yaml` | 流程包里有名字的确定性检查，`{kind: gate, gate: <名>}` 引用它：`check`（声明，库自己判：文件在且不空、JSON Schema、正则、某站的输出、读过的文件此后没改）· `script`（包的 `scripts/<名>.js`，只读，在库的 QuickJS 里跑；或 `function:` 应用或插件的函数）· `command`（在运行工作目录跑命令，或 `plan` 算出的几条；应用 `command_gates(true)`、项目受信才跑；Harnix 经引擎在沙箱里跑；`timeout_seconds` 缺省 600、库许至多 3600，Harnix 经引擎截到 1800）。`tool`（调应用的只读工具、对结果断言）、`host`（应用自己的检查 `Gates`）照读。运行建立时连同定义一起钉住；判出的是**门禁结论** |
+| **门禁结论** | `GateResult {verdict, summary, findings, evidence, metrics, facts}`，`GateVerdict` | `pass`（过）· `fail`（不过：这一站要改，`on_unmet` 打回，下一轮被告知 findings）· `error`（门禁没得出结论：站未达标，但不自动打回，要人看、重跑门禁）。**findings** 是逐条的发现（严重度、规则、`path:line`、内容；`warn` 级的是告警），**evidence** 是判时读过的文件与 hash，**metrics** 是数，**facts** 是给出口的 `when` 读的事实 |
+| **进程档位** | `ExecProfile`：`Read` · `Workspace {writable}` · `Host` | 库要起的进程能写什么，由调用方定：门禁、`plan`、自检、只读的命令是 `Read`（不写项目里的任何东西）；会写的命令与命令步骤是 `Workspace`（运行的目录、包的数据目录、站的 `writes`、门禁声明的 `writable`）。网络缺省关（门禁的 `network`、包的 `exec.network` 才开），环境只有点名的变量，减去拒绝表（`ENV_DENY`）。Harnix 经引擎的 `exec.run` 起，后端在 `Enforcement` 里说守住了什么 |
 | **规则** | `rules/<名>.md` | 有名字的散文：整个流程里应当怎样。流程级、站级 `rules` 引用，放进会话工作项的消息里（skill 之前），进站时固定摘要；**从不拦** |
 | **策略** | `PolicyDef`，`policies/<名>.yaml` | 有名字的一组权限，流程级、站级 `policies` 引用；运行建立时钉住 |
 | **权限** | `Permission`、`Granted` | 一条 `allow` / `ask` / `deny`：`tools`（名字或 `ns__*`）＋可选 `paths` / `commands` / `args` 范围、`message`。一个工作项的权限 = 流程级策略 → 流程级权限 → 站级策略 → 站级权限，派工时解析引用、定下来 |
@@ -260,9 +263,19 @@
 | **执行语义** | `guard`：`auto` · `strict` | 流程顶层的一项，定没有权限说话时怎么判。`auto`（缺省）不审批：受限工具在项目（或 worktree）里放行，项目之外的路径拒绝、理由给会话看，不卡住；带 `paths` 的 `allow` 能放开外面的地方。`strict`：受限工具拒绝，项目之外的路径转给人。两种下作者写的 `ask`、`confirm`、`hold` 都等人。没有项目的运行，「项目」是它自己的工作目录 |
 | **钩子** | `HookDef`，`hooks/<名>.yaml` | 把运行的事件告诉外面：`on`、`flows` 过滤，`kind: webhook`（现在只此一种）、`action` 是 URL、`secret_env` 可签名。**不写在流程里**，放进包里就生效；失败重试三次，从不卡住流程。经宿主的 transport 发出（Harnix：`HarnixWebhooks`，应用可用 `hook_transport` 换） |
 | **返工** | rework | 退回上游某站：它和它的全部下游过期、重来 |
-| **强制通过** | force | 有人在条件不满足时放行一站，带理由、留痕 |
+| **强制通过** | force | 有人在条件不满足时放行一站，带理由、留痕；只有人能做，受管的流程不能 |
+| **受管** | `governed`（`[x-harnix-flows]`、`RunRecord.governed`） | 插件声明管着的流程：项目里同名的盖不住、不能另存覆盖、运行不能强制通过 |
+| **建议** | `flow_propose`，`RunRecord.proposals` | 站的会话提出的回退（到某站）或取消，记在运行上，人采纳（`flow.proposal.accept`）或忽略（`flow.proposal.dismiss`） |
 | **租约** | lease | 认领一个工作项的期限与 token；过期可再认领，旧 token 交不进来 |
-| **流程包** | pack，`PartKind` | 流程定义 + 件（skill、规则、策略、门禁、钩子），由应用实现的 `Packs` 给 |
+| **流程包** | bundle，`<包>/bundle.yaml`；层是 `Packs`（`DirPacks`、`MemPacks`） | 一个自洽的目录：`bundle.yaml`（名字、版本、`requires`、流程的顺序、起法 `start`、步调 `pace`、设置、命令、进程的网络与环境、自检）、同一件事的几条流程（几条路径）和它们用的全部件、脚本、命令、骨架；流程名 `<包>/<流程>`。在流程的上下文里简称「**包**」。由应用实现的 `Packs` 分层给：内置、可写、插件、项目，同名的高层盖低层；不属于包的流程与件（`PartKind`：skill、规则、策略、门禁、钩子、脚本）照旧能用 |
+| **内置的包** | `harnix_flow::builtin`（feature `bundles`）：xforge、xreport | 流程库随带的包。Harnix app 开箱挂上：每次启动写到流程扩展数据目录的 `bundles/`，作最底下的一层，同名的可写层、插件、项目的包盖过它 |
+| **`${project_dir}`** | `bundle::PROJECT_DIR_REF`，`FLOW_PROJECT_DIR`，JS `flow.project.dir` | 包里写项目数据目录的名字（Harnix `.harnix`）：设置文件的路径、门禁的 `params`、skill 正文都用它，同一个包在哪个应用里都找得到项目的文件 |
+| **包的命令** | `commands/<名>.js`，`flow_command`，`flow.command` | 包里处理结构化数据（增量、台账、清单）的 JS，只写得了运行的目录与包的数据目录；站的会话用 `flow_command` 调，人在流程 space 里经 `flow.command` 调（记成用户）。`read_only` 列出只读的子命令 |
+| **分诊** | `start.triage`，`flow.start` 答的 `triage` | 只给包名启动、输入定不了走哪条流程时，照包指定的 skill 判；`flow.start` 那时什么都不起，答 skill 与候选流程，判过之后带 `reason` 再起。按输入选中的叫**选路**（`routed`），第一站没过之前换到包的另一条叫**换路**（`flow.switch`、`flow_switch`） |
+| **步进** | `pace: step` | 每一站进站都搁置，人一站一站放行；写在 `bundle.yaml`、流程或启动时。缺省 `auto` |
+| **换钉** | `Engine::repin`，`HARNIX_DEV_REPIN` | 开发用：把没结束的运行换钉成它的流程在流程包里现在的样子，留着设置与各站的记录。只经环境变量在启动时做，不给模型、没有方法 |
+| **一人审批** | `Engine::with_one_approver`，`FlowBuilder::one_approver`（Harnix 缺省开），`RunView.one_approver` | 一个人确认一次就过 `confirm` 出口、驳回一次就驳回，出口的 `min`、`distinct`、`reject`、`not`、`separate`、`who` 不计，`binds`、`timeout` 照算。Harnix 里做决定的人就是**用户**，记成 `Actor::person("user")` |
+| **外部审批** | `confirm` 出口的 `via: mcp`，`Approvals` | 在外部审批系统里建单、查单，由它的决定过出口；人在 Harnix 里投的票对它不算。多人审批走这里。Harnix 经引擎的 `mcp.callTool` 调 |
 | **协议层** | — | `flow` 扩展在站的 skill 正文前注入的一段：交什么、怎么交、受哪些权限与门禁，再接这一站的规则 |
 | **落点** | placement，`Placement` | 站的会话建在哪：space、实例或模板实例（`instance` / `template` + `params`），用哪个模型（`model` / `provider`）、多大推理强度（`effort`） |
 | **交付方式** | `Delivery` | 会话怎么交输出：结构化输出（`structured_output`，缺省：契约作为会话的 `output_schema`，模型调 `StructuredOutput`）或 `flow_submit`（`flow-*` 包装 scene） |
@@ -281,6 +294,9 @@
 - 「任务」只指项目任务；流程一站里的那一份活说「工作项」，外面认领的是「外部工作项」（`kind: external`）。
 - 「输出目录」属于用户、进版本库与否由用户定；「过程目录」是软件的，已 ignore。两者都在项目里，不要混用。
 - 流程的「来源」（`Origin`：`builtin`、`override`、`user`、`project`）和扩展的「信任」（`Trust::Origin`）是两回事；项目自带的流程等的「信任」是项目信任（引擎的 `project.status`），也不是扩展的信任。
+- 流程的上下文里「包」是**流程包**（`bundle.yaml`），不是扩展包（`.hxext`），也不是 Agix 插件包；插件可以带流程包。
+- 「输出目录」是一个运行的交付物，「制品目录」是项目里放所有运行与包的数据的目录；包的运行的输出目录就是它在制品目录里自己的目录。
+- 门禁的 `fail` 与 `error` 不混：`fail` 是判了、不过，会打回；`error` 是没判出来，不打回，等人。
 - 「试运行」是一条真的运行，只是活在沙箱里：运行号以 `dry-` 开头，不进 `runs`，最多留最近 20 条；不叫「模拟运行」。
   这个沙箱是流程自己的模拟环境，和扩展进程的操作系统沙箱无关。
 - 界面上，人还没答的权限询问（`ask`，运行的 `waiting: approval`）说「待批准」；站的 `hold`（进站后等人放行）说「等人放行」

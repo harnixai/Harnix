@@ -9,8 +9,7 @@
 //! questions in the runner's words.
 //!
 //! ```text
-//! host.rs      SessionHost and what goes over it: OpenSpec, Frame, TurnEnd, Decision, HostError;
-//!              Commands, which run a command gate's command
+//! host.rs      SessionHost and what goes over it: OpenSpec, Frame, TurnEnd, Decision, HostError
 //! state.rs     what the runner's tasks share: bindings, claims in hand, session locks, watches
 //! dispatch.rs  carrying out an Outcome: events, changes, hooks, and every work item handed on
 //! session.rs   a session task: opening (or finding) and binding its session, carrying the task
@@ -18,8 +17,10 @@
 //! agent.rs     a sub-agent task the host starts: slots, starting, waiting, correcting, stopping
 //! main.rs      the run's main session, watched: questions answered, usage counted, sub-agents noted
 //!              and the news of those the runner started handed to their tasks
-//! gate.rs      a gate's work item; `command` gates around the host's commands
-//! hooks.rs     webhooks: queues, retries, signatures; the host's transport delivers them
+//! gate.rs      a gate's work item; `command` gates
+//! exec.rs      starting a process for a project or a bundle: through the host's Exec, recorded
+//! doctor.rs    a bundle's self-check of a project, outside any run
+//! hooks.rs     webhooks: queues, retries, signatures; the transport a host may replace
 //! project.rs   a run's output directory and process directory in its project; starting a run
 //! worktree.rs  a run in a worktree of its project: made at start, merged, kept or discarded after
 //! delete.rs    deleting a run that is over, with what it left: sessions, directories, worktree
@@ -38,15 +39,31 @@ pub mod host;
 pub mod testing;
 
 mod agent;
+mod approvals;
+mod archive;
+mod checks;
+pub(crate) mod commands;
 mod delete;
 mod dispatch;
-mod gate;
+#[cfg(feature = "script")]
+mod doctor;
+pub(crate) mod exec;
+mod files;
+mod fork;
+pub(crate) mod gate;
 mod git;
 mod hooks;
 mod main;
+#[cfg(feature = "script")]
+mod plan;
 mod project;
+#[cfg(feature = "script")]
+pub(crate) mod script;
+#[cfg(feature = "script")]
+pub(crate) mod scriptenv;
 mod session;
 mod state;
+mod steps;
 mod tools;
 mod trust;
 mod turns;
@@ -70,8 +87,8 @@ use crate::kernel::run::{Actor, RunRecord, WorktreeEnd};
 use crate::packs::{MemPacks, ProjectPacks, ProjectTrust};
 
 pub use host::{
-    AgentError, AgentSpec, AgentStarted, AgentStatus, AgentTask, CommandResult, CommandRun, Commands,
-    Decision, Frame, HostError, Note, OpenSpec, Opened, SessionHost, SessionId, SessionInfo, ToolSpec, TurnEnd, Watch,
+    AgentError, AgentSpec, AgentStarted, AgentStatus, AgentTask, Decision, Frame, HostError, Note, OpenSpec, Opened,
+    SessionHost, SessionId, SessionInfo, ToolSpec, TurnEnd, Watch,
 };
 pub use agent::AGENTS_PER_RUN;
 pub use delete::{Deleted, DeletedRun, Item};
@@ -79,8 +96,13 @@ pub use hooks::{HookTransport, QUEUE_KEPT, TIMEOUT as HOOK_TIMEOUT};
 pub use state::{Binding, TaskKey};
 pub use testing::{AgentScript, ScriptedHost, Turn};
 pub use hooks::redact_url;
-pub use tools::{tool_specs, FlowTools, ToolReply, TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
-pub use trust::withheld;
+pub use commands::{split_command, ByKind, CommandBy, CommandCall, CommandReply};
+pub use exec::exec_record;
+#[cfg(feature = "script")]
+pub use doctor::{doctor, doctor_with, DoctorExec, DoctorFinding, DoctorLevel, DoctorReport, DOCTOR_TIMEOUT};
+pub use tools::{command_tool_spec, tool_specs, CallAt, FlowTools, ToolReply, TOOL_COMMAND, TOOL_PROPOSE, TOOL_STATE, TOOL_SUBMIT};
+pub use project::ignored_places;
+pub use trust::{route_start, withheld};
 pub use turns::{NUDGE, NUDGE_STRUCTURED};
 pub use worktree::{info as worktree_info, EndError};
 
@@ -88,6 +110,9 @@ pub use worktree::{info as worktree_info, EndError};
 /// them: the shell, the file editors, the notebook editor, the interpreters. What a flow task is
 /// refused unless a permission allows it, when the host names nothing else.
 pub const DEFAULT_GUARDED: &[&str] = &["Bash", "PowerShell", "REPL", "Write", "Edit", "NotebookEdit"];
+
+/// Why no process starts where the host gave the runner no [`crate::Exec`].
+pub(crate) const NO_EXEC: &str = "this host starts no processes: it gives the runner no exec service";
 
 /// The recording a session task's session replays, by its work item (hosts that replay).
 pub type RecordingFn = Arc<dyn Fn(&WorkItem) -> Option<String> + Send + Sync>;
@@ -114,11 +139,11 @@ pub struct RunnerConfig {
     pub project_profiles: BTreeSet<String>,
     /// The tools refused to a task unless a permission allows them ([`DEFAULT_GUARDED`]).
     pub guarded: Vec<String>,
-    /// Whether `command` gates may run: they run a command where the host's [`Commands`] run it.
+    /// Whether `command` gates may run: they run a command on this machine.
     pub command_gates: bool,
-    /// How a `command` gate's command runs; with none, a command gate fails (the library runs no
-    /// program itself).
-    pub commands: Option<Arc<dyn Commands>>,
+    /// Environment variables a command gate is never given, whatever its `env` says: the
+    /// application's secrets (a model provider's key). A name may end in `*`.
+    pub env_deny: Vec<String>,
     /// The lease the runner holds on the tasks it carries out (renewed while it works).
     pub lease_ms: u64,
     /// How often expired leases are looked for.
@@ -132,12 +157,19 @@ pub struct RunnerConfig {
     pub programs: Option<Arc<dyn Programs>>,
     /// The application's own checks `host` gates name.
     pub gates: Option<Arc<dyn Gates>>,
-    /// How webhooks go out: the host's, since the library sends nothing over the network. With
-    /// none, no hook is delivered (and each hook's status says so).
+    /// How `via: mcp` confirmations call their tools; without it they are errors.
+    pub approvals: Option<Arc<dyn crate::kernel::host::Approvals>>,
+    /// How webhooks go out: the library sends nothing over the network itself. Without one no
+    /// hook is delivered, and each hook's status says so.
     pub hook_transport: Option<Arc<dyn HookTransport>>,
     /// Whether projects are trusted, as last heard: shared with the packs the engine reads
     /// ([`CatalogPacks`]), so a project's own flows are read only while it is.
     pub trust: Arc<ProjectTrust>,
+    /// How processes are started for projects and bundles: command gates, a plan's runs,
+    /// `flow.exec`. Without one none starts — command gates and a plan's runs are errors,
+    /// `flow.exec` is not offered — whatever `command_gates` says. [`crate::PlainExec`] (feature
+    /// `plain-exec`) starts them as plain children.
+    pub exec: Option<Arc<dyn crate::kernel::host::Exec>>,
 }
 
 impl Default for RunnerConfig {
@@ -149,7 +181,7 @@ impl Default for RunnerConfig {
             project_profiles: BTreeSet::new(),
             guarded: DEFAULT_GUARDED.iter().map(|s| s.to_string()).collect(),
             command_gates: false,
-            commands: None,
+            env_deny: vec![],
             lease_ms: DEFAULT_LEASE_MS,
             tick_ms: 1000,
             hook_headers: "X-Flow".into(),
@@ -157,8 +189,10 @@ impl Default for RunnerConfig {
             main_recording: None,
             programs: None,
             gates: None,
+            approvals: None,
             hook_transport: None,
             trust: Arc::default(),
+            exec: None,
         }
     }
 }
@@ -191,6 +225,7 @@ pub struct Runner {
     tasks: TaskTracker,
     cancel: CancellationToken,
     tick: Mutex<Option<JoinHandle<()>>>,
+    exec: Option<Arc<dyn crate::kernel::host::Exec>>,
     /// How many sub-agents of one run the runner starts at once ([`Runner::set_agents_per_run`]).
     agents_per_run: std::sync::atomic::AtomicUsize,
 }
@@ -201,6 +236,7 @@ impl Runner {
         let (events, _) = broadcast::channel(EVENTS_KEPT);
         let (changes, _) = broadcast::channel(EVENTS_KEPT);
         let hooks = hooks::Hooks::new(cfg.hook_transport.clone());
+        let exec = cfg.exec.clone();
         let rn = Arc::new(Self {
             cfg,
             engine,
@@ -213,6 +249,7 @@ impl Runner {
             tasks: TaskTracker::new(),
             cancel: CancellationToken::new(),
             tick: Mutex::new(None),
+            exec,
             agents_per_run: std::sync::atomic::AtomicUsize::new(AGENTS_PER_RUN),
         });
         let _ = rn.tools.set(FlowTools::new(Arc::downgrade(&rn)));
@@ -280,11 +317,13 @@ impl Runner {
 
     /// Delete a run that is over, and every run under it (children first): refused while any of
     /// them is still going. Each is marked first, then what it left is taken away — its sessions
-    /// (`SessionHost::run_deleted`), its process directory, its own directory when it had no
-    /// project, its worktree and branch unless they hold work not merged into the project's
-    /// `HEAD` — and its record last. Output directories are kept. What could not be taken away
-    /// leaves the run marked, said in `failed`; deleting it again goes on from there. The host is
-    /// told the runs changed.
+    /// (`SessionHost::run_deleted`), its process directory, its own directory in the project's
+    /// directory of artifacts, its own directory when it had no project, its worktree and branch
+    /// unless they hold work not merged into the project's `HEAD` — and its record last. Output
+    /// directories are kept, but a run's own directory once the run is archived; archives are
+    /// never touched. Not while the bundle's data directory is being written. What could not be
+    /// taken away leaves the run marked, said in `failed`; deleting it again goes on from there.
+    /// The host is told the runs changed.
     pub async fn delete_run(self: &Arc<Self>, run: &str, by: Actor) -> crate::Result<Deleted> {
         delete::delete(self, run, by).await
     }
@@ -350,6 +389,28 @@ impl Runner {
         &self.cfg.trust
     }
 
+    /// How processes are started for projects and bundles ([`RunnerConfig::exec`]); `None`: none
+    /// is.
+    pub fn exec(&self) -> Option<&Arc<dyn crate::kernel::host::Exec>> {
+        self.exec.as_ref()
+    }
+
+    /// Why a project's (or a bundle's) process may not start for a run in `project` (`None`: no
+    /// project), or `None` when it may: command gates turned on, the project trusted. One rule
+    /// for every process a project or a bundle asks for.
+    pub(crate) fn exec_refused(&self, project: Option<&str>) -> Option<String> {
+        if self.exec.is_none() {
+            return Some(NO_EXEC.into());
+        }
+        if !self.cfg.command_gates {
+            return Some("commands are not turned on here (the host's switch for every command a project or a bundle runs)".into());
+        }
+        match project {
+            Some(r) if !self.cfg.trust.trusted(r) => Some("the project is not trusted: what it asks to run does not run".into()),
+            _ => None,
+        }
+    }
+
     /// The hooks of the pack with each one's last delivery.
     pub fn hook_status(&self) -> Vec<Value> {
         self.hooks.listing(&self.engine.packs().hooks())
@@ -403,7 +464,22 @@ impl Runner {
                 self.state.prune_bindings(run, |b| state::binding_current(&rec, b));
                 // A run being deleted has its process directory taken away, not written again.
                 if substantive && rec.deleting.is_none() {
-                    project::project_run(&self.engine, &rec);
+                    // Archiving writes into the bundle's data directory, as its commands do: one
+                    // at a time (`commands::data_lock`).
+                    let _held = match rec.data_dir.as_deref() {
+                        Some(d) if rec.def.bundle.is_some() => Some(commands::data_lock(std::path::Path::new(d)).lock_owned().await),
+                        _ => None,
+                    };
+                    // Marked while the lock was waited for: a deletion takes it away, not this.
+                    if _held.is_some() && !self.engine.record(run).await.is_ok_and(|r| r.deleting.is_none()) {
+                        continue;
+                    }
+                    if let Some(a) = project::project_run(&self.engine, &rec) {
+                        // Not applied: no one is told of it, and applying would judge the run again.
+                        if let Err(e) = self.engine.note_archive(run, a).await {
+                            tracing::warn!(run, error = %e, "the archive was made but the ledger not told");
+                        }
+                    }
                 }
             }
         }
@@ -486,8 +562,11 @@ impl CatalogPacks {
 }
 
 impl Packs for CatalogPacks {
-    fn set_plugins(&self, plugins: Vec<(String, std::path::PathBuf)>) {
+    fn set_plugins(&self, plugins: Vec<crate::PluginPack>) {
         self.inner().set_plugins(plugins);
+    }
+    fn bundle_file(&self, bundle: &str, rel: &str) -> Option<String> {
+        self.inner().bundle_file(bundle, rel)
     }
     fn flows(&self) -> Vec<String> {
         self.inner().flows()
@@ -538,6 +617,12 @@ impl Packs for CatalogPacks {
     }
     fn part_source(&self, kind: crate::PartKind, name: &str) -> Option<String> {
         self.inner().part_source(kind, name)
+    }
+    fn governed(&self, flow: &str) -> bool {
+        self.inner().governed(flow)
+    }
+    fn governed_part(&self, kind: crate::PartKind, name: &str) -> bool {
+        self.inner().governed_part(kind, name)
     }
     fn save_part(&self, kind: crate::PartKind, name: &str, text: &str) -> Result<String, String> {
         self.inner().save_part(kind, name, text)

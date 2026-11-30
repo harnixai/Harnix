@@ -58,6 +58,36 @@ pub const COMMANDS_LIST: &str = "commands.list";
 pub const CONFIG_GET_PROVIDER: &str = "config.getProvider";
 pub const PROJECT_STATUS: &str = "project.status";
 pub const PLUGIN_LIST: &str = "plugin.list";
+pub const PLUGIN_CALL: &str = "plugin.call";
+pub const MCP_CALL_TOOL: &str = "mcp.callTool";
+pub const EXEC_RUN: &str = "exec.run";
+
+/// What an engine says when the host may list and call its MCP servers' tools itself
+/// (`mcp.tools`, `mcp.callTool`, `mcp.cancel`): a build with its `mcp` module.
+pub const MCP_CALL: &str = "mcp_call";
+
+/// What an engine says (`daemon.ping`'s `capabilities`) when the host may run its own commands in
+/// its sandbox (`exec.run` / `exec.cancel`): only an engine in this process, on the connection it
+/// serves its embedder, and only when it was started so. Not required of a link — a spawned or
+/// attached daemon never has it — so whoever needs it reads it in the engine's identity.
+pub const HOST_EXEC: &str = "host_exec";
+
+/// The calls that carry their own time limit (`timeout_ms`), with the engine's default and the
+/// most it takes: a link waits for their reply as long as the call may run, and a little more.
+const OWN_TIMEOUTS: &[(&str, u64, u64)] = &[(EXEC_RUN, 60_000, 1_800_000), (PLUGIN_CALL, 120_000, 600_000), (MCP_CALL_TOOL, 120_000, 600_000)];
+
+/// What a call that times itself is given past its own limit: the reply's way back, and a call
+/// that is stopped at its limit finishing.
+const OWN_TIMEOUT_MARGIN: u64 = 30_000;
+
+/// How long a reply to `method` with `params` may take when the call carries its own time limit:
+/// its `timeout_ms` (the engine's default when it gives none, at most the engine's most) and a
+/// margin. `None` for a call that does not.
+pub(crate) fn own_deadline(method: &str, params: &Value) -> Option<std::time::Duration> {
+    let (_, default, most) = OWN_TIMEOUTS.iter().find(|(name, ..)| *name == method)?;
+    let asked = params.get("timeout_ms").and_then(Value::as_u64).unwrap_or(*default);
+    Some(std::time::Duration::from_millis(asked.min(*most) + OWN_TIMEOUT_MARGIN))
+}
 
 /// What a daemon must say it has (`daemon.ping`'s `capabilities`) for a link to take it: the
 /// tools and hooks a connection registers, a session's own `attended`, `skill_dirs` and settings
@@ -117,6 +147,9 @@ const TASK_UPDATED: &str = "task_updated";
 const COMPACT: &str = "compact";
 const STEP_START: &str = "step_start";
 const STEP_END: &str = "step_end";
+const MEMORY_EXTRACTED: &str = "memory_extracted";
+/// What a memory extraction is recorded as: the kind of its task's record.
+const MEMORY_TASK: &str = "memory";
 const PROVIDER_SWITCHED: &str = "provider_switched";
 const TURN_COMPLETE: &str = "turn_complete";
 /// A host rewound the session (daemon protocol §6.3): `seq` is how many messages it has now.
@@ -893,6 +926,17 @@ fn session_event(mut params: Value) -> Option<EngineEvent> {
             }
             None => SessionEventKind::Other,
         },
+        // Between two turns, more often than not: the frame names no turn, the event the one it
+        // followed.
+        MEMORY_EXTRACTED => {
+            let served = |k: &str| event.get("served").and_then(|s| s.get(k)).and_then(Value::as_str).map(str::to_string);
+            SessionEventKind::MemoryExtracted {
+                id: format!("{MEMORY_TASK}:{}", field("turn_id")),
+                ended: TaskEnd::new(MEMORY_TASK, field("outcome"))
+                    .usage(event.get("usage").cloned().unwrap_or(Value::Null), None)
+                    .served(served("provider"), served("model")),
+            }
+        }
         PROVIDER_SWITCHED => {
             let named = |k: &str| event.get(k).and_then(Value::as_str).map(str::to_string);
             SessionEventKind::ProviderSwitched { from: named("from"), to: named("to"), task: named("task") }
@@ -1340,11 +1384,21 @@ pub(crate) fn registered_hooks(tool_hooks: bool, gates: bool) -> Vec<harnix_engi
 
 /// A tool's answer, as the engine reads it. A tool that failed, ran: only a call that could not
 /// be made is an `error`, which also stops the calls running beside it. Structured content has
-/// nowhere to go and is left out: a value's text is in the content already.
+/// nowhere to go and is left out: a value's text is in the content already. An answer that ends
+/// the turn says so (`end_turn`), with what the turn's end says when there is something.
 pub(crate) fn tool_answer(session: &str, call_id: &str, out: Result<ToolOutput, ToolError>) -> Value {
     let mut answer = json!({"session_id": session, "call_id": call_id});
     let (key, value) = match out {
-        Ok(out) => ("result", json!({"content": out.content(), "is_error": out.is_error()})),
+        Ok(out) => {
+            let mut result = json!({"content": out.content(), "is_error": out.is_error()});
+            if out.ends_turn() {
+                result["end_turn"] = json!(true);
+                if let Some(message) = out.end_message() {
+                    result["end_message"] = json!(message);
+                }
+            }
+            ("result", result)
+        }
         Err(ToolError::Failed(m)) => ("result", json!({"content": m, "is_error": true})),
         Err(ToolError::Cancelled) => ("error", json!({"message": "cancelled"})),
         Err(ToolError::NotFound(m)) => ("error", json!({"message": m})),
@@ -1483,6 +1537,17 @@ mod tests {
             SessionEventKind::Compacted { tokens_before: Some(9000), tokens_after: Some(2000) }
         );
         assert_eq!(kind_of(json!({"kind": "assistant_message"})), SessionEventKind::Other);
+        let extracted = json!({"kind": "memory_extracted", "turn_id": "t7", "outcome": "saved", "saved": 2,
+            "usage": {"input_tokens": 900, "output_tokens": 40}, "served": {"provider": "p", "model": "m"}});
+        assert_eq!(
+            kind_of(extracted),
+            SessionEventKind::MemoryExtracted {
+                id: "memory:t7".into(),
+                ended: TaskEnd::new("memory", "saved")
+                    .usage(json!({"input_tokens": 900, "output_tokens": 40}), None)
+                    .served(Some("p".into()), Some("m".into())),
+            }
+        );
     }
 
     /// What a turn's record is made of, read off the frames that carry it.
@@ -1926,6 +1991,32 @@ mod tests {
         assert_eq!(answer(Err(ToolError::Failed("f".into())))["result"], json!({"content": "f", "is_error": true}));
         assert_eq!(answer(Err(ToolError::Cancelled))["error"], json!({"message": "cancelled"}));
         assert_eq!(answer(Err(ToolError::NotFound("gone".into())))["error"], json!({"message": "gone"}));
+    }
+
+    /// An answer that ends the turn says so, with its words when it has some; an answer that
+    /// does not says nothing of it.
+    #[test]
+    fn an_answer_that_ends_the_turn_says_so() {
+        let answer = |out| tool_answer("s", "c", Ok(out))["result"].clone();
+        assert_eq!(
+            answer(ToolOutput::text("handed in").ending_turn(Some("Submitted".into()))),
+            json!({"content": "handed in", "is_error": false, "end_turn": true, "end_message": "Submitted"})
+        );
+        assert_eq!(answer(ToolOutput::error("no").ending_turn(None)), json!({"content": "no", "is_error": true, "end_turn": true}));
+        assert_eq!(answer(ToolOutput::text("ok")), json!({"content": "ok", "is_error": false}));
+    }
+
+    /// A call that times itself is waited for as long as it asked, at most the engine's most, and
+    /// a margin; one that gives no limit, the engine's default.
+    #[test]
+    fn a_call_that_times_itself_is_waited_for_its_own_limit() {
+        use std::time::Duration;
+        assert_eq!(own_deadline(EXEC_RUN, &json!({"timeout_ms": 1_500_000})), Some(Duration::from_millis(1_530_000)));
+        assert_eq!(own_deadline(EXEC_RUN, &json!({})), Some(Duration::from_millis(90_000)));
+        assert_eq!(own_deadline(PLUGIN_CALL, &json!({"timeout_ms": 9_000_000})), Some(Duration::from_millis(630_000)));
+        assert_eq!(own_deadline(MCP_CALL_TOOL, &json!({"timeout_ms": "soon"})), Some(Duration::from_millis(150_000)));
+        assert_eq!(own_deadline(SESSION_GET, &json!({"timeout_ms": 1})), None);
+        assert!(!REQUIRED_CAPABILITIES.contains(&HOST_EXEC), "a spawned or attached daemon never has it");
     }
 
     #[test]

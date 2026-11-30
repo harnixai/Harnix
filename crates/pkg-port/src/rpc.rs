@@ -140,7 +140,7 @@ wire!(Kernel, KernelClient, serve_kernel, told_kernel, {
     subscribe(Subscription) -> Value;
     unsubscribe(Subscription) -> ();
     fetch(Fetch) -> Fetched;
-    turn_chain(TurnRef) -> TurnChain;
+    turn_chain(SessionTurn) -> TurnChain;
     call_function(CallFunction) -> Value;
     provider_key(String) -> Option<String>;
 } notify {
@@ -170,7 +170,7 @@ wire!(Control, ControlClient, serve_control, told_control, {
     shutdown(String) -> ();
 } notify {
     turn_started(TurnChain);
-    turn_settled(TurnRef);
+    turn_settled(SessionTurn);
     turn_outcome(SettledTurn);
 });
 
@@ -291,7 +291,7 @@ mod tests {
         async fn fetch(&self, _: CallMeta, f: Fetch) -> Result<Fetched, RpcError> {
             Ok(Fetched { status: 200, headers: f.headers, body_b64: f.body_b64.unwrap_or_default() })
         }
-        async fn turn_chain(&self, _: CallMeta, t: TurnRef) -> Result<TurnChain, RpcError> {
+        async fn turn_chain(&self, _: CallMeta, t: SessionTurn) -> Result<TurnChain, RpcError> {
             Ok(TurnChain { instance: t.instance, session_id: t.session_id, chain: vec![ChainLink::new("acme.a", "1")] })
         }
         async fn call_function(&self, _: CallMeta, c: CallFunction) -> Result<Value, RpcError> {
@@ -355,7 +355,7 @@ mod tests {
             .unwrap();
         assert_eq!(answer["params"]["n"], serde_json::json!(1));
         assert_eq!(answer["meta"], serde_json::to_value(&meta).unwrap(), "a call's metadata crosses the wire");
-        let turn = TurnRef { instance: "main".into(), session_id: "s".into() };
+        let turn = SessionTurn { instance: "main".into(), session_id: "s".into() };
         assert_eq!(wire.turn_chain(CallMeta::default(), turn).await.unwrap().chain, [ChainLink::new("acme.a", "1")]);
         let fetched = Fetch { package: "acme.notes".into(), method: "GET".into(), url: "https://x".into(), headers: vec![], body_b64: Some("aGk=".into()) };
         assert_eq!(wire.fetch(CallMeta::default(), fetched).await.unwrap().body_b64, "aGk=");

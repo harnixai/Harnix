@@ -95,6 +95,8 @@ const deps = (text, ...sections) => {
 const flowManifest = readFileSync(join(root, "crates", "flow", "Cargo.toml"), "utf8");
 const workspaceDeps = deps(readFileSync(join(root, "Cargo.toml"), "utf8"), "workspace.dependencies");
 for (const [name, version] of deps(flowManifest, "dependencies", "dev-dependencies", "build-dependencies")) {
+  // Its tests depend on the crate itself with the `plain-exec` feature: a path to itself, copied with it.
+  if (name === "harnix-flow") continue;
   if (version === null) fail(`crates/flow/Cargo.toml: \`${name}\` states no version of its own`);
   else if (workspaceDeps.has(name) && workspaceDeps.get(name) !== version) {
     fail(`crates/flow/Cargo.toml: \`${name}\` is "${version}", the workspace's is "${workspaceDeps.get(name)}"`);

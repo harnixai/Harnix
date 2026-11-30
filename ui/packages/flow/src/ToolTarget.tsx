@@ -5,7 +5,7 @@
  * registers — is where the person sees what it acted on, read from the call's input: the flow
  * named in `flow` (the tool refuses if that is no longer the conversation's current flow), the name
  * and title of a flow being created, the part (skill, rule, policy, gate, hook) being written, the run (and station) a run tool acts
- * on (xops-03 §5).
+ * on, the flow a run is switched to, the gate tried, a bundle's command and its arguments.
  */
 
 import { BuiltinToolRow, useT, type ToolRowContribution } from "@harnix/react";
@@ -22,13 +22,19 @@ export function ToolTargetLine({ target }: { target: ToolTarget }) {
   const name = target.flow ?? target.part ?? "?";
   const text = RUN_TOOL_TARGETS.includes(what)
     ? t("flowui.target." + what, { run: target.run ?? "?", station: target.station ?? "?" })
-    : what === "create"
-      ? t("flowui.target.create", { flow: name, title: target.title ?? name })
-      : what === "update" && target.title
-        ? t("flowui.target.updateTitled", { flow: name, title: target.title })
-        : what === "start" && target.subject
-          ? t("flowui.target.startOn", { flow: name, subject: target.subject })
-          : t("flowui.target." + what, { flow: name, name, kind: t("flowui.part.kind." + (target.kind ?? "skill")) });
+    : what === "gate_try"
+      ? target.part
+        ? t("flowui.target.gate_try", { name: target.part })
+        : t("flowui.target.gate_tryText")
+      : what === "command"
+        ? t(target.run ? "flowui.target.commandIn" : "flowui.target.command", { name, run: target.run ?? "" })
+        : what === "create"
+          ? t("flowui.target.create", { flow: name, title: target.title ?? name })
+          : what === "update" && target.title
+            ? t("flowui.target.updateTitled", { flow: name, title: target.title })
+            : what === "start" && target.subject
+              ? t("flowui.target.startOn", { flow: name, subject: target.subject })
+              : t("flowui.target." + what, { flow: name, name, kind: t("flowui.part.kind." + (target.kind ?? "skill")) });
   return (
     <div className="hx-flow-tool-target" data-testid="flow-tool-target" data-tool={what} data-flow={target.flow ?? ""} data-part={target.part ?? ""} data-kind={target.kind ?? ""} data-run={target.run ?? ""}>
       {text}

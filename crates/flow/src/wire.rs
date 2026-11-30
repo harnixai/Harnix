@@ -23,6 +23,10 @@ pub struct DefRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub source: Option<String>,
+    /// The bundle it is a flow of (`FlowDef::bundle`), when it is one's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub bundle: Option<String>,
     /// Whether it validates against this application's catalog; one that does not cannot be
     /// started.
     pub valid: bool,
@@ -53,6 +57,7 @@ pub fn defs_list(packs: &dyn crate::kernel::host::Packs) -> Vec<DefRow> {
                 origin: packs.origin(&n),
                 source: packs.source(&n),
                 inputs: def.inputs_schema(),
+                bundle: def.bundle.clone(),
                 name: n,
                 title: def.title,
                 description: def.description,
@@ -71,6 +76,7 @@ pub fn defs_list(packs: &dyn crate::kernel::host::Packs) -> Vec<DefRow> {
     rows.extend(withheld.into_iter().map(|(name, why)| DefRow {
         origin: packs.origin(&name),
         source: packs.source(&name),
+        bundle: None,
         title: String::new(),
         description: String::new(),
         digest: String::new(),

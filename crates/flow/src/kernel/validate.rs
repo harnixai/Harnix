@@ -13,6 +13,7 @@ use super::parts::{
     permissions_of, GateDef, GateKind, HookDef, PartKind, Permission, PolicyDef, MAX_GATE_SECONDS,
 };
 use super::refs::{refs_in, refs_in_value, ROOTS};
+use super::run::Workspace;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -92,7 +93,12 @@ pub fn validate(def: &FlowDef, packs: &dyn Packs) -> Vec<Problem> {
         c.flow(why);
         return c.out;
     }
-    if !is_name(&def.name, &[]) {
+    // A bundle's flow is named `<bundle>/<flow>`.
+    let named = match crate::bundle::split(&def.name) {
+        Some((b, f)) => def.bundle.as_deref() == Some(b) && is_name(b, &[]) && is_name(f, &[]),
+        None => is_name(&def.name, &[]),
+    };
+    if !named {
         c.flow(format!("name {:?} must match [a-z][a-z0-9-]*", def.name));
     } else if def.name.starts_with(DRY_PREFIX) {
         c.flow(format!(
@@ -102,6 +108,29 @@ pub fn validate(def: &FlowDef, packs: &dyn Packs) -> Vec<Problem> {
     }
     if def.stations.is_empty() {
         c.flow("a flow needs at least one station");
+    }
+    if let Some(r) = &def.result {
+        if let Some(schema) = &r.schema {
+            schema_problems(&mut c, None, "result.schema", schema);
+        }
+        for x in refs_in_value(&r.from) {
+            let mut parts = x.split(['.', '[']);
+            let root = parts.next().unwrap_or("");
+            // The result is read when the run is over: every station is before it, and no task's.
+            match root {
+                "inputs" | "stations" | "run" | "subject" | "output_dir" => {}
+                _ => {
+                    c.flow(format!("result: reference {x}: a result may refer to run, subject, inputs, stations and output_dir"));
+                    continue;
+                }
+            }
+            let name = parts.next();
+            match (root, name) {
+                ("inputs", Some(k)) if !def.inputs.contains_key(k) => c.flow(format!("result: reference {x}: no input {k}")),
+                ("stations", Some(k)) if def.station(k).is_none() => c.flow(format!("result: reference {x}: no station {k}")),
+                _ => {}
+            }
+        }
     }
     if let Some(n) = def.rework_limit {
         if n == 0 || n > MAX_REWORK_LIMIT {
@@ -132,6 +161,47 @@ pub fn validate(def: &FlowDef, packs: &dyn Packs) -> Vec<Problem> {
         for m in super::output::template_problems(t, &def.inputs) {
             c.flow(format!("output_dir {t:?}: {m}"));
         }
+    }
+    // A bundle's flow works in the run's own directory.
+    if def.bundle.is_some() && def.output_dir.is_some() {
+        c.flow("output_dir: a bundle's flow works in the run's own directory; say where it is archived with archive.name".to_string());
+    }
+    // A bundle's flows, commands and stations share one namespace (the address `/<bundle>:<name>`
+    // names any of them); read from the packs, so a flow reports its bundle's collisions too.
+    if let Some(b) = &def.bundle {
+        for m in bundle_problems(b, packs) {
+            c.flow(format!("bundle {b}: {m}"));
+        }
+    }
+    if let Some(a) = &def.archive {
+        if let Some(t) = &a.name {
+            for m in super::output::template_problems(t, &def.inputs) {
+                c.flow(format!("archive.name {t:?}: {m}"));
+            }
+        }
+        for k in &a.keep {
+            if !relative_inside(k) {
+                c.flow(format!("archive.keep {k:?}: a path in the run's directory, relative, without .."));
+            }
+        }
+    }
+    for s in &def.stations {
+        for d in &s.deliverables {
+            if !relative_inside(&d.path) {
+                c.at(&s.id, format!("deliverable {:?}: a path in the run's directory, relative, without ..", d.path));
+            }
+            if let (Some(t), Some(b)) = (&d.template, &def.bundle) {
+                if c.packs.bundle_file(b, &format!("templates/{t}")).is_none() {
+                    c.at(&s.id, format!("deliverable {:?}: no template {t} in the bundle's templates/", d.path));
+                }
+            }
+            if d.template.is_some() && def.bundle.is_none() {
+                c.at(&s.id, format!("deliverable {:?}: a template is a bundle's (templates/); this flow is in none", d.path));
+            }
+        }
+    }
+    for m in super::route::bundle_problems(def, c.packs) {
+        c.flow(m);
     }
     if def.workspace == Some(super::run::Workspace::Scratch) {
         c.flow("workspace: a flow's tasks work in the project or a worktree of it (project | worktree)".to_string());
@@ -385,15 +455,26 @@ fn station_problems(c: &mut Ctx, s: &Station, cyclic: bool) {
     for t in &specs {
         executor_problems(c, id, t);
     }
-    if let Some(items) = &s.foreach {
-        let r = refs_in(items);
-        if r.len() != 1 || !items.trim().starts_with("${") || !items.trim().ends_with('}') {
-            c.at(
-                id,
-                "foreach must be one reference, like ${stations.<id>.output.<list>}",
-            );
+    match &s.foreach {
+        Some(super::def::Foreach::Ref(items)) => {
+            let r = refs_in(items);
+            if r.len() != 1 || !items.trim().starts_with("${") || !items.trim().ends_with('}') {
+                c.at(
+                    id,
+                    "foreach must be one reference, like ${stations.<id>.output.<list>}, or {script: <name>}",
+                );
+            }
         }
+        Some(super::def::Foreach::Script(f)) => {
+            if f.script.trim().is_empty() {
+                c.at(id, "foreach names its script: {script: <name>}");
+            } else if c.packs.part(PartKind::Script, &f.script).is_none() {
+                c.at(id, format!("foreach: there is no script {} (scripts/<name>.js)", f.script));
+            }
+        }
+        None => {}
     }
+    task_exit_problems(c, s);
 
     // exits
     if s.exit.is_empty() {
@@ -403,6 +484,10 @@ fn station_problems(c: &mut Ctx, s: &Station, cyclic: bool) {
         .iter()
         .any(|t| matches!(t.executor, Executor::Subflow { .. }));
     for e in &s.exit {
+        let kind = |g: &str| c.packs.gate(g).map(|g| g.kind);
+        for m in super::when::problems(def, id, e, &kind) {
+            c.at(id, m);
+        }
         match e {
             ExitCond::Output { .. } => {
                 if s.output.is_none() {
@@ -414,6 +499,18 @@ fn station_problems(c: &mut Ctx, s: &Station, cyclic: bool) {
             }
             ExitCond::Children { .. } if !has_subflow => {
                 c.at(id, "a children exit only goes with a subflow executor");
+            }
+            ExitCond::Children { require: Some(super::def::Require::AtLeast(n)), .. } => {
+                let tasks = match &work {
+                    Work::Tasks(t) => Some(t.len()),
+                    Work::One(_) => Some(1),
+                    _ => None,
+                };
+                if *n == 0 {
+                    c.at(id, "children require: at least 1 (or `any`, `all`)");
+                } else if let Some(k) = tasks.filter(|k| *n as usize > *k) {
+                    c.at(id, format!("children require: {n}, but the station has only {k} task(s)"));
+                }
             }
             ExitCond::Gate { gate, .. } => match c.packs.part(PartKind::Gate, gate) {
                 None => c.at(id, format!("gate {gate} is not in the packs")),
@@ -428,6 +525,52 @@ fn station_problems(c: &mut Ctx, s: &Station, cyclic: bool) {
                     }
                 }
             },
+            ExitCond::Confirm { via, mcp, timeout, .. } => {
+                use super::def::{duration_ms, ConfirmVia};
+                for m in super::confirm::problems(e) {
+                    c.at(id, m);
+                }
+                if super::confirm::uses_settings(e) {
+                    let declared = c.def.bundle.as_deref().and_then(|b| crate::bundle::meta_of(c.packs, b)).is_some_and(|m| m.settings.is_some());
+                    if !declared {
+                        c.at(id, "confirm: ${settings.*} reads the bundle's settings, and its bundle.yaml declares none");
+                    }
+                }
+                if let Some(t) = timeout {
+                    if duration_ms(t).is_none() {
+                        c.at(id, format!("confirm timeout {t:?}: a duration such as 90m, 8h, 3d or 1h30m"));
+                    }
+                }
+                match (via.unwrap_or_default(), mcp) {
+                    (ConfirmVia::Mcp, None) => c.at(id, "a confirm via mcp says how: mcp {server, request, status, decision}"),
+                    (ConfirmVia::Person, Some(_)) => c.at(id, "a confirm with mcp is via: mcp"),
+                    (ConfirmVia::Mcp, Some(m)) => {
+                        if m.server.trim().is_empty() || m.request.tool.trim().is_empty() || m.status.tool.trim().is_empty() {
+                            c.at(id, "confirm mcp: server, request.tool and status.tool are named");
+                        }
+                        if m.decision.path.trim().is_empty() || m.decision.approved.is_empty() || m.decision.rejected.is_empty() {
+                            c.at(id, "confirm mcp: decision says its path and the values that approve and reject");
+                        }
+                        if let Some(p) = &m.poll {
+                            if duration_ms(p).is_none() {
+                                c.at(id, format!("confirm mcp poll {p:?}: a duration such as 30s or 5m"));
+                            }
+                        }
+                        for r in refs_in_value(&m.request.arguments) {
+                            if r.split(['.', '[']).next() == Some("request") {
+                                c.at(id, format!("confirm mcp request: {r} — `request` is only there for status"));
+                            }
+                        }
+                        let refs: Vec<String> = refs_in_value(&m.request.arguments)
+                            .into_iter()
+                            .chain(refs_in_value(&m.status.arguments))
+                            .filter(|r| !matches!(r.split(['.', '[']).next(), Some("request" | "station")))
+                            .collect();
+                        ref_problems(c, s, &refs);
+                    }
+                    (ConfirmVia::Person, None) => {}
+                }
+            }
             _ => {}
         }
     }
@@ -457,6 +600,26 @@ fn station_problems(c: &mut Ctx, s: &Station, cyclic: bool) {
                 .collect::<Vec<_>>()
         })
         .collect();
+    // writes: the allow-list of where its tasks write in the project
+    let mut refs = refs;
+    for (i, w) in s.writes.iter().enumerate() {
+        if w.trim().is_empty() {
+            c.at(id, format!("writes[{i}]: a glob is empty"));
+        } else if w.split('/').any(|seg| seg.contains("**") && seg != "**") {
+            c.at(id, format!("writes[{i}]: {w}: `**` must be a whole path segment"));
+        }
+        if w.matches('[').count() != w.matches(']').count() {
+            c.at(id, format!("writes[{i}]: {w}: unbalanced brackets"));
+        }
+        for r in refs_in(w) {
+            let root = r.split(['.', '[']).next().unwrap_or("");
+            if !ROOTS.contains(&root) {
+                c.at(id, format!("writes[{i}]: reference {r}: unknown root {root:?}"));
+            } else {
+                refs.push(r.to_string());
+            }
+        }
+    }
     ref_problems(c, s, &refs);
 
     // when
@@ -498,6 +661,70 @@ fn station_problems(c: &mut Ctx, s: &Station, cyclic: bool) {
             c.at(id, "on_unmet.max must be at least 1");
         }
     }
+    gate_rework_problems(c, s);
+}
+
+/// A gate's own rework point is one of the station's: it, its `rework_to`, its `on_unmet`'s —
+/// and only an automatic rework goes there, so the station must rework automatically.
+fn gate_rework_problems(c: &mut Ctx, s: &Station) {
+    for e in &s.exit {
+        let ExitCond::Gate { gate, rework_to: Some(r), .. } = e else { continue };
+        match &s.on_unmet {
+            None => c.at(&s.id, format!("gate {gate}: rework_to {r} needs on_unmet on the station (it says where an automatic rework goes)")),
+            Some(u) if *r != s.id && *r != u.rework_to && !s.rework_to.contains(r) => c.at(
+                &s.id,
+                format!("gate {gate}: rework_to {r} is not one of the station's rework points (the station itself, its rework_to, its on_unmet.rework_to)"),
+            ),
+            Some(_) => {}
+        }
+    }
+}
+
+/// `task_exit`: gates only, on a station that has tasks to hand in, each gate as an exit's would be.
+fn task_exit_problems(c: &mut Ctx, s: &Station) {
+    let id = s.id.as_str();
+    if s.task_exit.is_empty() {
+        return;
+    }
+    if matches!(s.work(), Work::None) {
+        c.at(id, "task_exit judges each task's hand-in; a checkpoint has no tasks");
+    }
+    for e in &s.task_exit {
+        let ExitCond::Gate { gate, .. } = e else {
+            c.at(id, format!("task_exit holds only gates (kind: gate), not {}", e.kind()));
+            continue;
+        };
+        // A hand-in is judged on its own, before the station's exits run: there is no result of
+        // this round yet for a `when` to read.
+        if e.when().is_some() {
+            c.at(id, format!("task_exit: gate {gate}: a when goes on the station's exit, not on a task's"));
+        }
+        match c.packs.part(PartKind::Gate, gate) {
+            None => c.at(id, format!("task_exit: gate {gate} is not in the packs")),
+            Some((text, _)) => {
+                for m in part_problems(PartKind::Gate, gate, &text, c.packs) {
+                    c.at(id, format!("task_exit: gate {gate}: {m}"));
+                }
+                if let Some(g) = c.packs.gate(gate) {
+                    if !g.args.is_null() {
+                        ref_problems(c, s, &refs_in_value(&g.args));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The commands a bundle declares in its `bundle.yaml`: a list of names, or a table by name (what
+/// each read-only subcommand is); `None` when the file is not there or does not parse.
+fn declared_commands(packs: &dyn Packs, bundle: &str) -> Option<Vec<String>> {
+    let text = packs.bundle_file(bundle, crate::bundle::BUNDLE_FILE)?;
+    let v: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+    Some(match v.get("commands") {
+        Some(serde_yaml::Value::Sequence(l)) => l.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+        Some(serde_yaml::Value::Mapping(m)) => m.keys().filter_map(|x| x.as_str().map(String::from)).collect(),
+        _ => vec![],
+    })
 }
 
 fn executor_problems(c: &mut Ctx, id: &str, t: &TaskSpec) {
@@ -544,8 +771,8 @@ fn executor_problems(c: &mut Ctx, id: &str, t: &TaskSpec) {
             ..
         } => {
             for (what, v) in [("agent_type", agent_type), ("model", model), ("provider", provider)] {
-                if v.as_ref().is_some_and(|s| s.trim().is_empty()) {
-                    c.at(id, format!("agent task {}: {what} is empty", t.id));
+                if let Some(m) = named_problem(c, what, v) {
+                    c.at(id, format!("agent task {}: {m}", t.id));
                 }
             }
             needs_output(c, id, &t.id, "agent");
@@ -610,7 +837,30 @@ fn executor_problems(c: &mut Ctx, id: &str, t: &TaskSpec) {
             }
         }
         Executor::External { .. } => {}
-        Executor::Subflow { flow, .. } => {
+        Executor::Command { command, args } => match &c.def.bundle {
+            None => c.at(id, format!("command task {}: a command is a bundle's; this flow is in none", t.id)),
+            Some(b) => {
+                if !declared_commands(c.packs, b).unwrap_or_default().iter().any(|x| x == command) {
+                    c.at(id, format!("command task {}: bundle {b} declares no command {command} (bundle.yaml commands)", t.id));
+                } else if c.packs.bundle_file(b, &format!("commands/{command}.js")).is_none() {
+                    c.at(id, format!("command task {}: there is no commands/{command}.js in bundle {b}", t.id));
+                }
+                let refs: Vec<String> = args.iter().flat_map(|a| refs_in(a).into_iter().map(String::from).collect::<Vec<_>>()).collect();
+                if let Some(st) = c.def.station(id).cloned() {
+                    ref_problems(c, &st, &refs);
+                }
+            }
+        },
+        Executor::Subflow { flow, workspace, .. } => {
+            match workspace {
+                Some(Workspace::Worktree) | None => {}
+                Some(w) => c.at(id, format!("subflow task {}: workspace {} — a child works where its parent does, or in a worktree of its own (worktree)", t.id, w.as_str())),
+            }
+            // A start may still say otherwise of a flow that says nothing: that is judged when the
+            // task is dispatched.
+            if let (Some(Workspace::Worktree), Some(w)) = (workspace, c.def.workspace.filter(|w| *w != Workspace::Worktree)) {
+                c.at(id, format!("subflow task {}: a child in a worktree of its own forks its parent's worktree, and this flow works in {}", t.id, w.as_str()));
+            }
             if c.packs.flow(flow).is_none() {
                 c.at(id, format!("subflow {flow} is not a flow in the packs"));
             } else if let Some(path) = subflow_cycle(c.packs, &c.def.name, flow) {
@@ -679,9 +929,12 @@ fn main_problems(c: &mut Ctx) {
         None => {}
     }
     let empty = |v: &Option<String>| v.as_ref().is_some_and(|s| s.trim().is_empty());
+    for (what, v) in [("model", &m.model), ("provider", &m.provider)] {
+        if let Some(p) = named_problem(c, what, v) {
+            c.flow(format!("main.{p}"));
+        }
+    }
     for (what, v) in [
-        ("model", &m.model),
-        ("provider", &m.provider),
         ("instance", &m.instance),
         ("template", &m.template),
         ("space", &m.space),
@@ -722,9 +975,12 @@ fn effort_problem(effort: Option<&str>) -> Option<String> {
 
 fn placement_problems(c: &mut Ctx, id: &str, task: &str, p: Placed) {
     let empty = |v: &Option<String>| v.as_ref().is_some_and(|s| s.trim().is_empty());
+    for (what, v) in [("model", p.model), ("provider", p.provider)] {
+        if let Some(m) = named_problem(c, what, v) {
+            c.at(id, format!("session task {task}: {m}"));
+        }
+    }
     for (what, v) in [
-        ("model", p.model),
-        ("provider", p.provider),
         ("instance", p.instance),
         ("template", p.template),
         ("space", p.space),
@@ -767,7 +1023,8 @@ fn placement_problems(c: &mut Ctx, id: &str, task: &str, p: Placed) {
     if let Some(s) = check(&c.catalog.spaces, p.space) {
         c.at(id, format!("space {s} is not in the catalog"));
     }
-    if let (Some(m), false) = (p.model, c.catalog.models.is_empty()) {
+    // A model the settings name is known only once a run pins them: the host's to refuse then.
+    if let (Some(m), false) = (p.model.as_ref().filter(|m| !m.contains("${")), c.catalog.models.is_empty()) {
         let known = c.catalog.models.contains(m)
             || p.provider
                 .as_ref()
@@ -880,9 +1137,34 @@ fn ref_problems(c: &mut Ctx, s: &Station, refs: &[String]) {
                     format!("reference {r}: item only exists in a foreach station"),
                 );
             }
+            "settings" if !declares_settings(c) => {
+                c.at(&s.id, format!("reference {r}: settings are the bundle's, and its bundle.yaml declares none"));
+            }
             _ => {}
         }
     }
+}
+
+/// The flow's bundle declares `settings`: what `${settings.*}` reads.
+fn declares_settings(c: &Ctx) -> bool {
+    c.def.bundle.as_deref().and_then(|b| crate::bundle::meta_of(c.packs, b)).is_some_and(|m| m.settings.is_some())
+}
+
+/// A model, provider or agent type written as a reference: only one `${settings.<path>}`
+/// — the project's governance file names the model, pinned with the run. Any other reference would
+/// let what a station handed in, a model's words, pick the model a later station runs on.
+fn named_problem(c: &Ctx, what: &str, v: &Option<String>) -> Option<String> {
+    let v = v.as_deref()?;
+    if v.trim().is_empty() {
+        return Some(format!("{what} is empty"));
+    }
+    if !v.contains("${") {
+        return None;
+    }
+    if crate::kernel::def::settings_ref(v).is_none() {
+        return Some(format!("{what} {v:?}: a name, or one ${{settings.<path>}}"));
+    }
+    (!declares_settings(c)).then(|| format!("{what} {v:?} reads the bundle's settings, and its bundle.yaml declares none"))
 }
 
 fn schema_problems(c: &mut Ctx, station: Option<&str>, what: &str, schema: &Value) {
@@ -967,10 +1249,31 @@ pub fn permission_problems(p: &Permission) -> Vec<String> {
 
 /// A part's name, as a pack can store it: `[a-z][a-z0-9-]*` (skills may have `_`).
 pub fn is_part_name(kind: PartKind, name: &str) -> bool {
+    // A bundle's part: `<bundle>/<name>`, each a name.
+    if let Some((bundle, local)) = crate::bundle::split(name) {
+        return is_name(bundle, &[]) && (crate::bundle::is_made(kind, local) || is_part_name(kind, local));
+    }
     match kind {
         PartKind::Skill => is_skill_name(name),
         _ => is_name(name, &[]),
     }
+}
+
+/// The problems in a bundle's one namespace (see [`crate::bundle::namespace_problems`]), read from
+/// the packs: its flows, the commands its `bundle.yaml` declares, their stations.
+pub fn bundle_problems(bundle: &str, packs: &dyn Packs) -> Vec<String> {
+    let meta = packs.bundle_file(bundle, crate::bundle::BUNDLE_FILE).and_then(|t| serde_yaml::from_str::<crate::bundle::BundleMeta>(&t).ok());
+    let commands: Vec<&str> = meta.as_ref().map(|m| m.commands.names().collect()).unwrap_or_default();
+    // The bundle's own main flow (`flow.yaml`, offered as the bundle's name) has no local name.
+    let flows: Vec<(String, Vec<String>)> = packs
+        .flows()
+        .into_iter()
+        .filter_map(|n| {
+            let (b, local) = crate::bundle::split(&n)?;
+            (b == bundle).then(|| (local.to_string(), packs.flow(&n).map(|(d, _)| d.stations.iter().map(|s| s.id.clone()).collect()).unwrap_or_default()))
+        })
+        .collect();
+    crate::bundle::namespace_problems(&commands, &flows)
 }
 
 /// Every problem of a part's text on its own (a flow that uses it is judged by [`validate`]);
@@ -981,7 +1284,7 @@ pub fn part_problems(kind: PartKind, name: &str, text: &str, packs: &dyn Packs) 
         out.push(format!("name {name:?} must match [a-z][a-z0-9-]*"));
     }
     let named = |declared: &str, out: &mut Vec<String>| {
-        if declared != name {
+        if !crate::bundle::names_match(declared, name) {
             out.push(format!("it declares the name {declared:?}, but is saved as {name:?}"));
         }
     };
@@ -1009,7 +1312,14 @@ pub fn part_problems(kind: PartKind, name: &str, text: &str, packs: &dyn Packs) 
             Err(e) => out.push(format!("not a gate: {e}")),
             Ok(g) => {
                 named(&g.name, &mut out);
-                out.extend(gate_problems(&g, &packs.catalog()));
+                let mut g = g;
+                // A bundle's gate runs the bundle's script.
+                if let Some((b, _)) = crate::bundle::split(name) {
+                    for sc in g.script.iter_mut().chain(g.plan.iter_mut()) {
+                        *sc = crate::bundle::in_bundle(b, sc);
+                    }
+                }
+                out.extend(gate_problems(&g, packs));
             }
         },
         PartKind::Hook => match super::def::parse_part::<HookDef>(text, "hook") {
@@ -1019,14 +1329,65 @@ pub fn part_problems(kind: PartKind, name: &str, text: &str, packs: &dyn Packs) 
                 out.extend(hook_problems(&h));
             }
         },
+        PartKind::Script => {
+            if text.trim().is_empty() {
+                out.push("it is empty".to_string());
+            }
+            #[cfg(feature = "script")]
+            out.extend(crate::runner::script::problems(text));
+        }
     }
     out
 }
 
-fn gate_problems(g: &GateDef, catalog: &Catalog) -> Vec<String> {
+fn gate_problems(g: &GateDef, packs: &dyn Packs) -> Vec<String> {
+    use super::parts::MAX_SCRIPT_SECONDS;
+    let catalog = packs.catalog();
     let mut out = vec![];
+    // Which fields go with which kind (and, for `check`, with which checker): one that is set on
+    // a gate it does not go with is a mistake the author should hear about, not a silent no-op.
     let tool_fields = g.tool.is_some() || !g.args.is_null() || !g.assert.is_empty();
-    let command_fields = g.command.is_some() || g.cwd.is_some() || g.timeout_seconds.is_some();
+    let command_only = g.command.is_some()
+        || g.plan.is_some()
+        || g.cwd.is_some()
+        || !g.env.is_empty()
+        || g.result.is_some()
+        || g.writable.is_some()
+        || g.network.is_some();
+    let check_fields = g.check.is_some()
+        || !g.paths.is_empty()
+        || g.non_empty.is_some()
+        || !g.not_containing.is_empty()
+        || g.file.is_some()
+        || g.read_as.is_some()
+        || g.schema.is_some()
+        || !g.matches.is_empty()
+        || !g.not_matches.is_empty()
+        || !g.value.is_null();
+    // A plan is a script too: it is given `params` as a script gate's script is.
+    let planned = g.kind == GateKind::Command && g.plan.is_some();
+    let script_fields = g.script.is_some() || g.function.is_some() || (!g.params.is_null() && !planned);
+    let others = |out: &mut Vec<String>, kind: &str, tool: bool, command: bool, check: bool, script: bool, timeout: bool| {
+        let mut extra = vec![];
+        if tool && tool_fields {
+            extra.push("tool, args and assert go with a tool gate");
+        }
+        if command && command_only {
+            extra.push("command, plan, cwd, env, result, writable and network go with a command gate");
+        }
+        if check && check_fields {
+            extra.push("check and its fields go with a check gate");
+        }
+        if script && script_fields {
+            extra.push("script, function and params go with a script gate");
+        }
+        if timeout && g.timeout_seconds.is_some() {
+            extra.push("timeout_seconds goes with a command or script gate");
+        }
+        for e in extra {
+            out.push(format!("a {kind} gate: {e}"));
+        }
+    };
     match g.kind {
         GateKind::Tool => {
             match &g.tool {
@@ -1048,42 +1409,169 @@ fn gate_problems(g: &GateDef, catalog: &Catalog) -> Vec<String> {
                     ));
                 }
             }
-            if command_fields {
-                out.push("command, cwd and timeout_seconds go with a command gate".to_string());
-            }
+            others(&mut out, "tool", false, true, true, true, true);
         }
         GateKind::Command => {
             if !catalog.command_gates {
                 out.push("command gates are not turned on in this application".to_string());
             }
-            if g.command.as_deref().is_none_or(|c| c.trim().is_empty()) {
-                out.push("a command gate needs its command".to_string());
+            match (&g.command, &g.plan) {
+                (Some(_), Some(_)) => out.push("a command gate runs its command or its plan, not both".to_string()),
+                (None, Some(p)) => {
+                    if packs.part(PartKind::Script, p).is_none() {
+                        out.push(format!("there is no script {p} (scripts/{p}.js) for the plan"));
+                    }
+                    // Each run of a plan says where it runs, and passes by its exit status.
+                    if g.cwd.is_some() || g.result.is_some() {
+                        out.push("a plan's runs give their own cwd and pass by their exit status: no cwd or result".to_string());
+                    }
+                }
+                (c, None) if c.as_deref().is_none_or(|c| c.trim().is_empty()) => {
+                    out.push("a command gate needs its command (or a plan)".to_string())
+                }
+                _ => {}
             }
             if g.timeout_seconds.is_some_and(|t| t == 0 || t > MAX_GATE_SECONDS) {
                 out.push(format!("timeout_seconds must be between 1 and {MAX_GATE_SECONDS}"));
             }
-            if tool_fields {
-                out.push("tool, args and assert go with a tool gate".to_string());
+            for e in &g.env {
+                let name = e.strip_suffix('*').unwrap_or(e);
+                let ok = !name.is_empty()
+                    && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if !ok {
+                    out.push(format!("env {e:?}: a variable name, which may end in *"));
+                }
             }
+            match &g.writable {
+                Some(crate::kernel::def::OrSetting::Value(dirs)) => {
+                    for d in dirs {
+                        if let Err(e) = writable_rel(d) {
+                            out.push(format!("writable {d:?}: {e}"));
+                        }
+                    }
+                }
+                Some(crate::kernel::def::OrSetting::Setting(s)) if crate::kernel::def::settings_ref(s).is_none() => {
+                    out.push(format!("writable {s:?}: the directories, or one ${{settings.<path>}}"))
+                }
+                _ => {}
+            }
+            if let Some(crate::kernel::def::OrSetting::Setting(s)) = &g.network {
+                if crate::kernel::def::settings_ref(s).is_none() {
+                    out.push(format!("network {s:?}: true, false, or one ${{settings.<path>}}"));
+                }
+            }
+            others(&mut out, "command", true, false, true, true, false);
+        }
+        GateKind::Check => {
+            check_problems(g, &mut out);
+            others(&mut out, "check", true, true, false, true, true);
+        }
+        GateKind::Script => {
+            match (&g.script, &g.function) {
+                (Some(_), Some(_)) => out.push("a script gate runs a script or a function, not both".to_string()),
+                (None, None) => out.push("a script gate names its script (or a function of the application)".to_string()),
+                (Some(sc), None) => {
+                    if packs.part(PartKind::Script, sc).is_none() {
+                        out.push(format!("there is no script {sc} (scripts/{sc}.js)"));
+                    }
+                }
+                (None, Some(f)) => {
+                    if !catalog.gates.contains(f) {
+                        out.push(format!("the application has no function {f} for gates"));
+                    }
+                }
+            }
+            if g.timeout_seconds.is_some_and(|t| t == 0 || t > MAX_SCRIPT_SECONDS) {
+                out.push(format!("timeout_seconds must be between 1 and {MAX_SCRIPT_SECONDS}"));
+            }
+            others(&mut out, "script", true, true, true, false, false);
         }
         GateKind::Host => {
             if !catalog.gates.contains(&g.name) {
                 out.push(format!("the application has no check named {}", g.name));
             }
-            if tool_fields || command_fields {
+            if tool_fields || command_only || check_fields || script_fields || g.timeout_seconds.is_some() {
                 out.push("a host gate has nothing but its name, title and description".to_string());
             }
         }
     }
-    for r in refs_in_value(&g.args).iter().chain(
-        g.cwd.iter().flat_map(|c| refs_in(c).into_iter().map(String::from).collect::<Vec<_>>()).collect::<Vec<_>>().iter(),
-    ) {
+    let mut refs = refs_in_value(&g.args);
+    refs.extend(refs_in_value(&g.value));
+    refs.extend(refs_in_value(&g.params));
+    for s in g.cwd.iter().chain(g.file.iter()).chain(g.paths.iter()) {
+        refs.extend(refs_in(s).into_iter().map(String::from));
+    }
+    for r in refs {
         let root = r.split(['.', '[']).next().unwrap_or("");
         if !ROOTS.contains(&root) {
             out.push(format!("reference {r}: unknown root {root:?}"));
         }
     }
     out
+}
+
+/// A `check` gate's own problems: its checker, the fields that checker needs, and nothing it
+/// does not take.
+fn check_problems(g: &GateDef, out: &mut Vec<String>) {
+    use super::parts::CheckKind as K;
+    let Some(kind) = g.check else {
+        out.push("a check gate says which check: files, schema, text, output or sealed".to_string());
+        return;
+    };
+    // (field, set?, the checkers it goes with)
+    let fields: [(&str, bool, &[K]); 9] = [
+        ("paths", !g.paths.is_empty(), &[K::Files]),
+        ("non_empty", g.non_empty.is_some(), &[K::Files]),
+        ("not_containing", !g.not_containing.is_empty(), &[K::Files]),
+        ("file", g.file.is_some(), &[K::Schema, K::Text]),
+        ("as", g.read_as.is_some(), &[K::Schema]),
+        ("schema", g.schema.is_some(), &[K::Schema, K::Output]),
+        ("matches", !g.matches.is_empty(), &[K::Text]),
+        ("not_matches", !g.not_matches.is_empty(), &[K::Text]),
+        ("value", !g.value.is_null(), &[K::Output]),
+    ];
+    let name = serde_json::to_value(kind).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+    for (field, set, with) in fields {
+        if set && !with.contains(&kind) {
+            out.push(format!("check {name} takes no {field}"));
+        }
+    }
+    match kind {
+        K::Files => {
+            if g.paths.is_empty() {
+                out.push("check files needs paths".to_string());
+            }
+        }
+        K::Schema | K::Text => {
+            if g.file.as_deref().is_none_or(|f| f.trim().is_empty()) {
+                out.push(format!("check {name} needs a file"));
+            }
+        }
+        K::Output | K::Sealed => {}
+    }
+    if matches!(kind, K::Schema | K::Output) {
+        match &g.schema {
+            None => out.push(format!("check {name} needs a schema")),
+            Some(s) => {
+                if let Err(e) = jsonschema::meta::validate(s) {
+                    out.push(format!("schema: {e}"));
+                } else if let Err(e) = jsonschema::validator_for(s) {
+                    out.push(format!("schema: {e}"));
+                }
+            }
+        }
+    }
+    if kind == K::Text {
+        if g.matches.is_empty() && g.not_matches.is_empty() {
+            out.push("check text needs matches or not_matches".to_string());
+        }
+        for re in g.matches.iter().chain(&g.not_matches) {
+            if let Err(e) = regex::Regex::new(re) {
+                out.push(format!("{re:?} is not a regular expression: {e}"));
+            }
+        }
+    }
 }
 
 fn hook_problems(h: &HookDef) -> Vec<String> {
@@ -1110,6 +1598,30 @@ fn hook_problems(h: &HookDef) -> Vec<String> {
         out.push("secret_env is empty".to_string());
     }
     out
+}
+
+/// A path relative to a directory that stays in it: not absolute, no `..`, not empty.
+fn relative_inside(p: &str) -> bool {
+    !p.trim().is_empty() && !p.starts_with('/') && !p.starts_with('\\') && !p.split(['/', '\\']).any(|s| s == "..")
+}
+
+/// One `writable` entry as written: a directory relative to where the run works, inside it, not
+/// git's own.
+pub(crate) fn writable_rel(d: &str) -> Result<(), String> {
+    let p = std::path::Path::new(d.trim());
+    if d.trim().is_empty() {
+        return Err("empty".into());
+    }
+    if p.is_absolute() {
+        return Err("absolute: a directory of where the run works, written relative to it".into());
+    }
+    if p.components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
+        return Err("leaves where the run works".into());
+    }
+    if p.components().next().is_some_and(|c| c.as_os_str() == ".git") {
+        return Err("git's own directory".into());
+    }
+    Ok(())
 }
 
 /// Why a `token_budget` cannot be one.

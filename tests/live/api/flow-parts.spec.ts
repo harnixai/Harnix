@@ -11,7 +11,8 @@
  * no flow names it.
  */
 
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -148,6 +149,26 @@ test("a command gate runs with none of the application's secrets, the run's cont
 
 const OUTSIDE_PROBE = "/tmp/harnix-gate-outside-probe.txt";
 
+/** A project of its own, added and trusted (a project's command gates run only then); `git`: a repository ignoring `target/`. */
+async function trustedProject(git = false): Promise<{ project: string; done: () => Promise<void> }> {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-gate-")));
+  if (git) {
+    const run = (...args: string[]) => execFileSync("git", args, { cwd: project, stdio: "pipe" });
+    run("init", "-q", "-b", "main");
+    writeFileSync(join(project, ".gitignore"), "target/\n");
+  }
+  const { workspace } = await api.call("harnix-app.workspaces.create", { path: project, title: "gates" });
+  await api.call("harnix-app.projects.trust", { project_root: project, trusted: true });
+  return {
+    project,
+    done: async () => {
+      await api.call("harnix-app.projects.trust", { project_root: project, trusted: false }).catch(() => undefined);
+      await api.call("harnix-app.workspaces.remove", { id: workspace.id }).catch(() => undefined);
+      rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    },
+  };
+}
+
 /** One command gate on a flow of one station, run in a project of its own: the check it left. */
 async function gateRun(name: string, gate: string, project: string): Promise<{ done: View; check: any }> {
   await api.call("flow.part.save", { kind: "gate", name, text: gate });
@@ -163,7 +184,7 @@ async function gateRun(name: string, gate: string, project: string): Promise<{ d
 }
 
 test("a command gate runs in the engine with no note, whether its timeout is short or a few minutes", TAGS, async () => {
-  const project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-gate-")));
+  const { project, done } = await trustedProject();
   try {
     // Where it ran is told by the note alone. The environment tells nothing here: the engine's Bash
     // has what the engine was started with less the engine's own credentials (Agix's
@@ -190,26 +211,41 @@ test("a command gate runs in the engine with no note, whether its timeout is sho
     expect(long.check.detail).not.toContain("ran in the flow extension's process");
     expect(long.check.detail).not.toContain("not in the engine");
   } finally {
-    rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await done();
   }
 });
 
-test("a command gate writes under the project (target/) but not outside it: the engine's rules refuse that", TAGS, async () => {
-  const project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-gate-")));
+test("a command gate reads the project but writes only the git-ignored directories it declares (writable), never outside", TAGS, async () => {
+  const { project, done } = await trustedProject(true);
   rmSync(OUTSIDE_PROBE, { force: true });
   try {
+    // Declared, and ignored by the project's repository: written, the directory made if missing.
     const inside = await gateRun(
       "gate-writes-target",
-      "name: gate-writes-target\nkind: command\ntimeout_seconds: 60\ncommand: 'mkdir -p target && echo built > target/gate-out.txt && echo wrote target'\n",
+      "name: gate-writes-target\nkind: command\ntimeout_seconds: 60\nwritable: [target]\ncommand: 'echo built > target/gate-out.txt && echo wrote target'\n",
       project,
     );
     expect(inside.check, JSON.stringify(station(inside.done, "a"))).toMatchObject({ status: "pass" });
     expect(inside.check.detail).toContain("wrote target");
     expect(readFileSync(join(project, "target", "gate-out.txt"), "utf8")).toBe("built\n");
 
+    // Read-only by default: the same write without `writable` is refused by the sandbox, and the
+    // gate fails; what it reads (the project's own files) it reads.
+    const plain = await gateRun(
+      "gate-read-only",
+      "name: gate-read-only\nkind: command\ntimeout_seconds: 60\ncommand: 'test -f .gitignore && echo read && echo no > target/plain.txt && echo wrote plain'\n",
+      project,
+    );
+    expect(plain.check, JSON.stringify(station(plain.done, "a"))).toMatchObject({ status: "fail" });
+    const said = plain.check.detail.split("` exited with ")[1];
+    expect(said, plain.check.detail).toContain("read");
+    expect(said).not.toContain("wrote plain");
+    expect(existsSync(join(project, "target", "plain.txt"))).toBe(false);
+
+    // Outside the project, never, whatever it declares.
     const outside = await gateRun(
       "gate-writes-outside",
-      `name: gate-writes-outside\nkind: command\ntimeout_seconds: 60\ncommand: 'echo no > ${OUTSIDE_PROBE} && echo wrote outside'\n`,
+      `name: gate-writes-outside\nkind: command\ntimeout_seconds: 60\nwritable: [target]\ncommand: 'echo no > ${OUTSIDE_PROBE} && echo wrote outside'\n`,
       project,
     );
     expect(outside.check, JSON.stringify(station(outside.done, "a"))).toMatchObject({ status: "fail" });
@@ -221,7 +257,7 @@ test("a command gate writes under the project (target/) but not outside it: the 
     expect(existsSync(OUTSIDE_PROBE)).toBe(false);
   } finally {
     rmSync(OUTSIDE_PROBE, { force: true });
-    rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await done();
   }
 });
 

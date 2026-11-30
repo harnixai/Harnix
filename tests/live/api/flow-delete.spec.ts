@@ -10,7 +10,8 @@
  *   its branch are kept with the reason, the run itself is gone.
  * - A run still going is refused, the message naming its phase.
  *
- * Nothing here calls a model besides the replayed `flow-write` of `demo-task`.
+ * Nothing here calls a model besides the replayed `flow-write` of `demo-task`. Its command gate runs
+ * only in a trusted project: the runs that are to finish are in a project added and trusted.
  */
 
 import { execFileSync } from "node:child_process";
@@ -32,6 +33,7 @@ type Deleted = { runs: { run: string; deleted: boolean; removed: Item[]; kept: I
 let backend: Backend;
 let api: TestClient;
 let project: string;
+let workspaces: string[] = [];
 
 test.describe.configure({ mode: "serial" });
 
@@ -43,10 +45,20 @@ test.beforeEach(async () => {
   api = await connect(backend);
   project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-delete-")));
 });
-test.afterEach(() => {
+test.afterEach(async () => {
+  await api?.call("harnix-app.projects.trust", { project_root: project, trusted: false }).catch(() => undefined);
+  for (const id of workspaces) await api?.call("harnix-app.workspaces.remove", { id }).catch(() => undefined);
+  workspaces = [];
   api?.close();
   rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
+
+/** The project added and trusted, as a person does in the projects space: its command gates run. */
+async function trust(): Promise<void> {
+  const made = await api.call("harnix-app.workspaces.create", { path: project, title: "delete" });
+  workspaces.push(made.workspace.id);
+  expect((await api.call("harnix-app.projects.trust", { project_root: project, trusted: true })).trust).toBe("trusted");
+}
 
 async function start(flow: string, extra: Record<string, unknown> = {}): Promise<string> {
   const { run } = await api.call("flow.start", { flow, subject: "repo", project_root: project, ...extra });
@@ -80,6 +92,7 @@ const whats = (items: Item[]) => items.map((i) => i.what);
 const mine = (d: Deleted, run: string) => d.runs.find((r) => r.run === run)!;
 
 test("a finished run is deleted with its record, history and process directory; the deliverables stay, said to be kept", TAGS, async () => {
+  await trust();
   const run = await start("demo-task");
   const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
   const out: string = done.record.output_dir;
@@ -104,6 +117,7 @@ test("a finished run is deleted with its record, history and process directory; 
 
 test("a worktree run discarded and then deleted leaves no worktree, no branch and no process directory", TAGS, async () => {
   gitProject();
+  await trust();
   const run = await start("demo-task", { workspace: "worktree" });
   const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
   const wt = done.record.worktree;
@@ -126,6 +140,7 @@ test("a worktree run discarded and then deleted leaves no worktree, no branch an
 
 test("a worktree run with uncommitted changes, deleted undecided, keeps its worktree and branch and says why", TAGS, async () => {
   gitProject();
+  await trust();
   const run = await start("demo-task", { workspace: "worktree" });
   const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
   const wt = done.record.worktree;

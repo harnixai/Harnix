@@ -1,5 +1,5 @@
 /**
- * The flow space of xops-03 §6 against a fake host: what is selected on the right is the
+ * The flow space against a fake host: what is selected on the right is the
  * conversation in the middle (a flow's own, a run's main session, the general one), the line over
  * the composer, the right column's tabs with their first rows, a run's state, time, tokens and
  * sub-agents, the guide, a dry run's controls, and the message a dry run's session task would have
@@ -526,6 +526,24 @@ describe("运行", () => {
     expect(rows()).toEqual(["example-review-1"]);
   });
 
+  it("a child run under the run it serves, marked; one whose parent is filtered out stands alone", () => {
+    const fake = fakeHost();
+    fake.push("flow.defs", {}, DEFS);
+    fake.push("flow.runs", {}, [...RUNS, { id: "other-1-c1", flow: "example-review", subject: "x", status: "active", created_at: 8, parent: "other-1", phase: { state: "running" } }]);
+    fake.push("flow.dry_runs", {}, []);
+    const state = new FlowSpaceState();
+    render(
+      <HostProvider host={fake.host}>
+        <RunsTab state={state} tabs={TABS} />
+      </HostProvider>,
+    );
+    const rows = () => [...screen.getByTestId("flow-run-list").querySelectorAll("button")].map((b) => `${b.dataset.testid!.replace("flow-run-", "")}:${b.dataset.depth ?? 0}`);
+    expect(rows()).toEqual(["example-review-2:0", "other-1:0", "other-1-c1:1", "example-review-1:0"]);
+    expect(screen.getByTestId("flow-run-other-1-c1").querySelector(".hx-flow-child-mark")?.getAttribute("aria-label")).toBe("child run of other-1");
+    fireEvent.change(screen.getByTestId("flow-filter-flow"), { target: { value: "example-review" } });
+    expect(rows()).toEqual(["other-1-c1:0", "example-review-2:0", "example-review-1:0"]);
+  });
+
   it("a run picked in the list selects its flow with it, so the left column opens on that flow with the run in it", async () => {
     const fake = fakeHost({
       "flow.session": conversations,
@@ -907,7 +925,7 @@ describe("a changing tool call names what it acts on", () => {
     );
     expect(screen.getByTestId("flow-tool-target").textContent).toBe("Writes the policy read-only");
     expect(screen.getByTestId("flow-tool-target").dataset.kind).toBe("policy");
-    // A run tool names the run (xops-03 §5).
+    // A run tool names the run.
     expect(r.claim("tool.row", block("flow_pause", { run: "r-1" }))?.id).toBe("flow.author-tool");
     cleanup();
     render(

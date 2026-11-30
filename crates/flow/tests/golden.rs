@@ -143,7 +143,13 @@ async fn play(case: &Path) -> (Value, String) {
                         .await
                         .expect(&at);
                 }
-                eng.submit(&run, station, &task, &token, output.clone(), Actor::flow("dispatch")).await.expect(&at);
+                // A sub-agent the host started hands in as the runner has it: from its task and
+                // its own session.
+                let from = match opened_with.get("agent_task").and_then(Value::as_str) {
+                    Some(t) => Correlation::agent(t, session.clone()),
+                    None => Correlation::default(),
+                };
+                eng.submit_from(&run, station, &task, &token, output.clone(), Actor::flow("dispatch"), &from).await.expect(&at);
             }
             Step::Confirm { station, pass, reason } => {
                 eng.confirm(&run, station, *pass, reason.as_deref(), by()).await.expect(&at);
@@ -154,7 +160,7 @@ async fn play(case: &Path) -> (Value, String) {
             Step::Advance { ms } => clock.advance(*ms),
             Step::Gate { station, gate, pass, detail } => {
                 let round = eng.record(&run).await.unwrap().stations[station].round;
-                eng.gate_result(&run, station, round, gate, GateResult { pass: *pass, detail: detail.clone() }).await.expect(&at);
+                eng.gate_result(&run, station, round, gate, if *pass { GateResult::passed(detail.clone()) } else { GateResult::failed(detail.clone()) }).await.expect(&at);
             }
         }
     }

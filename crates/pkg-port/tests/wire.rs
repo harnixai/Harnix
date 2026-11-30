@@ -154,7 +154,7 @@ impl Kernel for Kept {
         self.note(format!("fetch {} {}", f.method, f.url));
         Ok(Fetched { status: 204, headers: vec![], body_b64: String::new() })
     }
-    async fn turn_chain(&self, _: CallMeta, t: TurnRef) -> Result<TurnChain, RpcError> {
+    async fn turn_chain(&self, _: CallMeta, t: SessionTurn) -> Result<TurnChain, RpcError> {
         Ok(TurnChain { instance: t.instance, session_id: t.session_id, chain: vec![ChainLink::new("acme.todo", "4")] })
     }
     fn progress(&self, p: Progress) {
@@ -230,7 +230,7 @@ impl Control for Kept {
     fn turn_started(&self, t: TurnChain) {
         self.note(format!("turn_started {} {}", t.session_id, t.chain.len()));
     }
-    fn turn_settled(&self, t: TurnRef) {
+    fn turn_settled(&self, t: SessionTurn) {
         self.note(format!("turn_settled {}", t.session_id));
     }
     fn turn_outcome(&self, t: SettledTurn) {
@@ -294,7 +294,7 @@ async fn every_port_method_crosses_the_wire_its_own_way() {
     );
     let fetch = Fetch { package: EXT.into(), method: "GET".into(), url: "https://example.com".into(), headers: vec![], body_b64: None };
     assert_eq!(kernel.fetch(CallMeta::default(), fetch).await.unwrap().status, 204);
-    let turn = TurnRef { instance: "main".into(), session_id: "s1".into() };
+    let turn = SessionTurn { instance: "main".into(), session_id: "s1".into() };
     assert_eq!(kernel.turn_chain(CallMeta::default(), turn.clone()).await.unwrap().chain, [ChainLink::new("acme.todo", "4")]);
     let subscription = Subscription {
         package: EXT.into(),

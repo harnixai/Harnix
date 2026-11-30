@@ -56,7 +56,7 @@ const NOTICE_QUEUE = 5;
 export type ThemeChoice = "auto" | "light" | "dark";
 
 /** The side columns' widths, as the reader dragged them: the left one, the right one, and a
- *  space's second side panel (xops-04 §7). */
+ *  space's second side panel. */
 export interface Widths {
   side: number;
   details: number;
@@ -129,7 +129,7 @@ export interface ShellState {
   detailsBySpace: Record<string, boolean>;
   /** The right column takes the centre's place too (it closes back to its own width). */
   detailsMax: boolean;
-  /** A space's second side panel takes the whole centre, per space; remembered (xops-04 §7). */
+  /** A space's second side panel takes the whole centre, per space; remembered. */
   secondaryMaxBySpace: Record<string, boolean>;
   /** The sidebar as the person left it in a wide window (⌘\ there, the toggle). */
   sidebar: "expanded" | "collapsed";
@@ -705,11 +705,35 @@ export class App {
     return this.state.hello?.defaults?.instance ?? MAIN_INSTANCE;
   }
 
+  /** Each instance's engine commands but `main`'s (hello's), asked once until a skill changes. */
+  private instanceCommands = new Map<string, Promise<unknown[]>>();
+
+  /**
+   * The engine commands of the instance a session is on: hello's for `main`, else what that
+   * instance's engine lists (a space instance's plugins add theirs), claimed by `space`. None when
+   * it cannot be asked; that is asked again next time.
+   */
+  commandsOf(instance: string | null | undefined, space = this.state.space): Promise<unknown[]> {
+    if (!instance || instance === MAIN_INSTANCE) return Promise.resolve(this.state.hello?.commands ?? []);
+    const known = this.instanceCommands.get(instance);
+    if (known) return known;
+    const asked = this.conn
+      .call("engine.commands.list", { instance, space: this.claim(space) })
+      .then((r) => (r as { commands?: unknown[] } | null)?.commands ?? [])
+      .catch(() => {
+        this.instanceCommands.delete(instance);
+        return [];
+      });
+    this.instanceCommands.set(instance, asked);
+    return asked;
+  }
+
   /* ── 服务端通知 ───────────────────────────────────────────────────── */
 
   private handle(method: string, params: Record<string, unknown>): void {
     if (method === "harnix.event" && (params.event as { kind?: string } | undefined)?.kind === "skills_changed") {
       // The command list is the engine's; a skill installed mid-session adds one.
+      this.instanceCommands.clear();
       void this.conn
         .call("engine.commands.list", {})
         .then((r) => {

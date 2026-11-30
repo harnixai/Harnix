@@ -148,7 +148,7 @@ export interface SpaceTab {
 }
 
 /**
- * A space's second side panel (xops-04 §7): the details of what is selected in its right column,
+ * A space's second side panel: the details of what is selected in its right column,
  * between the conversation and that column. See `SpaceContribution.secondary`.
  */
 export interface SpaceSecondary {

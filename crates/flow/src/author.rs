@@ -18,10 +18,11 @@
 //! | `flow_delete {flow?}` | no | delete a flow (a built-in one: its override) |
 //! | `flow_part_set {kind, name, text}` / `flow_part_delete {kind, name}` | no | change, delete a skill, rule, policy, gate or hook |
 //! | `flow_dry_run {flow?, inputs?, mocks?}` | yes | dry-run a flow, as far as it goes |
+//! | `flow_gate_try {gate?, text?, script?, files?, workspace?, station?, inputs?, outputs?, output_dir?, data_dir?}` | no | judge a gate once, as a run would, nothing recorded |
 //! | `flow_start {flow?, subject, inputs?, title?}` | no | start a flow for real |
-//! | `flow_guide {lang?}` | yes | the flow guide |
+//! | `flow_guide {topic?, lang?}` | yes | the flow guide, or one chapter of it (`gates`, `confirm`, `deliver`) |
 //! | `flow_runs {flow?}` / `flow_run {run?, flow?}` | yes | a flow's runs; one run |
-//! | `flow_pause` … `flow_release` `{run?, flow?, …}` | no | act on a run |
+//! | `flow_pause`, `flow_resume`, `flow_cancel`, `flow_rework`, `flow_retry`, `flow_switch` `{run?, flow?, …}` | no | act on a run |
 //!
 //! **Targets.** A tool acting on a flow takes it in `flow`; one acting on a run, in `run`. Absent,
 //! the host's current one ([`AuthorHost::current`], [`AuthorHost::current_run`]); neither, the
@@ -31,7 +32,9 @@
 //!
 //! No tool asks a person: a change is checked, not approved — a definition with problems is not
 //! saved. A run tool acts only when the user asks for it (each one's description says so), and the
-//! run's history records who acted as the host said.
+//! run's history records who acted as the host said. What only a person decides — confirming,
+//! forcing, releasing a station — has no tool here: the engine refuses it to anyone who is not one
+//! ([`Actor::is_person`]), and `flow_run` tells the conversation to ask the user.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
@@ -41,10 +44,11 @@ use serde_json::{json, Value};
 
 use crate::dryrun::{is_dry, Sandbox, StartIn};
 use crate::kernel::def::{definition_schema, ExitCond, FlowDef, Work};
-use crate::kernel::engine::{view, CreateIn, Engine};
+use crate::kernel::engine::{CreateIn, Engine};
 use crate::kernel::host::{digest, Catalog, Op, Packs};
 use crate::kernel::parts::{part_schema, rules_of, PartKind};
-use crate::kernel::run::{Actor, RunQuery, RunRecord, RunSummary};
+use crate::kernel::route::{Route, RouteCandidate};
+use crate::kernel::run::{Actor, RoutedBy, RoutedRec, RunQuery, RunRecord, RunSummary};
 use crate::kernel::validate::{part_problems, validate, validate_yaml};
 use crate::runner::{redact_url, Runner, SessionId, ToolReply, ToolSpec};
 use crate::wire::defs_list;
@@ -59,6 +63,7 @@ pub const TOOL_DELETE: &str = "flow_delete";
 pub const TOOL_PART_SET: &str = "flow_part_set";
 pub const TOOL_PART_DELETE: &str = "flow_part_delete";
 pub const TOOL_DRY_RUN: &str = "flow_dry_run";
+pub const TOOL_GATE_TRY: &str = "flow_gate_try";
 pub const TOOL_START: &str = "flow_start";
 pub const TOOL_GUIDE: &str = "flow_guide";
 pub const TOOL_RUNS: &str = "flow_runs";
@@ -66,16 +71,16 @@ pub const TOOL_RUN: &str = "flow_run";
 pub const TOOL_PAUSE: &str = "flow_pause";
 pub const TOOL_RESUME: &str = "flow_resume";
 pub const TOOL_CANCEL: &str = "flow_cancel";
-pub const TOOL_CONFIRM: &str = "flow_confirm";
-pub const TOOL_FORCE: &str = "flow_force";
 pub const TOOL_REWORK: &str = "flow_rework";
 pub const TOOL_RETRY: &str = "flow_retry";
-pub const TOOL_RELEASE: &str = "flow_release";
+pub const TOOL_SWITCH: &str = "flow_switch";
 
 /// The tools that act on a run: what a host records under a conversation's own name, if it tells
 /// them apart.
-pub const RUN_TOOLS: [&str; 8] =
-    [TOOL_PAUSE, TOOL_RESUME, TOOL_CANCEL, TOOL_CONFIRM, TOOL_FORCE, TOOL_REWORK, TOOL_RETRY, TOOL_RELEASE];
+///
+/// Confirming, forcing and releasing a station are not among them: they are a person's alone
+/// ([`Actor::is_person`]), which no tool a model calls is.
+pub const RUN_TOOLS: [&str; 6] = [TOOL_PAUSE, TOOL_RESUME, TOOL_CANCEL, TOOL_REWORK, TOOL_RETRY, TOOL_SWITCH];
 
 /// The kind of an [`Actor`] that is a conversation acting for the person in it.
 pub const CONVERSATION_KIND: &str = "conversation";
@@ -125,6 +130,12 @@ pub trait AuthorHost: Send + Sync {
 
     /// Something the host may tell its own people about changed.
     async fn notice(&self, _notice: Notice) {}
+    /// What the host adds to the guide (`topic` `None`: the overview): how its own application does
+    /// what the guide leaves to "the application" — who confirms, where flows are saved, what is
+    /// turned on. Nothing by default.
+    fn guide_notes(&self, _topic: Option<&str>, _zh: bool) -> Option<String> {
+        None
+    }
 }
 
 /// What changed, for [`AuthorHost::notice`].
@@ -160,6 +171,7 @@ enum Does {
     PartSet,
     PartDelete,
     DryRun,
+    GateTry,
     Start,
     Guide,
     Runs,
@@ -172,11 +184,9 @@ enum Act {
     Pause,
     Resume,
     Cancel,
-    Confirm,
-    Force,
     Rework,
     Retry,
-    Release,
+    Switch,
 }
 
 /// One tool, everything about it but its code: the one place a tool is listed.
@@ -297,18 +307,31 @@ const TOOLS: &[Row] = &[
         does: Does::DryRun,
     },
     Row {
+        name: TOOL_GATE_TRY,
+        description: "Judge a gate once, as a run would, and see its whole result (verdict, summary, findings, evidence, metrics, facts, log); nothing is recorded. Write a gate, then try it on a sample that should pass and on one that should not: a gate that passes both checks nothing. The gate: `gate` (one in the packs) or `text` (its YAML, not saved yet), and `script` (a script gate's JS, not saved yet). What it judges: `files` ({path: text}, a sample made for this trial alone), else `workspace` (a directory in the project), else the project. What the run would have had: `station`, `inputs`, `outputs` ({station: output}, for `${stations.<id>.output}` and a script's `input.outputs`), `output_dir`, `data_dir` (a bundle's). A command gate runs only in a trusted project.",
+        schema: || json!({"type": "object", "properties": {
+            "gate": {"type": "string"}, "text": {"type": "string"}, "script": {"type": "string"},
+            "files": {"type": "object", "additionalProperties": {"type": "string"}},
+            "workspace": {"type": "string"}, "station": {"type": "string"},
+            "inputs": {"type": "object"}, "outputs": {"type": "object"}, "output_dir": {"type": "string"}, "data_dir": {"type": "string"}}}),
+        read_only: false,
+        does: Does::GateTry,
+    },
+    Row {
         name: TOOL_START,
-        description: "Start a real run of a flow, named in `flow` (absent: the current one), for a subject. Only when the user asks for it.",
+        description: "Start a real run of a flow, named in `flow` (absent: the current one), for a subject. Only when the user asks for it. `flow` may name a bundle (`xforge`) rather than one of its flows (`xforge/solid`): the bundle takes the first of its flows whose inputs accept `inputs`, and the answer says which and why. When the inputs given cannot decide, nothing starts: the answer gives the bundle's triage skill and its flows with the inputs each takes — judge them as the skill says, then call flow_start again with the inputs you judged and your `reason`. `pace: step` holds every station for the user to release one by one.",
         schema: || json!({"type": "object", "required": ["subject"], "properties": {
             "flow": flow_named(),
-            "subject": {"type": "string"}, "inputs": {"type": "object"}, "title": {"type": "string"}}}),
+            "subject": {"type": "string"}, "inputs": {"type": "object"}, "title": {"type": "string"},
+            "reason": {"type": "string", "description": "why this flow, or these inputs: what you judged them by"},
+            "pace": {"enum": ["auto", "step"]}}}),
         read_only: false,
         does: Does::Start,
     },
     Row {
         name: TOOL_GUIDE,
-        description: "The guide to flows: the objects (flow, station, work, task, executor, exit condition, rule, policy and permission, gate, hook, run, main session, sub-agent, lease, rework, dry run), what they mean, and how to define a flow, with examples. `lang`: en or zh-CN.",
-        schema: || json!({"type": "object", "properties": {"lang": {"enum": ["en", "zh-CN"]}}}),
+        description: "The guide to flows: the objects (flow, station, work, task, executor, exit condition, rule, policy and permission, gate, hook, run, main session, sub-agent, lease, rework, dry run), what they mean, and how to define a flow, with examples. Read it before writing a flow. `topic` gives one chapter in full: `gates` (writing check, script and command gates that hold — read it before writing any gate), `confirm` (confirmations by a person or an outside approval system, governed flows), `deliver` (how each executor hands in; sub-agent stations; a subflow's result and how many children must deliver). `lang`: en or zh-CN.",
+        schema: || json!({"type": "object", "properties": {"lang": {"enum": ["en", "zh-CN"]}, "topic": {"enum": ["gates", "confirm", "deliver"]}}}),
         read_only: true,
         does: Does::Guide,
     },
@@ -321,7 +344,7 @@ const TOOLS: &[Row] = &[
     },
     Row {
         name: TOOL_RUN,
-        description: "One run, named in `run` (with `flow`, it must be a run of that flow): each station's status, time and tokens, what it waits for, its tasks.",
+        description: "One run, named in `run` (with `flow`, it must be a run of that flow): each station's status, time and tokens, what it waits for, its tasks. A station waiting for a confirmation, a held station, or one that only forcing would pass is the user's to decide, in the application, not yours: tell them, no tool here does it.",
         schema: || run_input(&[], json!({})),
         read_only: true,
         does: Does::Run,
@@ -348,20 +371,6 @@ const TOOLS: &[Row] = &[
         does: Does::Act(Act::Cancel),
     },
     Row {
-        name: TOOL_CONFIRM,
-        description: "Confirm a station of a run (`pass`: true passes, false rejects), with an optional reason. Only when the user asks for it.",
-        schema: || run_input(&["station", "pass"], json!({"station": {"type": "string"}, "pass": {"type": "boolean"}, "reason": {"type": "string"}})),
-        read_only: false,
-        does: Does::Act(Act::Confirm),
-    },
-    Row {
-        name: TOOL_FORCE,
-        description: "Pass a station of a run by force, with a reason, whatever is not met. Only when the user asks.",
-        schema: || run_input(&["station", "reason"], json!({"station": {"type": "string"}, "reason": {"type": "string"}})),
-        read_only: false,
-        does: Does::Act(Act::Force),
-    },
-    Row {
         name: TOOL_REWORK,
         description: "Send a run back to station `to` (optionally only `tasks`), with a reason. Only when the user asks.",
         schema: || run_input(&["to", "reason"], json!({"to": {"type": "string"}, "tasks": {"type": "array", "items": {"type": "string"}}, "reason": {"type": "string"}})),
@@ -370,17 +379,17 @@ const TOOLS: &[Row] = &[
     },
     Row {
         name: TOOL_RETRY,
-        description: "Put a failed task of a run back to work with a fresh retry budget. Only when the user asks.",
-        schema: || run_input(&["station", "task"], json!({"station": {"type": "string"}, "task": {"type": "string"}})),
+        description: "Put a failed task of a run back to work with a fresh retry budget; without `task`, run the station's gates that did not pass again (one that errored, or one fixed by hand). Only when the user asks.",
+        schema: || run_input(&["station"], json!({"station": {"type": "string"}, "task": {"type": "string"}})),
         read_only: false,
         does: Does::Act(Act::Retry),
     },
     Row {
-        name: TOOL_RELEASE,
-        description: "Release a held station of a run. Only when the user asks.",
-        schema: || run_input(&["station"], json!({"station": {"type": "string"}})),
+        name: TOOL_SWITCH,
+        description: "Switch a run to another flow of its bundle (`to`: `xforge/solid`, or `solid`), with a reason — when the flow chosen turns out too short or too long. Only while its first station has not passed; the station starts over under the new flow, and what the run wrote stays. `inputs` changes some of the run's inputs for the new flow. Past the first station, cancel the run and start the other flow instead.",
+        schema: || run_input(&["to", "reason"], json!({"to": {"type": "string"}, "reason": {"type": "string"}, "inputs": {"type": "object"}})),
         read_only: false,
-        does: Does::Act(Act::Release),
+        does: Does::Act(Act::Switch),
     },
 ];
 
@@ -416,7 +425,18 @@ impl AuthorTools {
         };
         if row.does == Does::Guide {
             let zh = str_of(&input, "lang").is_some_and(|l| l.starts_with("zh"));
-            return ToolReply::text(if zh { crate::GUIDE_ZH } else { crate::GUIDE_EN });
+            let topic = str_of(&input, "topic");
+            let text = match topic {
+                None => if zh { crate::GUIDE_ZH } else { crate::GUIDE_EN },
+                Some(t) => match crate::guide_topic(t, zh) {
+                    Some(text) => text,
+                    None => return ToolReply::error(format!("no guide topic `{t}`: {}", crate::GUIDE_TOPICS.join(", "))),
+                },
+            };
+            return ToolReply::text(match self.host.guide_notes(topic, zh) {
+                Some(notes) => format!("{text}\n\n{notes}"),
+                None => text.to_string(),
+            });
         }
         let Some(rn) = self.runner.upgrade() else {
             return ToolReply::error("the flow runner has stopped");
@@ -492,6 +512,7 @@ impl Cx<'_> {
         }
         // The current flow, if it is still one of these packs'.
         let current = self.host.current(self.session).await.filter(|f| packs.flow(f).is_some());
+        let shared = packs.clone();
         let packs = packs.as_ref();
         match does {
             Does::List => {
@@ -575,23 +596,55 @@ impl Cx<'_> {
                 self.host.notice(Notice::Packs).await;
                 Ok(v)
             }
-            Does::DryRun => self.dry_run(input, current.as_deref()).await,
+            Does::DryRun => self.dry_run(input, current.as_deref(), shared).await,
+            Does::GateTry => {
+                self.authorize(&Op::ReadFlows, None)?;
+                self.gate_try(input, packs, project.as_deref()).await
+            }
             Does::Start => {
                 let name = self.target(input, current.as_deref())?;
                 let subject = str_of(input, "subject").ok_or("give the run's `subject`")?;
+                let inputs = input.get("inputs").cloned().unwrap_or(Value::Null);
+                let pace = match str_of(input, "pace") {
+                    None => None,
+                    Some(p) => Some(serde_json::from_value(json!(p)).map_err(|_| format!("`pace` is auto or step, not {p}"))?),
+                };
+                // A bundle's name: which of its flows, or the triage the model does here, in the
+                // conversation, before anything starts.
+                let routed = match engine.route(&name, &inputs, project.as_deref()).map_err(|e| format!("not started: {e}"))? {
+                    Route::Triage { bundle, skill, candidates } => return Ok(triage_answer(packs, &bundle, &skill, &candidates, engine.project_dir())),
+                    Route::Flow { by, .. } => by,
+                };
+                // The reason a model gives with a bundle's name is the judgement it made by triage.
+                let said = str_of(input, "reason").map(|r| RoutedRec {
+                    by: if routed == RoutedBy::Named { RoutedBy::Named } else { RoutedBy::Triage },
+                    reason: Some(r.to_string()),
+                });
                 let start = CreateIn {
                     flow: name,
                     subject: subject.to_string(),
-                    inputs: input.get("inputs").cloned().unwrap_or(Value::Null),
+                    inputs,
                     title: str_of(input, "title").map(String::from),
                     parent: None,
                     project_root: project.clone(),
+                    pace,
+                    routed: said,
                     ..Default::default()
                 };
                 // Authorized as `create` before anything is made for the run.
                 let o = self.rn.start_run(start, self.by.clone()).await.map_err(|e| format!("not started: {e}"))?;
-                let value = o.value.clone();
+                let mut value = o.value.clone();
                 self.rn.apply(o).await;
+                let run = value.get("run").and_then(Value::as_str).map(String::from);
+                if let Some(Ok(rec)) = match run {
+                    Some(r) => Some(engine.record(&r).await),
+                    None => None,
+                } {
+                    // Which flow it is, and why: a bundle's name says neither by itself.
+                    value["flow"] = json!(rec.flow);
+                    value["routed"] = json!(rec.routed);
+                    value["pace"] = json!(rec.pace);
+                }
                 Ok(value)
             }
             // Answered before a runner is needed.
@@ -606,7 +659,7 @@ impl Cx<'_> {
             Does::Run => {
                 let rec = self.run(input, current.as_deref()).await?;
                 self.authorize(&Op::ReadRun, Some(&rec))?;
-                Ok(run_detail(&rec, engine.clock().now_ms()))
+                Ok(run_detail(engine, &rec, engine.clock().now_ms()))
             }
             Does::Act(act) => self.act(act, input, current.as_deref()).await,
         }
@@ -710,7 +763,84 @@ impl Cx<'_> {
         Ok(out)
     }
 
-    async fn dry_run(&self, input: &Value, current: Option<&str>) -> Answer {
+    async fn gate_try(&self, input: &Value, packs: &dyn Packs, project: Option<&str>) -> Answer {
+        use crate::kernel::parts::GateDef;
+        let (gate, text): (GateDef, String) = match (str_of(input, "text"), str_of(input, "gate")) {
+            (Some(text), _) => {
+                let g = crate::kernel::def::parse_part::<GateDef>(text, "gate").map_err(|e| format!("the gate does not read: {e}"))?;
+                (g, text.to_string())
+            }
+            (None, Some(name)) => {
+                let (text, _) = packs.part(PartKind::Gate, name).ok_or_else(|| format!("there is no gate {name} in the packs"))?;
+                let g = packs.gate(name).ok_or_else(|| format!("gate {name} does not read"))?;
+                (g, text)
+            }
+            (None, None) => return Err("give the gate: `gate` (its name) or `text` (its YAML)".into()),
+        };
+        let inline = str_of(input, "script").map(String::from);
+        let mut problems: Vec<String> = part_problems(PartKind::Gate, &gate.name, &text, packs)
+            .into_iter()
+            .filter(|m| inline.is_none() || !m.starts_with("there is no script"))
+            .collect();
+        if let (Some(src), Some(name)) = (&inline, gate.script_part()) {
+            problems.extend(part_problems(PartKind::Script, name, src, packs).into_iter().map(|m| format!("script {name}: {m}")));
+        }
+        if !problems.is_empty() {
+            return Ok(json!({"problems": problems, "tried": false}));
+        }
+        let script = inline.or_else(|| gate.script_part().and_then(|n| packs.part(PartKind::Script, n)).map(|(t, _)| t));
+        let trusted = match project {
+            Some(root) => self.rn.hear(root).await,
+            None => false,
+        };
+        let no_commands = match project {
+            None => Some("a command gate is tried only in a project: this conversation works in none".to_string()),
+            Some(root) if !trusted => Some(format!("the project {root} is not trusted: its command gates do not run")),
+            Some(_) => None,
+        };
+        let sample = match input.get("files").and_then(Value::as_object) {
+            Some(files) => Some(Sample::write(files)?),
+            None => None,
+        };
+        let ws = match (&sample, str_of(input, "workspace"), project) {
+            (Some(s), _, _) => s.0.clone(),
+            (None, Some(w), Some(root)) => inside(root, w)?,
+            (None, Some(_), None) => return Err("`workspace` is a directory in the project, and this conversation works in none: give `files`".into()),
+            (None, None, Some(root)) => std::path::PathBuf::from(root),
+            (None, None, None) => return Err("nothing to judge: give `files` (a sample), or work in a project".into()),
+        };
+        #[cfg(feature = "script")]
+        let env = crate::runner::scriptenv::Env::for_trial(self.rn.engine(), packs, &gate.name, gate.script_part().map(String::as_str), script.as_deref(), ws.clone());
+        let network = crate::bundle::split(&gate.name).and_then(|(b, _)| crate::bundle::exec_decl(packs, b)).is_some_and(|e| e.network);
+        let trial = crate::runner::gate::Trial {
+            gate,
+            script,
+            ws: ws.clone(),
+            station: str_of(input, "station").unwrap_or("trial").to_string(),
+            inputs: input.get("inputs").cloned().unwrap_or_else(|| json!({})),
+            outputs: input.get("outputs").and_then(Value::as_object).cloned().unwrap_or_default(),
+            output_dir: str_of(input, "output_dir").map(String::from),
+            data_dir: str_of(input, "data_dir").map(String::from),
+            no_commands,
+            network,
+            #[cfg(feature = "script")]
+            #[cfg(feature = "script")]
+            env,
+        };
+        let tried = self.rn.try_gate(trial).await;
+        drop(sample);
+        let mut out = serde_json::to_value(&tried.result).map_err(|e| e.to_string())?;
+        out["judged"] = json!(if input.get("files").is_some() { "the sample given".to_string() } else { ws.display().to_string() });
+        if !tried.log.is_empty() {
+            let chars: Vec<char> = tried.log.chars().collect();
+            out["log"] = json!(chars[chars.len().saturating_sub(TRIAL_LOG_KEPT)..].iter().collect::<String>());
+        }
+        out["tried"] = json!(true);
+        Ok(out)
+    }
+
+    /// A dry run over the packs the conversation reads: a project's flows are its own.
+    async fn dry_run(&self, input: &Value, current: Option<&str>, packs: Arc<dyn Packs>) -> Answer {
         let name = self.target(input, current)?;
         self.authorize(&Op::DryRun { flow: name.clone() }, None)?;
         let start = StartIn {
@@ -723,7 +853,7 @@ impl Cx<'_> {
             ..Default::default()
         };
         let sandbox = self.sandbox;
-        let run = sandbox.start(start, self.by.clone()).await.map_err(|e| format!("the dry run did not start: {e}"))?;
+        let run = sandbox.start_in(start, self.by.clone(), packs).await.map_err(|e| format!("the dry run did not start: {e}"))?;
         let progress = sandbox.run(&run).await;
         self.host.notice(Notice::DryRun { run: run.clone() }).await;
         let progress = progress.map_err(|e| e.to_string())?;
@@ -772,13 +902,6 @@ impl Cx<'_> {
             Act::Pause => engine.pause(&run, who).await,
             Act::Resume => engine.resume(&run, who).await,
             Act::Cancel => engine.cancel(&run, reason.as_deref().unwrap_or("cancelled in conversation"), who).await,
-            Act::Confirm => {
-                let pass = input.get("pass").and_then(Value::as_bool).unwrap_or(true);
-                engine.confirm(&run, &station, pass, reason.as_deref(), who).await
-            }
-            Act::Force => {
-                engine.force(&run, &station, reason.as_deref().unwrap_or("forced in conversation"), who).await
-            }
             Act::Rework => {
                 let to = str_of(input, "to").unwrap_or_default();
                 let tasks: Option<Vec<String>> = input
@@ -787,11 +910,15 @@ impl Cx<'_> {
                     .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect());
                 engine.rework(&run, to, tasks, reason.as_deref().unwrap_or("sent back in conversation"), who).await
             }
-            Act::Retry => {
-                let task = str_of(input, "task").unwrap_or_default();
-                engine.retry(&run, &station, task, who).await
+            Act::Retry => match str_of(input, "task") {
+                Some(task) => engine.retry(&run, &station, task, who).await,
+                None => engine.rerun_gates(&run, &station, who).await,
+            },
+            Act::Switch => {
+                let to = str_of(input, "to").unwrap_or_default();
+                let reason = reason.as_deref().unwrap_or_default();
+                engine.switch(&run, to, reason, input.get("inputs").cloned(), who).await
             }
-            Act::Release => engine.release(&run, &station, who).await,
         };
         let o = r.map_err(|e| format!("not done: {e}"))?;
         let value = o.value.clone();
@@ -799,6 +926,26 @@ impl Cx<'_> {
         let after = engine.record(&run).await.ok();
         Ok(json!({"done": value, "phase": after.map(|r| r.phase())}))
     }
+}
+
+/// What `flow_start` answers when a bundle's route needs the inputs judged: the skill to judge
+/// them by (`${project_dir}` in it put in), the flows and what each takes, and what to do next.
+/// Nothing has started.
+fn triage_answer(packs: &dyn Packs, bundle: &str, skill: &str, candidates: &[RouteCandidate], project_dir: Option<&str>) -> Value {
+    let mut text = packs.skill(skill).map(|(t, _)| crate::kernel::protocol::skill_body(&t)).unwrap_or_default();
+    if let Some(d) = project_dir {
+        text = text.replace("${project_dir}", d);
+    }
+    json!({
+        "started": false,
+        "triage": {"bundle": bundle, "skill": skill, "text": text},
+        "candidates": candidates,
+        "next": format!(
+            "Nothing started: the inputs given do not decide which flow of {bundle} fits. Judge them as the skill says \
+             (read what you need of the project), then call {TOOL_START} again with flow `{bundle}`, the inputs you \
+             judged, and your `reason` — or name one of the candidates."
+        ),
+    })
 }
 
 fn pretty(v: &Value) -> String {
@@ -822,6 +969,64 @@ pub fn project_root(root: &str) -> Result<String, String> {
         Ok(m) if m.is_dir() => Ok(root.to_string()),
         _ => Err(format!("project_root {root:?} is not an existing directory")),
     }
+}
+
+/// How much of a trial's log the tool shows (the end of it).
+const TRIAL_LOG_KEPT: usize = 4000;
+/// The most files and bytes a trial's sample may have.
+const SAMPLE_FILES: usize = 200;
+const SAMPLE_BYTES: usize = 4 * 1024 * 1024;
+
+/// A trial's sample: a directory of its own, gone with it.
+struct Sample(std::path::PathBuf);
+
+impl Sample {
+    fn write(files: &serde_json::Map<String, Value>) -> Result<Self, String> {
+        if files.len() > SAMPLE_FILES {
+            return Err(format!("a sample has at most {SAMPLE_FILES} files"));
+        }
+        let total: usize = files.values().filter_map(Value::as_str).map(str::len).sum();
+        if total > SAMPLE_BYTES {
+            return Err(format!("a sample has at most {} MiB", SAMPLE_BYTES >> 20));
+        }
+        let n = SAMPLES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("flow-gate-sample-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let me = Sample(dir);
+        for (path, text) in files {
+            let rel = std::path::Path::new(path);
+            if rel.is_absolute() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+                return Err(format!("files: {path:?} is not a plain relative path"));
+            }
+            let text = text.as_str().ok_or_else(|| format!("files: {path:?} is not text"))?;
+            let full = me.0.join(rel);
+            std::fs::create_dir_all(full.parent().unwrap_or(&me.0))
+                .and_then(|_| std::fs::write(&full, text))
+                .map_err(|e| format!("the sample was not written: {e}"))?;
+        }
+        std::fs::create_dir_all(&me.0).map_err(|e| format!("the sample was not written: {e}"))?;
+        Ok(me)
+    }
+}
+
+impl Drop for Sample {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+static SAMPLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A directory a trial is given, which must be in the project: relative to it, or absolute in it.
+fn inside(root: &str, w: &str) -> Result<std::path::PathBuf, String> {
+    let root = std::fs::canonicalize(root).map_err(|e| format!("the project {root}: {e}"))?;
+    let p = std::path::Path::new(w);
+    let p = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
+    let p = std::fs::canonicalize(&p).map_err(|e| format!("workspace {w}: {e}"))?;
+    if !p.starts_with(&root) || !p.is_dir() {
+        return Err(format!("workspace {w} is not a directory in the project"));
+    }
+    Ok(p)
 }
 
 /// Parts about to be saved: (kind, name) → text.
@@ -855,6 +1060,9 @@ struct WithParts<'a> {
 }
 
 impl Packs for WithParts<'_> {
+    fn bundle_file(&self, bundle: &str, rel: &str) -> Option<String> {
+        self.base.bundle_file(bundle, rel)
+    }
     fn flows(&self) -> Vec<String> {
         self.base.flows()
     }
@@ -981,8 +1189,8 @@ fn run_line(s: &RunSummary) -> Value {
 }
 
 /// A run's stations, for the conversation: status, time, tokens, what each waits for.
-fn run_detail(rec: &RunRecord, now: u64) -> Value {
-    let v = view(rec.clone());
+fn run_detail(engine: &Engine, rec: &RunRecord, now: u64) -> Value {
+    let v = engine.view(rec.clone());
     let stations: Vec<Value> = rec
         .def
         .stations
@@ -1023,10 +1231,10 @@ mod tests {
         );
         let acts: Vec<&str> = TOOLS.iter().filter(|t| matches!(t.does, Does::Act(_))).map(|t| t.name).collect();
         assert_eq!(acts, RUN_TOOLS, "the run tools are the ones that act on a run");
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 21);
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 22, "no name twice");
+        assert_eq!(names.len(), 21, "no name twice");
         for t in &specs {
             assert!(t.name.starts_with("flow_") && !t.description.is_empty(), "{}", t.name);
             assert_eq!(t.input_schema["type"], "object", "{}", t.name);

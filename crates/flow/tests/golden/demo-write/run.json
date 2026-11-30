@@ -164,6 +164,9 @@
     }
   },
   "rev": 11,
+  "routed": {
+    "by": "named"
+  },
   "seq": 28,
   "session_keys": {
     "@main": {
@@ -198,6 +201,14 @@
       ],
       "entered_at": 1794787202000,
       "left_at": 1794787203000,
+      "reworked": {
+        "at": 1794787202000,
+        "by": {
+          "id": "golden",
+          "kind": "device"
+        },
+        "reason": "cite the sources"
+      },
       "round": 2,
       "rounds_total": 2,
       "rule_digest": {
@@ -211,6 +222,14 @@
       "tasks": [
         {
           "attempt": 1,
+          "delivery": {
+            "at": 1794787203000,
+            "by": {
+              "id": "dispatch",
+              "kind": "flow"
+            },
+            "executor": "session"
+          },
           "ended_at": 1794787203000,
           "id": "draft",
           "lease": {
@@ -257,6 +276,14 @@
       "tasks": [
         {
           "attempt": 1,
+          "delivery": {
+            "at": 1794787203000,
+            "by": {
+              "id": "dispatch",
+              "kind": "flow"
+            },
+            "executor": "agent"
+          },
           "ended_at": 1794787203000,
           "id": "review",
           "lease": {

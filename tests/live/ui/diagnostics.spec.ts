@@ -1,8 +1,9 @@
 /**
  * The settings' diagnostics (harnix-app.md §12): after the shell's own content, the blocks other
  * packages put there (`settings.section` `within: "diagnostics"`) — the packages as they run
- * (@harnix/packages, §12.1) and the extensions' log (@harnix/observability, §12.2) — neither an
- * entry of the navigation of its own; one named to `host.settings.open` opens the diagnostics.
+ * (@harnix/packages, §12.1), the extensions' log (@harnix/observability, §12.2) and a project's
+ * checkup for its flow bundles (@harnix/flow, §11) — none an entry of the navigation of its own;
+ * one named to `host.settings.open` opens the diagnostics.
  *
  * Against the `harnix` binary with no package installed: the packages block says there is none,
  * the log reads the first-party extensions' lines. With a package installed, `packages.spec.ts`,
@@ -26,15 +27,18 @@ test.afterAll(async () => {
   await backend?.dispose();
 });
 
-test("the diagnostics end with the packages block and the extension log, each under its title, neither in the navigation", TAGS, async ({ page }) => {
+test("the diagnostics end with the packages block, the extension log and the flow bundles' checkup, each under its title, none in the navigation", TAGS, async ({ page }) => {
   const errors = watchConsole(page);
   await open(page, backend.url);
   const packages = await diagnosticsBlock(page, "packages.runtime");
   const extlog = await diagnosticsBlock(page, "observability.extlog");
+  const doctor = await diagnosticsBlock(page, "flow.doctor");
   const order = await page.getByTestId("settings-within").evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.section));
-  expect(order).toEqual(["packages.runtime", "observability.extlog"]);
-  for (const block of [packages, extlog]) await expect(block.locator("h3").first()).not.toBeEmpty();
-  for (const id of ["packages.runtime", "observability.extlog"]) await expect(settingsSection(page, id)).toHaveCount(0);
+  expect(order).toEqual(["packages.runtime", "observability.extlog", "flow.doctor"]);
+  for (const block of [packages, extlog, doctor]) await expect(block.locator("h3").first()).not.toBeEmpty();
+  for (const id of ["packages.runtime", "observability.extlog", "flow.doctor"]) await expect(settingsSection(page, id)).toHaveCount(0);
+  // The checkup asks for a project before it reads anything.
+  await expect(doctor.getByTestId("flow-doctor-run")).toBeDisabled();
 
   // Nothing installed: the packages block says so, and only looks — no buttons to act with.
   await expect(packages.getByTestId("packages-runtime-empty")).toBeVisible();

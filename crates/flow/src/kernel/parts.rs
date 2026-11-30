@@ -30,10 +30,12 @@ pub enum PartKind {
     Policy,
     Gate,
     Hook,
+    /// A `script` gate's JavaScript (`scripts/<name>.js`), run by the library's own runtime.
+    Script,
 }
 
 impl PartKind {
-    pub const ALL: [PartKind; 5] = [Self::Skill, Self::Rule, Self::Policy, Self::Gate, Self::Hook];
+    pub const ALL: [PartKind; 6] = [Self::Skill, Self::Rule, Self::Policy, Self::Gate, Self::Hook, Self::Script];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -42,6 +44,7 @@ impl PartKind {
             Self::Policy => "policy",
             Self::Gate => "gate",
             Self::Hook => "hook",
+            Self::Script => "script",
         }
     }
 
@@ -57,6 +60,7 @@ impl PartKind {
             Self::Policy => "policies",
             Self::Gate => "gates",
             Self::Hook => "hooks",
+            Self::Script => "scripts",
         }
     }
 
@@ -66,6 +70,7 @@ impl PartKind {
             Self::Skill => format!("{name}/SKILL.md"),
             Self::Rule => format!("{name}.md"),
             Self::Policy | Self::Gate | Self::Hook => format!("{name}.yaml"),
+            Self::Script => format!("{name}.js"),
         }
     }
 }
@@ -193,6 +198,113 @@ pub struct Granted {
     pub from: String,
 }
 
+/// The write allow-list a task works under (`Station.writes`), references resolved.
+///
+/// Its own value beside the permissions, not a permission among them: an allow-list cannot be
+/// said as allow/deny rules, because a `deny` beats an `allow` and "everything but these" would
+/// need a deny that the matching allow could not lift.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriteScope {
+    /// Globs a write inside the project must match (a relative one is taken under the workspace).
+    pub globs: Vec<String>,
+    /// The run's own directory: always writable, but for its `_run/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_dir: Option<String>,
+    /// Set when a reference could not be expanded at dispatch; the task fails with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The tools whose calls are writes of a file at the path they name.
+pub const WRITE_TOOLS: &[&str] = &["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
+/// A station's `writes` with references resolved against `ctx`. An entry that is exactly one
+/// reference expands to the elements of the array it names (a string stays one entry): that is how
+/// each work package of a `foreach` gets only its own paths. Such elements are globs themselves,
+/// so they are not escaped (a reference inside a longer pattern is, as in a permission). Anything else the reference names
+/// is an `error`, and a pattern left empty matches nothing (fails closed, as an `allow` does).
+pub fn resolve_writes(writes: &[String], ctx: &Value, run_dir: Option<&str>) -> WriteScope {
+    let mut scope = WriteScope { run_dir: run_dir.map(String::from), ..Default::default() };
+    for w in writes {
+        let t = w.trim();
+        let whole = t.strip_prefix("${").and_then(|r| r.strip_suffix('}')).filter(|r| !r.contains("${"));
+        if let Some(r) = whole {
+            match super::refs::select(ctx, r.trim()) {
+                Some(Value::Array(items)) => {
+                    for it in items {
+                        match it {
+                            Value::String(s) if !s.is_empty() => scope.globs.push(s.clone()),
+                            other => {
+                                scope.error = Some(format!("writes entry {t}: an element is {other}, not a path string"));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Some(Value::String(s)) if !s.is_empty() => {
+                    scope.globs.push(s.clone());
+                    continue;
+                }
+                Some(Value::Null) | None | Some(Value::String(_)) => {}
+                Some(other) => {
+                    scope.error = Some(format!("writes entry {t}: the reference is {other}, not an array or a string"));
+                    continue;
+                }
+            }
+        }
+        let p = Permission { effect: Effect::Allow, tools: vec![], paths: vec![w.clone()], commands: vec![], args: BTreeMap::new(), message: String::new() };
+        scope.globs.extend(resolve_permission(&p, ctx).paths);
+    }
+    scope
+}
+
+/// Narrow a verdict by a write allow-list. Only an `allow` is narrowed: a `deny` stays, an `ask`
+/// is a person's. Only writes by [`WRITE_TOOLS`] to a path inside the project are: a path outside
+/// is `guard`'s (judged already), the project's reserved directories too, and the run's own
+/// directory is always the task's (but for `_run/`). A Bash call cannot be path-checked and is
+/// left alone.
+pub fn narrow_writes(scope: &WriteScope, v: Verdict, call: &Call, station: &str) -> Verdict {
+    if v.effect != Effect::Allow || !WRITE_TOOLS.contains(&call.tool) {
+        return v;
+    }
+    let Some(root) = call.root.map(|r| normalize(r, None)) else {
+        return v;
+    };
+    let run_dir = scope.run_dir.as_deref().map(|d| normalize(d, call.root));
+    let reserved: Vec<String> = call.reserved.iter().map(|r| normalize(r, call.root)).collect();
+    let agent_dirs: Vec<String> = call.agent_dirs.iter().map(|r| normalize(r, call.root)).collect();
+    let pats: Vec<String> = scope.globs.iter().map(|g| normalize(g, call.workspace)).collect();
+    let mut refused = vec![];
+    for path in call_paths(call) {
+        if !within(&path, &root) {
+            continue;
+        }
+        if reserved.iter().any(|r| within(&path, r)) && !agent_dirs.iter().any(|a| within(&path, a)) {
+            continue;
+        }
+        if let Some(d) = &run_dir {
+            if within(&path, d) && !within(&path, &format!("{}/_run", d.trim_end_matches('/'))) {
+                continue;
+            }
+        }
+        if !pats.iter().any(|p| glob(p, &path, true)) {
+            refused.push(path);
+        }
+    }
+    if refused.is_empty() {
+        return v;
+    }
+    let only = if scope.globs.is_empty() { "nothing in the project".to_string() } else { scope.globs.join(", ") };
+    Verdict {
+        effect: Effect::Deny,
+        reason: format!(
+            "station {station} of the flow may only write: {only} (and the run's own directory); {} is not among them. \
+             Write only there; if the task needs more, say so in your reply",
+            refused.join(", ")
+        ),
+    }
+}
+
 /// What a station's tasks work under, references unresolved, in order: the flow's policies, the
 /// flow's own permissions, the station's policies, the station's own. A policy the parts do not
 /// hold contributes nothing (validation reports it).
@@ -237,6 +349,14 @@ pub fn rules_of(def: &FlowDef, st: &Station) -> Vec<String> {
 pub fn asked_tools(def: &FlowDef, policies: &BTreeMap<String, PolicyDef>, guarded: &[String]) -> Vec<String> {
     let mut out: Vec<String> = guarded.to_vec();
     for st in &def.stations {
+        // A write allow-list is checked in the judgement, so those calls must reach it.
+        if !st.writes.is_empty() {
+            for t in WRITE_TOOLS {
+                if !out.iter().any(|o| o == t) {
+                    out.push((*t).to_string());
+                }
+            }
+        }
         for g in permissions_of(def, st, policies) {
             for t in &g.permission.tools {
                 if !out.contains(t) {
@@ -640,19 +760,85 @@ pub fn glob(pattern: &str, text: &str, path: bool) -> bool {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum GateKind {
-    /// Call a read-only, idempotent application tool and assert on its result; judged on the spot.
-    Tool,
-    /// Run a command where the run works; passes on exit status 0. Only where the application
-    /// turned command gates on.
+    /// A declared check the library runs itself (`check`: files, schema, text, output, sealed).
+    Check,
+    /// Run a command where the run works: passes on exit status 0, or by the result it prints
+    /// (`result: json`). Only where the application turned command gates on.
     Command,
-    /// The application's own check (`Gates`), by the gate's name.
+    /// JavaScript: a `script` part run by the library's own runtime, or — `function` — the
+    /// application's own code by name (`Gates`).
+    Script,
+    /// Call a read-only, idempotent application tool and assert on its result; judged on the spot.
+    /// From before the fork; kept so that definitions written for it still read.
+    Tool,
+    /// The application's own check (`Gates`), by the gate's name: `script` with `function` set to
+    /// the gate's name. From before the fork; kept so that definitions written for it still read.
     Host,
 }
 
+/// What a `check` gate checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CheckKind {
+    /// Every one of `paths` matches a file, none of them empty or still holding a forbidden string.
+    Files,
+    /// Every file of `file`, read `as` a value, satisfies `schema`.
+    Schema,
+    /// Every file of `file` matches each of `matches` and none of `not_matches`.
+    Text,
+    /// `value` (a value of the run's context) satisfies `schema`.
+    Output,
+    /// Every file the run's gates have read so far is still as it was then.
+    Sealed,
+}
+
+/// How a `schema` check reads its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ReadAs {
+    Json,
+    Yaml,
+    /// One JSON value a line, read as an array.
+    Jsonl,
+    /// A Markdown file's YAML front matter, read as an object.
+    Frontmatter,
+}
+
+impl ReadAs {
+    /// By the file's extension: `.md` is front matter, `.jsonl` lines, `.yaml`/`.yml` YAML, the rest JSON.
+    pub fn of(path: &str) -> Self {
+        let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        match ext.as_str() {
+            "md" | "markdown" => Self::Frontmatter,
+            "jsonl" | "ndjson" => Self::Jsonl,
+            "yaml" | "yml" => Self::Yaml,
+            _ => Self::Json,
+        }
+    }
+}
+
+/// How a command gate's result is read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CommandResult {
+    /// 0 passes, anything else does not.
+    #[default]
+    ExitCode,
+    /// What it prints (all of stdout, else its last line that is not blank) is a gate result.
+    Json,
+}
+
 /// The longest a command gate may run.
-pub const MAX_GATE_SECONDS: u64 = 600;
+pub const MAX_GATE_SECONDS: u64 = 3600;
 /// How long a command gate runs when it does not say.
 pub const DEFAULT_GATE_SECONDS: u64 = 600;
+/// The longest a script gate may run.
+pub const MAX_SCRIPT_SECONDS: u64 = 600;
+/// How long a script gate runs when it does not say.
+pub const DEFAULT_SCRIPT_SECONDS: u64 = 30;
 
 /// A gate: a named deterministic check a `gate` exit refers to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -683,12 +869,83 @@ pub struct GateDef {
     /// the environment — `FLOW_RUN`, `FLOW_STATION`, `FLOW_WORKSPACE`, `FLOW_CONTEXT` (JSON).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// `command`: instead of `command`, a script part (`scripts/<name>.js`) that plans what to
+    /// run: it returns a gate result, or `{runs: [{name, argv, cwd?, timeout_seconds?}], summary?}`,
+    /// each run then started by its `argv` with no shell. The script picks from what people
+    /// declared; what models wrote never reaches a command line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
     /// `command`: where it runs; the run's workspace when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
-    /// `command`: how long it may run (default 600, at most 600: the longest a call to Harnix's engine takes).
+    /// `command`, `script`: how long it may run (a command: default 600, at most 3600; a
+    /// script: default 30, at most 600).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<u64>,
+    /// `command`: the environment variables it is given besides the basics; a name may end in `*`.
+    /// None by default. The application's own deny list wins over it (`RunnerConfig::env_deny`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<String>,
+    /// `command`: directories its processes may write besides a temporary one of their own —
+    /// relative to where the run works, each one git-ignored there (a build's `target/`, a cache):
+    /// a gate judges the work and may not change what it judges. The list, or one
+    /// `${settings.<path>}` (the project's governance file declares them). None by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writable: Option<super::def::OrSetting<Vec<String>>>,
+    /// `command`: whether its processes may reach the network; the bundle's `exec.network` when
+    /// absent. A value or one `${settings.<path>}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<super::def::OrSetting<bool>>,
+    /// `command`: how its result is read (`exit_code` when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<CommandResult>,
+    /// `check`: which check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<CheckKind>,
+    /// `check: files`: paths or globs (references resolved); each must match a file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    /// `check: files`: an empty file (whitespace only) does not count; true when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_empty: Option<bool>,
+    /// `check: files`: a file holding any of these (a template's marker, say) does not count.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_containing: Vec<String>,
+    /// `check: schema | text`: a path or glob (references resolved); every file it matches is checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// `check: schema`: how its files are read; by extension when absent.
+    #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+    pub read_as: Option<ReadAs>,
+    /// `check: schema | output`: the JSON Schema to satisfy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
+    pub schema: Option<Value>,
+    /// `check: text`: regular expressions every file must match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matches: Vec<String>,
+    /// `check: text`: regular expressions no file may match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_matches: Vec<String>,
+    /// `check: output`: the value to check — a reference (`${stations.a.output}`) or a value
+    /// holding references; the whole run context when absent.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub value: Value,
+    /// `script`: the script part (`scripts/<name>.js`) to run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    /// `script`: instead of a script, the application's own code by this name (`Gates`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function: Option<String>,
+    /// `script`, `command` with `plan`: what the script is given as `input.params` (references resolved).
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub params: Value,
+    /// `warn`: a passing result with a warning in it does not pass. Only the verdict counts when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_on: Option<super::run::Severity>,
 }
 
 impl GateDef {
@@ -696,6 +953,32 @@ impl GateDef {
         self.timeout_seconds
             .unwrap_or(DEFAULT_GATE_SECONDS)
             .clamp(1, MAX_GATE_SECONDS)
+    }
+
+    pub fn script_seconds(&self) -> u64 {
+        self.timeout_seconds
+            .unwrap_or(DEFAULT_SCRIPT_SECONDS)
+            .clamp(1, MAX_SCRIPT_SECONDS)
+    }
+
+    /// The application's code a gate names: a `host` gate's own name, a `script` gate's
+    /// `function`. `None` for every other gate.
+    pub fn host_function(&self) -> Option<&str> {
+        match self.kind {
+            GateKind::Host => Some(&self.name),
+            GateKind::Script => self.function.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The script part the library runs for this gate: a `script` gate's script, a `command`
+    /// gate's plan.
+    pub fn script_part(&self) -> Option<&String> {
+        match self.kind {
+            GateKind::Script => self.script.as_ref(),
+            GateKind::Command => self.plan.as_ref(),
+            _ => None,
+        }
     }
 
     /// A name for people: the title, else the name.
@@ -757,7 +1040,11 @@ impl HookDef {
                 Some(prefix) => kind.starts_with(prefix),
                 None => o == kind,
             });
-        on && (self.flows.is_empty() || self.flows.iter().any(|f| f == flow))
+        on && (self.flows.is_empty()
+            || self.flows.iter().any(|f| match f.strip_suffix("/*") {
+                Some(bundle) => flow.strip_prefix(bundle).is_some_and(|r| r.starts_with('/')),
+                None => f == flow,
+            }))
     }
 }
 
@@ -773,11 +1060,39 @@ pub struct Pinned {
     pub policies: BTreeMap<String, PolicyDef>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub gates: BTreeMap<String, GateDef>,
+    /// Script name → source, for the `script` gates: a script edited while the run goes on does
+    /// not change how its gates judge.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scripts: BTreeMap<String, String>,
+    /// Command name → source, for a bundle's commands (`flow_command`): pinned as scripts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub commands: BTreeMap<String, String>,
+    /// Bundle-relative path (`lib/specs.js`) → source, for every file the pinned scripts and
+    /// commands import, followed to the end: the loader reads only these, so a library
+    /// edited while the run goes on does not change how its gates judge.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub libs: BTreeMap<String, String>,
+    /// What `bundle.yaml` said of those commands when the run started (which subcommands only
+    /// read): pinned with them, so a run's commands are judged by the declaration they were pinned under.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub command_decls: BTreeMap<String, crate::bundle::CommandDecl>,
+    /// The bundle's settings as they were when the run started (`bundle.yaml`'s
+    /// `settings`): its file merged over its defaults. Pinned because they are rules — who may
+    /// confirm, which baselines are owed — and rules changed mid-run would judge work already
+    /// done by rules it was not done under. `None`: the bundle declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub settings: Option<Value>,
+    /// What `bundle.yaml` said of the bundle's processes when the run started (`exec`):
+    /// the network, the environment they may have. Pinned with the code that starts them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exec: Option<crate::bundle::ExecDecl>,
 }
 
 impl Pinned {
     pub fn is_empty(&self) -> bool {
-        self.policies.is_empty() && self.gates.is_empty()
+        self.policies.is_empty() && self.gates.is_empty() && self.scripts.is_empty() && self.commands.is_empty() && self.libs.is_empty()
+            && self.settings.is_none() && self.exec.is_none()
     }
 }
 
@@ -794,9 +1109,12 @@ pub fn uses(def: &FlowDef, kind: PartKind, name: &str) -> bool {
         PartKind::Gate => def.stations.iter().any(|s| {
             s.exit
                 .iter()
+                .chain(s.task_exit.iter())
                 .any(|e| matches!(e, super::def::ExitCond::Gate { gate, .. } if gate == name))
         }),
         PartKind::Hook => false,
+        // A gate names a script; a flow only for its items (`foreach: {script}`).
+        PartKind::Script => def.stations.iter().any(|s| s.foreach.as_ref().and_then(|f| f.script()) == Some(name)),
     }
 }
 
@@ -810,13 +1128,49 @@ pub fn pin(def: &FlowDef, packs: &dyn super::host::Packs) -> Pinned {
         }
     }
     for s in stations {
-        for e in &s.exit {
+        if let Some(name) = s.foreach.as_ref().and_then(|f| f.script()) {
+            if let Some((text, _)) = packs.part(PartKind::Script, name) {
+                out.scripts.insert(name.to_string(), text);
+            }
+        }
+        for e in s.exit.iter().chain(s.task_exit.iter()) {
             if let super::def::ExitCond::Gate { gate, .. } = e {
                 if let Some(g) = packs.gate(gate) {
+                    if let Some(name) = g.script_part() {
+                        if let Some((text, _)) = packs.part(PartKind::Script, name) {
+                            out.scripts.insert(name.clone(), text);
+                        }
+                    }
                     out.gates.insert(gate.clone(), g);
                 }
             }
         }
+    }
+    // A bundle's commands, as its `bundle.yaml` lists them.
+    if let Some(b) = &def.bundle {
+        let meta = packs
+            .bundle_file(b, crate::bundle::BUNDLE_FILE)
+            .and_then(|t| serde_yaml::from_str::<crate::bundle::BundleMeta>(&t).ok());
+        out.exec = meta.as_ref().and_then(|m| m.exec.clone());
+        let listed = meta.map(|m| m.commands).unwrap_or_default();
+        for (c, decl) in listed.0 {
+            if let Some(src) = packs.bundle_file(b, &format!("commands/{c}.js")) {
+                out.commands.insert(c.clone(), src);
+                out.command_decls.insert(c, decl);
+            }
+        }
+        // What those import: the bundle's own files, found by the paths the importers give.
+        let mut roots: Vec<(String, String)> = vec![];
+        for (name, src) in &out.scripts {
+            if let Some((_, local)) = crate::bundle::split(name) {
+                roots.push((format!("scripts/{local}.js"), src.clone()));
+            }
+        }
+        for (name, src) in &out.commands {
+            roots.push((format!("commands/{name}.js"), src.clone()));
+        }
+        let refs: Vec<(&str, &str)> = roots.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
+        out.libs = crate::bundle::import_closure(&refs, &|p| packs.bundle_file(b, p));
     }
     out
 }
@@ -827,7 +1181,7 @@ pub fn part_schema(kind: PartKind) -> Option<Value> {
         PartKind::Policy => serde_json::to_value(schemars::schema_for!(PolicyDef)),
         PartKind::Gate => serde_json::to_value(schemars::schema_for!(GateDef)),
         PartKind::Hook => serde_json::to_value(schemars::schema_for!(HookDef)),
-        PartKind::Skill | PartKind::Rule => return None,
+        PartKind::Skill | PartKind::Rule | PartKind::Script => return None,
     };
     v.ok()
 }
@@ -935,6 +1289,59 @@ mod tests {
         assert_eq!(judge(&tmp, &g, &call("Write", Some(&t)), "s").effect, Effect::Allow);
         assert_eq!(normalize("a/./b//../c", Some("/r")), "/r/a/c");
         assert_eq!(normalize("/../x", None), "/x");
+    }
+
+    #[test]
+    fn writes_narrow_inside_the_project_only() {
+        let g = ["Write".to_string(), "Bash".to_string()];
+        let scope = WriteScope {
+            globs: vec!["src/a/**".into(), "/ws/r-1/docs/*.md".into()],
+            run_dir: Some("/ws/r-1/runs/x".into()),
+            error: None,
+        };
+        let deny = vec![perm("{effect: deny, tools: [Write], paths: ['**/secret.rs']}")];
+        let judged = |p: &[Granted], tool: &str, input: Value| {
+            let c = call(tool, Some(&input));
+            let v = judge_under(Guard::Auto, p, &g, &c, "s");
+            narrow_writes(&scope, v, &c, "s")
+        };
+        let w = |f: &str| json!({"file_path": f});
+        assert_eq!(judged(&[], "Write", w("src/a/x.rs")).effect, Effect::Allow);
+        assert_eq!(judged(&[], "Edit", w("docs/guide.md")).effect, Effect::Allow);
+        let v = judged(&[], "Write", w("src/b/x.rs"));
+        assert_eq!(v.effect, Effect::Deny);
+        assert!(v.reason.contains("may only write: src/a/**") && v.reason.contains("/ws/r-1/src/b/x.rs"), "{}", v.reason);
+        assert_eq!(judged(&[], "NotebookEdit", json!({"notebook_path": "n.ipynb"})).effect, Effect::Deny);
+        // The run's own directory is always writable, but for _run/.
+        assert_eq!(judged(&[], "Write", w("/ws/r-1/runs/x/out.md")).effect, Effect::Allow);
+        assert_eq!(judged(&[], "Write", w("/ws/r-1/runs/x/_run/state.json")).effect, Effect::Deny);
+        // An explicit deny keeps its own reason.
+        let v = judged(&deny, "Write", w("src/a/secret.rs"));
+        assert_eq!(v.effect, Effect::Deny);
+        assert!(v.reason.contains("does not allow Write"), "{}", v.reason);
+        // Outside the project is guard's, as before; reads and Bash are not narrowed.
+        let v = judged(&[], "Write", w("/home/u/x"));
+        assert!(v.reason.contains("outside the task's project"), "{}", v.reason);
+        assert_eq!(judged(&[], "Read", w("src/b/x.rs")).effect, Effect::Allow);
+        assert_eq!(judged(&[], "Bash", json!({"command": "echo > src/b/x"})).effect, Effect::Allow);
+        // An empty list leaves nothing writable in the project.
+        let input = w("a");
+        let c = call("Write", Some(&input));
+        let v = narrow_writes(&WriteScope::default(), Verdict { effect: Effect::Allow, reason: String::new() }, &c, "s");
+        assert_eq!(v.effect, Effect::Deny);
+    }
+
+    #[test]
+    fn writes_expand_an_array_reference_per_item() {
+        let ctx = json!({"item": {"paths": ["a/**", "b.rs"], "one": "c/*", "bad": 3, "mixed": ["x", 1]}, "workspace": "/ws"});
+        let r = |w: &[&str]| resolve_writes(&w.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &ctx, Some("/ws/run"));
+        let ok = r(&["${item.paths}", "${item.one}", "${workspace}/docs/**"]);
+        assert_eq!(ok.globs, ["a/**", "b.rs", "c/*", "/ws/docs/**"]);
+        assert_eq!((ok.error, ok.run_dir.as_deref()), (None, Some("/ws/run")));
+        assert!(r(&["${item.bad}"]).error.unwrap().contains("not an array or a string"));
+        assert!(r(&["${item.mixed}"]).error.unwrap().contains("not a path string"));
+        // A reference that names nothing matches nothing.
+        assert_eq!(r(&["${item.nope}"]).globs, ["\u{0}"]);
     }
 
     #[test]

@@ -28,6 +28,8 @@ pub(crate) struct Config {
     pub main_scene: Option<String>,
     /// The wrapped scenes whose sessions need a project.
     pub project_scenes: std::collections::BTreeSet<String>,
+    /// Each wrapped scene's base, as the engine records a session's scene.
+    pub scene_bases: HashMap<String, String>,
     /// The recording a flow's conversation replays (`""`: the general one).
     pub conversation_recording: Option<ConversationRecordingFn>,
     /// How long a station's template instance may take to be ready.
@@ -69,10 +71,20 @@ pub(crate) struct Shared {
     conversation_projects: Mutex<HashMap<(String, String), String>>,
     /// The plugins whose packs are mounted, and when they were last listed.
     pub(super) plugin_seen: tokio::sync::Mutex<super::plugin_packs::Seen>,
+    /// The plugins' gates and steps, by name.
+    pub(super) plugin_map: super::plugin_gates::SharedMap,
+    /// The project a device's call through an authoring tool is made for (`flow.gate_try`), by
+    /// the name the call goes under: no conversation holds it.
+    method_projects: Mutex<HashMap<String, String>>,
+    method_seq: std::sync::atomic::AtomicU64,
 }
 
 /// How many conversations' focus is remembered.
 pub const FOCUS_KEPT: usize = 1024;
+
+/// What a device's call through an authoring tool goes under: no session is named so (a session is
+/// `<instance>/<id>`).
+const METHOD_CALL: &str = "device-call:";
 
 impl Shared {
     pub fn new(cfg: Config) -> Self {
@@ -95,7 +107,30 @@ impl Shared {
             projects: Arc::default(),
             conversation_projects: Mutex::new(HashMap::new()),
             plugin_seen: Default::default(),
+            plugin_map: Default::default(),
+            method_projects: Mutex::new(HashMap::new()),
+            method_seq: std::sync::atomic::AtomicU64::new(1),
         }
+    }
+
+    /// A name for one device's call through an authoring tool, working in `project`: what the
+    /// authoring host answers for it until the call is over ([`Shared::end_method_call`]).
+    pub fn method_call(&self, project: Option<String>) -> String {
+        let n = self.method_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("{METHOD_CALL}{n}");
+        if let Some(root) = project {
+            lock(&self.method_projects).insert(name.clone(), root);
+        }
+        name
+    }
+
+    pub fn end_method_call(&self, name: &str) {
+        lock(&self.method_projects).remove(name);
+    }
+
+    /// The project a device's call is made for, if `session` names one.
+    pub fn method_project(&self, session: &str) -> Option<Option<String>> {
+        session.starts_with(METHOD_CALL).then(|| lock(&self.method_projects).get(session).cloned())
     }
 
     fn not_started() -> RpcError {
@@ -320,6 +355,7 @@ impl Shared {
             scenes: vec![],
             main_scene: None,
             project_scenes: Default::default(),
+            scene_bases: Default::default(),
             conversation_recording: None,
             ensure_ms: 60_000,
         })

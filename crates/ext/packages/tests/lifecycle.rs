@@ -108,6 +108,22 @@ async fn a_package_is_installed_registered_switched_and_taken_out() {
     let list = call("packages.list", json!({})).await.unwrap();
     assert!(listed(&list, "acme.board").is_none());
     assert!(list["registered"].as_array().unwrap().is_empty(), "{list}");
+
+    // Asked first, as from the store: disclosed and nothing installed; consent to another digest
+    // is disclosed afresh; consent to this one installs it.
+    let asked = call("packages.installFile", json!({"path": board, "ask": true})).await.unwrap();
+    assert_eq!((asked["consent"].as_str(), asked["id"].as_str(), asked["changed"].as_bool()), (Some("required"), Some("acme.board"), Some(false)), "{asked}");
+    assert!(asked["disclosure"]["lines"].is_array(), "{asked}");
+    assert!(!record.exists());
+    let stale = call("packages.installFile", json!({"path": board, "consent": "not-this"})).await.unwrap();
+    assert_eq!((stale["consent"].as_str(), stale["changed"].as_bool()), (Some("required"), Some(true)), "{stale}");
+    assert!(!record.exists());
+    let digest = asked["digest"].as_str().unwrap();
+    let installed = call("packages.installFile", json!({"path": board, "consent": digest})).await.unwrap();
+    assert_eq!((installed["id"].as_str(), installed["source"].as_str()), (Some("acme.board"), Some("file")), "{installed}");
+    assert!(record.exists());
+    let e = call("packages.installFile", json!({"path": board, "ask": true, "replace": true})).await.unwrap_err();
+    assert_eq!(e.code, codes::INVALID_PARAMS);
     kernel.shutdown().await;
 }
 

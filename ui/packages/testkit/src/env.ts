@@ -32,16 +32,8 @@ export const SCRATCH_ROOT = join(ROOT, "target", "live");
  */
 export const STRICT_ROOT = "/tmp/harnix-fixture";
 
-/**
- * Read `.env` the way a shell would.
- *
- * Tests that need a model are skipped without one rather than failed: a
- * missing credential is a fact about the machine, and turning it into a red
- * test trains people to ignore red tests.
- */
-export function loadEnv(): Record<string, string> {
-  const path = join(ROOT, ".env");
-  if (!existsSync(path)) return {};
+/** A file's `KEY=value` lines, read the way a shell would. */
+function readEnvFile(path: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const line of readFileSync(path, "utf8").split("\n")) {
     const match = line.match(/^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*(.*)\s*$/);
@@ -51,6 +43,67 @@ export function loadEnv(): Record<string, string> {
   return env;
 }
 
+const hasKeys = (env: Record<string, string>) => Boolean(env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || env.CLAUDE_API_KEY);
+
+/**
+ * The file the model credentials come from: `HARNIX_LIVE_ENV` when set; else the checkout's
+ * `.env` when it names a model; else `../Agix/.env` beside the checkout, the one the engine's own
+ * LIVE tier reads (the same variables: `ANTHROPIC_*` for DeepSeek, `CLAUDE_*` for Claude). `null`
+ * when none is there.
+ */
+export function envFile(): string | null {
+  if (process.env.HARNIX_LIVE_ENV) return existsSync(process.env.HARNIX_LIVE_ENV) ? process.env.HARNIX_LIVE_ENV : null;
+  const own = join(ROOT, ".env");
+  if (existsSync(own) && hasKeys(readEnvFile(own))) return own;
+  const agix = join(ROOT, "..", "Agix", ".env");
+  if (existsSync(agix)) return agix;
+  return existsSync(own) ? own : null;
+}
+
+/** Which provider is the main one, the engine's default: `HARNIX_LIVE_PRIMARY`, `cc` unless it says `ds`. */
+export function livePrimary(file: Record<string, string> = {}): "cc" | "ds" {
+  return (process.env.HARNIX_LIVE_PRIMARY ?? file.HARNIX_LIVE_PRIMARY) === "ds" ? "ds" : "cc";
+}
+
+/**
+ * The environment a backend with a model is started with: the `ANTHROPIC_*`, `CLAUDE_*` and
+ * `HARNIX_*` variables of `envFile()`, with the
+ * engine's default provider (`ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`)
+ * made the main one's (`livePrimary`):
+ *
+ * - `cc`: Claude's endpoint, `CLAUDE_BASE_URL` (none for the official one) and `CLAUDE_API_KEY`;
+ *   the engine asks it for its own default model, a Sonnet.
+ * - `ds`: DeepSeek's, as the file has it.
+ *
+ * DeepSeek's variables are also kept as `HARNIX_LIVE_DS_BASE_URL`, `HARNIX_LIVE_DS_API_KEY`,
+ * `HARNIX_LIVE_DS_MODEL`, whichever is the main one, so a test can configure it as a second
+ * provider (`tests/live/api/models.ts`); Claude's stay `CLAUDE_*`.
+ *
+ * Tests that need a model are skipped without one rather than failed: a missing credential is a
+ * fact about the machine, and turning it into a red test trains people to ignore red tests.
+ */
+export function loadEnv(): Record<string, string> {
+  const path = envFile();
+  if (!path) return {};
+  // The model's variables and Harnix's own only: a file shared with another checkout (`../Agix/.env`)
+  // may hold tokens a backend has no business with.
+  const file = Object.fromEntries(Object.entries(readEnvFile(path)).filter(([k]) => /^(ANTHROPIC|CLAUDE|HARNIX)_/.test(k)));
+  const env: Record<string, string> = { ...file };
+  const dsKey = file.ANTHROPIC_AUTH_TOKEN || file.ANTHROPIC_API_KEY;
+  if (dsKey) env.HARNIX_LIVE_DS_API_KEY = dsKey;
+  if (file.ANTHROPIC_BASE_URL) env.HARNIX_LIVE_DS_BASE_URL = file.ANTHROPIC_BASE_URL;
+  if (file.ANTHROPIC_MODEL) env.HARNIX_LIVE_DS_MODEL = file.ANTHROPIC_MODEL;
+  if (livePrimary(file) === "cc") {
+    for (const k of Object.keys(env)) if (k.startsWith("ANTHROPIC_")) delete env[k];
+    if (file.CLAUDE_API_KEY) env.ANTHROPIC_API_KEY = file.CLAUDE_API_KEY;
+    if (file.CLAUDE_BASE_URL && !/^https?:\/\/api\.anthropic\.com\/?$/.test(file.CLAUDE_BASE_URL)) {
+      env.ANTHROPIC_BASE_URL = file.CLAUDE_BASE_URL;
+    }
+  }
+  return env;
+}
+
+/** Whether `env` (from `loadEnv`) has a main model to call. */
 export function hasModel(env: Record<string, string>): boolean {
   return Boolean(env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY);
 }
@@ -60,7 +113,7 @@ export function hasModel(env: Record<string, string>): boolean {
  *
  * - `replay` (the default): the engine plays recorded calls back. Deterministic,
  *   offline, free.
- * - `live`: the provider in `.env`. For recording fixtures and smoke runs —
+ * - `live`: the main provider of `loadEnv()`. For recording fixtures and smoke runs —
  *   `pnpm live --live`, or `HARNIX_MODEL=live`.
  * - `none`: nothing model-shaped runs.
  */

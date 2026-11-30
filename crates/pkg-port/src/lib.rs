@@ -223,9 +223,10 @@ pub struct Fetched {
     pub body_b64: String,
 }
 
-/// One session's turn, by its instance and session.
+/// The turn a session is running, by its instance and session: no turn id, there is at most one
+/// at a time. The contract's `TurnRef` (`harnix_contract::s1`) names one turn by its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TurnRef {
+pub struct SessionTurn {
     pub instance: String,
     pub session_id: String,
 }
@@ -291,7 +292,7 @@ pub trait Kernel: Send + Sync {
     async fn fetch(&self, meta: CallMeta, fetch: Fetch) -> Result<Fetched, RpcError>;
     /// The chain of a session's running turn, for a host whose own engine runs it and has not
     /// been told of it yet ([`Control::turn_started`]).
-    async fn turn_chain(&self, meta: CallMeta, turn: TurnRef) -> Result<TurnChain, RpcError>;
+    async fn turn_chain(&self, meta: CallMeta, turn: SessionTurn) -> Result<TurnChain, RpcError>;
 
     /// `host.call-function`: the function's value, or why there is none (a refusal, the function's
     /// own error, a timeout). A product with no agent engine for packages refuses.
@@ -585,7 +586,7 @@ pub trait Control: Send + Sync {
     /// the chain. A notification.
     fn turn_started(&self, turn: TurnChain);
     /// That turn settled. A notification.
-    fn turn_settled(&self, turn: TurnRef);
+    fn turn_settled(&self, turn: SessionTurn);
     /// A turn of the package's own space settled, as the product recorded it: the outcome its
     /// `turn.settled` carries. A notification; a host that tells no turn events lets it go.
     fn turn_outcome(&self, turn: SettledTurn) {

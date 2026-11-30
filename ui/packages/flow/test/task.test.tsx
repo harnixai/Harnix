@@ -16,7 +16,7 @@ import { register } from "../src/register";
 import { WorktreeLine, currentStation, taskStep, worktreeOpen } from "../src/RunPanel";
 import { registerFlowSpace } from "../src/space";
 import { registerFlowStrings } from "../src/strings";
-import { HOME_PANELS, INBOX, PROJECT_ITEMS, PROJECT_PANELS, ProjectTasks, TASK_KIND, TASK_TAB_KIND, TaskRow, TasksPanel, enterTask, openTask, recentTaskRows, taskCounts, taskRows, waitingItems } from "../src/task";
+import { HOME_PANELS, INBOX, PROJECT_ITEMS, PROJECT_PANELS, ProjectTasks, TASK_KIND, TASK_TAB_KIND, TaskRow, TasksPanel, enterTask, openTask, personWaits, recentTaskRows, taskCounts, taskRows, waitingItems } from "../src/task";
 import { START_ACTION, TASK_BADGE, type StartAction, type StartDraft, type TaskBadge } from "../src/points";
 import { TaskTab } from "../src/TaskTab";
 import type { DefSummary, FlowDef, RunSummary, RunView, WorktreeRec } from "../src/types";
@@ -806,5 +806,76 @@ describe("the points it defines: a task row's badges, a flow's other ways to sta
     const page = render(<HostProvider host={fake.host}>{fake.dialogs[0]!(vi.fn()) as never}</HostProvider>);
     await settle();
     expect(page.container.querySelector('[data-testid^="task-action-"]')).toBeNull();
+  });
+});
+
+describe("what else waits on a person, and child runs", () => {
+  const unmetByError = (): RunView =>
+    view(
+      {
+        stations: {
+          review: { status: "unmet", round: 2, rounds_total: 2, auto_reworks: 0, checks: [{ cond: 0, kind: "gate", label: "lint", round: 2, status: "error", at: 1 }, { cond: 1, kind: "gate", label: "old", round: 1, status: "error", at: 0 }] },
+          approve: { status: "pending", round: 0, rounds_total: 0, auto_reworks: 0 },
+          sign: { status: "pending", round: 0, rounds_total: 0, auto_reworks: 0 },
+        },
+      },
+      { state: "waiting", reason: "unmet", stations: ["review"] },
+    );
+
+  it("a station unmet by a gate with no verdict, an open proposal, a worktree over and not decided; a child's worktree is its parent's", () => {
+    expect(personWaits(summary({ phase: { state: "waiting", reason: "unmet" } }), unmetByError())).toEqual(["no_verdict"]);
+    const proposed = view({ proposals: [{ id: "p1", station: "review", round: 1, task: "review", kind: "cancel", reason: "r", by: { kind: "session", id: "s" }, at: 0, status: "open" }] });
+    expect(personWaits(summary({ phase: { state: "waiting", reason: "confirm", stations: ["approve"] } }), proposed)).toEqual(["confirm", "proposal"]);
+    const over = { status: "finished" as const, phase: { state: "finished" as const }, worktree: WORKTREE };
+    expect(personWaits(summary(over))).toEqual(["worktree"]);
+    expect(personWaits(summary({ ...over, worktree: { ...WORKTREE, outcome: { kind: "kept", at: 0, by: { kind: "device", id: "d" } } } }))).toEqual([]);
+    expect(personWaits(summary({ ...over, parent: "example-review-0" }))).toEqual([]);
+    expect(personWaits(summary({ ...over, id: "dry-x", dry: true }))).toEqual([]);
+  });
+
+  it("a confirm decided by an outside approval system is not a person's to act on", () => {
+    const outside: FlowDef = { ...DEF, stations: DEF.stations.map((s) => (s.id === "approve" ? { ...s, exit: [{ kind: "confirm", via: "mcp", mcp: { server: "x", request: { tool: "a" }, status: { tool: "b" }, decision: { path: "s", approved: ["y"], rejected: ["n"] } } }] } : s)) };
+    const waiting = { state: "waiting" as const, reason: "confirm", stations: ["approve"] };
+    const v = view({ def: outside, stations: { ...view().record.stations, approve: { status: "working", round: 1, rounds_total: 1, auto_reworks: 0, checks: [{ cond: 0, kind: "confirm", label: "x", round: 1, status: "wait", at: 0 }] } } }, waiting);
+    expect(personWaits(summary({ phase: waiting }), v)).toEqual([]);
+    // Without the view, the summary alone: a person's, to be safe.
+    expect(personWaits(summary({ phase: waiting }))).toEqual(["confirm"]);
+  });
+
+  it("an item for each, the first under the run's id; opened, the run's task", async () => {
+    const runs = [summary({ phase: { state: "waiting", reason: "unmet", stations: ["review"] } })];
+    const items = waitingItems(runs, new Map([["example-review-1", unmetByError()]]));
+    expect(items.map((i) => [i.id, i.kind, i.label, i.detail])).toEqual([["example-review-1", "no_verdict", "Gate without a verdict", "example-review"]]);
+    const two = waitingItems([summary({ phase: { state: "waiting", reason: "confirm", stations: ["approve"] } })], new Map([["example-review-1", view({ proposals: [{ id: "p1", station: "review", round: 1, task: "review", kind: "cancel", reason: "r", by: { kind: "session", id: "s" }, at: 0, status: "open" }] })]]));
+    expect(two.map((i) => [i.id, i.kind])).toEqual([
+      ["example-review-1", "confirm"],
+      ["example-review-1#proposal", "proposal"],
+    ]);
+  });
+
+  it("the source follows the views of the runs still going, and lets one go once it is over", () => {
+    const fake = fakeHost();
+    const tasks = new ProjectTasks(fake.host, "flow");
+    const off = tasks.subscribe(() => undefined);
+    fake.push("flow.runs", {}, { runs: [summary({ phase: { state: "waiting", reason: "unmet", stations: ["review"] } }), summary({ id: "done-1", status: "finished", phase: { state: "finished" } })] });
+    expect(fake.host.subscribe).toHaveBeenCalledWith("flow.run", { run: "example-review-1" }, expect.any(Function));
+    expect(fake.host.subscribe).not.toHaveBeenCalledWith("flow.run", { run: "done-1" }, expect.any(Function));
+    expect(tasks.waiting()).toEqual([]);
+    fake.push("flow.run", { run: "example-review-1" }, unmetByError());
+    expect(tasks.waiting().map((i) => i.kind)).toEqual(["no_verdict"]);
+    fake.push("flow.runs", {}, { runs: [summary({ status: "finished", phase: { state: "finished" } })] });
+    expect(tasks.waiting()).toEqual([]);
+    off();
+  });
+
+  it("a child run under the run it serves, counted with it, not on the home page", () => {
+    const runs = [
+      summary({ id: "child-1", created_at: 50, parent: "parent-1" }),
+      summary({ id: "other", created_at: 40 }),
+      summary({ id: "parent-1", created_at: 30 }),
+    ];
+    expect(taskRows(runs, ROOT).map((r) => r.id)).toEqual(["other", "parent-1", "child-1"]);
+    expect(taskCounts(runs, ROOT)).toEqual({ running: 2, waiting: 0, finished: 0 });
+    expect(recentTaskRows(runs).map((r) => r.id)).toEqual(["other", "parent-1"]);
   });
 });

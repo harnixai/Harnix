@@ -26,7 +26,7 @@ use harnix_pkg_host::{Host, HttpFetcher, HttpRequest, HttpResponse};
 use harnix_pkg_port::{
     codes, Agent, AgentInstall, AgentRef, AgentSwitch, CallAs, CallFunction, CallMeta, Control, Failure, Fetch, Fetched, HookCall,
     HookReply, Kernel, Offer, Progress, Publish, Registration, RpcError, Subscription, ToolCall, ToolDef,
-    ToolReply, TurnChain, TurnRef,
+    ToolReply, TurnChain, SessionTurn,
 };
 use serde_json::{json, Value};
 
@@ -133,7 +133,7 @@ impl Kernel for Local {
         self.wire.fetch(meta, fetch).await
     }
 
-    async fn turn_chain(&self, meta: CallMeta, turn: TurnRef) -> Result<TurnChain, RpcError> {
+    async fn turn_chain(&self, meta: CallMeta, turn: SessionTurn) -> Result<TurnChain, RpcError> {
         self.wire.turn_chain(meta, turn).await
     }
 
@@ -410,7 +410,7 @@ mod tests {
         async fn fetch(&self, _: CallMeta, _: Fetch) -> Result<Fetched, RpcError> {
             unreachable!()
         }
-        async fn turn_chain(&self, _: CallMeta, _: TurnRef) -> Result<TurnChain, RpcError> {
+        async fn turn_chain(&self, _: CallMeta, _: SessionTurn) -> Result<TurnChain, RpcError> {
             unreachable!()
         }
         async fn call_function(&self, _: CallMeta, c: CallFunction) -> Result<Value, RpcError> {

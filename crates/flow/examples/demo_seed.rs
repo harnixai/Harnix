@@ -1,4 +1,4 @@
-//! Runs for the flow space's demo (`scripts/harnix-demo.sh`, xops-03 §7): the demo flows driven
+//! Runs for the flow space's demo (`scripts/harnix-demo.sh`): the demo flows driven
 //! by the real kernel through a few states, written where the flow module keeps its runs.
 //!
 //! ```sh
@@ -78,7 +78,7 @@ impl Seed {
                 self.wait(1);
                 let r = self
                     .eng
-                    .gate_result(run, station, *round, gate, GateResult { pass: true, detail: "ok".into() })
+                    .gate_result(run, station, *round, gate, GateResult::passed("ok"))
                     .await
                     .expect("gate answered");
                 out.push(r);

@@ -89,6 +89,9 @@ test("a branded product keeps its own directory in each project: the engine's pr
     expect(readFileSync(join(project, ".acme", "settings.json"), "utf8")).toContain("Bash(rm:*)");
 
     // A task's process directory, and the one line the flow adds to the directory's `.gitignore`.
+    // The project trusted first: the task's command gate runs only then.
+    const { workspace } = await api.call("harnix-app.workspaces.create", { path: project, title: "acme" });
+    expect((await api.call("harnix-app.projects.trust", { project_root: project, trusted: true })).trust).toBe("trusted");
     const { run } = await api.call("flow.start", { flow: "demo-task", subject: "repo", project_root: project });
     const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
     if (sub.value?.record?.status !== "finished") {
@@ -103,8 +106,11 @@ test("a branded product keeps its own directory in each project: the engine's pr
     expect(ignored).toContain("runs/");
     // The engine's local data is in the product's directory too, under its `state/`.
     expect(ignored).toContain("state/");
-    // Nothing of Harnix's own name in the project.
+    // Nothing of Harnix's own name in the project, and no directory of artifacts: demo-task is no
+    // bundle's flow.
     expect(readdirSync(project).sort()).toEqual([".acme", "flows", "notes.txt"]);
+    await api.call("harnix-app.projects.trust", { project_root: project, trusted: false });
+    await api.call("harnix-app.workspaces.remove", { id: workspace.id });
     api.close();
   } finally {
     await backend.dispose();

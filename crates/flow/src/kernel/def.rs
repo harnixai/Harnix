@@ -51,7 +51,7 @@ pub struct FlowDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 1_000_000_000))]
     pub token_budget: Option<u64>,
-    /// The run's main session — the flow's main Agent (xops-03 §1): where it goes and which
+    /// The run's main session — the flow's main Agent: where it goes and which
     /// model it talks to. Absent: the module's main scene in the module's space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main: Option<MainSession>,
@@ -80,7 +80,94 @@ pub struct FlowDef {
     /// otherwise; a run of no project works in its own directory whatever this says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<super::run::Workspace>,
+    /// What a run of it as a child hands its parent task; absent: `{run, stations: {<id>:
+    /// output}}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<FlowResult>,
+    /// What is kept once a run is over, and under what name.
+    /// A bundle's flow is archived when this is absent too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ArchiveDef>,
+    /// How a run of it goes from station to station: `auto` (the default) enters each as soon as
+    /// it can, `step` holds every station on entry for a person to release. A bundle's flow takes
+    /// its bundle's `pace` when it says none; a start may say otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<Pace>,
+    /// The bundle the flow was read from: set when it is read (`crate::bundle`), not written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
     pub stations: Vec<Station>,
+}
+
+/// How a run goes from station to station.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Pace {
+    /// Each station is entered as soon as its needs are done.
+    #[default]
+    Auto,
+    /// Each station is held on entry, as `hold: true` holds one: a person releases it.
+    Step,
+}
+
+impl Pace {
+    pub fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Step => "step",
+        }
+    }
+}
+
+/// What a run leaves in its bundle's archive.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveDef {
+    /// The archive's directory name: a template as `output_dir`'s; absent [`DEFAULT_ARCHIVE_NAME`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Paths or globs in the run's directory kept; absent: the stations' deliverables, or all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<String>,
+    /// When a run is archived; absent: when it finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<ArchiveWhen>,
+}
+
+/// When a run is archived.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveWhen {
+    /// Once it finished.
+    #[default]
+    Finished,
+    /// Once it is over, finished or cancelled.
+    Always,
+}
+
+/// An archive's name when the flow says none: the date, a number, the flow's own name.
+pub const DEFAULT_ARCHIVE_NAME: &str = "${date}${seq}-${flow}";
+
+/// A file a station hands in, in the run's directory.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Deliverable {
+    /// Relative to the run's directory (`${output_dir}`).
+    pub path: String,
+    /// A file of the bundle's `templates/` the deliverable starts from, put there when the station
+    /// is entered (not over one already there).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 /// A definition's format when it says none: the first.
@@ -164,7 +251,7 @@ impl Guard {
 }
 
 /// The run's main session: what session tasks bound to `main` and sub-agent tasks work in.
-/// The fields are a session station's placement (xops-02 §1).
+/// The fields are a session station's placement.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -233,9 +320,11 @@ pub struct Station {
     /// Several tasks, each with its own id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tasks: Option<Vec<TaskSpec>>,
-    /// A reference to a list; one task per item.
+    /// The list of items, one task each: a reference (`${stations.<id>.output.<list>}`), or a
+    /// bundle's script that gives it (`{script: <name>}`), evaluated on entry. An item that is an
+    /// object may say `after: [<id>…]`: other items' `id`s whose tasks must be done first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub foreach: Option<String>,
+    pub foreach: Option<Foreach>,
     /// With `foreach`: how many tasks may be in flight at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_parallel: Option<u32>,
@@ -259,6 +348,11 @@ pub struct Station {
     /// All must hold for the station to pass.
     #[serde(default)]
     pub exit: Vec<ExitCond>,
+    /// Gates each task's hand-in must pass before it is taken (only `gate` conditions), judged with
+    /// that task's context (`${item}`, `${task}`). One that does not pass sends the hand-in back to
+    /// the task to fix; the station's own `exit` is judged only over hand-ins taken.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub task_exit: Vec<ExitCond>,
     /// Stations (this one or an ancestor) a rework from here may go back to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rework_to: Vec<String>,
@@ -277,6 +371,17 @@ pub struct Station {
     /// Permissions this station works under besides the flow's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<Permission>,
+    /// Where its tasks may write inside the project: globs (references allowed; a relative one
+    /// is taken under the workspace). An entry that is exactly a reference to an array
+    /// (`${item.paths}`) expands to its elements, per task. A Write/Edit/NotebookEdit to a project
+    /// path matching none is refused; the run's own directory is always writable. Bash is not
+    /// path-checked. Absent: no narrowing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writes: Vec<String>,
+    /// The files it hands in: told to its sessions, and checked on exit — each there, not
+    /// empty, its template's mark gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deliverables: Vec<Deliverable>,
 }
 
 /// One task of a static `tasks` list.
@@ -306,7 +411,7 @@ impl TaskSpec {
 pub enum Executor {
     /// A session task, fed the protocol layer and the skill. Without a `scene` (and `session`
     /// absent or `main`): a turn of the run's main session, which the flow's `main` places — the
-    /// placement fields are not written then (xops-03 §1). With one: a session of its own (`new`,
+    /// placement fields are not written then. With one: a session of its own (`new`,
     /// the default then), or its key's; where it runs and on which model are optional — absent,
     /// the module's space and that space's instance, and the instance's model.
     Session {
@@ -338,7 +443,7 @@ pub enum Executor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
     },
-    /// A sub-agent of the run's main session (xops-03 §2). With a host that starts sub-agents
+    /// A sub-agent of the run's main session. With a host that starts sub-agents
     /// (`Engine::with_host_agents`) the runner starts it under the main session and it hands in
     /// by structured output, the station's contract held by the engine; otherwise the main Agent
     /// hands the task to an Agix sub-agent (its `Agent` tool) and hands the result in with
@@ -361,6 +466,14 @@ pub enum Executor {
     },
     /// The application's own code (`Programs`).
     Program { step: String },
+    /// A command of the run's bundle (`commands/<name>.js`), run by the flow with no model: what
+    /// it returns is the task's output (a value that is not an object as `{result: <value>}`), a
+    /// throw fails the attempt. `args` may hold references (`${item.id}`), resolved at dispatch.
+    Command {
+        command: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        args: Vec<String>,
+    },
     /// Waits to be claimed from outside: a person or an external agent. `who` is an opaque
     /// label handed to the authorizer.
     External {
@@ -373,6 +486,12 @@ pub enum Executor {
         #[serde(default, skip_serializing_if = "Value::is_null")]
         #[cfg_attr(feature = "ts", ts(type = "unknown"))]
         inputs: Value,
+        /// Where the child works: absent, where its parent does (its worktree too); `worktree`, a
+        /// worktree of its own, branched from its parent's at a fork commit and merged back into
+        /// it when the child delivers (`runner/fork.rs`). Only for a parent that works in a
+        /// worktree: the fork commit is made on its branch, never on the project's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace: Option<super::run::Workspace>,
     },
 }
 
@@ -382,6 +501,7 @@ impl Executor {
             Self::Session { .. } => "session",
             Self::Agent { .. } => "agent",
             Self::Program { .. } => "program",
+            Self::Command { .. } => "command",
             Self::External { .. } => "external",
             Self::Subflow { .. } => "subflow",
         }
@@ -391,7 +511,7 @@ impl Executor {
     pub fn is_push(&self) -> bool {
         matches!(
             self,
-            Self::Session { .. } | Self::Agent { .. } | Self::Program { .. }
+            Self::Session { .. } | Self::Agent { .. } | Self::Program { .. } | Self::Command { .. }
         )
     }
 
@@ -433,7 +553,7 @@ impl Executor {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SessionBinding {
-    /// The run's main session (xops-03 §1).
+    /// The run's main session.
     Main,
     /// A new session per task.
     New,
@@ -483,28 +603,380 @@ pub enum ExitCond {
     Output {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<ExitWhen>,
     },
-    /// A gate of the pack (`gates/<name>.yaml`) passes.
+    /// A gate of the pack (`gates/<name>.yaml`) passes. `rework_to`: where an automatic rework
+    /// goes when this gate fails, over the station's `on_unmet.rework_to` (it counts against
+    /// `on_unmet.max` all the same).
     Gate {
         gate: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rework_to: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<ExitWhen>,
     },
-    /// Someone confirms. `who` is an opaque label handed to the authorizer.
+    /// Someone confirms. `who` is an opaque label handed to the authorizer (a role, say).
+    /// `via: mcp` asks an outside approval system through MCP tools instead of a person here;
+    /// `timeout` (`3d`, `8h`, `90m`) makes no decision by then a failure.
     Confirm {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         who: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<ConfirmVia>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mcp: Option<Box<McpApproval>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<String>,
+        /// Approvals needed to pass (1 when absent); each decision is one vote of the round.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<OrSetting<u32>>,
+        /// One vote per actor, a later vote replacing an earlier one (true when absent).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        distinct: Option<bool>,
+        /// When rejections make the exit not met (`any` when absent).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reject: Option<OrSetting<RejectRule>>,
+        /// Who may not vote: `author`, the actors that delivered in this run and whoever started it.
+        /// An item may be `${settings.<path>}`, standing for a word or a list of words.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        not: Vec<String>,
+        /// `true` is `not: [author]`: an on/off a governance file can hold as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        separate: Option<OrSetting<bool>>,
+        /// What an approval is of: files whose digests are recorded when the exit passes, checked
+        /// again before every later station passes (`deliverables` when absent).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        binds: Option<Binds>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<ExitWhen>,
     },
-    /// Every child run of the station finished.
+    /// The station's child runs finished, enough of them delivering (`require`, default all).
     Children {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        require: Option<Require>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when: Option<ExitWhen>,
     },
 }
 
+/// When an exit condition is required at all (guide `confirm`); absent, always.
+/// What it reads comes from code that gives the same answer on the same files — a fact a gate of
+/// the run computed (`gate` + `fact`), or what a command step returned (`step` + `path`) — never
+/// from what a model hands in: a condition read off a model's output is one the model can turn off.
+/// Without `equals` or `in` the value must be `true`. Whatever gives no definite answer (no result
+/// yet, a gate that errored, nothing there, a value of another kind) makes the condition required:
+/// only a definite no lets the station go without it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ExitWhen {
+    /// A gate that is an exit of this station or of a station it needs: its latest result's `facts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<String>,
+    /// With `gate`: the key in its `facts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact: Option<String>,
+    /// A station whose work is one command step (`executor: {kind: command}`), this one or one it
+    /// needs: its output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// With `step`: a dotted path into its output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Required when the value is this one (a list: when it holds this one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "string | number | boolean"))]
+    pub equals: Option<Value>,
+    /// Required when the value is one of these (a list: when it holds one of them).
+    #[serde(default, rename = "in", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "Array<string | number | boolean>"))]
+    pub any_of: Option<Vec<Value>>,
+}
+
+/// Whether an [`ExitWhen`] makes its condition required, given the value it reads.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WhenAnswer {
+    /// Definitely required: the value says so.
+    Yes,
+    /// Definitely not required.
+    No,
+    /// No definite answer, which counts as required: why.
+    Unsure(String),
+}
+
+impl ExitWhen {
+    /// What it reads, for people: `gate interface-compat fact breaking`, `step seal output files.count`.
+    pub fn source(&self) -> String {
+        match (&self.gate, &self.fact, &self.step, &self.path) {
+            (Some(g), Some(f), _, _) => format!("gate {g} fact {f}"),
+            (_, _, Some(s), Some(p)) => format!("step {s} output {p}"),
+            _ => "nothing".into(),
+        }
+    }
+
+    /// What makes it required, for people: `is true`, `= "major"`, `in ["a","b"]`.
+    pub fn test(&self) -> String {
+        match (&self.equals, &self.any_of) {
+            (Some(v), _) => format!("= {v}"),
+            (None, Some(l)) => format!("in {}", Value::Array(l.clone())),
+            (None, None) => "is true".into(),
+        }
+    }
+
+    /// Judged on the value it read: without a comparison it must be a boolean; with one, a scalar of
+    /// a kind the comparison has, or a list of such (required when it holds a match). Anything of
+    /// another kind is no answer, not a no: a fact that changed its type is not one that said false.
+    pub fn answer(&self, v: &Value) -> WhenAnswer {
+        let wanted: Vec<Value> = match (&self.equals, &self.any_of) {
+            (Some(e), _) => vec![e.clone()],
+            (None, Some(l)) => l.clone(),
+            (None, None) => {
+                return match v {
+                    Value::Bool(true) => WhenAnswer::Yes,
+                    Value::Bool(false) => WhenAnswer::No,
+                    other => WhenAnswer::Unsure(format!("{} is {other}, not true or false", self.source())),
+                }
+            }
+        };
+        let kind = |x: &Value| match x {
+            Value::Bool(_) => 1,
+            Value::Number(_) => 2,
+            Value::String(_) => 3,
+            _ => 0,
+        };
+        let same = |a: &Value, b: &Value| match (a, b) {
+            (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+            _ => a == b,
+        };
+        let values: Vec<&Value> = match v {
+            Value::Array(a) => a.iter().collect(),
+            one => vec![one],
+        };
+        if let Some(bad) = values.iter().find(|x| kind(x) == 0 || !wanted.iter().any(|w| kind(w) == kind(x))) {
+            return WhenAnswer::Unsure(format!("{} is {v}: {bad} is not of the kind {} compares with", self.source(), self.test()));
+        }
+        if values.iter().any(|x| wanted.iter().any(|w| same(x, w))) {
+            WhenAnswer::Yes
+        } else {
+            WhenAnswer::No
+        }
+    }
+}
+
+/// How many of a station's child runs must deliver (guide `deliver`):
+/// `all`, `any`, or at least a number. Short of `all`, a child that failed is no failure of the
+/// station by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum Require {
+    AtLeast(u32),
+    Word(RequireWord),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum RequireWord {
+    All,
+    Any,
+}
+
+impl Require {
+    /// How many of `of` must deliver.
+    pub fn needed(self, of: usize) -> usize {
+        match self {
+            Require::Word(RequireWord::All) => of,
+            Require::Word(RequireWord::Any) => 1.min(of),
+            Require::AtLeast(n) => n as usize,
+        }
+    }
+
+    pub fn is_all(self) -> bool {
+        self == Require::Word(RequireWord::All)
+    }
+}
+
+/// What a flow run as a child hands its parent task (guide `deliver`):
+/// `from` with its references resolved, checked against `schema`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FlowResult {
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub from: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub schema: Option<Value>,
+}
+
+/// A field written as its value or as `${settings.<path>}` (guide `confirm`):
+/// read from the settings the run pinned when it started, so a governance file decides it and an
+/// edit to that file mid-run does not. Only `confirm`'s counting fields take one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum OrSetting<T> {
+    Value(T),
+    Setting(String),
+}
+
+/// The settings path a string refers to when it is exactly one `${settings.<path>}`.
+pub fn settings_ref(s: &str) -> Option<&str> {
+    let inner = s.trim().strip_prefix("${")?.strip_suffix('}')?.trim();
+    let path = inner.strip_prefix("settings.")?.trim();
+    (!path.is_empty() && !path.contains(['$', '{', '}'])).then_some(path)
+}
+
+/// When rejections make a `confirm` exit not met: one is enough (`any`), or as many as the
+/// approvals it needs (`majority`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RejectRule {
+    #[default]
+    Any,
+    Majority,
+}
+
+/// What a `confirm` exit's approval binds: `deliverables` (those of the station and of the
+/// stations it needs, in the run's directory), or a list of paths and globs, where the word
+/// `deliverables` may stand among them. `[]` binds nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum Binds {
+    Word(BindsWord),
+    List(Vec<String>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum BindsWord {
+    Deliverables,
+}
+
+/// The word in a `binds` list that stands for the deliverables.
+pub const BINDS_DELIVERABLES: &str = "deliverables";
+
+/// Who decides a confirmation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ConfirmVia {
+    /// A person, through the application.
+    #[default]
+    Person,
+    /// An outside approval system, through MCP tools the host calls (`Approvals`).
+    Mcp,
+}
+
+/// A confirmation asked of an outside approval system: `request` once, then `status` every
+/// `poll` until `decision` reads approved or rejected (guide `confirm`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct McpApproval {
+    pub server: String,
+    /// Opens the request. Its arguments may say `${run}`, `${station}`, `${inputs.k}`…
+    pub request: McpCall,
+    /// Reads where it stands. Its arguments may also say `${request.<path>}`: what `request` gave.
+    pub status: McpCall,
+    pub decision: DecisionMap,
+    /// Where in the status result the decider's name is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// Where in the request's or the status' result a link to the request is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// How often `status` is called (`5m` when absent, `30s` at least).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct McpCall {
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub arguments: Value,
+}
+
+/// How a status result reads as a decision: the value at `path`, one of `approved` or of
+/// `rejected`; anything else is still waiting.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct DecisionMap {
+    pub path: String,
+    pub approved: Vec<String>,
+    pub rejected: Vec<String>,
+}
+
+/// The poll interval of an MCP approval when it says none, and the shortest it may say.
+pub const DEFAULT_POLL_MS: u64 = 5 * 60 * 1000;
+pub const MIN_POLL_MS: u64 = 30 * 1000;
+
+impl McpApproval {
+    pub fn poll_ms(&self) -> u64 {
+        self.poll.as_deref().and_then(duration_ms).unwrap_or(DEFAULT_POLL_MS).max(MIN_POLL_MS)
+    }
+}
+
+/// A duration as definitions write it: `90s`, `30m`, `8h`, `3d`, or parts of them together
+/// (`1h30m`); `None` for anything else, zero included.
+pub fn duration_ms(s: &str) -> Option<u64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let mut total: u64 = 0;
+    let mut num = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            num.push(c);
+            continue;
+        }
+        let n: u64 = num.parse().ok()?;
+        num.clear();
+        let unit = match c {
+            's' => 1_000,
+            'm' => 60_000,
+            'h' => 3_600_000,
+            'd' => 86_400_000,
+            _ => return None,
+        };
+        total = total.checked_add(n.checked_mul(unit)?)?;
+    }
+    if !num.is_empty() {
+        return None;
+    }
+    (total > 0).then_some(total)
+}
+
 impl ExitCond {
+    /// When it is required at all; `None`: always.
+    pub fn when(&self) -> Option<&ExitWhen> {
+        match self {
+            Self::Output { when, .. } | Self::Gate { when, .. } | Self::Confirm { when, .. } | Self::Children { when, .. } => when.as_ref(),
+        }
+    }
+
+    pub fn when_mut(&mut self) -> Option<&mut ExitWhen> {
+        match self {
+            Self::Output { when, .. } | Self::Gate { when, .. } | Self::Confirm { when, .. } | Self::Children { when, .. } => when.as_mut(),
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Output { .. } => "output",
@@ -517,14 +989,14 @@ impl ExitCond {
     /// A name for people: the `label`, or one made from the kind.
     pub fn label(&self) -> String {
         let (label, made) = match self {
-            Self::Output { label } => (label, "output".to_string()),
-            Self::Gate { label, gate } => (label, format!("gate {gate}")),
-            Self::Confirm { label, who } => (
+            Self::Output { label, .. } => (label, "output".to_string()),
+            Self::Gate { label, gate, .. } => (label, format!("gate {gate}")),
+            Self::Confirm { label, who, .. } => (
                 label,
                 who.as_ref()
                     .map_or("confirm".to_string(), |w| format!("confirm by {w}")),
             ),
-            Self::Children { label } => (label, "children finished".to_string()),
+            Self::Children { label, .. } => (label, "children finished".to_string()),
         };
         label.clone().unwrap_or(made)
     }
@@ -584,10 +1056,49 @@ pub enum Work {
     One(TaskSpec),
     Tasks(Vec<TaskSpec>),
     Foreach {
-        items: String,
+        items: Foreach,
         max_parallel: Option<u32>,
         task: TaskSpec,
     },
+}
+
+/// Where a `foreach` station's items come from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum Foreach {
+    /// One reference to a list (`${stations.<id>.output.<list>}`).
+    Ref(String),
+    /// A script of the bundle that returns the list.
+    Script(ForeachScript),
+}
+
+/// `foreach: {script: <name>}`: `scripts/<name>.js`, read-only as a gate script is, given the run
+/// (`inputs`, the stations' `outputs`, `run`, `output_dir`, `data_dir`) and returning the items.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ForeachScript {
+    pub script: String,
+}
+
+impl Foreach {
+    /// The script that gives the items, when a script does.
+    pub fn script(&self) -> Option<&str> {
+        match self {
+            Self::Script(s) => Some(&s.script),
+            Self::Ref(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Foreach {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ref(r) => f.write_str(r),
+            Self::Script(s) => write!(f, "script {}", s.script),
+        }
+    }
 }
 
 impl Work {
@@ -636,6 +1147,22 @@ impl Station {
             Work::Tasks(ts) => ts.into_iter().find(|t| t.id == task),
             Work::Foreach { task: t, .. } => Some(t),
         }
+    }
+
+    /// Every station a rework from here may name: its `rework_to`, its `on_unmet.rework_to`, and
+    /// its gates' `rework_to`, each once, in that order.
+    pub fn rework_points(&self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        let gates = self.exit.iter().filter_map(|e| match e {
+            ExitCond::Gate { rework_to: Some(r), .. } => Some(r),
+            _ => None,
+        });
+        for r in self.rework_to.iter().chain(self.on_unmet.as_ref().map(|u| &u.rework_to)).chain(gates) {
+            if !out.contains(r) {
+                out.push(r.clone());
+            }
+        }
+        out
     }
 
     /// The `who` label of the first `confirm` exit, if any.

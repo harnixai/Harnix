@@ -71,7 +71,7 @@ impl std::fmt::Debug for WireKeys {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use harnix_pkg_port::{CallAs, Fetch, Fetched, Progress, Publish, Registration, RpcError, Subscription, TurnChain, TurnRef};
+    use harnix_pkg_port::{CallAs, Fetch, Fetched, Progress, Publish, Registration, RpcError, Subscription, TurnChain, SessionTurn};
     use serde_json::Value;
 
     /// The product: a key for `ds`, none saved for `cc`, and anything else refused.
@@ -100,7 +100,7 @@ mod tests {
         async fn fetch(&self, _: CallMeta, _: Fetch) -> Result<Fetched, RpcError> {
             unreachable!()
         }
-        async fn turn_chain(&self, _: CallMeta, _: TurnRef) -> Result<TurnChain, RpcError> {
+        async fn turn_chain(&self, _: CallMeta, _: SessionTurn) -> Result<TurnChain, RpcError> {
             unreachable!()
         }
         async fn provider_key(&self, _: CallMeta, provider: String) -> Result<Option<String>, RpcError> {

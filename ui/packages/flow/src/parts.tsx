@@ -4,11 +4,13 @@
  * it with each one's last delivery. Shown, never edited here: the conversation's tools write them.
  */
 
-import { useT } from "@harnix/react";
+import { useState } from "react";
+import { useHost, useT } from "@harnix/react";
 
-import { useMethod } from "./hooks";
-import { formatTime, partDir, partTitle, permissionScope, PART_KINDS } from "./model";
-import type { DefInfo, Granted, HookInfo, PartKind } from "./types";
+import { CheckList } from "./checks";
+import { errorText, useMethod } from "./hooks";
+import { formatTime, methodName, partDir, partTitle, permissionScope, problemText, PART_KINDS } from "./model";
+import type { CheckRec, CheckStatus, DefInfo, GateTryAnswer, Granted, HookInfo, PartKind } from "./types";
 
 /** A station's permissions, in the order they are judged in; deny over ask over allow. */
 export function PermissionList({ permissions, testid }: { permissions: Granted[]; testid?: string }) {
@@ -81,12 +83,90 @@ export function FlowParts({ module, info, flow }: { module: string; info: DefInf
                   {text === null ? <span className="hx-flow-badge hx-flow-tone-error">{t("flowui.parts.missing")}</span> : null}
                 </summary>
                 {text !== null ? <pre className={`hx-flow-code ${kind === "skill" || kind === "rule" ? "hx-flow-prose" : "hx-flow-mono"}`}>{text}</pre> : null}
+                {kind === "gate" && text !== null ? <GateTry module={module} gate={name} /> : null}
               </details>
             ))}
           </div>
         );
       })}
       <FlowHooks module={module} info={info} flow={flow} />
+    </div>
+  );
+}
+
+/** A gate's trial as a check result, for the lists that draw one. */
+export function trialCheck(gate: string, answer: Extract<GateTryAnswer, { tried: true }>): CheckRec {
+  const status: CheckStatus = answer.verdict === "pass" || answer.verdict === "fail" || answer.verdict === "error" ? answer.verdict : "error";
+  return {
+    kind: "gate",
+    label: gate,
+    round: 1,
+    status,
+    at: 0,
+    detail: answer.summary ?? undefined,
+    findings: answer.findings ?? undefined,
+    evidence: answer.evidence ?? undefined,
+    metrics: answer.metrics ?? undefined,
+    facts: answer.facts ?? undefined,
+  };
+}
+
+/**
+ * 试跑: the gate judged once over the project's workspace, as a run would, nothing recorded
+ * (`gate_try`) — its verdict in full, what it judged, the end of its log; or why it could not be.
+ */
+export function GateTry({ module, gate, project }: { module: string; gate: string; project?: string | null }) {
+  const t = useT();
+  const nest = useHost();
+  const [busy, setBusy] = useState(false);
+  const [answer, setAnswer] = useState<GateTryAnswer | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setAnswer(await nest.call<GateTryAnswer>(methodName(module, "gate_try"), project ? { gate, project_root: project } : { gate }));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="hx-flow-gate-try" data-testid={`flow-gate-try-${gate}`}>
+      <div className="hx-flow-actions">
+        <span className="hx-flow-faint">{t("flowui.gateTry.note")}</span>
+        <span className="hx-flow-grow" />
+        <button type="button" className="btn sm outline" data-testid={`flow-gate-try-run-${gate}`} disabled={busy} onClick={() => void go()}>
+          {t("flowui.gateTry.run")}
+        </button>
+      </div>
+      {error ? (
+        <div className="hx-flow-error" role="alert">
+          {error}
+        </div>
+      ) : null}
+      {answer?.tried === false ? (
+        <ul className="hx-flow-list" data-testid={`flow-gate-try-problems-${gate}`}>
+          {answer.problems.map((p, i) => (
+            <li key={i} className="hx-flow-tone-error">
+              {problemText(p)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {answer?.tried ? (
+        <div data-testid={`flow-gate-try-answer-${gate}`} data-verdict={answer.verdict}>
+          <CheckList checks={[trialCheck(gate, answer)]} />
+          {typeof answer.judged === "string" ? <div className="hx-flow-faint">{t("flowui.gateTry.judged", { what: answer.judged })}</div> : null}
+          {answer.log ? (
+            <details className="hx-flow-details">
+              <summary>{t("flowui.gateTry.log")}</summary>
+              <pre className="hx-flow-code hx-flow-mono">{answer.log}</pre>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

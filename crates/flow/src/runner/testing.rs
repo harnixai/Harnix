@@ -58,6 +58,14 @@ pub enum Turn {
         #[serde(default)]
         message: String,
     },
+    /// The main Agent hands work to a sub-agent through its `Agent` tool, under `description`; the
+    /// sub-agent answers `output` and the turn goes on as `then` says. The host tells it apart
+    /// from then on ([`SessionHost::agent_tasks`] under the description).
+    Delegates {
+        description: String,
+        output: Value,
+        then: Box<Turn>,
+    },
 }
 
 /// What one start of a sub-agent makes it do.
@@ -138,6 +146,11 @@ struct State {
     /// Every `open` is refused with this.
     refusing: Option<String>,
     unavailable: bool,
+    /// An interrupted turn settles a moment later with this spent, as the engine's do — unless its
+    /// session is closed first; `None`: it settles at once, spending nothing.
+    interrupt_spends: Option<crate::Usage>,
+    /// Tag → the sub-agent tasks seen under it; `None` until one is scripted: the host cannot tell.
+    agent_tasks: Option<HashMap<String, Vec<AgentTask>>>,
 }
 
 /// A [`SessionHost`] that answers from scripts, and remembers everything asked of it.
@@ -194,8 +207,8 @@ impl ScriptedHost {
         self.lock().agents_started.clone()
     }
 
-    /// Every sub-agent as it is now, oldest first.
-    pub fn agent_tasks(&self) -> Vec<AgentTask> {
+    /// Every sub-agent it started, as it is now, oldest first.
+    pub fn agents_now(&self) -> Vec<AgentTask> {
         self.lock().agents.iter().map(|a| a.task.clone()).collect()
     }
 
@@ -242,6 +255,12 @@ impl ScriptedHost {
         self
     }
 
+    /// Interrupted turns settle late, with `u` spent ([`State::interrupt_spends`]).
+    pub fn interrupted_turns_spend(&self, u: crate::Usage) -> &Self {
+        self.lock().interrupt_spends = Some(u);
+        self
+    }
+
     /// Refuse every `open` from now on with `why` (`None` opens again).
     pub fn refuse(&self, why: Option<&str>) -> &Self {
         self.lock().refusing = why.map(String::from);
@@ -251,6 +270,19 @@ impl ScriptedHost {
     /// Answer every call `Unavailable` from now on.
     pub fn unavailable(&self, on: bool) -> &Self {
         self.lock().unavailable = on;
+        self
+    }
+
+    /// A sub-agent the main Agent started, seen under `tag` (from then on the host tells, for
+    /// every tag).
+    pub fn agent_task(&self, tag: &str, task: AgentTask) -> &Self {
+        self.lock().agent_tasks.get_or_insert_with(HashMap::new).entry(tag.to_string()).or_default().push(task);
+        self
+    }
+
+    /// Tell sub-agent tasks apart, none seen yet.
+    pub fn tells_agent_tasks(&self) -> &Self {
+        self.lock().agent_tasks.get_or_insert_with(HashMap::new);
         self
     }
 
@@ -379,6 +411,20 @@ impl State {
                 }
                 let end = TurnEnd::Error { retryable: false, kind: TurnEnd::BUDGET_EXCEEDED.into(), message };
                 self.emit(id, Frame::TurnSettled { turn: t.into(), end, output: None, usage: Some(Usage::default()) });
+            }
+            Turn::Delegates { description, output, then } => {
+                let call = self.next("call");
+                let agent = self.next("side-");
+                let input = json!({"description": description, "prompt": "as the script says"});
+                self.emit(id, Frame::ToolCall { turn: t.into(), call: call.clone(), tool: "Agent".into(), input, agent: None });
+                self.emit(id, Frame::AgentStarted { turn: t.into(), call: Some(call.clone()), agent: agent.clone(), agent_type: None });
+                let mut task = AgentTask::new(self.next("task"), AgentStatus::Done);
+                task.agent = Some(agent.clone());
+                task.output = Some(output);
+                self.agent_tasks.get_or_insert_with(HashMap::new).entry(description).or_default().push(task);
+                self.emit(id, Frame::AgentEnded { turn: t.into(), agent, ok: true });
+                self.emit(id, Frame::ToolResult { turn: t.into(), call, agent: None });
+                self.play(id, t, *then);
             }
         }
     }
@@ -515,8 +561,20 @@ impl SessionHost for ScriptedHost {
             s.asked = None;
             s.running.take()
         });
-        if let Some(t) = running {
-            g.emit(id, Frame::TurnSettled { turn: t, end: TurnEnd::Interrupted, output: None, usage: None });
+        match (running, g.interrupt_spends.clone()) {
+            (Some(t), Some(u)) => {
+                // Late: what a watcher still has when it comes is what the session was not closed on.
+                let watchers = g.sessions.get(id).map(|s| s.watchers.clone()).unwrap_or_default();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    let frame = Frame::TurnSettled { turn: t, end: TurnEnd::Interrupted, output: None, usage: Some(u) };
+                    for w in watchers.iter().filter(|w| !w.is_closed()) {
+                        let _ = w.unbounded_send(frame.clone());
+                    }
+                });
+            }
+            (Some(t), None) => g.emit(id, Frame::TurnSettled { turn: t, end: TurnEnd::Interrupted, output: None, usage: None }),
+            (None, _) => {}
         }
         Ok(())
     }
@@ -528,7 +586,10 @@ impl SessionHost for ScriptedHost {
             s.closed = true;
             s.running = None;
             s.asked = None;
-            s.watchers.clear();
+            // Closed under them: what was to come no longer does.
+            for w in s.watchers.drain(..) {
+                w.close_channel();
+            }
         }
         Ok(())
     }
@@ -568,6 +629,23 @@ impl SessionHost for ScriptedHost {
         g.live(id)?;
         g.notes.push((id.clone(), note));
         Ok(())
+    }
+
+    /// The ones [`ScriptedHost::agent_task`] said were seen, then those it started; it tells once
+    /// either is told or it starts sub-agents.
+    async fn agent_tasks(&self, parent: &SessionId, tag: &str) -> Result<Option<Vec<AgentTask>>, HostError> {
+        let g = self.lock();
+        if g.unavailable {
+            return Err(HostError::Unavailable("the scripted host is away".into()));
+        }
+        let started = g.agents.iter().filter(|a| a.parent == *parent && a.spec.tag == tag).map(|a| a.task.clone());
+        let mut seen = match &g.agent_tasks {
+            Some(m) => m.get(tag).cloned().unwrap_or_default(),
+            None if g.starts_agents || !g.agents.is_empty() => vec![],
+            None => return Ok(None),
+        };
+        seen.extend(started);
+        Ok(Some(seen))
     }
 
     async fn project_trusted(&self, root: &Path) -> Result<bool, HostError> {
@@ -623,14 +701,6 @@ impl SessionHost for ScriptedHost {
         g.agent_frame(i);
         g.play_agent(i, script);
         Ok(AgentStarted { task, agent })
-    }
-
-    async fn agent_task(&self, parent: &SessionId, tag: &str) -> Result<Option<AgentTask>, HostError> {
-        let g = self.lock();
-        if g.unavailable {
-            return Err(HostError::Unavailable("the scripted host is away".into()));
-        }
-        Ok(g.agents.iter().rev().find(|a| a.parent == *parent && a.spec.tag == tag).map(|a| a.task.clone()))
     }
 
     async fn stop_agent(&self, parent: &SessionId, task: &str) -> Result<(), HostError> {
@@ -746,15 +816,15 @@ mod tests {
         assert_eq!((t.status, t.output), (AgentStatus::Done, Some(json!({"ok": true}))));
         // The newest under the tag is the one found.
         let again = h.start_agent(start()).await.unwrap();
-        assert_eq!(h.agent_task(&parent, tag).await.unwrap().unwrap().task, again.task);
+        assert_eq!(h.agent_tasks(&parent, tag).await.unwrap().unwrap().last().cloned().unwrap().task, again.task);
         assert_eq!(h.agents_running(), 1);
         h.stop_agent(&parent, &again.task).await.unwrap();
-        assert_eq!(h.agent_task(&parent, tag).await.unwrap().unwrap().status, AgentStatus::Stopped);
+        assert_eq!(h.agent_tasks(&parent, tag).await.unwrap().unwrap().last().cloned().unwrap().status, AgentStatus::Stopped);
         assert_eq!(h.agent_stops(), [(parent.clone(), again.task.clone())]);
         h.forget_agent(&again.task);
-        assert_eq!(h.agent_task(&parent, tag).await.unwrap().unwrap().task, started.task, "the older one now");
+        assert_eq!(h.agent_tasks(&parent, tag).await.unwrap().unwrap().last().cloned().unwrap().task, started.task, "the older one now");
         h.forget_agent(&started.task);
-        assert_eq!(h.agent_task(&parent, tag).await.unwrap(), None);
+        assert_eq!(h.agent_tasks(&parent, tag).await.unwrap(), Some(vec![]), "a host that starts sub-agents tells");
     }
 
     #[test]

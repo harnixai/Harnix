@@ -8,7 +8,6 @@ use serde_json::json;
 use tokio::sync::broadcast;
 
 use super::state::Shared;
-use crate::kernel::engine::view;
 use crate::kernel::run::RunQuery;
 use crate::runner::Changed;
 
@@ -43,7 +42,7 @@ pub(crate) async fn publish_runs(sh: &Arc<Shared>, runs: &BTreeSet<String>, list
     let events = cx.topics();
     for run in runs {
         if let Ok(rec) = engine.record(run).await {
-            if let Err(e) = events.publish("run", json!({"run": run}), view(rec)).await {
+            if let Err(e) = events.publish("run", json!({"run": run}), engine.view(rec)).await {
                 tracing::warn!(run, error = %e, "run not published");
             }
         }

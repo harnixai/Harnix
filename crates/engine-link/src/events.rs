@@ -62,6 +62,11 @@ pub enum SessionEventKind {
     Task { task_id: String, started: bool, session: Option<String>, live: bool, ended: Option<TaskEnd> },
     /// A task that had started changed: it is running or waiting now, or idle, as `live` says.
     TaskChanged { task_id: String, live: bool },
+    /// The engine called a model after a turn ended to draw memory from the conversation: work
+    /// that belongs to no turn, whose usage is in none — recorded as a finished task is. `id`
+    /// names it after the turn it followed; `ended` says how it came out (its status is the
+    /// engine's word: saved, empty, failed, abandoned) and what it used.
+    MemoryExtracted { id: String, ended: TaskEnd },
     /// One model call of the turn is being made; the same `step` again is that call resent, and
     /// what it streamed before is void.
     StepStarted { step: u64 },

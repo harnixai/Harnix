@@ -4,7 +4,9 @@
  *
  * - `demo-task` (`guard: auto`, the default): the `write` station's own session writes `notes.txt`
  *   into the project — no one is asked — and the `check` station's command gate finds it there,
- *   with `FLOW_WORKSPACE` the project and `FLOW_CONTEXT_FILE` in the process directory.
+ *   with `FLOW_WORKSPACE` the project and `FLOW_CONTEXT_FILE` in the process directory. A command
+ *   gate runs in a project only once the project is trusted (added and trusted, as a person does in
+ *   the projects space): before, it comes to no conclusion and says why.
  * - `demo-outside` (`auto`) and `demo-outside-strict` (`strict`): the `outside` station's session
  *   writes `/tmp/harnix-flow-outside-probe.txt` under an unscoped `allow Write` — refused, saying
  *   why, under `auto`; held for a person under `strict`.
@@ -14,7 +16,8 @@
  *
  * - `demo-task` in a project whose repository ignores `.harnix/runs/` already: Harnix adds no line
  *   to `.harnix/.gitignore`; in one whose `.harnix/.gitignore` is a link: the link and what it points
- *   at are left alone.
+ *   at are left alone. The directory of artifacts (`harnix/`) is a bundle's: no run of demo-task
+ *   makes it.
  * - `demo-task` with `workspace: worktree`, in a project made a git repository: the same write lands
  *   in its worktree out of the project, on `harnix/flow/<run>`; merged, it is in the project;
  *   discarded, gone;
@@ -44,6 +47,7 @@ type View = { record: any; unmet: Record<string, any[]> };
 let backend: Backend;
 let api: TestClient;
 let project: string;
+let workspaces: string[] = [];
 
 test.describe.configure({ mode: "serial" });
 
@@ -56,11 +60,21 @@ test.beforeEach(async () => {
   project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-task-")));
   rmSync(PROBE, { force: true });
 });
-test.afterEach(() => {
+test.afterEach(async () => {
+  await api?.call("harnix-app.projects.trust", { project_root: project, trusted: false }).catch(() => undefined);
+  for (const id of workspaces) await api?.call("harnix-app.workspaces.remove", { id }).catch(() => undefined);
+  workspaces = [];
   api?.close();
   // Retried: the engine may still be writing under the project (its part of `.harnix/`) as it goes.
   rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
+
+/** The project added and trusted, as a person does in the projects space: its command gates run. */
+async function trust(): Promise<void> {
+  const made = await api.call("harnix-app.workspaces.create", { path: project, title: "task" });
+  workspaces.push(made.workspace.id);
+  expect((await api.call("harnix-app.projects.trust", { project_root: project, trusted: true })).trust).toBe("trusted");
+}
 
 async function start(flow: string, extra: Record<string, unknown> = {}): Promise<string> {
   const { run } = await api.call("flow.start", { flow, subject: "repo", project_root: project, ...extra });
@@ -86,6 +100,7 @@ const toolResults = (messages: any[]) =>
   messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content : [])).filter((b: any) => b.type === "tool_result");
 
 test("a task in a project runs two stations through with no one asked, and writes into the project", TAGS, async () => {
+  await trust();
   const run = await start("demo-task");
   // Never waiting for an approval: it finishes on its own.
   const done = await until(run, (v) => v.record.status !== "active" || v.record.paused || station(v, "write")?.tasks?.[0]?.asking, "the run finishes");
@@ -111,7 +126,25 @@ test("a task in a project runs two stations through with no one asked, and write
   expect(toolResults(messages).some((b: any) => b.is_error)).toBe(false);
 });
 
+test("in a project not trusted the command gate does not run and says why; trusted, run again, it passes", TAGS, async () => {
+  const run = await start("demo-task");
+  const waiting = await until(run, (v) => station(v, "check")?.status === "unmet", "the gate comes to no conclusion");
+  // The session's write is the project's all the same: only a command waits on trust.
+  expect(station(waiting, "write").status).toBe("passed");
+  expect(readFileSync(join(project, "notes.txt"), "utf8")).toContain("harnix-task-notes");
+  const gate = station(waiting, "check").checks.find((c: any) => c.kind === "gate");
+  expect(gate).toMatchObject({ status: "error", detail: "the project is not trusted: its command gate task-check does not run" });
+  expect(waiting.record.status).toBe("active");
+
+  await trust();
+  await api.call("flow.retry", { run, station: "check" });
+  const done = await until(run, (v) => v.record.status !== "active", "the run finishes");
+  expect(done.record.status).toBe("finished");
+  expect(station(done, "check").checks.find((c: any) => c.kind === "gate")).toMatchObject({ status: "pass", detail: expect.stringContaining("notes found") });
+});
+
 test("a task's deliverables go in flows/<flow>-<date>01, its progress in .harnix/runs, which git ignores", TAGS, async () => {
+  await trust();
   const run = await start("demo-task");
   const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
   const out: string = done.record.output_dir;
@@ -144,7 +177,8 @@ test("a task's deliverables go in flows/<flow>-<date>01, its progress in .harnix
   expect(ignored).not.toContain("scratchpad/");
   expect(ignored).not.toContain("worktrees/");
   expect(ignored).not.toContain("flows/");
-  // Nothing else in the project: the engine's project tier is in the same `.harnix/`.
+  // Nothing else in the project: the engine's project tier is in the same `.harnix/`, and the
+  // directory of artifacts is only made for a bundle's run.
   expect(readdirSync(project).sort()).toEqual([".harnix", "flows", "notes.txt"]);
 });
 
@@ -167,6 +201,7 @@ test("a task's output directory: the start's own over the flow's, never outside 
 test("a project whose repository ignores the runs already gets no line of Harnix's in .harnix/.gitignore", TAGS, async () => {
   gitProject();
   writeFileSync(join(project, ".gitignore"), ".harnix/runs/\n");
+  await trust();
   const run = await start("demo-task");
   const done = await until(run, (v) => v.record.status !== "active", "the run finishes");
   expect(done.record.status).toBe("finished");
@@ -183,6 +218,7 @@ test("a .harnix/.gitignore that is a link is left alone, and what it points at",
     writeFileSync(join(elsewhere, "theirs"), "# not the project's\n");
     mkdirSync(join(project, ".harnix"));
     symlinkSync(join(elsewhere, "theirs"), join(project, ".harnix", ".gitignore"));
+    await trust();
     const run = await start("demo-task");
     const done = await until(run, (v) => v.record.status !== "active", "the run finishes");
     expect(done.record.status).toBe("finished");
@@ -248,6 +284,7 @@ const gitIn = (dir: string, ...args: string[]) => execFileSync("git", args, { cw
 test("a worktree task writes in its worktree, not the project's tree; merged, the file is in the project", TAGS, async () => {
   gitProject();
   expect(await api.call("flow.workspace_info", { project_root: project })).toMatchObject({ git: true, branch: "main" });
+  await trust();
   const run = await start("demo-task", { workspace: "worktree" });
   const done = await until(run, (v) => v.record.status !== "active" || !!station(v, "write")?.tasks?.[0]?.asking, "the run finishes");
   expect(done.record.status).toBe("finished");
@@ -288,6 +325,7 @@ test("a worktree task discarded leaves nothing; kept, its branch holds the work;
   expect(await api.call("flow.workspace_info", { project_root: project })).toMatchObject({ git: false, reason: "not_a_repository" });
 
   gitProject();
+  await trust();
   const run = await start("demo-task", { workspace: "worktree" });
   // Still going: nothing to decide.
   expect((await api.refused("flow.worktree.keep", { run }))?.code).toBe(INVALID);

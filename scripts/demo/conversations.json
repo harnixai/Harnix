@@ -1,5 +1,5 @@
 {
-  "about": "The demo's conversations (xops-04 §8): each turn is what is said, then what the model answers, step by step. scripts/demo/recordings.py makes a recording of the answers for each conversation; scripts/demo/talk.mjs says the turns to the application running under --replay-dir and answers its permission questions as `prompts` say. A run's turn with `task` says that station's task message (the protocol, the rules, the skill), as the dispatcher would. `${ws}` is the run's workspace.",
+  "about": "The demo's conversations: each turn is what is said, then what the model answers, step by step. scripts/demo/recordings.py makes a recording of the answers for each conversation; scripts/demo/talk.mjs says the turns to the application running under --replay-dir and answers its permission questions as `prompts` say. A run's turn with `task` says that station's task message (the protocol, the rules, the skill), as the dispatcher would. `${ws}` is the run's workspace.",
   "conversations": [
     {
       "kind": "flow",

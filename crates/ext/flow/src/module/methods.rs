@@ -1,8 +1,10 @@
 //! `flow.*`: what a device may do. Every method is open to devices only; the actor
-//! recorded is `{kind: "device", id: <the device>}`, and the application's authorizer has the
-//! last word on each change.
+//! recorded is `{kind: "device", id: <the device>}` — but for a person's own decisions (confirming,
+//! rejecting, forcing, releasing), recorded as the person every device of this process is
+//! (`{kind: "person", id: <owner>}`, `authorize.rs`) so that one person's devices are one vote —
+//! and the application's authorizer has the last word on each change.
 //!
-//! A run whose id starts `dry-` is a dry run's (xops-02 §5): `get`, `history` and every action on
+//! A run whose id starts `dry-` is a dry run's: `get`, `history` and every action on
 //! a run reach the sandbox for it, and what the action produced is queued there, not carried
 //! out. Writing flows (`save`, `delete`, `part.save`, `part.delete`) needs writable packs.
 
@@ -28,7 +30,7 @@ use crate::wire::{StartParams, StartTrigger, StartedFrom};
 use crate::kernel::validate::validate;
 use crate::kernel::FlowError;
 
-fn device(cx: &Call) -> Actor {
+pub(super) fn device(cx: &Call) -> Actor {
     Actor::device(cx.device().unwrap_or("unknown"))
 }
 
@@ -153,6 +155,7 @@ struct KindIn {
 #[serde(default)]
 struct GuideIn {
     lang: Option<String>,
+    topic: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -181,10 +184,41 @@ struct DefIn {
 }
 
 #[derive(Deserialize)]
-struct TaskIn {
+struct RetryIn {
     run: String,
     station: String,
-    task: String,
+    /// Absent: the station's gates that did not pass, run again.
+    #[serde(default)]
+    task: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SwitchIn {
+    run: String,
+    to: String,
+    reason: String,
+    #[serde(default)]
+    inputs: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct GotoIn {
+    run: String,
+    station: String,
+    #[serde(default)]
+    reason: Option<String>,
+    /// Say what would be done, and do nothing.
+    #[serde(default)]
+    dry: bool,
+}
+
+#[derive(Deserialize)]
+struct ProposalIn {
+    run: String,
+    id: String,
+    /// Accepting: the reason the rework or the cancel is recorded with; the proposal's own when absent.
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -277,10 +311,10 @@ struct CancelIn {
 /// The lease an external claimant gets when it names none: five minutes.
 const CLAIM_MS: u64 = 5 * 60 * 1000;
 
-type Answer = Result<Value, RpcError>;
+pub(super) type Answer = Result<Value, RpcError>;
 
 /// Declare `name` for devices with a handler given the shared state and the packs.
-fn method<C, P, F, Fut>(
+pub(super) fn method<C, P, F, Fut>(
     m: &mut Registrar<'_, C>,
     sh: &Arc<Shared>,
     packs: &Arc<dyn Packs>,
@@ -335,7 +369,7 @@ fn devices_and_the_scheduler() -> Access {
 
 /// Run a change, carry out what it produced (a dry run's: queue it in the sandbox), answer its
 /// value.
-async fn change(sh: &Arc<Shared>, run: Option<&str>, r: crate::Result<crate::Outcome>) -> Answer {
+pub(super) async fn change(sh: &Arc<Shared>, run: Option<&str>, r: crate::Result<crate::Outcome>) -> Answer {
     let o = r.map_err(rpc_error)?;
     let value = o.value.clone();
     match run {
@@ -353,19 +387,19 @@ async fn change(sh: &Arc<Shared>, run: Option<&str>, r: crate::Result<crate::Out
 
 /// Whether `run` is a dry run the sandbox holds: only then does a call go there. (No flow may
 /// be named `dry-…`, so a real run's id never looks like one; this does not rely on it.)
-async fn in_sandbox(sh: &Shared, run: &str) -> bool {
+pub(super) async fn in_sandbox(sh: &Shared, run: &str) -> bool {
     match (is_dry(run), sh.sandbox()) {
         (true, Ok(sandbox)) => sandbox.holds(run).await,
         _ => false,
     }
 }
 
-fn engine(sh: &Shared) -> Result<Arc<Engine>, RpcError> {
+pub(super) fn engine(sh: &Shared) -> Result<Arc<Engine>, RpcError> {
     sh.engine()
 }
 
 /// The engine `run` is in: the sandbox's for a dry run, the module's otherwise.
-async fn engine_of(sh: &Shared, run: &str) -> Result<Arc<Engine>, RpcError> {
+pub(super) async fn engine_of(sh: &Shared, run: &str) -> Result<Arc<Engine>, RpcError> {
     if in_sandbox(sh, run).await {
         sh.sandbox()?.engine_for(run).await.map_err(rpc_error)
     } else {
@@ -577,7 +611,7 @@ async fn run_sessions(cx: &Call, rec: &crate::RunRecord) -> Answer {
 pub const GENERAL_TITLE: &str = "Flows · general";
 pub const FLOW_TITLE: &str = "Flow · ";
 
-fn to_value(v: impl serde::Serialize) -> Answer {
+pub(super) fn to_value(v: impl serde::Serialize) -> Answer {
     serde_json::to_value(v)
         .map_err(|e| RpcError::new(harnix_ext::codes::INTERNAL_ERROR, e.to_string()))
 }
@@ -627,7 +661,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "defs",
-        "the flows on offer, as the `defs` topic has them: [{name, title, description?, digest, origin, source?, valid, reason?, inputs}]; source: the plugin of a plugin's flow (origin plugin) or of the one an override is over; inputs: a JSON Schema of what a run is started with. {project?}: the flows a task of that project may run, the project's own (origin project, <project>/.harnix/flows/) over the rest; while the project is not trusted its own are listed unread, valid false, reason untrusted",
+        "the flows on offer, as the `defs` topic has them: [{name, title, description?, digest, origin, source?, bundle?, valid, reason?, inputs}]; source: the plugin of a plugin's flow (origin plugin) or of the one an override is over; bundle: the bundle it is a flow of; inputs: a JSON Schema of what a run is started with. {project?}: the flows a task of that project may run, the project's own (origin project, <project>/.harnix/flows/) over the rest; while the project is not trusted its own are listed unread, valid false, reason untrusted",
         |sh, packs, _, p: Value| async move {
             let project = p.get("project").and_then(Value::as_str).filter(|r| !r.trim().is_empty());
             match project {
@@ -641,7 +675,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "def",
-        "one flow: {name, project?} → {def, yaml, digest, origin, source?, valid, problems, writable, skills: {name: body}, protocol: {station: text}}; project: as a task of that project reads it",
+        "one flow: {name, project?} → {def, yaml, digest, origin, source?, valid, problems, writable, skills: {name: body}, protocol: {station: text}, one_approver: whether one confirmation by the user passes a confirm exit}; project: as a task of that project reads it",
         |sh, packs, _, p: DefIn| async move {
             let packs = match p.project.as_deref() {
                 Some(root) if !root.trim().is_empty() => sh.packs_in(Some(root)).await?,
@@ -672,10 +706,11 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "catalog",
-        "the names definitions may use: {scenes, steps, checks, tools, command_gates, templates, instances, spaces, models, guarded, parts: {kind: [name]}, writable}",
+        "the names definitions may use: {scenes, steps, checks, tools, command_gates, templates, instances, spaces, models, guarded, parts: {kind: [name]}, writable, events}; steps and checks: the application's and its plugins'; events: every kind a hook's `on` may name",
         |_, packs, _, _: Value| async move {
             let mut v = crate::author::catalog_json(packs.as_ref());
             v["writable"] = json!(packs.writable());
+            v["events"] = json!(crate::EVENT_KINDS);
             Ok(v)
         },
     );
@@ -688,7 +723,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         |sh, _, _, p: YamlIn| async move { to_value(engine(&sh)?.validate(&p.yaml).await) },
     );
 
-    // ── writing flows (xops-02 §3) ───────────────────────────────────────────
+    // ── writing flows ────────────────────────────────────────────────────────
     method(
         m,
         sh,
@@ -843,7 +878,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "session",
-        "a flow's conversation, made when it has none (xops-03 §5): {flow?} → {instance, session_id, flow}; no flow: the general one (new flows, help)",
+        "a flow's conversation, made when it has none: {flow?} → {instance, session_id, flow}; no flow: the general one (new flows, help)",
         |sh, packs, _, p: FlowSessionIn| async move {
             let flow = p.flow.filter(|f| !f.is_empty()).unwrap_or_default();
             if !flow.is_empty() && packs.flow(&flow).is_none() {
@@ -858,7 +893,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "sessions",
-        "a run's sessions (xops-03 §2): {run} → {main, own: [{station, task, session}], agents: [the main session's sub-agents as its events showed them: {agent_session_id, instance, agent_type, tool_use_id, description, flow: {station, task}?, status}], tasks: [the engine's tasks of the main session], tasks_active: whether the engine had the main session in memory to list them (when not, only its scheduled tasks are there), sidechains: [its sub-agents' sessions on disk]}",
+        "a run's sessions: {run} → {main, own: [{station, task, session}], agents: [the main session's sub-agents as its events showed them: {agent_session_id, instance, agent_type, tool_use_id, description, flow: {station, task}?, status}], tasks: [the engine's tasks of the main session], tasks_active: whether the engine had the main session in memory to list them (when not, only its scheduled tasks are there), sidechains: [its sub-agents' sessions on disk]}",
         |sh, _, cx, p: RunIn| async move {
             if in_sandbox(&sh, &p.run).await {
                 return Ok(json!({"main": null, "own": [], "tasks": [], "tasks_active": false, "sidechains": []}));
@@ -883,12 +918,21 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "guide",
-        "the guide to flows (xops-03 §6), markdown: {lang?: en | zh-CN} → {text, lang}",
-        |_, _, _, p: GuideIn| async move {
+        "the guide to flows, markdown: {lang?: en | zh-CN, topic?: gates | confirm | deliver} → {text, lang, topic?}; topic: one chapter whole; Harnix's own notes follow it",
+        |sh, _, _, p: GuideIn| async move {
             let zh = p.lang.as_deref().is_some_and(|l| l.starts_with("zh"));
+            let topic = p.topic.as_deref().filter(|t| !t.trim().is_empty());
+            let text = match topic {
+                None => if zh { crate::GUIDE_ZH } else { crate::GUIDE_EN },
+                Some(t) => crate::guide_topic(t, zh).ok_or_else(|| {
+                    RpcError::invalid_params(format!("no guide topic {t}: {}", crate::GUIDE_TOPICS.join(", ")))
+                })?,
+            };
+            let notes = crate::author::AuthorHost::guide_notes(&*super::author::HarnixAuthorHost::new(sh), topic, zh);
             Ok(json!({
                 "lang": if zh { "zh-CN" } else { "en" },
-                "text": if zh { crate::GUIDE_ZH } else { crate::GUIDE_EN },
+                "topic": topic,
+                "text": match notes { Some(n) => format!("{text}\n\n{n}"), None => text.to_string() },
             }))
         },
     );
@@ -897,7 +941,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "pause",
-        "pause a run: what is in hand finishes, nothing new starts (xops-03 §3): {run}",
+        "pause a run: what is in hand finishes, nothing new starts: {run}",
         |sh, _, cx, p: RunIn| async move {
             let r = engine_of(&sh, &p.run)
                 .await?
@@ -921,7 +965,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         },
     );
 
-    // ── dry runs (xops-02 §5) ────────────────────────────────────────────────
+    // ── dry runs ─────────────────────────────────────────────────────────────
     method(
         m,
         sh,
@@ -975,7 +1019,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         packs,
         "start",
         devices_and_the_scheduler(),
-        "start a run: {flow, subject, inputs?, title?, project_root?, workspace?: project|worktree|scratch, output_dir?, trigger?: {kind: manual} | {kind: schedule, schedule, fire_at}, shown_in?, from_session?: {instance?, session_id, space}} → {run}; with a project_root (an existing absolute directory) the run is a task of that project; output_dir (a template relative to the project, before the flow's and flows/${flow}-${date}${seq}) is made at start and must stay inside it; workspace (absent: the flow's, else project) worktree needs a git repository with a commit: the run works in a worktree of its own out of the project, on the branch harnix/flow/<run>, decided with worktree.merge|keep|discard once over; only the kernel and extensions start one on a schedule; shown_in names a space the main session is also shown in, to be looked at and talked to there; from_session names the conversation it was started from, which gets a card linking to the run (an entry task_started; one that cannot be written is logged and the run goes on)",
+        "start a run: {flow, subject, inputs?, title?, project_root?, workspace?: project|worktree|scratch, output_dir?, trigger?: {kind: manual} | {kind: schedule, schedule, fire_at}, shown_in?, from_session?: {instance?, session_id, space}, pace?: auto|step, reason?} → {run, flow, routed, pace} | {run: null, triage: {bundle, skill, text, candidates: [{flow, title?, description?, inputs}]}}; flow may name a bundle: its start takes the first of its flows whose inputs accept these (routed says which and why), and when the inputs given cannot decide nothing starts and the answer is the bundle's triage — the skill to judge them by and the flows with what each takes — after which a start names the bundle again with the inputs judged and the reason, or one of the candidates; pace step holds every station for a person to release; with a project_root (an existing absolute directory) the run is a task of that project; output_dir (a template relative to the project, before the flow's and flows/${flow}-${date}${seq}) is made at start and must stay inside it; workspace (absent: the flow's, else project) worktree needs a git repository with a commit: the run works in a worktree of its own out of the project, on the branch harnix/flow/<run>, decided with worktree.merge|keep|discard once over; only the kernel and extensions start one on a schedule; shown_in names a space the main session is also shown in, to be looked at and talked to there; from_session names the conversation it was started from, which gets a card linking to the run (an entry task_started; one that cannot be written is logged and the run goes on)",
         |sh, _, cx, p: StartParams| async move {
             let by = caller(&cx);
             let trigger = start_trigger(cx.device().is_some(), p.trigger, &by)?;
@@ -990,13 +1034,46 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
                 output_dir: p.output_dir,
                 trigger: Some(trigger),
                 shown_in: shown_in(p.shown_in)?,
+                ..Default::default()
             };
             let from = started_from(p.from_session)?;
             let engine = engine(&sh)?;
+            if let Some(root) = &input.project_root {
+                sh.hear(root).await;
+            }
+            // A bundle's name whose inputs do not decide: its triage, nothing started. A project's
+            // own flow while the project is not trusted is refused as the start would refuse it.
+            let route = crate::runner::route_start(&engine, &input.flow, &input.inputs, input.project_root.as_deref()).map_err(rpc_error)?;
+            let routed_by = match route {
+                crate::Route::Triage { bundle, skill, candidates } => {
+                    let packs = engine.packs_for(input.project_root.as_deref());
+                    let text = packs.skill(&skill).map(|(t, _)| crate::skill_body(&t)).unwrap_or_default();
+                    return Ok(json!({"run": null, "triage": {"bundle": bundle, "skill": skill, "text": text, "candidates": candidates}}));
+                }
+                crate::Route::Flow { by, .. } => by,
+            };
+            let reason = p.reason.filter(|r| !r.trim().is_empty());
+            let input = CreateIn {
+                pace: p.pace,
+                // The reason given with a bundle's name is the judgement its triage made.
+                routed: reason.map(|r| crate::RoutedRec {
+                    by: if routed_by == crate::RoutedBy::Named { crate::RoutedBy::Named } else { crate::RoutedBy::Triage },
+                    reason: Some(r),
+                }),
+                ..input
+            };
             let r = sh.runner()?.start_run(input, by).await;
-            let value = change(&sh, None, r).await?;
-            if let (Some(from), Some(run)) = (&from, value.get("run").and_then(Value::as_str)) {
-                link_from(&sh, &engine, from, run).await;
+            let mut value = change(&sh, None, r).await?;
+            if let Some(run) = value.get("run").and_then(Value::as_str).map(String::from) {
+                if let Some(from) = &from {
+                    link_from(&sh, &engine, from, &run).await;
+                }
+                // Which flow it is, and why: a bundle's name says neither by itself.
+                if let Ok(rec) = engine.record(&run).await {
+                    value["flow"] = json!(rec.flow);
+                    value["routed"] = json!(rec.routed);
+                    value["pace"] = json!(rec.pace);
+                }
             }
             Ok(value)
         },
@@ -1131,12 +1208,13 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "retry",
-        "put a failed task back to ready: {run, station, task}",
-        |sh, _, cx, p: TaskIn| async move {
-            let r = engine_of(&sh, &p.run)
-                .await?
-                .retry(&p.run, &p.station, &p.task, device(&cx))
-                .await;
+        "put a failed task back to ready, with a fresh retry budget: {run, station, task}; without task, run the station's gates that did not pass again (one that errored — it came to no conclusion — or a failure seen to by hand): {run, station}",
+        |sh, _, cx, p: RetryIn| async move {
+            let engine = engine_of(&sh, &p.run).await?;
+            let r = match p.task.as_deref().filter(|t| !t.trim().is_empty()) {
+                Some(task) => engine.retry(&p.run, &p.station, task, device(&cx)).await,
+                None => engine.rerun_gates(&p.run, &p.station, device(&cx)).await,
+            };
             change(&sh, Some(&p.run), r).await
         },
     );
@@ -1147,13 +1225,28 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "confirm",
-        "confirm (pass: true) or reject a station: {run, station, pass, reason?}",
-        |sh, _, cx, p: ConfirmIn| async move {
-            let r = engine_of(&sh, &p.run)
-                .await?
-                .confirm(&p.run, &p.station, p.pass, p.reason.as_deref(), device(&cx))
-                .await;
-            change(&sh, Some(&p.run), r).await
+        "confirm (pass: true) or reject a station, as the user (person:user, whichever device calls; with one approver, the default, that one confirmation passes the exit): {run, station, pass, reason?} → {run, station: its status, votes: [{cond, approvals, rejections, min}] (each confirm exit this round), voters: [{by, pass, at, reason?}] (this round's)}; a station confirmed only via mcp is its approval system's, refused here",
+        |sh, _, _, p: ConfirmIn| async move {
+            let engine = engine_of(&sh, &p.run).await?;
+            let r = engine.confirm(&p.run, &p.station, p.pass, p.reason.as_deref(), super::person()).await;
+            let mut value = change(&sh, Some(&p.run), r).await?;
+            if let Ok(view) = engine.get(&p.run).await {
+                value["votes"] = json!(view.votes.get(&p.station).cloned().unwrap_or_default());
+                let voters: Vec<Value> = view
+                    .record
+                    .stations
+                    .get(&p.station)
+                    .map(|st| {
+                        st.confirms
+                            .iter()
+                            .filter(|c| c.round == st.round && c.via.is_none())
+                            .map(|c| json!({"by": c.by, "pass": c.pass, "at": c.at, "reason": c.reason}))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                value["voters"] = json!(voters);
+            }
+            Ok(value)
         },
     );
     method(
@@ -1161,11 +1254,11 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "force",
-        "pass a station whose conditions are not met: {run, station, reason}",
-        |sh, _, cx, p: ReasonIn| async move {
+        "pass a station whose conditions are not met, as the user (person:user; refused for a governed flow's run): {run, station, reason}",
+        |sh, _, _, p: ReasonIn| async move {
             let r = engine_of(&sh, &p.run)
                 .await?
-                .force(&p.run, &p.station, &p.reason, device(&cx))
+                .force(&p.run, &p.station, &p.reason, super::person())
                 .await;
             change(&sh, Some(&p.run), r).await
         },
@@ -1195,15 +1288,137 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "release",
-        "let a held station in: {run, station}",
-        |sh, _, cx, p: StationIn| async move {
+        "let a held station in, as the user (person:user): {run, station}",
+        |sh, _, _, p: StationIn| async move {
             let r = engine_of(&sh, &p.run)
                 .await?
-                .release(&p.run, &p.station, device(&cx))
+                .release(&p.run, &p.station, super::person())
                 .await;
             change(&sh, Some(&p.run), r).await
         },
     );
+
+    method(
+        m,
+        sh,
+        packs,
+        "switch",
+        "switch a run to another flow of its bundle while its first station has not passed: {run, to: a full name (bundle/flow) or the flow's own name, reason, inputs?} → {run, from, to}; the station starts over under the new flow, what the run wrote stays; inputs: some of the run's inputs changed for the new flow",
+        |sh, _, cx, p: SwitchIn| async move {
+            let r = engine_of(&sh, &p.run).await?.switch(&p.run, &p.to, &p.reason, p.inputs, device(&cx)).await;
+            change(&sh, Some(&p.run), r).await
+        },
+    );
+    method(
+        m,
+        sh,
+        packs,
+        "goto",
+        "go to a station: what is done follows from how it stands — a held one is released, its failed tasks retried, its gates that did not pass run again, a passed one gone back to (rework, with reason), and otherwise nothing is done and the answer says what it waits for: {run, station, reason?, dry?} → {run, station, did: release|retry|rerun_gates|rework|nothing, tasks?, text, dry?}; dry: what it would do, nothing done",
+        |sh, _, cx, p: GotoIn| async move { goto(&sh, &cx, p).await },
+    );
+    method(
+        m,
+        sh,
+        packs,
+        "proposal.accept",
+        "accept a station's session's open proposal: a rework to its station (which takes the proposal) or cancelling the run: {run, id, reason?} → {run, proposal, did: rework|cancel}; reason: the proposal's own when absent",
+        |sh, _, cx, p: ProposalIn| async move {
+            let engine = engine_of(&sh, &p.run).await?;
+            let rec = engine.record(&p.run).await.map_err(rpc_error)?;
+            let prop = rec
+                .proposals
+                .iter()
+                .find(|x| x.id == p.id)
+                .ok_or_else(|| rpc_error(FlowError::NotFound(format!("proposal {} of run {}", p.id, p.run))))?;
+            if !prop.is_open() {
+                return Err(rpc_error(FlowError::Invalid(format!("proposal {} is {:?} already", p.id, prop.status))));
+            }
+            let reason = p.reason.filter(|r| !r.trim().is_empty()).unwrap_or_else(|| prop.reason.clone());
+            let (did, r) = match (prop.kind, prop.to.clone()) {
+                (crate::ProposalKind::Rework, Some(to)) => ("rework", engine.rework(&p.run, &to, None, &reason, device(&cx)).await),
+                (crate::ProposalKind::Cancel, _) => ("cancel", engine.cancel(&p.run, &reason, device(&cx)).await),
+                (crate::ProposalKind::Rework, None) => {
+                    return Err(rpc_error(FlowError::Invalid(format!("proposal {} names no station to go back to", p.id))))
+                }
+            };
+            change(&sh, Some(&p.run), r).await?;
+            Ok(json!({"run": p.run, "proposal": p.id, "did": did}))
+        },
+    );
+    method(
+        m,
+        sh,
+        packs,
+        "proposal.dismiss",
+        "dismiss a station's session's open proposal: nobody is going to do it: {run, id} → {run, proposal}",
+        |sh, _, cx, p: ProposalIn| async move {
+            let r = engine_of(&sh, &p.run).await?.dismiss_proposal(&p.run, &p.id, device(&cx)).await;
+            change(&sh, Some(&p.run), r).await
+        },
+    );
+    method(
+        m,
+        sh,
+        packs,
+        "rerun",
+        "start a run that is over again as it was: the same flow, subject, inputs, title, project, workspace and pace (its output directory the flow's again): {run} → {run, from}; refused for a run not over and for a child run (its parent's to run again)",
+        |sh, _, cx, p: RunIn| async move {
+            if is_dry(&p.run) {
+                return Err(RpcError::invalid_params("a dry run is started again with dry_run.start"));
+            }
+            let engine = engine(&sh)?;
+            let rec = engine.record(&p.run).await.map_err(rpc_error)?;
+            if rec.is_active() {
+                return Err(rpc_error(FlowError::Invalid(format!("run {} is not over: pause, resume or cancel it instead", p.run))));
+            }
+            if rec.parent.is_some() {
+                return Err(rpc_error(FlowError::Invalid(format!("run {} is a child run: run its parent again", p.run))));
+            }
+            let input = CreateIn {
+                flow: rec.flow.clone(),
+                subject: rec.subject.clone(),
+                inputs: rec.inputs.clone(),
+                title: Some(rec.title.clone()).filter(|t| !t.is_empty()),
+                project_root: rec.project_root.clone(),
+                workspace: Some(rec.workspace),
+                trigger: Some(Trigger::manual(device(&cx))),
+                shown_in: rec.shown_in.clone(),
+                pace: Some(rec.pace),
+                ..Default::default()
+            };
+            let r = sh.runner()?.start_run(input, device(&cx)).await;
+            let mut value = change(&sh, None, r).await?;
+            value["from"] = json!(p.run);
+            Ok(value)
+        },
+    );
+    method(
+        m,
+        sh,
+        packs,
+        "gate_try",
+        "judge a gate once, as a run would, nothing recorded — the authoring tool flow_gate_try's own path: {project_root?, gate? | text?, script?, files?: {path: text}, workspace?, station?, inputs?, outputs?, output_dir?, data_dir?} → {verdict, summary, findings, evidence, metrics, facts, judged, log?, tried: true} | {problems, tried: false}; a command gate runs only in a trusted project, with commands turned on",
+        |sh, _, cx, p: Value| async move {
+            let tools = sh.author.get().cloned().ok_or_else(|| RpcError::new(harnix_ext::codes::INSTANCE_UNAVAILABLE, "the flow extension has not started"))?;
+            let project = match p.get("project_root").and_then(Value::as_str).filter(|r| !r.trim().is_empty()) {
+                Some(root) => Some(super::state::project_root(root).map_err(RpcError::invalid_params)?),
+                None => None,
+            };
+            let mut input = p.clone();
+            if let Some(o) = input.as_object_mut() {
+                o.remove("project_root");
+            }
+            let call = sh.method_call(project);
+            let reply = tools.call(&call, crate::author::TOOL_GATE_TRY, input, &device(&cx)).await;
+            sh.end_method_call(&call);
+            if reply.is_error {
+                return Err(RpcError::invalid_params(reply.text));
+            }
+            serde_json::from_str(&reply.text).map_err(|e| RpcError::new(harnix_ext::codes::INTERNAL_ERROR, e.to_string()))
+        },
+    );
+    super::bundles::register(m, sh, packs);
 
     // ── worktrees ────────────────────────────────────────────────────────────
     method(
@@ -1254,6 +1469,55 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
                 }
             });
     }
+}
+
+/// `flow.goto`: the plan for the station, carried out with the engine's own operations.
+async fn goto(sh: &Arc<Shared>, cx: &Call, p: GotoIn) -> Answer {
+    use super::goto::Plan;
+    let engine = engine_of(sh, &p.run).await?;
+    let view = engine.get(&p.run).await.map_err(rpc_error)?;
+    let plan = super::goto::plan(&view, &p.station).map_err(RpcError::invalid_params)?;
+    let (run, station) = (p.run.as_str(), p.station.as_str());
+    let answer = |did: &str, text: String| json!({"run": run, "station": station, "did": did, "text": text});
+    if p.dry {
+        let mut v = match &plan {
+            Plan::Say(text) => answer("nothing", text.clone()),
+            Plan::Release => answer("release", format!("would release station {station}")),
+            Plan::Retry(tasks) => {
+                let mut v = answer("retry", format!("would put {} of station {station} back to work", tasks.join(", ")));
+                v["tasks"] = json!(tasks);
+                v
+            }
+            Plan::RerunGates => answer("rerun_gates", format!("would run the gates of station {station} that did not pass again")),
+            Plan::Rework => answer("rework", format!("would send the run back to station {station}")),
+        };
+        v["dry"] = json!(true);
+        return Ok(v);
+    }
+    Ok(match plan {
+        Plan::Say(text) => answer("nothing", text),
+        Plan::Release => {
+            change(sh, Some(run), engine.release(run, station, super::person()).await).await?;
+            answer("release", format!("released station {station}"))
+        }
+        Plan::Retry(tasks) => {
+            for t in &tasks {
+                change(sh, Some(run), engine.retry(run, station, t, device(cx)).await).await?;
+            }
+            let mut v = answer("retry", format!("put {} of station {station} back to work", tasks.join(", ")));
+            v["tasks"] = json!(tasks);
+            v
+        }
+        Plan::RerunGates => {
+            change(sh, Some(run), engine.rerun_gates(run, station, device(cx)).await).await?;
+            answer("rerun_gates", format!("ran the gates of station {station} that did not pass again"))
+        }
+        Plan::Rework => {
+            let reason = p.reason.as_deref().filter(|r| !r.trim().is_empty()).unwrap_or("gone back to from the flow space");
+            change(sh, Some(run), engine.rework(run, station, None, reason, device(cx)).await).await?;
+            answer("rework", format!("sent the run back to station {station}"))
+        }
+    })
 }
 
 /// The entry a proposal's acceptance is recorded as, in the proposal's own session.
@@ -1354,12 +1618,16 @@ fn def_info(engine: &Engine, packs: &dyn Packs, name: &str) -> Answer {
                 item: None,
                 guarded: engine.guarded(),
                 permissions: &permissions,
+                writes: None,
                 gates: &pinned.gates,
                 delivery,
                 executor: Some(&t.executor),
                 guard: def.guard,
                 root: Some("<project>"),
                 output_dir: Some("<output_dir>"),
+                data_dir: None,
+                commands: &[],
+                reworked: None,
             });
             // What the session is told before its skill: the rules too.
             let rules: Vec<(String, String)> = crate::kernel::parts::rules_of(&def, s)
@@ -1376,6 +1644,7 @@ fn def_info(engine: &Engine, packs: &dyn Packs, name: &str) -> Answer {
             "def": def, "yaml": yaml, "digest": digest, "origin": packs.origin(name),
             "valid": problems.is_empty(), "problems": problems, "writable": packs.writable(),
             "parts": used["parts"], "hooks": used["hooks"], "stations": stations, "protocol": proto,
+            "one_approver": engine.one_approver(),
         }),
         packs.source(name),
     ))
@@ -1422,6 +1691,11 @@ fn part_heading(kind: crate::PartKind, name: &str, text: &str) -> (String, Strin
                     .unwrap_or_default()
             };
             (get("title"), get("description"))
+        }
+        // A script's name, and the first line of the comment it opens with.
+        K::Script => {
+            let first = text.lines().map(str::trim).find(|l| !l.is_empty()).and_then(|l| l.strip_prefix("//"));
+            (name.to_string(), first.map(|l| l.trim().to_string()).unwrap_or_default())
         }
     }
 }

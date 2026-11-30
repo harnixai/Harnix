@@ -5,11 +5,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::kernel::def::Pace;
 use crate::kernel::run::Workspace;
 
 pub use harnix_flow::wire::{defs_list, DefRow};
 
-/// `flow.start`'s params.
+/// `flow.start`'s params. `flow` is a flow, or a bundle whose start routes the inputs to one of its
+/// flows; when they do not decide, nothing starts and the answer carries the bundle's triage.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(optional_fields))]
@@ -46,6 +48,14 @@ pub struct StartParams {
     /// Absent: written nowhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_session: Option<StartedFrom>,
+    /// How its stations are gone through, over what its flow or bundle says: `step` holds each one
+    /// for a person to release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<Pace>,
+    /// Why this flow, or these inputs, when `flow` names a bundle and its triage was done: recorded
+    /// as how the run was routed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A conversation a start came from (`StartParams::from_session`), by its full name and the

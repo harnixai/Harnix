@@ -131,10 +131,22 @@ skip() {
   record "$name" "skipped" "$why"
 }
 
-# The live layer needs the DeepSeek model only. Cases on the Claude provider (CLAUDE_API_KEY in
-# .env; tests/live/api/models.ts) probe it and skip with the reason when it is missing or rejected:
-# they never fail this layer, and a green layer does not say they ran.
-has_model() { [ -f .env ] && grep -qE '^\s*(export\s+)?ANTHROPIC_(API_KEY|AUTH_TOKEN)=' .env; }
+# The model environment is the LIVE suites' own (`loadEnv` in ui/packages/testkit/src/env.ts):
+# `HARNIX_LIVE_ENV`, else `.env` when it names a model, else `../Agix/.env`; its main provider is
+# `HARNIX_LIVE_PRIMARY` (`cc`, Claude's endpoint, unless it says `ds`). The live layer needs the
+# main one only. Cases on the second provider (tests/live/api/models.ts) probe it and skip with the
+# reason when it is missing or rejected: they never fail this layer, and a green layer does not say
+# they ran.
+model_env() {
+  node --input-type=module -e '
+    const { loadEnv } = await import("./ui/packages/testkit/src/env.ts");
+    for (const [k, v] of Object.entries(loadEnv())) console.log(`export ${k}=\x27${v.replaceAll("\x27", "\x27\\\x27\x27")}\x27`);'
+}
+has_model() {
+  node --input-type=module -e '
+    const { hasModel, loadEnv } = await import("./ui/packages/testkit/src/env.ts");
+    process.exit(hasModel(loadEnv()) ? 0 : 1);'
+}
 has_chromium() { [ -d "$HOME/Library/Caches/ms-playwright" -o -d "$HOME/.cache/ms-playwright" ]; }
 
 # ── the layers ────────────────────────────────────────────────────────────
@@ -187,7 +199,7 @@ run_clippy()  {
 run_offline() {
   # No backend, no model, no browser: the checks that should never be the
   # slow ones.
-  for t in crate-metadata app-scripts style-lint readme-pairing recordings ui-layering; do
+  for t in crate-metadata app-scripts style-lint readme-pairing recordings ui-layering xforge-example; do
     echo "── $t ──"
     node "tests/$t.mjs" || return 1
   done
@@ -267,7 +279,7 @@ topologies = ["single_duplex", "split_streams"]
 host = "127.0.0.1"
 port = $PORT_UI
 EOF
-  set -a; . ./.env; set +a
+  eval "$(model_env)"
   HARNIX_STATE_DIR="$scratch/state" target/release/harnix --profile "$scratch/profile.toml" --scenes harnix \
     --ui-dir ui/dist --engine-dir "$scratch/engine" --data-dir "$scratch/projects" \
     > "$scratch/backend.log" 2>&1 &
@@ -301,7 +313,7 @@ topologies = ["single_duplex", "split_streams"]
 host = "0.0.0.0"
 port = $PORT_TLS
 EOF
-  set -a; . ./.env; set +a
+  eval "$(model_env)"
   HARNIX_STATE_DIR="$scratch/remote-state" target/release/harnix --profile "$scratch/remote.toml" \
     --tls-cert "$scratch/cert.pem" --tls-key "$scratch/key.pem" \
     --ui-dir ui/dist --engine-dir "$scratch/remote-engine" --data-dir "$scratch/remote-projects" \
@@ -344,7 +356,7 @@ if [ "$FAST" = 1 ]; then
   skip interface "--fast"
 elif ! has_model; then
   layer template run_template
-  skip live "no ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in .env"
+  skip live "no key for the main model (HARNIX_LIVE_PRIMARY) in .env or ../Agix/.env"
   skip interface "needs a model — see above"
   if has_chromium; then layer browser run_browser; else skip browser "no chromium — pnpm install:browser"; fi
 else

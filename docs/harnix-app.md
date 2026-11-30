@@ -284,13 +284,13 @@ r.register("harnix-app.project.items", {
 
 **来源**是贡献点 `harnix-app.inbox`（`register`，`ui/packages/harnix-app/src/inbox.tsx`）：`{ id, items(), subscribe(fn), open(item) }`。
 一项是 `{ id, kind, label, title, detail?, project_root?, data? }`：`kind` 是等什么（`approval`、`plan`、`answer`、`elicitation`；
-`confirm`、`held`、`external`），`label` 是它的说法，`title` 是在等的会话或任务，`detail` 多一行（工具、问句、server、站），
+`confirm`、`held`、`external`、`no_verdict`、`proposal`、`worktree`），`label` 是它的说法，`title` 是在等的会话或任务，`detail` 多一行（工具、问句、server、站），
 `project_root` 让概况只列自己项目的。列表不认识任何一种来源；`items` 抛错只丢那个来源、记进诊断。
 
 | 来源 | 数据 | 点了 |
 |---|---|---|
 | `harnix-app.asks`（本包） | 中枢的主题 `harnix.inbox`（[Harnix 扩展](harnix-ext.md) §21.3）：每个会话正在等的每一个提问，带会话的 space、名字、项目和引擎原样的 `prompt` | `host.session.open(会话, {switchSpace: true})`：到会话所属的 space 打开它，卡片就在对话里，照 §2.1 作答；答了这一行就消失 |
-| `flow.waiting`（`@harnix/flow`） | 流程自己的 `flow.runs` 主题里阶段是 `waiting`、原因是 `confirm`、`held` 或 `external` 的运行（试运行不算） | 照 §3.2 打开这个任务，右栏「流程」页签上确认、放行 |
+| `flow.waiting`（`@harnix/flow`） | 流程自己的 `flow.runs` 主题里阶段是 `waiting`、原因是 `confirm`、`held` 或 `external` 的运行（等的确认全是外部审批 `via: mcp` 的不算）；还没结束的运行另跟它的 `flow.run {run}`：有站因门禁没得出结论（`error`）而未达标的（`no_verdict`）、有会话的建议在等人定的（`proposal`）；已结束、worktree 还没人决定的（`worktree`，子运行的不算）。试运行不算；一个运行有几件就几行 | 照 §3.2 打开这个任务，右栏「流程」页签上确认、放行 |
 
 中枢不认识流程：它只给会话的提问，流程的部分由流程的界面包从它自己的主题来，页面把两者合在一起。
 
@@ -615,8 +615,8 @@ product_id = "harnix"     # 程序自己的目录 ~/.<product_id>，也是项目
 ```
 
 带品牌的应用（写了 `product_id`）在每个项目里用 `.<product_id>/`，不用 `.harnix/`：本文说到 `<项目>/.harnix/` 的地方（项目层的设置、
-项目自带的流程 `flows/`、任务的过程目录 `runs/`）在它那里都是这个目录。引擎在提示词、请求的 User-Agent、worktree 分支里也用它的名字，
-流程 worktree 的分支是 `<名字的小写>/flow/<运行>`。
+项目自带的流程 `flows/`、任务的过程目录 `runs/`）在它那里都是这个目录；流程的制品目录是 `<项目>/<product_id>/`，不是 `harnix/`。引擎在提示词、请求的 User-Agent、worktree 分支里也用它的名字，
+流程 worktree 的分支是 `<名字的小写>/flow/<运行>`，运行的提交以 `<产品名> run` 开头。
 
 Harnix app 的项目在项目根 `projects_dir`（`--data-dir`，缺省 `$HARNIX_DATA_DIR`，再缺省 `~/Documents`）里，工作区登记、归档、偏好在 `~/.<product_id>/ext/harnix-app/data/state.json`，会话标题在引擎里，
 对话在 `main` 的引擎目录（`~/.<product_id>/engine/`）里。
@@ -624,7 +624,8 @@ Harnix app 的项目在项目根 `projects_dir`（`--data-dir`，缺省 `$HARNIX
 模型 provider 的密钥不在任何设置文件里：设置页「模型与凭据」把它存进产品的密钥库，引擎给一个 provider 建客户端时，它的
 `api_key_env` 指的环境变量里没有，就向密钥库要。密钥库在 macOS 上是登录钥匙串（服务名「`<产品名> model providers`」，账户是
 provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）；状态目录被 `HARNIX_STATE_DIR` 挪走时（测试、第二份副本）
-一律用那份文件，不读写这个人自己的钥匙串。页面只知道存没存（`key_saved`）与引擎有没有拿到（`credential_present`），从不读回密钥。
+一律用那份文件，不读写这个人自己的钥匙串。钥匙串经 `/usr/bin/security` 读写，每次至多等 30 s：没有登录钥匙串时它会一直等，
+过时 Harnix 停掉它，报「`security` gave no answer in 30 s — is there a login keychain, and is it unlocked?」，存不上、读不到就照这个错答。页面只知道存没存（`key_saved`）与引擎有没有拿到（`credential_present`），从不读回密钥。
 
 ### 7.3 `harnix.hello` 里的 `shell`
 
@@ -660,7 +661,7 @@ provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）�
 Harnix 不读这些文件；它自己的指标账本是另一件事（下）。
 
 **用量记账**（第一方扩展 `metrics`，`standard()` 里有，授予 `sessions.observe`；界面是 `@harnix/observability` 的「用量记账」一节，产品有这个扩展才有）：
-中枢每一轮收尾、每件任务完成时记一条无内容的记录，`metrics` 拆成 `turn` / `step` / `tool` / `task` 行，追加到它自己数据目录下按 UTC 日一个的文件
+中枢每一轮收尾、每件任务完成时记一条无内容的记录（引擎在一轮结束后做的记忆提取也算一件任务，`kind` 为 `memory`：它的用量不在任何一轮里），`metrics` 拆成 `turn` / `step` / `tool` / `task` 行，追加到它自己数据目录下按 UTC 日一个的文件
 （`<状态目录>/ext/metrics/data/YYYY-MM-DD.jsonl`，在实例的状态目录下，**不进项目**）。行里只有名字、次数、token、耗时、模型与 provider、场景、
 发起方、项目路径（本机的路径，不出本机），没有提示词、消息文本和工具的输入输出。**缺省开**，留 90 天（`[ext.metrics] enabled`、`retention_days`；
 启动时与跨天时删掉更早的文件）。这一节能关掉它（关了不再记新的，已记的留到过期）、改保留天数（`metrics.configure`，人的选择写在同一目录的
@@ -708,8 +709,12 @@ Agent 循环内部的参数不做表单。
 | `settings.extensions.installer` | `id`、`accepts`（带点的小写后缀）、`hint?()`、`render(file)` | 一种安装：`plugins` 收 `.zip` |
 
 节顶上一个「安装…」按钮：人选一个文件，按后缀交给 `accepts` 里有它的那个安装流程，`render(file)` 的组件接着跑它自己的上传、披露与同意；
-没有流程认这个后缀就在通知里说收哪些。构建里没带某个包，它的组或安装就不出现。目前 `.hxext` 没有安装流程挂上来：
-`packages.installFile` 要的是宿主上的路径，扩展包后端还没有上传通道，所以扩展包仍从商店装。
+没有流程认这个后缀就在通知里说收哪些。构建里没带某个包，它的组或安装就不出现。
+
+| 后缀 | 谁 | 怎么装 |
+|---|---|---|
+| `.hxext` | `packages` | 经大文件通道上传（`harnix.bulk.upload`，过了 hello 的 `max_upload_bytes` 就在本页拒），再 `packages.installFile {path, ask: true}`：答的是和商店一样的披露与 digest，什么都不装；披露在商店安装用的同一个对话框里，点「安装」才带 `consent: <digest>` 再调一次去装（文件在这之间变了就重新披露）。按钮下写着上传中 / 等你同意 / 已安装 / 没有安装 / 装不上（带后端的原话，比如未签名而没开开发模式） |
+| `.zip` | `plugins` | 经 `plugins.upload` 上传，引擎装好后处于停用，读过披露再启用 |
 
 ## 8. 它是怎么用框架做的
 
@@ -938,7 +943,8 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 | 右 | 三个页签：**流程**、**运行**、**参考** |
 
 - **流程**：标题、来源（内置 / 已改 / 自建 / 项目）、不合法的标记；按来源、合法与否筛选，按名字搜索，按名字或标题排序。「添加」
-  打开通用会话并在输入框里放一句提示。数据是主题 `flow.defs`。
+  打开通用会话并在输入框里放一句提示。数据是主题 `flow.defs`。属于包的流程收在包的标题下（`flow.bundles`：包名、版本、
+  本应用不满足它的要求时标红），按包给的顺序；不属于包的排在最后。
 - **运行**：全部运行与试运行，状态、标题、试运行标记、流程、开始时间、耗时、token；按状态、流程、真跑 / 试运行筛选，按开始、耗时、token 排序。
   数据是主题 `flow.runs`、`flow.dry_runs`。在这里点一条运行，它的流程也一起选中：左栏换到那条流程、展开它的运行，这一条标为当前；再点一次是放开这条运行，流程留着。
 - **参考**：流程指南（`flow.guide {lang}`）、本产品的目录与字段表。
@@ -951,7 +957,79 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 没带 `run` 时按这个会话在浏览器里记下的，再没有就在最近的运行里找主会话是它的那条）。
 两处画的是同一组件（`ui/packages/flow/src/RunPanel.tsx`）：`RunHead`（状态，暂停 / 恢复 / 取消）、`FlowGraph`（当前站高亮）、
 选中站的 `StationPanel`（确认、放行、退回、强制通过……按站给）、`RunStations`（每站的状态、耗时、token、输出一行、门禁结果）、
-`OutputDirLine`（输出目录：复制路径、打开文件页签）、`RunSessionsList`（子 Agent 与后台任务）。流程 space 的二级栏是 `RunDetail`，从这里取件。
+`OutputDirLine`（输出目录：复制路径、打开文件页签）、`RunSessionsList`（子 Agent 与后台任务）、`RunExecs`（「进程」：历史里 op 为 `exec` 的每一条——
+命令、沙箱档位与网络、后端实际守住了什么、退出码、耗时，从不显示输出）。流程 space 的二级栏是 `RunDetail`，从这里取件。
+
+运行记录里流程库记下的都直接画出来：`RunHead` 下面是步进（`pace: step`）标记、定义摘要前 7 位、由路由或分诊选中（`routed`）与换路（`switched`）、
+归档目录、子运行、各模型的用量，然后是告警（门禁 findings 里 `severity: warn` 的，过了的门禁、`task_exit` 的也算；运行在这一页第一次出现新告警时
+外壳横幅里提一行）和会话的建议（`RunRecord.proposals`：在等的带「采纳」，即照建议打回或取消；已处理的折起来）。站面板里每条检查可以展开看门禁结论：
+findings 表（严重度、rule、`path:line`、内容，超过 10 条折叠）、evidence（路径、sha256 前缀、大小）、metrics 与 facts、`when` 的要 / 不要 / 待定与依据；
+`error` 单独一种颜色，写明「门禁没得出结论，不会自动打回」。这一轮 `when` 不要的出口淡色列出。
+
+**确认是用户的。** 确认、驳回、强制放行、放行搁置的站只有人能做（模型、对话都不能），在哪台设备上做都记成用户
+（`Actor::person("user")`）：Harnix 不区分是哪个人，基本是自己审批自己。所以模块缺省一人审批（`FlowBuilder::one_approver`，
+`RunView.one_approver` 为真）：用户确认一次就过这道确认出口、驳回一次就驳回，出口写的 `min`、`distinct`、`reject`、`not: [author]`、
+`separate` 与 `who` 都不计（留给按人计票的宿主），`binds`、`timeout` 照算。站面板上人决定的出口不显示票数与谁不能投，只写「用户确认一次就过」
+或这一轮谁做了什么决定，规则行里也不列计票的那几条；多人审批走外部审批系统（`via: mcp`）。应用关了一人审批
+（`.one_approver(false)`）时才照出口计票：每个 `confirm` 出口的票数（`RunView.votes`），按记录推出谁不能投（`not: [author]` / `separate`：
+发起运行的、交付过的）。外部审批只显示发出与最近一次查询的时间和单的链接，站上的出口全是外部审批时没有确认按钮；受管运行不能强制放行。
+工作项上有谁、以什么交付（`delivery`，子 Agent 的任务与会话）与 `task_exit` 的检查；站上有这一轮为什么重来（`reworked`）和子运行分出的提交（`fork`）。
+运行模式的图上 rework 边标出打回过几次，门禁没得出结论的站描虚的红边。「运行」页签、左栏与项目的任务列表里，子运行缩在父运行下面，计数只算人起的。
+
+**人在站之外的操作**，都经设备可调的 `flow.*` 方法，界面不自己判断能不能做，被拒就把模块的话照原样显示：
+
+| 在哪 | 操作 | 方法 |
+|---|---|---|
+| 站面板 | 「重跑门禁」：站开着、它的门禁有 `error`（没得出结论）或 `fail` 时才有 | `flow.retry {run, station}`（不带 `task`） |
+| 站面板 | 「推进这一站…」（理由可选）：做什么由模块按站的现状定——放行、重试失败的工作项、重跑门禁、退回到它，或什么都不做并说在等什么。表单一打开先问一次 `dry`，写出它会做什么（什么都不会做时提交按钮置灰），提交后按钮下照录模块的 `text` | `flow.goto {run, station, reason?, dry?}`（`dry: true` 只答会做什么，什么都不改） |
+| 站面板 | 确认 / 驳回之后，按模块的回答列出这一轮谁投了什么（计票时还有每个确认出口的票数），运行记录随后跟上 | `flow.confirm` 的 `{votes, voters}` |
+| `RunHead` | 「换流程…」：运行属于某个包、还在跑、第一站没通过时才有；从包的其余流程里选，理由必填 | `flow.switch {run, to, reason}` |
+| `RunHead` | 「再跑一次」：已结束、不是子运行、不是试运行；新运行在流程 space 里选中，别处在横幅里报它的 id | `flow.rerun {run}` |
+| `RunHead` | 「删除运行…」：已结束、不是试运行（子运行也可以，连同它下面的）；先问一句，写明删掉什么（记录与历史、会话、过程目录、它自己的目录，子运行几条，worktree 与分支除非有没提交或没合进的工作）、留下什么（交付物与归档，带路径）；删完在标题下按运行列出删掉的、留下的（带理由）、没删掉的（带理由）。整条删掉了就不再有操作，列表经主题不再列它；有没删掉的，按钮成了「再删一次…」 | `flow.run.delete {run}` |
+| `RunHead` | 已结束的运行写出定义摘要和现在的定义比是「就是现在的 / 之后改过 / 已不在了」（按它项目的 `flow.defs` 比 digest） | — |
+| `RunHead` | 归档目录旁「核对归档」：先在 `flow.archive.list` 里找这条运行的绝对路径（找不到就用项目根加记录里的 `dir`），列出缺的、多的、改过的、没登记的文件和记录与账本对不对得上 | `flow.archive.verify {dir}` |
+| 建议（`RunHead` 下与会话里的卡片） | 「采纳」照建议打回或取消，「忽略」记进运行记录（每个页面都看得到）；会话里的卡片按记录里的 `id` 读它的状态。没有 `id` 的旧卡片照旧经 `rework` / `cancel` 带 `proposal` 接受，忽略只在本页 | `flow.proposal.accept {run, id}`、`flow.proposal.dismiss {run, id}` |
+| 运行页、流程详情 | 包的命令：每条一行，标出只读的子命令；展开后填参数（空格分隔，引号括起的算一个），写明这一次只读还是可能写入，可能写入的先确认；结果是命令的 `text` 和它写下的文件。运行页上跑的是这条运行钉住的命令 | `flow.command {command, bundle, args, run?, project_root?}` |
+| 流程详情 | 「件」里的每个门禁有「试跑」：像运行那样对工作目录判一次，不留记录，结论照站面板的检查画，带它判的是什么与日志末尾 | `flow.gate_try {gate}` |
+
+流程详情另有：流程属于包时一节「包」——标题、版本、来源与插件、受管、要求（`requires`）与本应用不满足的、设置文件与缺省值、
+用包名启动时怎么挑流程（`start.route`、分诊 skill）、步调、进程的网络与环境变量、命令、建议的作业，和对一个项目的自检（下面）；
+建议的作业（`bundle.yaml` 的 `jobs`，`flow.bundles` 的行里的 `jobs`）逐条列出名字、cron 与流程，应用有定时（`schedule` 扩展）、又是在项目里看的包时，
+一条起包里流程的作业可以「加成定时（停用）」：按 `flow.bundles {project}` 给的 `schedule` 参数调 `schedule.create`，加进去是停用的，人到定时里看过再打开；
+别的作业（`simple`）只列出来，要的话到定时里手动加。`flow.defs` 的行带 `bundle`（它是哪个包的流程）；
+流程用了命令门禁（`kind: command`）时一行字：只在受信任的项目里、且应用打开了命令时才跑（`flow.catalog` 说没打开时写明不会跑）。
+命令经引擎的 `exec.run` 跑，一个进程至多 30 分钟：门禁的 `timeout_seconds` 要得更长（库许到 3600）就照 1800 跑，结论里多一条
+warning（规则 `timeout_seconds`）写明要了多少、给了多少。站或流程的 `main` 用的模型、provider 来自包的设置（xforge 的
+`${settings.lines.<线>.model}`）而这个 Harnix 没有配置它时，工作项的失败原因后面写明是哪一项设置（如「the model `x` is the bundle's
+setting lines.build.model」），改设置文件或在设置页配上那个模型。
+
+**新任务对话框**（项目的「+」、概况里的任务块、`/flow`）：可以选包（`flow.bundles {project}`）或流程。选包时表单是它各流程输入的并集、都不必填，
+由包的 `start` 挑流程；勾「一站一站来」带 `pace: step`。包的输入定不了时什么都没起，模块答它的分诊，对话框里列出候选流程——点一个就按名字起它
+（`reason` 记下是在对话框里挑的）；从项目进来的对话框还有「在流程对话里判断…」：关掉对话框，打开流程的通用会话、让它在这个项目里工作，
+输入框里放好主题、已给的输入、候选与分诊 skill 的正文，由 Agent 判断后用 `flow_start` 起。项目没受信任时（项目 space 给的信任状态），
+选中的流程有命令门禁、或选的是包，就写明哪些不会跑。
+
+**流程包自检**：设置 → 诊断里的一块「流程包」（`settings.section`，`within: "diagnostics"`），包详情里也有一份只看这个包的。
+选一个项目（运行记得的项目，或填一个绝对路径），`flow.doctor {project_root, bundle?}` 逐包列出发现：级别、内容、路径、怎么修（`fix`），
+和包自检脚本的日志。只看，不改。Harnix 自己查的有项目的信任、命令开关、包对 Harnix 的要求、它流程的问题，还有项目的 git 没忽略的、运行会写的地方
+（`.harnix/runs/` 写过东西还没被忽略是 warn，`fix` 说往哪个 `.gitignore` 加哪一行；还没写过是 info：第一个运行会写那一行；包的运行自己的目录 `harnix/runs/` 同样）。
+
+**内置的包**：Harnix app 开箱带流程库随带的两个包（feature `harnix/flow-bundles`）——**xforge**（规格驱动的变更：quick、solid、major 三条路径，
+按风险由包的 `start` 选，选不了时照分诊 skill 判）与 **xreport**（一段时间里的提交历史报告）。每次启动它们写到流程扩展数据目录的 `bundles/`，
+是流程包最底下的一层，所以总是这个二进制带的版本；可写层（流程 space 里存下的）、启用的 Agix 插件（`[x-harnix-flows]`）、项目
+（`<项目>/.harnix/flows/<包>/`，项目受信才读）里同名的包盖过它们，项目里的这份只对这个项目的任务。只给一站补几句做法不必拷整个包：
+`<项目>/.harnix/flows/<包>/skills/<站>/local.md`（目录里不放 `bundle.yaml`）接在那一站的 skill 后面。什么都没准备的项目也能跑 xforge 的 quick；
+缺什么（治理文件、验证脚本、verify 菜单）由「流程包自检」说清，带引导的演示在 `examples/xforge/`。
+
+**制品目录与归档**：项目的制品目录缺省是 `<项目>/harnix/`（带品牌的应用 `<product_id>/`，`FlowBuilder::artifacts_dir`），只给包用：
+包的运行在其中有自己的目录 `runs/<运行>/`，包的数据在 `<包>/`；别的流程的任务不在这里建任何东西，第一个包的运行启动时才建它，
+`harnix/.gitignore` 只挡 `runs/`。每个任务的过程目录都在 `.harnix/runs/<运行>/`（`.harnix/.gitignore` 挡 `runs/`，第一个任务时写）。
+包的运行就在它自己的目录里干活（它的 `${output_dir}`），正常结束后制品连同 `record.json` 归档进包的数据目录 `harnix/<包>/archive/<名>/`（进不进版本库由项目定）；删除运行时，它自己的目录归档过才删，归档从来不动。
+别的流程的交付物照旧在输出目录。运行在 worktree 里的提交（分叉、交付、合回）以 `Harnix run` 开头（带品牌的应用是 `<产品名> run`）。
+「核对归档」（`flow.archive.verify`）对着记录与运行的账本查归档，什么都不改。
+
+对话里 `flow_switch`、`flow_gate_try`、`flow_command` 的工具调用，行上先写一句它对什么做（换成哪个流程、试跑哪个门禁、跑哪条包命令），
+再是外壳的普通行。
 
 **子 Agent 站**：`kind: agent` 的工作项由 `flow` 扩展自己起子 Agent（`engine.session.startAgent`，父会话是运行的主会话，
 `tag` 为 `flow:<运行>/<站>/<任务>@<认领>`，`notify_parent: false`），不占主会话的一轮：同一站的几个工作项并排跑，一个运行同时至多 4 个，
@@ -966,10 +1044,10 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 它用完了主会话就再也开不了一轮，人恢复运行也接不下去。
 
 **删除已结束的运行**：`flow.run.delete {run}`（设备可调，试运行不收）连同它下面的子运行一起删，先子后父；其中有还在跑的就拒绝，消息写明是哪个、在什么阶段。
-删的是记录与历史、它的会话（主会话、任务会话、按键共用的，`harnix.session.delete`；子 Agent 的侧链会话随主会话一起删）、过程目录、没有项目的运行自己的目录、worktree 与分支；
+删的是记录与历史、它的会话（主会话、任务会话、按键共用的，`harnix.session.delete`；子 Agent 的侧链会话随主会话一起删）、过程目录、它在制品目录里自己的目录（包的运行的，归档过才删）、没有项目的运行自己的目录、worktree 与分支；
 worktree 有没提交的改动、分支上有没合进项目 `HEAD` 的提交就留下，输出目录（交付物）从来不删。答 `{runs: [{run, deleted, removed, kept, failed}]}`，
 每项 `{what, path?, branch?, why?}`；`failed` 里有东西的运行保持「删除中」（`flow.list` 不列，`{deleting: true}` 只列它们），再删一次接着做。
-`flow.list {ended_before}` 列结束早于某个时刻（毫秒）的运行。界面上还没有删除的入口。
+`flow.list {ended_before}` 列结束早于某个时刻（毫秒）的运行。界面上的入口是 `RunHead` 的「删除运行…」（上面的操作表）。
 
 ## 12. 诊断（在设置里）
 
@@ -989,12 +1067,13 @@ worktree 有没提交的改动、分支上有没合进项目 `HEAD` 的提交就
 `harnix.audit`（审计环）由后端提供，这一页不画它们。
 
 **放进诊断的区块**：`settings.section` 写 `within: "diagnostics"` 的，不是导航里单独的一节，而是画在外壳自己的诊断内容之后、它的 `label()` 下面
-（[Harnix 扩展](harnix-ext.md) §22.3）。第一方的两块：
+（[Harnix 扩展](harnix-ext.md) §22.3）。第一方的三块：
 
 | 区块 | 谁的 | 是什么 |
 |---|---|---|
 | 扩展包运行状况（`packages.runtime`） | `@harnix/packages`（组件 `PackagesTab`） | 下面 §12.1 |
 | 扩展日志（`observability.extlog`） | `@harnix/observability` | 下面 §12.2 |
+| 流程包（`flow.doctor`） | `@harnix/flow` | 一个项目对它的流程包准备得怎样（§11「流程包自检」） |
 
 `host.settings.open("packages.runtime")` 打开设置并停在诊断上。
 

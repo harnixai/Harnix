@@ -6,6 +6,9 @@
 //! <project>/<dir>/flows/             the project's own packs, committed with it
 //! <project>/<dir>/<runs>/<run>/      a run's process directory (`runs` unless the host says;
 //!                                    ignored: by the repository's rules, else `<dir>/.gitignore`)
+//! <project>/<artifacts>/runs/<run>/  a bundle's run's own directory, where it works and delivers
+//!                                    (ignored: `<artifacts>/.gitignore`), made when the run is
+//! <project>/<artifacts>/<bundle>/    a bundle's data directory: its archives, what lasts
 //! <worktrees_root>/<run>/            a run's worktree, on the branch <branch_prefix>/<run>: in the
 //!                                    host's state, or in the project where git ignores it
 //! ```
@@ -42,7 +45,30 @@ pub struct ProjectLayout {
     /// Where runs' process directories go in the data directory, as a relative path (`runs`,
     /// [`RUNS_DIR`]; Codix: `state/codix/runs`): `<project>/<dir>/<runs>/<run>`.
     pub runs: String,
+    /// The project's directory of artifacts, by name (`out`, say): when set, a bundle's run's own
+    /// directory is `<project>/<artifacts>/runs/<run>/` and a bundle's data
+    /// `<project>/<artifacts>/<bundle>/`. Unset: a bundle's run works in its output directory as
+    /// any run does. Nothing is made in it for a run that is not a bundle's.
+    pub artifacts: Option<String>,
+    /// Whether a run's process directory is `_run/` in its own directory of artifacts
+    /// (`<project>/<artifacts>/runs/<run>/_run/`, every run's, a bundle's or not) rather than
+    /// `<project>/<dir>/<runs>/<run>/`. Off unless the host says
+    /// ([`ProjectLayout::with_process_in_artifacts`]); without a directory of artifacts, nothing.
+    pub process_in_artifacts: bool,
+    /// What the commits the library makes for a run start with: `<word> <run> (<flow>): …`,
+    /// `Merge <branch> (<word> <run>)`. They land in the user's history, so the host names itself
+    /// there ([`DEFAULT_COMMIT_WORD`] unless it says).
+    pub commit_word: String,
 }
+
+/// The commits' word when the host gives none.
+pub const DEFAULT_COMMIT_WORD: &str = "Flow run";
+
+/// A run's process directory in its own directory, when the host puts it there
+/// ([`ProjectLayout::process_in_artifacts`]).
+pub const PROCESS_DIR: &str = "_run";
+/// Runs' own directories in the directory of artifacts.
+pub const ARTIFACT_RUNS: &str = "runs";
 
 impl ProjectLayout {
     pub fn new(dir: impl Into<String>, worktrees_root: impl Into<PathBuf>, branch_prefix: impl Into<String>) -> Self {
@@ -52,6 +78,63 @@ impl ProjectLayout {
             branch_prefix: branch_prefix.into(),
             agent_dirs: vec![],
             runs: RUNS_DIR.into(),
+            artifacts: None,
+            process_in_artifacts: false,
+            commit_word: DEFAULT_COMMIT_WORD.into(),
+        }
+    }
+
+    /// What the library's commits for a run start with: the host's own name, say (`Harnix run`).
+    pub fn with_commit_word(mut self, word: impl Into<String>) -> Self {
+        let word = word.into();
+        let word = word.trim();
+        self.commit_word = if word.is_empty() { DEFAULT_COMMIT_WORD.into() } else { word.into() };
+        self
+    }
+
+    /// The project's directory of artifacts: one plain name, as `with_runs_dir` keeps it.
+    pub fn with_artifacts_dir(mut self, dir: impl Into<String>) -> Self {
+        let dir = dir.into();
+        let names: Vec<&str> = dir.split(['/', '\\']).filter(|n| !n.is_empty() && *n != "." && *n != "..").collect();
+        self.artifacts = (!names.is_empty()).then(|| names.join("/"));
+        self
+    }
+
+    /// Every run's process directory in its own directory of artifacts
+    /// (`<artifacts>/runs/<run>/_run/`), not in the data directory: one place for all a run left.
+    /// Only with a directory of artifacts ([`ProjectLayout::with_artifacts_dir`]).
+    pub fn with_process_in_artifacts(mut self, on: bool) -> Self {
+        self.process_in_artifacts = on;
+        self
+    }
+
+    /// The directory of artifacts in `base` (a project, or a worktree of it).
+    pub fn artifacts_dir(&self, base: &Path) -> Option<PathBuf> {
+        self.artifacts.as_ref().map(|a| base.join(a))
+    }
+
+    /// A run's own directory in `base`: `<base>/<artifacts>/runs/<run>` (the id made safe).
+    pub fn run_dir(&self, base: &Path, run: &str) -> Option<PathBuf> {
+        Some(super::refs::workspace_of(&self.artifacts_dir(base)?.join(ARTIFACT_RUNS), run))
+    }
+
+    /// A run's process directory in `base`: `<base>/<dir>/<runs>/<run>`, or `_run/` in the run's
+    /// own directory of artifacts when the host puts it there.
+    pub fn process_dir(&self, base: &Path, run: &str) -> PathBuf {
+        match self.run_dir(base, run).filter(|_| self.process_in_artifacts) {
+            Some(own) => own.join(PROCESS_DIR),
+            None => super::refs::workspace_of(&self.runs_dir(base), run),
+        }
+    }
+
+    /// A bundle's data directory in `base`: `<base>/<artifacts>/<bundle>`, or the directory of
+    /// artifacts itself when it is named as the bundle is (a project of one bundle: `xforge/`).
+    pub fn bundle_data_dir(&self, base: &Path, bundle: &str) -> Option<PathBuf> {
+        let a = self.artifacts_dir(base)?;
+        if a.file_name().and_then(|n| n.to_str()) == Some(bundle) {
+            Some(a)
+        } else {
+            Some(a.join(bundle))
         }
     }
 
@@ -88,7 +171,8 @@ impl ProjectLayout {
     }
 
     /// Where the process directories of runs in `base` go: `<base>/<dir>/<runs>` (`runs` unless
-    /// the host said otherwise).
+    /// the host said otherwise) — unless they are in the runs' own directories
+    /// ([`ProjectLayout::process_in_artifacts`]).
     pub fn runs_dir(&self, base: &Path) -> PathBuf {
         self.data_dir(base).join(&self.runs)
     }
@@ -123,6 +207,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_commits_word_is_the_hosts_and_a_blank_one_is_the_default() {
+        let l = ProjectLayout::new(".app", "/w", "app/flow");
+        assert_eq!(l.commit_word, DEFAULT_COMMIT_WORD);
+        assert_eq!(l.clone().with_commit_word(" App run ").commit_word, "App run");
+        assert_eq!(l.with_commit_word("  ").commit_word, DEFAULT_COMMIT_WORD);
+    }
+
+    #[test]
     fn everything_is_where_the_host_says() {
         let l = ProjectLayout::new(".codix", "/state/flow/worktrees", "codix/flow");
         let p = Path::new("/work/app");
@@ -134,6 +226,20 @@ mod tests {
         assert!(l.agent_dirs_in("/work/app").is_empty(), "nothing in it is a task's unless the host says");
         let l = l.with_agent_dirs(["scratchpad", "memory/"]);
         assert_eq!(l.agent_dirs_in("/work/app/"), ["/work/app/.codix/scratchpad", "/work/app/.codix/memory"]);
+    }
+
+    #[test]
+    fn a_process_directory_is_in_the_data_directory_unless_the_host_puts_it_with_the_artifacts() {
+        let p = Path::new("/work/app");
+        let l = ProjectLayout::new(".app", "/w", "app/flow");
+        assert_eq!(l.process_dir(p, "f/1"), Path::new("/work/app/.app/runs/f-1"));
+        let l = l.with_artifacts_dir("out");
+        assert_eq!(l.process_dir(p, "f/1"), Path::new("/work/app/.app/runs/f-1"), "a directory of artifacts alone moves nothing");
+        assert_eq!(l.run_dir(p, "f/1").as_deref(), Some(Path::new("/work/app/out/runs/f-1")));
+        let l = l.with_process_in_artifacts(true);
+        assert_eq!(l.process_dir(p, "f/1"), Path::new("/work/app/out/runs/f-1/_run"));
+        let none = ProjectLayout::new(".app", "/w", "app/flow").with_process_in_artifacts(true);
+        assert_eq!(none.process_dir(p, "f/1"), Path::new("/work/app/.app/runs/f-1"), "no directory of artifacts to put it in");
     }
 
     #[test]

@@ -126,6 +126,8 @@ pub enum InlineKind {
     FlowBlock,
     Command,
     SidebarGroup,
+    SessionAction,
+    Shortcut,
 }
 
 /// One declarative entry: the point, and what it says there.
@@ -171,6 +173,18 @@ impl InlineDecl {
     /// A group in the session list.
     pub fn sidebar_group(&mut self, spec: Value) -> &mut Self {
         self.add(InlineKind::SidebarGroup, spec)
+    }
+
+    /// An entry in a session's menu or title bar that calls one of its methods with the session
+    /// (`{id, title, icon?, method, at?, confirm?}`, as a package's `[[inline.session_action]]`).
+    pub fn session_action(&mut self, spec: Value) -> &mut Self {
+        self.add(InlineKind::SessionAction, spec)
+    }
+
+    /// A key that calls one of its methods or opens one of its surfaces (`{id, title, keys,
+    /// scope?, method | surface}`, as a package's `[[inline.shortcut]]`).
+    pub fn shortcut(&mut self, spec: Value) -> &mut Self {
+        self.add(InlineKind::Shortcut, spec)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -290,5 +304,34 @@ impl<'a> UiPublisher<'a> {
     pub fn publish(&self, entries: Vec<UiEntry>) {
         let values = entries.iter().filter_map(|e| serde_json::to_value(e).ok()).collect();
         self.cx.ports().ui(self.cx.id(), values);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn every_inline_point_is_declared_by_its_name() {
+        let mut ui = UiDecl::default();
+        ui.inline()
+            .tool_row(json!({"tool": "notes_add"}))
+            .flow_block(json!({"kind": "note"}))
+            .command(json!({"trigger": "/", "name": "note"}))
+            .sidebar_group(json!({"by": "scene"}))
+            .session_action(json!({"id": "archive", "title": "Archive", "method": "archive", "at": ["header"]}))
+            .shortcut(json!({"id": "add", "title": "Add a note", "keys": "Mod+Shift+N", "method": "add"}));
+        let kinds: Vec<InlineKind> = ui.inline_entries().iter().map(InlineEntry::kind).collect();
+        assert_eq!(
+            kinds,
+            [InlineKind::ToolRow, InlineKind::FlowBlock, InlineKind::Command, InlineKind::SidebarGroup, InlineKind::SessionAction, InlineKind::Shortcut]
+        );
+        let value = serde_json::to_value(&ui).unwrap();
+        let names: Vec<&str> = value["inline"].as_array().unwrap().iter().map(|e| e["kind"].as_str().unwrap()).collect();
+        assert_eq!(names, ["tool_row", "flow_block", "command", "sidebar_group", "session_action", "shortcut"]);
+        assert_eq!(value["inline"][4]["spec"]["method"], json!("archive"));
+        assert_eq!(value["inline"][5]["spec"]["keys"], json!("Mod+Shift+N"));
     }
 }

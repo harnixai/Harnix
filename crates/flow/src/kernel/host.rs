@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use super::def::{Executor, FlowDef};
 use super::parts::{GateDef, Granted, HookDef, PartKind, PolicyDef};
-use super::run::{Actor, History, RunQuery, RunRecord, RunSummary};
+use super::run::{Actor, Evidence, Finding, GateVerdict, History, RunQuery, RunRecord, RunSummary, Severity};
 
 // ── storage ──────────────────────────────────────────────────────────────────
 
@@ -117,7 +117,7 @@ pub struct Catalog {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub submit_scenes: BTreeSet<String>,
     /// The scene a run's main session is opened on when the flow's `main` names none
-    /// (xops-03 §1). Absent: a flow with tasks in the main session must name one.
+    /// Absent: a flow with tasks in the main session must name one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_scene: Option<String>,
 }
@@ -142,6 +142,85 @@ pub enum Origin {
     /// A plugin's, read-only, as the host mounted it (`DirPacks::with_plugin`): over what the
     /// application ships, under the writable layer. Its name is [`Packs::source`].
     Plugin,
+}
+
+/// A plugin's pack as the host mounts it ([`Packs::set_plugins`], `DirPacks::set_plugins`): its
+/// name, its directory, and which of its flows it governs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginPack {
+    pub name: String,
+    pub dir: std::path::PathBuf,
+    pub governed: Governed,
+}
+
+impl PluginPack {
+    /// A plugin's pack that governs none of its flows.
+    pub fn new(name: impl Into<String>, dir: impl Into<std::path::PathBuf>) -> Self {
+        Self { name: name.into(), dir: dir.into(), governed: Governed::No }
+    }
+
+    pub fn governed(mut self, governed: Governed) -> Self {
+        self.governed = governed;
+        self
+    }
+}
+
+/// Which of a plugin's flows are governed ([`Packs::governed`]): a project's own of the same name
+/// does not hide one, none can be saved over it, a run of it cannot be forced, and the plugin's
+/// parts are then not the project's to replace. As a host's manifest may write it: `false`,
+/// `true`, or a list of flow names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "GovernedText", into = "GovernedText")]
+pub enum Governed {
+    #[default]
+    No,
+    /// Every flow of the plugin's.
+    All,
+    /// The flows named.
+    Only(BTreeSet<String>),
+}
+
+impl Governed {
+    /// Whether the flow of that name is governed.
+    pub fn flow(&self, name: &str) -> bool {
+        match self {
+            Governed::No => false,
+            Governed::All => true,
+            Governed::Only(names) => names.contains(name),
+        }
+    }
+
+    /// Whether the plugin governs anything (its parts are then governed too).
+    pub fn any(&self) -> bool {
+        !matches!(self, Governed::No)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum GovernedText {
+    Whole(bool),
+    Only(BTreeSet<String>),
+}
+
+impl From<GovernedText> for Governed {
+    fn from(t: GovernedText) -> Self {
+        match t {
+            GovernedText::Whole(true) => Governed::All,
+            GovernedText::Whole(false) => Governed::No,
+            GovernedText::Only(names) => Governed::Only(names),
+        }
+    }
+}
+
+impl From<Governed> for GovernedText {
+    fn from(g: Governed) -> Self {
+        match g {
+            Governed::No => GovernedText::Whole(false),
+            Governed::All => GovernedText::Whole(true),
+            Governed::Only(names) => GovernedText::Only(names),
+        }
+    }
 }
 
 /// Where flows and the other parts of a pack (skills, rules, policies, gates, hooks) come from.
@@ -173,17 +252,37 @@ pub trait Packs: Send + Sync {
     /// A policy, parsed; `None` when there is none or it does not parse or is named otherwise.
     fn policy(&self, name: &str) -> Option<PolicyDef> {
         let (text, _) = self.part(PartKind::Policy, name)?;
-        super::def::parse_part::<PolicyDef>(&text, "policy").ok().filter(|p| p.name == name)
+        let mut p = super::def::parse_part::<PolicyDef>(&text, "policy").ok().filter(|p| crate::bundle::names_match(&p.name, name))?;
+        p.name = name.to_string();
+        Some(p)
     }
     /// A gate, parsed (as [`Packs::policy`]).
     fn gate(&self, name: &str) -> Option<GateDef> {
         let (text, _) = self.part(PartKind::Gate, name)?;
-        super::def::parse_part::<GateDef>(&text, "gate").ok().filter(|g| g.name == name)
+        let mut g = super::def::parse_part::<GateDef>(&text, "gate").ok().filter(|g| crate::bundle::names_match(&g.name, name))?;
+        g.name = name.to_string();
+        // A bundle's gate runs the bundle's script.
+        if let Some((bundle, _)) = crate::bundle::split(name) {
+            for script in g.script.iter_mut().chain(g.plan.iter_mut()) {
+                *script = crate::bundle::in_bundle(bundle, script);
+            }
+        }
+        Some(g)
     }
     /// A hook, parsed (as [`Packs::policy`]).
     fn hook(&self, name: &str) -> Option<HookDef> {
         let (text, _) = self.part(PartKind::Hook, name)?;
-        super::def::parse_part::<HookDef>(&text, "hook").ok().filter(|h| h.name == name)
+        let mut h = super::def::parse_part::<HookDef>(&text, "hook").ok().filter(|h| crate::bundle::names_match(&h.name, name))?;
+        h.name = name.to_string();
+        // A bundle's hook hears only the bundle's runs: the flows it names, or all of them.
+        if let Some((bundle, _)) = crate::bundle::split(name) {
+            if h.flows.is_empty() {
+                h.flows = vec![format!("{bundle}/*"), bundle.to_string()];
+            } else {
+                h.flows = h.flows.iter().map(|f| crate::bundle::flow_name(bundle, f)).collect();
+            }
+        }
+        Some(h)
     }
     /// Every hook that parses.
     fn hooks(&self) -> Vec<HookDef> {
@@ -191,6 +290,13 @@ pub trait Packs: Send + Sync {
             .iter()
             .filter_map(|n| self.hook(n))
             .collect()
+    }
+
+    /// A file of a bundle by its path in it (`templates/brief.md`, `commands/xspec.js`), from the
+    /// bundle of that name these packs offer. `None` when there
+    /// is none, or these packs have no bundles.
+    fn bundle_file(&self, _bundle: &str, _rel: &str) -> Option<String> {
+        None
     }
 
     // ── writing (xops-02, xops-04) ───────────────────────────────────────────
@@ -246,9 +352,9 @@ pub trait Packs: Send + Sync {
     fn project(&self, _root: &str) -> Option<std::sync::Arc<dyn Packs>> {
         None
     }
-    /// The plugins' packs (name, directory) as the host knows them now, replacing what was
-    /// mounted. Packs that have no plugin layer ignore it.
-    fn set_plugins(&self, _plugins: Vec<(String, std::path::PathBuf)>) {}
+    /// The plugins' packs as the host knows them now, replacing what was mounted (governed
+    /// flows with them). Packs that have no plugin layer ignore it.
+    fn set_plugins(&self, _plugins: Vec<PluginPack>) {}
     /// The flows these packs have but do not offer, and why: a project's own while it is not
     /// trusted (named by their files alone, unread), or one whose file is not a definition of
     /// that name — each hides a flow of the same name below it; or a plugin's that another
@@ -256,6 +362,16 @@ pub trait Packs: Send + Sync {
     /// hides nothing: the name is offered.
     fn withheld_flows(&self) -> Vec<(String, Withheld)> {
         vec![]
+    }
+    /// Whether the flow offered as `flow` is governed: a plugin's that its plugin declares so
+    /// (guide `confirm`). A project's own of the same name does not hide it,
+    /// none can be saved over it, and a run of it cannot be forced.
+    fn governed(&self, _flow: &str) -> bool {
+        false
+    }
+    /// Whether a part is a governed plugin's: a project's own of the same name does not hide it.
+    fn governed_part(&self, _kind: PartKind, _name: &str) -> bool {
+        false
     }
 }
 
@@ -273,6 +389,9 @@ pub enum Withheld {
     /// is offered ([`Packs::source`] names it), the others are not. The name is not withheld,
     /// only their flows of it.
     Shadowed,
+    /// A project's own flow of a name a governed plugin's flow has: the plugin's is offered, and
+    /// the project's is not read.
+    Governed,
 }
 
 /// Hex SHA-256 of a text: the digest pinned for definitions and skills.
@@ -339,8 +458,12 @@ pub enum Op {
         station: String,
         task: String,
     },
+    /// Running a station's gates again (`Engine::rerun_gates`).
+    RerunGates {
+        station: String,
+    },
     Cancel,
-    /// Pausing a run, or resuming it (xops-03 §3).
+    /// Pausing a run, or resuming it.
     Pause,
     Resume,
     AttachSession {
@@ -378,6 +501,22 @@ pub enum Op {
     DryRun {
         flow: String,
     },
+    /// Switching a run to another flow of its bundle (`Engine::switch`): `from`, `to` full names.
+    Switch {
+        from: String,
+        to: String,
+    },
+    /// A station's session proposing a rework (`to`) or a cancel for a person to decide
+    /// (`Engine::propose`): `kind` is `rework` or `cancel`.
+    Propose {
+        station: String,
+        kind: String,
+        to: Option<String>,
+    },
+    /// Dismissing an open proposal (`Engine::dismiss_proposal`).
+    DismissProposal {
+        id: String,
+    },
     /// Deleting a run that is over, with what it left (asked for it and for each run under it).
     DeleteRun,
 }
@@ -397,6 +536,7 @@ impl Op {
             Self::Rework { .. } => "rework",
             Self::Release { .. } => "release",
             Self::Retry { .. } => "retry",
+            Self::RerunGates { .. } => "rerun_gates",
             Self::Cancel => "cancel",
             Self::AttachSession { .. } => "attach_session",
             Self::EditFlow { .. } => "edit_flow",
@@ -407,6 +547,9 @@ impl Op {
             Self::ListRuns { .. } => "list_runs",
             Self::ReadRun => "read_run",
             Self::DryRun { .. } => "dry_run",
+            Self::Switch { .. } => "switch",
+            Self::Propose { .. } => "propose",
+            Self::DismissProposal { .. } => "dismiss_proposal",
             Self::DeleteRun => "delete_run",
         }
     }
@@ -451,11 +594,126 @@ impl Tools for NoTools {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// What a gate concluded (guide `gates`): the same shape from every kind of
+/// gate. `fail` is evidence that falls short — the station's to fix; `error` is a gate that did
+/// not get to a conclusion — a person's to look at, never reworked automatically.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GateResult {
-    pub pass: bool,
+    pub verdict: GateVerdict,
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub detail: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<Finding>,
+    /// What the conclusion rests on. A gate the library runs itself (`check`, `script`) records
+    /// the files it read here, whatever the gate's own code says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
+    pub metrics: serde_json::Map<String, Value>,
+    /// What the gate's code worked out about the run, for an exit's `when` to read (guide
+    /// `gates`): each a scalar or a list of scalars ([`facts_problem`]).
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
+    pub facts: serde_json::Map<String, Value>,
+}
+
+/// What is wrong with a gate result's `facts`: each value a string, number or boolean, or a list of
+/// them. Not `null`, not an object: a `when` tells a fact that is not there from one that says no,
+/// and a fact that could be either would blur the two.
+pub fn facts_problem(facts: &serde_json::Map<String, Value>) -> Option<String> {
+    let scalar = |v: &Value| matches!(v, Value::Bool(_) | Value::Number(_) | Value::String(_));
+    facts.iter().find_map(|(k, v)| {
+        let ok = !k.trim().is_empty() && (scalar(v) || v.as_array().is_some_and(|a| a.iter().all(scalar)));
+        (!ok).then(|| format!("facts.{k} is {v}: a fact is a string, number or boolean, or a list of them"))
+    })
+}
+
+/// The shape before the fork, `{pass, detail}`, still read: a host's checks written for it keep
+/// working. `verdict` wins when both are there.
+impl<'de> Deserialize<'de> for GateResult {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw {
+            #[serde(default)]
+            verdict: Option<GateVerdict>,
+            #[serde(default)]
+            pass: Option<bool>,
+            #[serde(default)]
+            summary: Option<String>,
+            #[serde(default)]
+            detail: Option<String>,
+            #[serde(default)]
+            findings: Vec<Finding>,
+            #[serde(default)]
+            evidence: Vec<Evidence>,
+            #[serde(default)]
+            metrics: serde_json::Map<String, Value>,
+            #[serde(default)]
+            facts: serde_json::Map<String, Value>,
+        }
+        let r = Raw::deserialize(d)?;
+        if let Some(m) = facts_problem(&r.facts) {
+            return Err(serde::de::Error::custom(m));
+        }
+        let verdict = match (r.verdict, r.pass) {
+            (Some(v), _) => v,
+            (None, Some(true)) => GateVerdict::Pass,
+            (None, Some(false)) => GateVerdict::Fail,
+            (None, None) => return Err(serde::de::Error::missing_field("verdict")),
+        };
+        Ok(Self {
+            verdict,
+            summary: r.summary.or(r.detail).unwrap_or_default(),
+            findings: r.findings,
+            evidence: r.evidence,
+            metrics: r.metrics,
+            facts: r.facts,
+        })
+    }
+}
+
+impl GateResult {
+    fn of(verdict: GateVerdict, summary: impl Into<String>) -> Self {
+        Self {
+            verdict,
+            summary: summary.into(),
+            findings: vec![],
+            evidence: vec![],
+            metrics: serde_json::Map::new(),
+            facts: serde_json::Map::new(),
+        }
+    }
+
+    pub fn passed(summary: impl Into<String>) -> Self {
+        Self::of(GateVerdict::Pass, summary)
+    }
+
+    pub fn failed(summary: impl Into<String>) -> Self {
+        Self::of(GateVerdict::Fail, summary)
+    }
+
+    /// The gate did not get to a conclusion.
+    pub fn errored(summary: impl Into<String>) -> Self {
+        Self::of(GateVerdict::Error, summary)
+    }
+
+    pub fn is_pass(&self) -> bool {
+        self.verdict == GateVerdict::Pass
+    }
+
+    /// Applied a gate's `fail_on: warn`: a passing result with a warning in it does not pass.
+    pub fn strict(mut self, fail_on: Option<Severity>) -> Self {
+        if fail_on == Some(Severity::Warn)
+            && self.verdict == GateVerdict::Pass
+            && self.findings.iter().any(|f| f.severity == Severity::Warn)
+        {
+            self.verdict = GateVerdict::Fail;
+        }
+        self
+    }
 }
 
 /// Runs the application's own checks — `host` gates, by name (called by the module for a
@@ -463,6 +721,19 @@ pub struct GateResult {
 #[async_trait]
 pub trait Gates: Send + Sync {
     async fn run(&self, run: &RunRecord, station: &str, gate: &str) -> GateResult;
+
+    /// A `task_exit` gate on one task's hand-in ([`WorkItem::TaskGate`]): `item` is the task's
+    /// `foreach` item. A host that judges only stations judges it as [`Gates::run`] does.
+    async fn run_for_task(&self, run: &RunRecord, station: &str, _task: &str, _item: Option<&Value>, gate: &str) -> GateResult {
+        self.run(run, station, gate).await
+    }
+}
+
+/// Calls the MCP tools of `via: mcp` confirmations (called by the module for a
+/// [`WorkItem::Approval`]). The result is the tool's structured content, else its text.
+#[async_trait]
+pub trait Approvals: Send + Sync {
+    async fn call(&self, run: &RunRecord, server: &str, tool: &str, arguments: &Value) -> Result<Value, String>;
 }
 
 /// Runs a program step (called by the module for a program [`WorkItem::Task`]; the
@@ -471,6 +742,177 @@ pub trait Gates: Send + Sync {
 pub trait Programs: Send + Sync {
     async fn run(&self, step: &str, run: &RunRecord, item: Option<&Value>)
         -> Result<Value, String>;
+}
+
+// ── running a process ────────────────
+
+/// What a process started through [`Exec`] may touch. The caller's context decides it — a gate's
+/// script reads, a command that writes writes where its run may — never the code that asks for
+/// the process: a script that could pick its own profile would pick the widest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExecProfile {
+    /// Reads what this process may read; writes nothing (but temporary files of its own).
+    Read,
+    /// Reads as [`ExecProfile::Read`]; writes only under these directories.
+    Workspace { writable: Vec<std::path::PathBuf> },
+    /// Unconfined: what the person configured themselves for their own machine (a notification
+    /// sink in their own config), not anything a project or a bundle says.
+    Host,
+}
+
+impl ExecProfile {
+    /// Its name in an audit line: `read`, `workspace`, `host`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Workspace { .. } => "workspace",
+            Self::Host => "host",
+        }
+    }
+}
+
+/// Which end of an output stream is kept when it is longer than the limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputKeep {
+    /// The first bytes: what a script reads as data (`flow.exec`).
+    Head(usize),
+    /// The last bytes: a gate's verdict and error are at the end of what it printed.
+    Tail(usize),
+}
+
+impl OutputKeep {
+    pub fn limit(self) -> usize {
+        match self {
+            Self::Head(n) | Self::Tail(n) => n,
+        }
+    }
+}
+
+/// One process to start: the program and its arguments as they are (no shell, unless `argv` names
+/// one), where, under which profile, with what environment, for how long at most.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecRequest {
+    /// The program, then its arguments. Never empty.
+    pub argv: Vec<String>,
+    pub cwd: std::path::PathBuf,
+    pub profile: ExecProfile,
+    /// Whether it may reach the network.
+    pub network: bool,
+    /// Its whole environment, unless `inherit_env`: nothing of this process's but what is here.
+    pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    /// This process's environment with `env` over it ([`ExecProfile::Host`] only: a person's own
+    /// sink keeps the credentials of their environment).
+    pub inherit_env: bool,
+    pub timeout: std::time::Duration,
+    /// Written to its stdin, which is then closed; `None`: stdin is empty.
+    pub stdin: Option<Vec<u8>>,
+    /// How much of each output stream is kept, and which end.
+    pub keep: OutputKeep,
+    /// Paths it must not read, on top of what the backend keeps from every process (credentials): in
+    /// a run, what its sessions must not read either (a child of a dual path: its parent's worktree
+    /// and its siblings'), so that a test the model wrote cannot print the other side into a gate's
+    /// log. Filled in where the process is recorded for its run, not by each caller.
+    pub deny_read: Vec<std::path::PathBuf>,
+}
+
+impl ExecRequest {
+    /// A request with an empty environment, `Read`, no network, the head of 64 KiB kept.
+    pub fn new(argv: Vec<String>, cwd: impl Into<std::path::PathBuf>, timeout: std::time::Duration) -> Self {
+        Self {
+            argv,
+            cwd: cwd.into(),
+            profile: ExecProfile::Read,
+            network: false,
+            env: vec![],
+            inherit_env: false,
+            timeout,
+            stdin: None,
+            keep: OutputKeep::Head(64 * 1024),
+            deny_read: vec![],
+        }
+    }
+}
+
+/// What a backend actually enforced of a request's profile and network: `false` where it only
+/// passed the request on. An audit line carries it, so that a reader never takes a profile for a
+/// confinement that did not happen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Enforcement {
+    /// The backend's name (`plain`: a plain child process).
+    pub backend: String,
+    /// Whether writes outside the profile were made impossible.
+    pub filesystem: bool,
+    /// Whether the network was cut off when the request said no network.
+    pub network: bool,
+    /// What the backend says it fell short of, one line each, when it enforced part of the profile
+    /// (`filesystem` and `network` are then `false` unless it said the whole of that one held).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmet: Vec<String>,
+}
+
+impl Enforcement {
+    /// Nothing enforced: a plain child process under `backend`'s name.
+    pub fn none(backend: impl Into<String>) -> Self {
+        Self { backend: backend.into(), filesystem: false, network: false, unmet: vec![] }
+    }
+}
+
+/// How a process started through [`Exec`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecOutcome {
+    /// Its exit status; `None` when a signal ended it, or it was killed for running out of time.
+    pub code: Option<i32>,
+    /// The signal that ended it (unix).
+    pub signal: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    /// It ran out of time and was killed, its process group with it.
+    pub timed_out: bool,
+    /// Either stream was longer than the request's `keep` and was cut.
+    pub truncated: bool,
+    /// How long it ran.
+    pub ms: u64,
+    pub enforced: Enforcement,
+}
+
+/// Why a process did not run to an outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecError {
+    /// The backend would not start it as asked (a confinement it cannot give).
+    Refused(String),
+    /// It did not start (no such program, no such directory).
+    NotStarted(String),
+    /// It started, and waiting for it failed.
+    Lost(String),
+}
+
+impl std::fmt::Display for ExecError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(m) => write!(f, "refused: {m}"),
+            Self::NotStarted(m) => write!(f, "did not start: {m}"),
+            Self::Lost(m) => write!(f, "was lost: {m}"),
+        }
+    }
+}
+
+/// Starts processes: every one the library starts for a project or a bundle — command gates, the
+/// runs of a plan, `flow.exec` — goes through it, so that one place says how a process is confined.
+/// The library starts none itself: a host gives one that confines what it starts, and with none
+/// given every command is refused. `PlainExec` (feature `plain-exec`) is a plain child process,
+/// for tools and tests. What was run is recorded by the library around the call (a run's history, else
+/// the log), whatever the backend.
+#[async_trait]
+pub trait Exec: Send + Sync {
+    async fn run(&self, req: ExecRequest) -> Result<ExecOutcome, ExecError>;
+
+    /// The longest this backend lets one process run, when it has a limit of its own (an engine's
+    /// sandbox, say). A gate asking for longer runs this long, and its result carries a warning
+    /// that says so. `None`, the default: as long as is asked.
+    fn max_timeout(&self) -> Option<std::time::Duration> {
+        None
+    }
 }
 
 // ── time ─────────────────────────────────────────────────────────────────────
@@ -566,6 +1008,11 @@ pub const EVENT_KINDS: &[&str] = &[
     "task.cancelled",
     "task.expired",
     "task.asking",
+    "run.switched",
+    "proposal.opened",
+    "proposal.accepted",
+    "proposal.dismissed",
+    "task.checked",
 ];
 
 /// Work for the module to carry out after the commit.
@@ -596,6 +1043,9 @@ pub enum WorkItem {
         /// tasks).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         permissions: Vec<Granted>,
+        /// The station's write allow-list, resolved for this task.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        writes: Option<super::parts::WriteScope>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         item: Option<Value>,
         /// The station's output contract (for the session's `output_schema`).
@@ -631,8 +1081,56 @@ pub enum WorkItem {
         round: u32,
         gate: String,
     },
+    /// Ask an outside approval system for a `via: mcp` confirmation (exit `cond` of the
+    /// station), and poll it until it decides; report through `approval_requested`,
+    /// `approval_decided` and `approval_failed`.
+    Approval {
+        run: String,
+        station: String,
+        round: u32,
+        cond: usize,
+    },
     /// A session served a task that was cancelled.
     CloseSession { session: String },
+    /// Run `task_exit` condition `cond` of the station (a `gate` the run pins) on hand-in `seq` of
+    /// a task, with that task's context; report through `task_gate_result`.
+    TaskGate {
+        run: String,
+        station: String,
+        round: u32,
+        task: String,
+        seq: u32,
+        cond: usize,
+        gate: String,
+    },
+    /// Evaluate a `foreach: {script}` station's script (the run pins it) for its items; report
+    /// through `foreach_items`.
+    Items {
+        run: String,
+        station: String,
+        round: u32,
+        script: String,
+    },
+    /// A subflow task whose child works in a worktree of its own (`workspace: worktree`), claimed
+    /// under `token`: the fork commit made in the run's worktree (once a round,
+    /// `StationRec::fork`), the child's worktree made from it, and the child started through
+    /// `subflow_forked`.
+    Fork {
+        run: String,
+        station: String,
+        round: u32,
+        task: String,
+        token: String,
+    },
+    /// The child run `child` of a task of `run`, in a worktree of its own, is over: its branch
+    /// merged into the run's (when it delivered and the task still waits for it), its worktree
+    /// removed; reported through `subflow_joined`, which hands the task its result.
+    Join {
+        run: String,
+        station: String,
+        task: String,
+        child: String,
+    },
 }
 
 /// A session task's placement, as the station gave it with `params` resolved for the run.

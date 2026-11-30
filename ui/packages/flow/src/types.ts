@@ -8,7 +8,26 @@
  * and Agix's shapes are declared here, loosely: fields the interface does not need may be absent.
  */
 
-import type { Actor, CheckRec, Executor, ExitCond, FlowDef, Granted, Origin, PartKind, Phase, Problem, SessionBinding, TaskRec as TaskRecord } from "./generated/flow";
+import type {
+  Actor,
+  CheckRec,
+  Evidence,
+  Executor,
+  ExitCond,
+  Finding,
+  FlowDef,
+  Granted,
+  Origin,
+  Pace,
+  PartKind,
+  Phase,
+  Problem,
+  RoutedRec,
+  RunView as RunViewRecord,
+  SessionBinding,
+  TaskRec as TaskRecord,
+  Votes,
+} from "./generated/flow";
 
 export type {
   // ① The definition (YAML, parsed).
@@ -27,11 +46,32 @@ export type {
   MainSession,
   FlowDef,
   Guard,
+  ExitWhen,
+  Foreach,
+  ForeachScript,
+  Pace,
+  ConfirmVia,
+  McpApproval,
+  McpCall,
+  DecisionMap,
+  OrSetting,
+  RejectRule,
+  Binds,
+  BindsWord,
+  Require,
+  RequireWord,
+  FlowResult,
+  Deliverable,
+  ArchiveDef,
+  ArchiveWhen,
+  CommandDecl,
+  ExecDecl,
   // The parts of a pack.
   PartKind,
   PolicyDef,
   GateKind,
   GateDef,
+  CheckKind,
   HookKind,
   HookDef,
   Pinned,
@@ -41,28 +81,51 @@ export type {
   TaskStatus,
   Actor,
   Usage,
+  Tokens,
   Phase,
   Lease,
   AskRec,
   CheckStatus,
   CheckRec,
+  Finding,
+  Severity,
+  Evidence,
+  Votes,
+  WhenRec,
+  NotRequiredRec,
+  ApprovalRec,
   ConfirmRec,
   ForcedRec,
+  ReworkRec,
+  DeliveryRec,
+  AgentDelivery,
+  TaskExitRec,
+  ForkPoint,
+  ForkRec,
   StationRec,
   ParentRef,
   PauseRec,
+  DeleteRec,
+  BoundSession,
+  RoutedRec,
+  RoutedBy,
+  SwitchRec,
+  ProposalRec,
+  ProposalKind,
+  ProposalStatus,
+  ArchiveRef,
   Workspace,
   Trigger,
   WorktreeEnd,
   WorktreeOutcome,
   WorktreeRec,
   RunRecord,
-  RunView,
   RunSummary,
   RunQuery,
   History,
   // ③ The module's rows and params.
   Origin,
+  Withheld,
   Delivery,
   Problem,
   DefRow,
@@ -89,7 +152,7 @@ export type ExitKind = ExitCond["kind"];
 /** Milliseconds since the epoch (the kernel's `Clock::now_ms`). */
 export type Millis = number;
 
-/** What a run is doing now (xops-03 §3). */
+/** What a run is doing now. */
 export type PhaseState = Phase["state"];
 
 /** The session a `session` task runs in. */
@@ -106,7 +169,7 @@ export type TaskSessionRef = string;
 
 /** A task as a run view carries it: a dry run's session task also has its `preview`. */
 export type TaskRec = TaskRecord & {
-  /** A dry run's session task: what its session would have been sent (xops-02 §5). */
+  /** A dry run's session task: what its session would have been sent. */
   preview?: TaskPreview | null;
 };
 
@@ -123,6 +186,34 @@ export interface TaskPreview {
   delivery?: string | null;
   output_schema?: JsonSchema | null;
   session_key?: string | null;
+}
+
+/** A run as a reader sees it (`run {run}`, `flow.get`). The person is the one who decides: the
+ * interface offers the vote, and the module's authorizer answers. */
+export type RunView = RunViewRecord;
+
+/**
+ * A history entry with `op: "exec"`: one process the run started — a command gate, a plan's run,
+ * `flow.exec` — as the library's `exec_record` writes it. What it printed is never in it.
+ */
+export interface ExecLine {
+  /** What it was for: `gate semgrep`, `flow.exec in commands/x.js`. */
+  for?: string | null;
+  argv?: string[] | null;
+  cwd?: string | null;
+  /** `{kind: "read" | "workspace" | "host", writable?}`, or the bare name. */
+  profile?: { kind: string; writable?: string[] | null } | string | null;
+  network?: boolean | null;
+  deny_read?: string[] | null;
+  code?: number | null;
+  signal?: number | string | null;
+  timed_out?: boolean | null;
+  truncated?: boolean | null;
+  ms?: number | null;
+  /** What the backend actually enforced of the profile. */
+  enforced?: { backend?: string | null; filesystem?: boolean | null; network?: boolean | null; unmet?: string[] | null } | null;
+  /** It did not run to an outcome: refused, not started, lost. */
+  error?: string | null;
 }
 
 /** An exit condition that does not hold right now (`RunView.unmet`, `ForcedRec.unmet`): a check not passed. */
@@ -184,6 +275,7 @@ export interface UsedParts {
   rules?: Record<string, string | null> | null;
   policies?: Record<string, string | null> | null;
   gates?: Record<string, string | null> | null;
+  scripts?: Record<string, string | null> | null;
 }
 
 /** `flow.def {name}`: the parsed definition, its YAML, its digest, the parts it uses. */
@@ -206,6 +298,8 @@ export interface DefInfo {
   problems?: (Problem | string)[] | null;
   /** Whether the packs can be written (the conversation's tools save there). */
   writable?: boolean | null;
+  /** One confirmation by the user passes a `confirm` exit (the module's switch; on in Harnix). */
+  one_approver?: boolean | null;
 }
 
 /** The `flow.focus {instance, session_id}` topic and the `focus` method's answer. */
@@ -237,7 +331,7 @@ export interface SessionTask {
   flow?: { station: string; task: string } | null;
 }
 
-/** A sub-agent of a run's main session, as the session's events showed it (xops-03 §2). */
+/** A sub-agent of a run's main session, as the session's events showed it. */
 export interface RunAgent {
   agent_session_id: string;
   instance: string;
@@ -295,6 +389,8 @@ export interface Catalog {
 export interface Proposal {
   run: string;
   station: string;
+  /** Its id in the run's record (`RunRecord.proposals`): accepted or dismissed by it. Absent in an older entry. */
+  id?: string | null;
   kind: "rework" | "cancel";
   to?: string | null;
   reason: string;
@@ -350,7 +446,19 @@ export type FlowMethod =
   | "workspace_info"
   | "worktree.merge"
   | "worktree.keep"
-  | "worktree.discard";
+  | "worktree.discard"
+  | "switch"
+  | "goto"
+  | "proposal.accept"
+  | "proposal.dismiss"
+  | "rerun"
+  | "run.delete"
+  | "gate_try"
+  | "bundles"
+  | "command"
+  | "doctor"
+  | "archive.list"
+  | "archive.verify";
 
 /**
  * `workspace_info {project_root}`: whether a task of the project can run in a worktree — a git
@@ -359,3 +467,190 @@ export type FlowMethod =
 export type WorkspaceInfo =
   | { git: true; branch?: string | null; prefix?: string }
   | { git: false; reason: "not_a_repository" | "bare" | "no_commit" | "no_git" | string; detail?: string };
+
+/* ━━ ④ Bundles and the person's operations on a run ━━ */
+
+/** A bundle's command, as `flow.bundles` lists it. */
+export interface BundleCommand {
+  name: string;
+  description?: string | null;
+  /** The first arguments that only read (`list`, `get`): a call with one of them changes nothing. */
+  read_only?: string[] | null;
+  /** The usage its file opens with. */
+  help?: string | null;
+}
+
+/** One line of `flow.bundles {project?}`. */
+export interface BundleRow {
+  name: string;
+  title?: string | null;
+  description?: string | null;
+  version?: string | null;
+  /** Its flows, in the order the bundle offers them; `name` is the full name (`bundle/flow`). */
+  flows: { name: string; title?: string | null; description?: string | null }[];
+  commands?: BundleCommand[] | null;
+  /** How a start naming the bundle picks a flow: the stems tried in order, the skill that judges otherwise. */
+  start?: { route?: string[] | null; triage?: string | null } | null;
+  pace?: Pace | null;
+  settings?: { file: string; defaults?: unknown } | null;
+  exec?: { network?: boolean | null; env?: string[] | null } | null;
+  /** Its self-check script. */
+  doctor?: string | null;
+  requires?: { app?: string | null; flow_api?: number | null } | null;
+  /** What of `requires` this application does not meet, said for a person. */
+  unmet?: string[] | null;
+  origin?: Origin | null;
+  source?: string | null;
+  governed?: boolean | null;
+  /** The jobs it suggests a scheduler run (`bundle.yaml` `jobs`). */
+  jobs?: BundleJob[] | null;
+}
+
+/**
+ * A job a bundle suggests: as it wrote it, `flow` the full name of a flow job's flow, and — listed
+ * for a project — `schedule`, what `schedule.create` takes to add it there switched off.
+ */
+export interface BundleJob {
+  id: string;
+  name: string;
+  cron: string;
+  kind?: unknown;
+  catch_up?: boolean | null;
+  guard?: unknown;
+  flow?: string | null;
+  schedule?: Record<string, unknown> | null;
+}
+
+/** A flow a bundle's triage offers, with what it takes. */
+export interface TriageCandidate {
+  flow: string;
+  title?: string | null;
+  description?: string | null;
+  inputs?: Record<string, unknown> | null;
+}
+
+/** A bundle's triage: the skill to judge the inputs by (its text), and the flows to choose from. */
+export interface Triage {
+  bundle: string;
+  skill: string;
+  text: string;
+  candidates: TriageCandidate[];
+}
+
+/** `flow.start`: the run started, or — a bundle whose inputs do not decide — its triage, nothing started. */
+export type StartAnswer = { run: string; flow?: string; routed?: RoutedRec | null; pace?: Pace } | { run: null; triage: Triage };
+
+/** One vote of this round, as `flow.confirm` answers it. */
+export interface Voter {
+  by: Actor;
+  pass: boolean;
+  at: Millis;
+  reason?: string | null;
+}
+
+/** `flow.confirm`: the station's status after the vote, each confirm exit's votes, this round's voters. */
+export interface ConfirmAnswer {
+  run: string;
+  station?: string | null;
+  votes?: Votes[] | null;
+  voters?: Voter[] | null;
+}
+
+/** What `flow.goto` did at a station, and the backend's words for it. */
+export interface GotoAnswer {
+  run: string;
+  station: string;
+  did: "release" | "retry" | "rerun_gates" | "rework" | "nothing";
+  tasks?: string[] | null;
+  text: string;
+  /** Asked with `dry`: what it would do, nothing done. */
+  dry?: boolean | null;
+}
+
+/** `flow.command`: what it said, and the files it wrote (relative to where it works). */
+export interface CommandAnswer {
+  text: string;
+  written?: string[] | null;
+}
+
+/** One finding of `flow.doctor`. */
+export interface DoctorFinding {
+  level: "info" | "warn" | "error";
+  message: string;
+  path?: string | null;
+  fix?: string | null;
+}
+
+/** `flow.doctor {project_root, bundle?}`. */
+export interface DoctorAnswer {
+  project_root: string;
+  bundles: { bundle: string; script?: string | null; findings: DoctorFinding[]; log?: string | null }[];
+}
+
+/** One line of `flow.archive.list`. */
+export interface ArchiveRow {
+  run: string;
+  flow: string;
+  title?: string | null;
+  status: string;
+  finished_at?: Millis | null;
+  dir: string;
+  /** Absolute. */
+  path: string;
+  record_sha256?: string | null;
+}
+
+/** `flow.archive.verify {dir}`: the archive against its record and the run's ledger. */
+export interface ArchiveReport {
+  dir: string;
+  run?: string | null;
+  ok: boolean;
+  unlisted?: string[] | null;
+  missing?: string[] | null;
+  extra?: string[] | null;
+  changed?: string[] | null;
+  evidence?: { path: string; by?: string | null; problem: string }[] | null;
+  record?: "matches" | "differs" | "no_ledger" | string | null;
+  problems?: string[] | null;
+  checked?: number | null;
+}
+
+/**
+ * One thing a run left, in `flow.run.delete`'s answer. `what`: `record`, `history`, `sessions`,
+ * `process_dir`, `run_dir`, `workspace`, `worktree`, `branch`, `output_dir`, `archive`, `data_dir`.
+ */
+export interface DeleteItem {
+  what: string;
+  path?: string | null;
+  branch?: string | null;
+  why?: string | null;
+}
+
+/** What deleting one run did: `deleted` false leaves it marked, something in `failed`; deleting it again goes on. */
+export interface DeletedRun {
+  run: string;
+  deleted: boolean;
+  removed: DeleteItem[];
+  kept: DeleteItem[];
+  failed: DeleteItem[];
+}
+
+/** `flow.run.delete {run}`: each run deleted, children first. */
+export interface DeleteAnswer {
+  runs: DeletedRun[];
+}
+
+/** `flow.gate_try`: a gate judged once, nothing recorded — or why it could not be tried. */
+export type GateTryAnswer =
+  | {
+      tried: true;
+      verdict: string;
+      summary?: string | null;
+      findings?: Finding[] | null;
+      evidence?: Evidence[] | null;
+      metrics?: Record<string, unknown> | null;
+      facts?: Record<string, unknown> | null;
+      judged?: unknown;
+      log?: string | null;
+    }
+  | { tried: false; problems: (Problem | string)[] };

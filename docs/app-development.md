@@ -64,8 +64,8 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 | 自己的贡献点 | C | 后端 `r.ui().point(..)` + UI 包 `definePoint` | ✗ | ✗ | ext §22.3 |
 | HTTP 路由、入站 webhook | B | `r.route(..)`、`r.static_dir(..)` | 只有 `ui/` 的静态文件 | ✗ | ext §5.3 |
 | 定时 | B | 调 `schedule.*`（要被授予 `schedule.manage`） | ✗ | ✗（模型用引擎的 `CronCreate`） | harnix-app §9 |
-| 流程包 | B | `Flow::builder().packs(..)`；项目自带 `<项目>/.harnix/flows/` | ✗ | `[x-harnix-flows] dir = ".."` | ext §23 |
-| 流程的程序、只读工具、检查、钩子的出网 | B | `FlowBuilder::programs`、`tools`、`gates`、`hook_transport` | ✗ | ✗ | ext §23；`crates/flow/docs/guide.zh-CN.md` |
+| 流程包 | B | `Flow::builder().packs(..)`（内置的 xforge、xreport：feature `harnix/flow-bundles`）；项目自带 `<项目>/.harnix/flows/` | ✗ | `[x-harnix-flows] dir = ".."` | ext §23 |
+| 流程的程序、只读工具、检查、外部审批、进程、钩子的出网 | B | `FlowBuilder::programs`、`tools`、`gates`、`approvals`、`exec`、`hook_transport` | ✗ | 检查与程序步骤：`[x-harnix-flows.gates]`、`.steps` | ext §23；`crates/flow/docs/guide.zh-CN.md` |
 
 拿不准时：要读宿主状态的 Agent 侧逻辑只能在原生的 Rust 一层；要隔离、要第三方能写的，是扩展包；只改 Agent 行为、不要后端的，一个 Agix 插件就够了。
 
@@ -167,8 +167,8 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
     定时（`.with(Schedules::new(), SCHEDULE_GRANTS)`，feature `schedule`：到点往会话发一轮、新建会话、起一个任务，[Harnix app](harnix-app.md) §9）；
   - 前端的 UI 包、品牌与 profile。
 - **品牌用自己的名字，连项目里的目录和引擎的自称一起。** profile 写了 `[brand] product_id` 的应用，状态在 `~/.<product_id>/`，
-  项目数据目录是 `<项目>/.<product_id>/`（引擎的项目层、流程的 `runs/` 与 `flows/` 都在这里），引擎自称 `[brand] name`
-  （模型看到的、请求的 User-Agent、worktree 的分支前缀）；`harnix` 自己仍是 `.harnix` 与 Harnix。两个名字都可以在 `[brand]` 里另写
+  项目数据目录是 `<项目>/.<product_id>/`（引擎的项目层、项目自带的流程 `flows/` 都在这里），流程的制品目录是 `<项目>/<product_id>/`，引擎自称 `[brand] name`
+  （模型看到的、请求的 User-Agent、worktree 的分支前缀，流程运行的提交开头 `<product_name> run`）；`harnix` 自己仍是 `.harnix` 与 Harnix。两个名字都可以在 `[brand]` 里另写
   （`project_dir`、`product_name`），不合引擎的规则就启动不了，报错说该写哪个键（[原生扩展](harnix-ext.md) §18）。`product_name` 就是引擎的 `product`；
   引擎自己的名字（插件脚本里的全局名、`AgixError`）保持引擎的缺省 `agix`，不随品牌变，写给 Agix 的插件原样能用。扩展从
   `cx.product()` 读这两个名字，不写死 `.harnix`。模式 3 的扩展进程自带的引擎这一版仍用 `.harnix` 与 Harnix。

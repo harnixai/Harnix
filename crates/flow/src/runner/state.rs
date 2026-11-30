@@ -3,7 +3,7 @@
 //! main session and not seen start yet, the sub-agents a run's main session started, and the
 //! sub-agents the runner started that its tasks wait for.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -23,6 +23,8 @@ pub struct Binding {
     pub token: String,
     /// What the task works under, references resolved.
     pub permissions: Vec<Granted>,
+    /// The task's write allow-list, resolved.
+    pub writes: Option<crate::kernel::parts::WriteScope>,
 }
 
 /// One task in one round: what is dispatched at most once at a time.
@@ -38,7 +40,7 @@ pub struct TaskKey {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum AgentNews {
     /// What became of a sub-agent under the task's tag.
-    Task(AgentTask),
+    Task(Box<AgentTask>),
     /// The parent's frames were dropped somewhere: what became of it is to be asked of the host.
     Lagged,
 }
@@ -66,6 +68,8 @@ pub(crate) struct State {
     session_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Main sessions being watched: session → run.
     watched: Mutex<HashMap<SessionId, String>>,
+    /// Watched sessions with a turn begun and not yet counted.
+    turning: Mutex<HashSet<SessionId>>,
     /// What the dispatcher sent a main session for a task and has not seen start yet: session →
     /// (the message's text, the task's binding). The turn that begins with that text is the
     /// task's; every other turn of the session is a person's.
@@ -154,6 +158,22 @@ impl State {
 
     pub fn unwatch(&self, id: &str) {
         lock(&self.watched).remove(id);
+        lock(&self.turning).remove(id);
+    }
+
+    /// A watched session's turn began (`true`), or ended and was counted.
+    pub fn turning(&self, id: &str, on: bool) {
+        let mut g = lock(&self.turning);
+        if on {
+            g.insert(id.to_string());
+        } else {
+            g.remove(id);
+        }
+    }
+
+    /// A watched session has a turn that is not counted yet.
+    pub fn is_turning(&self, id: &str) -> bool {
+        lock(&self.turning).contains(id)
     }
 
     /// The run whose main session is being watched, when it is.
@@ -249,7 +269,7 @@ impl State {
         if let Some(a) = &t.agent {
             w.agent = Some(a.clone());
         }
-        let _ = w.tx.send(AgentNews::Task(t.clone()));
+        let _ = w.tx.send(AgentNews::Task(Box::new(t.clone())));
         Some((tag, w.binding.clone()))
     }
 
@@ -302,6 +322,12 @@ impl State {
             g.retain(|_, r| r != run);
             ids
         };
+        {
+            let mut turning = lock(&self.turning);
+            for id in &watched {
+                turning.remove(id);
+            }
+        }
         let mut sent = lock(&self.sent);
         for id in &watched {
             sent.remove(id);
@@ -346,7 +372,7 @@ mod tests {
     }
 
     fn binding(token: &str) -> Binding {
-        Binding { run: "r-1".into(), station: "a".into(), round: 1, task: "a".into(), token: token.into(), permissions: vec![] }
+        Binding { run: "r-1".into(), station: "a".into(), round: 1, task: "a".into(), token: token.into(), permissions: vec![], writes: None }
     }
 
     #[test]
@@ -407,6 +433,7 @@ mod tests {
         st.begin(&key(1), "t");
         st.watch("main-1", "r-1");
         st.watch("main-10", "r-10");
+        st.turning("main-1", true);
         st.note_sent("main-1", "go", of("r-1"));
         st.note_sent("main-10", "go", of("r-10"));
         st.note_agent("r-1", json!({"agent": "a"}));
@@ -420,6 +447,7 @@ mod tests {
         assert!(st.binding("s1").is_none() && st.binding("s2").is_some());
         assert!(st.begin(&key(1), "t"), "the claim in hand is forgotten");
         assert!(st.watched_run("main-1").is_none() && st.watched_run("main-10").is_some());
+        assert!(!st.is_turning("main-1"));
         assert!(st.take_sent("main-1", "go").is_none() && st.take_sent("main-10", "go").is_some());
         assert!(st.agents("r-1").is_empty());
         assert!(matches!(waiting.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)), "the wait is over");
@@ -442,7 +470,7 @@ mod tests {
         assert_eq!(st.agent_news("other", &t), None, "another parent's sub-agent");
         let (tag, b) = st.agent_news("main", &t).unwrap();
         assert_eq!((tag.as_str(), b.token.as_str()), ("flow:r/a/x@t", "t"));
-        assert_eq!(rx.try_recv().unwrap(), AgentNews::Task(t.clone()));
+        assert_eq!(rx.try_recv().unwrap(), AgentNews::Task(Box::new(t.clone())));
         // Learnt from the frame: a question by its session or its task is the task's.
         assert!(st.agent_binding("main", None, Some("side1")).is_some());
         assert!(st.agent_binding("main", Some("task1"), None).is_some());
@@ -452,7 +480,7 @@ mod tests {
         let untagged = AgentTask::new("task1", AgentStatus::Done);
         assert!(st.agent_news("main", &untagged).is_some());
         st.agents_lagged("main");
-        assert_eq!(rx.try_recv().unwrap(), AgentNews::Task(untagged));
+        assert_eq!(rx.try_recv().unwrap(), AgentNews::Task(Box::new(untagged)));
         assert_eq!(rx.try_recv().unwrap(), AgentNews::Lagged);
         st.end_agent_wait("flow:r/a/x@t");
         assert_eq!(st.agent_news("main", &t), None);
@@ -470,7 +498,7 @@ mod tests {
             ]}}
         }))
         .unwrap();
-        let b = Binding { run: "r".into(), station: "a".into(), round: 1, task: "t".into(), token: "tok".into(), permissions: vec![] };
+        let b = Binding { run: "r".into(), station: "a".into(), round: 1, task: "t".into(), token: "tok".into(), permissions: vec![], writes: None };
         assert!(binding_current(&rec, &b), "handed in, station open: it may hand in again");
         let other = Binding { token: "old".into(), ..b.clone() };
         assert!(!binding_current(&rec, &other));

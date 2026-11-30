@@ -32,7 +32,7 @@ use harnix_host_api::{
 };
 use harnix_pkg_port::rpc::{ControlClient, Wire};
 use harnix_pkg_port::socket::{now_ms, CallMeta, Options, SocketWire};
-use harnix_pkg_port::{Control, Place, Registration, Started, Stop, TurnChain, TurnRef};
+use harnix_pkg_port::{Control, Place, Registration, Started, Stop, TurnChain, SessionTurn};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
@@ -534,7 +534,7 @@ pub(crate) async fn tell(
             }
             EngineNote::TurnSettled { session_id } => {
                 if let Some(control) = registry.control(&id) {
-                    control.turn_settled(TurnRef { instance: instance.clone(), session_id });
+                    control.turn_settled(SessionTurn { instance: instance.clone(), session_id });
                 }
             }
             EngineNote::Flooded => {
