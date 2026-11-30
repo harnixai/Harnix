@@ -324,16 +324,20 @@ where
     if !own.main {
         return wait_turn(rn, frames, key, token).await;
     }
+    // By the wall clock, frames or none: a long turn full of tool calls is as much a claim held.
     let every = renew_every(rn);
+    let mut renewal = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    renewal.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let next = tokio::select! {
-            next = tokio::time::timeout(every, frames.next()) => next,
+            _ = renewal.tick() => None,
+            next = frames.next() => Some(next),
             _ = rn.cancelled().cancelled() => return Waited::Superseded,
         };
         let frame = match next {
-            Ok(Some(f)) => f,
-            Ok(None) => return Waited::Gone,
-            Err(_) => {
+            Some(Some(f)) => f,
+            Some(None) => return Waited::Gone,
+            None => {
                 if rn.stopping() || !renew(rn, key, token).await {
                     return Waited::Superseded;
                 }
@@ -437,7 +441,7 @@ pub(crate) fn corrections_for(v: &crate::RunView, station: &str, task: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::host::{RunStore, Tools, WorkItem};
+    use crate::kernel::host::{Clock, RunStore, Tools, WorkItem};
     use crate::kernel::run::{Actor, RunStatus, TaskStatus};
     use crate::runner::testing::{ScriptedHost, Turn};
     use crate::runner::OpenSpec;
@@ -838,5 +842,42 @@ mod tests {
         // A gate judges the station: its only task's to fix, nobody's among several.
         assert!(corrections_for(&view(one, vec![check("gate", "total is 2")]), "a", "a").is_some());
         assert_eq!(corrections_for(&view(many, vec![check("gate", "total is 2")]), "a", "x"), None);
+    }
+
+    /// A long turn in the main session whose frames always come sooner than a third of the lease
+    /// is renewed all the same: by the wall clock, not by silence.
+    #[tokio::test(start_paused = true)]
+    async fn a_main_session_turn_with_frames_all_along_keeps_its_claim() {
+        let clock = Arc::new(ManualClock::new(1_000_000));
+        let engine = Arc::new(
+            Engine::new(Arc::new(MemStore::new()), Arc::new(packs()))
+                .with_clock(clock.clone())
+                .with_tools(Arc::new(Count(Arc::default())))
+                .with_lease_ms(60_000),
+        );
+        let o = engine.create(CreateIn { flow: "f".into(), subject: "s".into(), ..Default::default() }, Actor::device("d")).await.unwrap();
+        let mut t = module(engine, ScriptedHost::new(), &o.work[0]).await;
+        let (c, started) = (clock.clone(), tokio::time::Instant::now());
+        let mut frames = Box::pin(futures::stream::unfold(0u32, move |n| {
+            let c = c.clone();
+            async move {
+                if n > 0 {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    c.advance(10_000);
+                }
+                let f = match n {
+                    0 => Frame::TurnStarted { turn: "t".into(), text: "m".into() },
+                    90 => Frame::TurnSettled { turn: "t".into(), end: TurnEnd::Done, output: None, usage: None },
+                    _ => Frame::ToolResult { turn: "t".into(), call: n.to_string(), agent: None },
+                };
+                (n <= 90).then_some((f, n + 1))
+            }
+        }));
+        let mut own = OwnTurns { main: true, texts: vec!["m".into()], turns: HashSet::new(), any_next: false };
+        let w = wait_own_turn(&t.rn, &mut frames, &t.key, &t.token, &mut own).await;
+        assert!(matches!(w, Waited::Settled(_)));
+        assert!(started.elapsed() >= Duration::from_secs(15 * 60 - 1));
+        let lease = t.task().await.lease.expect("still claimed");
+        assert!(lease.until > clock.now_ms(), "the lease ran out at {} of {}", lease.until, clock.now_ms());
     }
 }
