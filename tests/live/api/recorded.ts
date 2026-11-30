@@ -17,7 +17,7 @@ import type { SessionRow, TaskRow } from "@harnix/core/protocol";
 import { type Answerer, type Backend, type LaunchOptions, type TestClient, runTurn, sleep } from "@harnix/testkit";
 
 // With its extension: `record-fixture.mjs` loads this under plain `node`.
-import { appsTools, installFile, SHOWCASE_ID, showcasePackage } from "./packages-host";
+import { appsTools, installFile, SHOWCASE_ID, showcasePackage } from "./packages-host.ts";
 
 export interface Recorded {
   name: string;
