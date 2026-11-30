@@ -7,7 +7,7 @@
 //! checkable rather than aspirational.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use harnix_contract::sync::lock;
 use harnix_contract::{Channel, Frame, FrameSink};
@@ -17,7 +17,7 @@ pub use harnix_kernel::ClientId;
 
 #[derive(Default)]
 pub struct Clients {
-    sinks: HashMap<ClientId, Arc<dyn FrameSink>>,
+    sinks: RwLock<HashMap<ClientId, Arc<dyn FrameSink>>>,
     /// Clients whose downstream answered `false`: gone, and sent nothing more
     /// until the transport removes them (`Hub::remove_client`), which it does
     /// once it notices the same thing. Shared with every [`Outgoing`], which
@@ -26,21 +26,22 @@ pub struct Clients {
 }
 
 impl Clients {
-    pub fn insert(&mut self, id: ClientId, sink: Arc<dyn FrameSink>) {
+    pub fn insert(&self, id: ClientId, sink: Arc<dyn FrameSink>) {
         lock(&self.gone).remove(&id);
-        self.sinks.insert(id, sink);
+        self.sinks.write().unwrap_or_else(|e| e.into_inner()).insert(id, sink);
     }
 
-    pub fn remove(&mut self, id: ClientId) {
-        self.sinks.remove(&id);
+    pub fn remove(&self, id: ClientId) {
+        self.sinks.write().unwrap_or_else(|e| e.into_inner()).remove(&id);
         lock(&self.gone).remove(&id);
     }
 
     /// A frame for a named set — a session's watchers — to send once the hub's lock is released.
     pub fn to_many(&self, ids: &[ClientId], frame: Frame) -> Outgoing {
+        let sinks = self.sinks.read().unwrap_or_else(|e| e.into_inner());
         let to = ids
             .iter()
-            .filter_map(|id| self.sinks.get(id).map(|sink| (*id, sink.clone())))
+            .filter_map(|id| sinks.get(id).map(|sink| (*id, sink.clone())))
             .collect();
         self.outgoing(to, frame)
     }
@@ -50,7 +51,7 @@ impl Clients {
     /// running (concept §3.3.1).
     pub fn to_all(&self, frame: Frame) -> Outgoing {
         debug_assert_eq!(frame.channel, Channel::HostEvents);
-        let to = self.sinks.iter().map(|(id, sink)| (*id, sink.clone())).collect();
+        let to = self.sinks.read().unwrap_or_else(|e| e.into_inner()).iter().map(|(id, sink)| (*id, sink.clone())).collect();
         self.outgoing(to, frame)
     }
 
@@ -158,7 +159,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_downstream_that_is_gone_is_not_sent_to_again() {
-        let mut clients = Clients::default();
+        let clients = Clients::default();
         let gone = Arc::new(Closing { open: 1, seen: AtomicUsize::new(0) });
         let fine = Arc::new(Closing { open: usize::MAX, seen: AtomicUsize::new(0) });
         clients.insert(ClientId(1), gone.clone());

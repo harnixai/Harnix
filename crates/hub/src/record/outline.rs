@@ -40,7 +40,7 @@ impl Folded {
     /// Take `messages`, the next ones of the transcript, in order.
     pub(crate) fn fold(&mut self, messages: &[Message]) {
         for message in messages {
-            if starts_turn(message) && !self.same_turn(message) {
+            if message.starts_turn() && !self.same_turn(message) {
                 self.turns.push(OutlineTurn {
                     turn_id: message.turn_id.clone(),
                     seq: message.seq,
@@ -64,22 +64,6 @@ impl Folded {
         match (&message.turn_id, self.turns.last()) {
             (Some(id), Some(last)) => last.turn_id.as_ref() == Some(id),
             _ => false,
-        }
-    }
-}
-
-/// Whether a message is a person's words that start a turn: what they typed or the command they
-/// ran. A message sent into a running turn (`steer`) is that turn's; what the engine or a tool
-/// put in is nobody's turn. A log that does not say who put a message there is read by its text.
-pub(crate) fn starts_turn(message: &Message) -> bool {
-    if message.role != "user" {
-        return false;
-    }
-    match message.origin.as_deref() {
-        Some(origin) => matches!(origin, "user" | "command"),
-        None => {
-            let text = message.text.trim_start();
-            !text.is_empty() && !text.starts_with("<system-reminder>")
         }
     }
 }

@@ -76,7 +76,6 @@ use harnix_kernel::{InstanceBook, Listed, TopicSource, TurnChains};
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, Mutex};
 
-use clients::Clients;
 use links::Linked;
 use session::SessionState;
 
@@ -98,31 +97,171 @@ pub(crate) type SessionKey = (String, String);
 
 #[derive(Default)]
 struct Inner {
-    clients: Clients,
-    /// Sends what was decided under this lock after it is released, in the order decided
-    /// ([`send_after`]).
-    dispatch: clients::Dispatch,
-    sessions: HashMap<SessionKey, SessionState>,
     topics: topics::Topics,
     /// The MCP servers an engine could not connect, as the host event said it: a client that
     /// connects later is told too, since the failure happened before it came.
     failed_servers: HashMap<(String, String), Value>,
 }
 
-/// The hub's lock, marked held while it is, so that a call into the instance registry can assert
-/// it is made holding none (`harnix_kernel::instances`).
-#[derive(Default)]
-pub(crate) struct InnerLock(Mutex<Inner>);
+/// Sessions are held in this many shards by their key, each under its own lock: a frame of one
+/// session waits for the sessions that share its shard and for nothing else.
+const SHARDS: usize = 16;
 
+type Shard = HashMap<SessionKey, SessionState>;
+
+/// The hub's locks, marked held while they are, so that a call into the instance registry can
+/// assert it is made holding none (`harnix_kernel::instances`).
+///
+/// Order: `inner` (topics and the rest), then the shards by index. [`InnerLock::lock`] takes all
+/// of them, which is what a call that reads or changes several sessions, or a session with the
+/// topics, needs; [`InnerLock::lock_session`] takes the one shard, for a frame of a session
+/// (`route_event`) and nothing else. Clients and the sending queue have locks of their own, held
+/// for an instant, and are never waited on holding another.
+pub(crate) struct InnerLock {
+    inner: Mutex<Inner>,
+    shards: [Mutex<Shard>; SHARDS],
+    clients: clients::Clients,
+    /// Sends what was decided under a lock after it is released, in the order decided
+    /// ([`send_after`]).
+    dispatch: clients::Dispatch,
+}
+
+impl Default for InnerLock {
+    fn default() -> Self {
+        Self::with(Inner::default())
+    }
+}
+
+fn shard_of(key: &SessionKey) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut h);
+    (h.finish() as usize) % SHARDS
+}
+
+/// The sessions of the shards a guard holds, as one map.
+pub(crate) struct Sessions<'a> {
+    held: [Option<tokio::sync::MutexGuard<'a, Shard>>; SHARDS],
+}
+
+impl<'a> Sessions<'a> {
+    fn shard(&mut self, key: &SessionKey) -> &mut Shard {
+        self.held[shard_of(key)].as_deref_mut().expect("a session's shard is locked with it")
+    }
+
+    pub(crate) fn get(&self, key: &SessionKey) -> Option<&SessionState> {
+        self.held[shard_of(key)].as_deref().expect("a session's shard is locked with it").get(key)
+    }
+
+    pub(crate) fn get_mut(&mut self, key: &SessionKey) -> Option<&mut SessionState> {
+        self.shard(key).get_mut(key)
+    }
+
+    pub(crate) fn entry(&mut self, key: SessionKey) -> std::collections::hash_map::Entry<'_, SessionKey, SessionState> {
+        self.shard(&key).entry(key)
+    }
+
+    pub(crate) fn remove(&mut self, key: &SessionKey) -> Option<SessionState> {
+        self.shard(key).remove(key)
+    }
+
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&SessionKey, &mut SessionState) -> bool) {
+        for shard in self.held.iter_mut().flatten() {
+            shard.retain(|k, v| keep(k, v));
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&SessionKey, &SessionState)> + '_ {
+        self.held.iter().flatten().flat_map(|s| s.iter())
+    }
+
+    pub(crate) fn iter_mut<'s>(&'s mut self) -> impl Iterator<Item = (&'s SessionKey, &'s mut SessionState)> + use<'a, 's> {
+        self.held.iter_mut().flatten().flat_map(|s| s.iter_mut())
+    }
+
+    pub(crate) fn values_mut<'s>(&'s mut self) -> impl Iterator<Item = &'s mut SessionState> + use<'a, 's> {
+        self.held.iter_mut().flatten().flat_map(|s| s.values_mut())
+    }
+}
+
+impl std::ops::Index<&SessionKey> for Sessions<'_> {
+    type Output = SessionState;
+    fn index(&self, key: &SessionKey) -> &SessionState {
+        self.get(key).expect("no such session")
+    }
+}
+
+/// Every lock of the hub: what most of it does under.
 pub(crate) struct Locked<'a> {
     guard: tokio::sync::MutexGuard<'a, Inner>,
+    pub(crate) sessions: Sessions<'a>,
+    pub(crate) clients: &'a clients::Clients,
+    dispatch: &'a clients::Dispatch,
     _held: Holding,
 }
 
+/// One session's shard, and nothing else of the hub's state.
+pub(crate) struct SessionLocked<'a> {
+    pub(crate) sessions: Sessions<'a>,
+    pub(crate) clients: &'a clients::Clients,
+    dispatch: &'a clients::Dispatch,
+    _held: Holding,
+}
+
+/// A lock a frame is decided under, to send once it is released ([`send_after`]).
+pub(crate) trait Held {
+    fn submit(&self, out: Vec<clients::Outgoing>) -> tokio::sync::oneshot::Receiver<()>;
+}
+
+impl Held for Locked<'_> {
+    fn submit(&self, out: Vec<clients::Outgoing>) -> tokio::sync::oneshot::Receiver<()> {
+        self.dispatch.submit(out)
+    }
+}
+
+impl Held for SessionLocked<'_> {
+    fn submit(&self, out: Vec<clients::Outgoing>) -> tokio::sync::oneshot::Receiver<()> {
+        self.dispatch.submit(out)
+    }
+}
+
 impl InnerLock {
+    fn with(inner: Inner) -> Self {
+        Self {
+            inner: Mutex::new(inner),
+            shards: std::array::from_fn(|_| Mutex::new(Shard::new())),
+            clients: clients::Clients::default(),
+            dispatch: clients::Dispatch::default(),
+        }
+    }
+
     pub(crate) async fn lock(&self) -> Locked<'_> {
-        let guard = self.0.lock().await;
-        Locked { guard, _held: holding(Side::Hub) }
+        let guard = self.inner.lock().await;
+        let mut held: [Option<tokio::sync::MutexGuard<'_, Shard>>; SHARDS] = std::array::from_fn(|_| None);
+        for (slot, shard) in held.iter_mut().zip(&self.shards) {
+            *slot = Some(shard.lock().await);
+        }
+        Locked {
+            guard,
+            sessions: Sessions { held },
+            clients: &self.clients,
+            dispatch: &self.dispatch,
+            _held: holding(Side::Hub),
+        }
+    }
+
+    /// The shard `key` is in, alone.
+    pub(crate) async fn lock_session(&self, key: &SessionKey) -> SessionLocked<'_> {
+        let i = shard_of(key);
+        let shard = self.shards[i].lock().await;
+        let mut held: [Option<tokio::sync::MutexGuard<'_, Shard>>; SHARDS] = std::array::from_fn(|_| None);
+        held[i] = Some(shard);
+        SessionLocked {
+            sessions: Sessions { held },
+            clients: &self.clients,
+            dispatch: &self.dispatch,
+            _held: holding(Side::Hub),
+        }
     }
 }
 
@@ -227,7 +366,7 @@ impl Hub {
                 links: StdRwLock::new(BTreeMap::new()),
                 sources: StdRwLock::new(sources),
                 ticking: StdMutex::new(HashSet::new()),
-                inner: Arc::new(InnerLock(Mutex::new(inner))),
+                inner: Arc::new(InnerLock::with(inner)),
                 next_client: AtomicU64::new(1),
                 barriers: StdMutex::new(HashMap::new()),
                 next_barrier: AtomicU64::new(1),
@@ -422,7 +561,7 @@ impl Hub {
             self.next_client
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         );
-        self.inner.lock().await.clients.insert(id, sink);
+        self.inner.clients.insert(id, sink);
         self.tell_held_failures(id).await;
         id
     }
@@ -607,10 +746,10 @@ pub(crate) fn new_id(prefix: &str) -> String {
 /// downstream that takes its time holds up the frames behind it and nothing else of the hub
 /// (and `FrameSink::deliver` must return at once in any case).
 async fn send_after(
-    guard: Locked<'_>,
+    guard: impl Held,
     out: impl IntoIterator<Item = clients::Outgoing>,
 ) {
-    let sent = guard.dispatch.submit(out.into_iter().collect());
+    let sent = guard.submit(out.into_iter().collect());
     drop(guard);
     let _ = sent.await;
 }
@@ -655,7 +794,7 @@ mod sending_tests {
     async fn a_slow_downstream_does_not_hold_the_hub() {
         let inner = Arc::new(InnerLock::default());
         let slow = Arc::new(Slow { seen: StdMutex::new(Vec::new()), release: tokio::sync::Notify::new() });
-        inner.lock().await.clients.insert(ClientId(1), slow.clone());
+        inner.clients.insert(ClientId(1), slow.clone());
 
         let mut sending = Vec::new();
         for n in 0..3 {

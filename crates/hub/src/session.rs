@@ -172,11 +172,9 @@ pub(crate) async fn route_event(
     event: Value,
     extension: bool,
 ) {
-    let mut guard = inner.lock().await;
-    let state = guard
-        .sessions
-        .entry((instance.to_string(), session_id.to_string()))
-        .or_default();
+    let key = (instance.to_string(), session_id.to_string());
+    let mut guard = inner.lock_session(&key).await;
+    let state = guard.sessions.entry(key).or_default();
     if extension {
         state.replay.hold_to(crate::links::EXTENSION_BUFFER_FRAMES);
     }
@@ -533,6 +531,7 @@ pub(crate) fn client_of(cx: &CallContext) -> Result<ClientId, RpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use harnix_contract::FrameSink;
     use harnix_engine_link::events::Waiting;
 
     fn asked(id: &str) -> SessionEventKind {
@@ -596,5 +595,88 @@ mod tests {
         let state = &guard.sessions[&key];
         assert_eq!(state.seq, 2);
         assert_eq!(state.pending_prompts.len(), 1, "the engine's own frame resolves it");
+    }
+
+    /// Records the (session, seq, text) of each session frame, in the order it was delivered.
+    struct Record(std::sync::Mutex<Vec<(String, u64, String)>>);
+
+    #[async_trait::async_trait]
+    impl FrameSink for Record {
+        async fn deliver(&self, frame: Frame) -> bool {
+            let p = &frame.payload;
+            let v: Value = serde_json::from_str(p.as_ref()).unwrap();
+            let params = &v["params"];
+            lock(&self.0).push((
+                params["session_id"].as_str().unwrap().into(),
+                params["seq"].as_u64().unwrap(),
+                params["event"]["n"].to_string(),
+            ));
+            true
+        }
+    }
+
+    /// Sessions fed in parallel, two tasks on one of them: each session's frames arrive in seq
+    /// order, its seqs are 1..n with no gap or repeat, and one session's order is the order its
+    /// events were decided in.
+    #[tokio::test]
+    async fn sessions_ingested_in_parallel_keep_their_own_order_and_seq() {
+        let inner = Arc::new(InnerLock::default());
+        let sink = Arc::new(Record(std::sync::Mutex::new(Vec::new())));
+        {
+            let mut guard = inner.lock().await;
+            inner.clients.insert(ClientId(1), sink.clone());
+            for s in 0..8 {
+                guard.sessions.entry(("main".into(), format!("s{s}"))).or_default().watchers.insert(ClientId(1));
+            }
+        }
+        let mut tasks = Vec::new();
+        for s in 0..8 {
+            // Session 0 gets a second feeder; the others one each.
+            for feeder in 0..(if s == 0 { 2 } else { 1 }) {
+                let inner = inner.clone();
+                tasks.push(tokio::spawn(async move {
+                    for n in 0..40 {
+                        let event = json!({"kind": "text", "n": format!("{feeder}-{n}")});
+                        route_event(&inner, "main", &format!("s{s}"), "t", &SessionEventKind::Other, event, false).await;
+                        tokio::task::yield_now().await;
+                    }
+                }));
+            }
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        let seen = lock(&sink.0).clone();
+        for s in 0..8 {
+            let name = format!("s{s}");
+            let mine: Vec<_> = seen.iter().filter(|(k, _, _)| *k == name).collect();
+            let want = if s == 0 { 80 } else { 40 };
+            assert_eq!(mine.len(), want, "{name}");
+            let seqs: Vec<u64> = mine.iter().map(|(_, q, _)| *q).collect();
+            assert_eq!(seqs, (1..=want as u64).collect::<Vec<_>>(), "{name}: delivered in seq order, none lost");
+            for feeder in 0..2 {
+                let ns: Vec<usize> = mine
+                    .iter()
+                    .filter_map(|(_, _, n)| n.trim_matches('"').strip_prefix(&format!("{feeder}-")).map(|n| n.parse().unwrap()))
+                    .collect();
+                assert!(ns.windows(2).all(|w| w[0] < w[1]), "{name}: one feeder's events keep their order");
+            }
+        }
+    }
+
+    /// A session whose state is held up does not hold up another session's frames.
+    #[tokio::test]
+    async fn a_frame_of_one_session_does_not_wait_for_another_sessions_lock() {
+        let inner = Arc::new(InnerLock::default());
+        let held = ("main".to_string(), "s0".to_string());
+        let other = (0..)
+            .map(|n| ("main".to_string(), format!("o{n}")))
+            .find(|k| crate::shard_of(k) != crate::shard_of(&held))
+            .unwrap();
+        let _held = inner.lock_session(&held).await;
+        let routed = route_event(&inner, "main", &other.1, "t", &SessionEventKind::Other, json!({"kind": "x"}), false);
+        tokio::time::timeout(std::time::Duration::from_secs(1), routed)
+            .await
+            .expect("a frame waited on a session it is not of");
     }
 }

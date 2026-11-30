@@ -435,6 +435,22 @@ impl Message {
         self.ts = Some(ts.into());
         self
     }
+
+    /// Whether a person's words start a turn: what they typed or the command they ran. What the
+    /// engine or a tool put in is nobody's turn. A log that does not say who put a message there
+    /// is read by its text: the engine marks what it injects with a `<system-reminder>` prefix.
+    pub fn starts_turn(&self) -> bool {
+        if self.role != "user" {
+            return false;
+        }
+        match self.origin.as_deref() {
+            Some(origin) => matches!(origin, "user" | "command"),
+            None => {
+                let text = self.text.trim_start();
+                !text.is_empty() && !text.starts_with("<system-reminder>")
+            }
+        }
+    }
 }
 
 /// What a turn is given.
@@ -494,5 +510,17 @@ mod tests {
         assert!(hardened("operating").held());
         assert!(!hardened("running").held());
         assert!(!hardened("weird").held() && hardened("weird").value()["turn_state"].is_null());
+    }
+
+    #[test]
+    fn only_a_persons_words_start_a_turn() {
+        assert!(Message::new(0, "user", "hi").origin("user").starts_turn());
+        assert!(Message::new(0, "user", "/x").origin("command").starts_turn());
+        assert!(!Message::new(0, "user", "hi").origin("steer").starts_turn());
+        assert!(!Message::new(0, "assistant", "hi").origin("user").starts_turn());
+        // No origin: read by the text.
+        assert!(Message::new(0, "user", "hi").starts_turn());
+        assert!(!Message::new(0, "user", "  <system-reminder>x</system-reminder>").starts_turn());
+        assert!(!Message::new(0, "user", "  ").starts_turn());
     }
 }
