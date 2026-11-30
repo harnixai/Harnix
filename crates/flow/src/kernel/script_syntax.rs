@@ -1,6 +1,6 @@
 //! The syntax check on a script part when it is saved: whether it parses as a module that exports
 //! its function as default. It needs the script runtime, so it has content only with `script`;
-//! without it the validator says plainly that the definition's script gates cannot run.
+//! without it the validator says plainly that a definition's script gates cannot run.
 
 /// What is wrong with a script's text as a module; empty when it may be saved.
 #[cfg(feature = "script")]
@@ -53,7 +53,8 @@ fn message(ctx: &rquickjs::Ctx<'_>, e: rquickjs::Error) -> String {
     e.to_string()
 }
 
-/// The line a definition gets for each script gate or script foreach when this build cannot run one.
+/// The line a definition gets for each script gate (a script part) when this build cannot run one; a
+/// `foreach` script is evaluated by the host (`WorkItem::Items`), so it is not said here.
 #[cfg(not(feature = "script"))]
 pub(crate) const NO_RUNTIME: Option<&str> = Some("this build has no script runtime (feature `script`): a script part cannot run");
 #[cfg(feature = "script")]

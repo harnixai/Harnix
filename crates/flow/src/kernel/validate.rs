@@ -468,8 +468,6 @@ fn station_problems(c: &mut Ctx, s: &Station, cyclic: bool) {
         Some(super::def::Foreach::Script(f)) => {
             if f.script.trim().is_empty() {
                 c.at(id, "foreach names its script: {script: <name>}");
-            } else if let Some(no) = super::script_syntax::NO_RUNTIME {
-                c.at(id, format!("foreach: {no}"));
             } else if c.packs.part(PartKind::Script, &f.script).is_none() {
                 c.at(id, format!("foreach: there is no script {} (scripts/<name>.js)", f.script));
             }

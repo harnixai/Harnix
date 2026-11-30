@@ -10,7 +10,7 @@
 //! command gate's do (the environment, the trust, the switch, the time): the plan is a command
 //! gate whose command lines nobody types.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -193,22 +193,10 @@ fn check(plan: &Plan, ws: &Path, budget: u64) -> Result<Vec<Checked>, String> {
     Ok(out)
 }
 
-/// The lexical part of [`inside`]: `rel` is relative and has no `..`.
-fn relative_only(rel: &str, what: &str) -> Result<PathBuf, String> {
-    let p = Path::new(rel.trim());
-    if p.is_absolute() {
-        return Err(format!("cwd {rel} is absolute: it is a directory of {what}, written relative to it"));
-    }
-    if p.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
-        return Err(format!("cwd {rel} leaves {what}"));
-    }
-    Ok(p.to_path_buf())
-}
-
 /// `rel` as a directory of `root` (canonical; `what` names it in a refusal): relative, no `..`, and
 /// still inside once symbolic links are followed.
 pub(crate) fn inside(root: &Path, rel: &str, what: &str) -> Result<PathBuf, String> {
-    let p = relative_only(rel, what)?;
+    let p = super::gate::relative_only(rel, what)?;
     let full = std::fs::canonicalize(root.join(p)).map_err(|e| format!("cwd {rel}: {e}"))?;
     if !full.starts_with(root) {
         return Err(format!("cwd {rel} leaves {what} by a symbolic link"));
@@ -217,38 +205,6 @@ pub(crate) fn inside(root: &Path, rel: &str, what: &str) -> Result<PathBuf, Stri
         return Err(format!("cwd {rel} is not a directory"));
     }
     Ok(full)
-}
-
-/// [`inside`], making the directory when it is not there yet: the host creates nothing before it
-/// has seen that the path stays inside `root`.
-pub(crate) fn inside_making(root: &Path, rel: &str, what: &str) -> Result<PathBuf, String> {
-    // The workspace is the host's own, and may not be made yet.
-    std::fs::create_dir_all(root).map_err(|e| format!("cwd {rel}: {e}"))?;
-    let named = root;
-    let root = std::fs::canonicalize(root).map_err(|e| format!("cwd {rel}: {e}"))?;
-    // A reference such as `${output_dir}` resolves to an absolute path in the workspace: that is a
-    // path in it, written relative here; any other absolute path is refused.
-    let given = Path::new(rel.trim());
-    let rel_in = if given.is_absolute() { given.strip_prefix(&root).or_else(|_| given.strip_prefix(named)).ok().map(|r| r.to_string_lossy().into_owned()) } else { None };
-    let p = relative_only(rel_in.as_deref().unwrap_or(rel), what)?;
-    let mut at = root.clone();
-    for c in p.components() {
-        let Component::Normal(name) = c else { continue };
-        at.push(name);
-        match std::fs::symlink_metadata(&at) {
-            Ok(_) => {
-                at = std::fs::canonicalize(&at).map_err(|e| format!("cwd {rel}: {e}"))?;
-                if !at.starts_with(&root) {
-                    return Err(format!("cwd {rel} leaves {what} by a symbolic link"));
-                }
-            }
-            Err(_) => std::fs::create_dir(&at).map_err(|e| format!("cwd {rel}: {e}"))?,
-        }
-    }
-    if !at.is_dir() {
-        return Err(format!("cwd {rel} is not a directory"));
-    }
-    Ok(at)
 }
 
 /// Run the plan's runs one after another. Each that does not exit 0 is a finding and the rest

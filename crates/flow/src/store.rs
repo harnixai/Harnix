@@ -647,7 +647,7 @@ fn cut_torn_tail(f: &mut std::fs::File) -> std::io::Result<()> {
 
 /// The items of a commit in the order they are written: a child (one whose parent is another
 /// item of the commit) before its parent.
-fn children_first<'a, T>(items: &'a [T], id: impl Fn(&T) -> &str, parent: impl Fn(&T) -> Option<&str>) -> Vec<&'a T> {
+fn children_first<T>(items: &[T], id: impl Fn(&T) -> &str, parent: impl Fn(&T) -> Option<&str>) -> Vec<&T> {
     let in_commit = |run: &str| items.iter().any(|t| id(t) == run);
     let (children, rest): (Vec<_>, Vec<_>) = items.iter().partition(|t| parent(t).is_some_and(|p| p != id(t) && in_commit(p)));
     children.into_iter().chain(rest).collect()

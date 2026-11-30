@@ -238,7 +238,18 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut r = req(&["sh", "-c", "sleep 30 & echo $! > pid; wait"], 60);
         r.cwd = d.path().to_path_buf();
-        assert!(tokio::time::timeout(Duration::from_millis(500), PlainExec.run(r)).await.is_err(), "still running when given up on");
+        // Run until the grandchild is there, then give up on it (the future is dropped).
+        let waited = {
+            let run = PlainExec.run(r);
+            tokio::pin!(run);
+            let appears = async {
+                while !d.path().join("pid").is_file() || std::fs::read_to_string(d.path().join("pid")).unwrap_or_default().trim().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::select! { _ = &mut run => false, _ = appears => true }
+        };
+        assert!(waited, "still running when given up on");
         let pid: i32 = std::fs::read_to_string(d.path().join("pid")).unwrap().trim().parse().unwrap();
         // SAFETY: signal 0 only asks whether the process is there.
         let alive = || unsafe { libc::kill(pid, 0) == 0 };

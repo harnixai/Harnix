@@ -199,6 +199,51 @@ pub(crate) struct GateSite<'a> {
 
 pub(crate) use crate::kernel::validate::writable_rel;
 
+/// The lexical part of a plan's `inside` and of [`inside_making`]: `rel` is relative and has no `..`.
+pub(crate) fn relative_only(rel: &str, what: &str) -> Result<std::path::PathBuf, String> {
+    let p = std::path::Path::new(rel.trim());
+    if p.is_absolute() {
+        return Err(format!("cwd {rel} is absolute: it is a directory of {what}, written relative to it"));
+    }
+    if p.components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
+        return Err(format!("cwd {rel} leaves {what}"));
+    }
+    Ok(p.to_path_buf())
+}
+
+/// A plan's `inside`, making the directory when it is not there yet: the host creates nothing before it
+/// has seen that the path stays inside `root`.
+pub(crate) fn inside_making(root: &std::path::Path, rel: &str, what: &str) -> Result<std::path::PathBuf, String> {
+    // The workspace is the host's own, and may not be made yet.
+    std::fs::create_dir_all(root).map_err(|e| format!("cwd {rel}: {e}"))?;
+    let named = root;
+    let root = std::fs::canonicalize(root).map_err(|e| format!("cwd {rel}: {e}"))?;
+    // A reference such as `${output_dir}` resolves to an absolute path in the workspace: that is a
+    // path in it, written relative here; any other absolute path is refused.
+    let given = std::path::Path::new(rel.trim());
+    let rel_in = if given.is_absolute() { given.strip_prefix(&root).or_else(|_| given.strip_prefix(named)).ok().map(|r| r.to_string_lossy().into_owned()) } else { None };
+    let p = relative_only(rel_in.as_deref().unwrap_or(rel), what)?;
+    let mut at = root.clone();
+    for c in p.components() {
+        let std::path::Component::Normal(name) = c else { continue };
+        at.push(name);
+        match std::fs::symlink_metadata(&at) {
+            Ok(_) => {
+                at = std::fs::canonicalize(&at).map_err(|e| format!("cwd {rel}: {e}"))?;
+                if !at.starts_with(&root) {
+                    return Err(format!("cwd {rel} leaves {what} by a symbolic link"));
+                }
+            }
+            Err(_) => std::fs::create_dir(&at).map_err(|e| format!("cwd {rel}: {e}"))?,
+        }
+    }
+    if !at.is_dir() {
+        return Err(format!("cwd {rel} is not a directory"));
+    }
+    Ok(at)
+}
+
+
 /// What a gate's process may write and whether it may reach the network: the gate's `writable`
 /// and `network` (read in the site's settings when they are references) with `more` — a plan's
 /// run asks for its own — over them. Each directory must be git-ignored where the run works: what
@@ -231,7 +276,7 @@ pub(crate) fn gate_access(g: &crate::GateDef, site: &GateSite<'_>, more: &[Strin
         },
     };
     if net && site.network_locked {
-        return Err(format!("network: true, but the bundle's `exec.network` is false: that is the most a gate may have"));
+        return Err("network: true, but the bundle's `exec.network` is false: that is the most a gate may have".to_string());
     }
     let root = std::fs::canonicalize(site.ws).map_err(|e| format!("{}: {e}", site.ws.display()))?;
     let mut out = vec![];
@@ -304,7 +349,7 @@ async fn command_for(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, audit
     let (ws, station_dir, ctx) = (site.ws.to_path_buf(), site.station_dir, site.ctx);
     let cwd = match &g.cwd {
         Some(c) => match crate::kernel::refs::resolve_str(c, ctx) {
-            Value::String(s) if !s.is_empty() => match super::plan::inside_making(&ws, &s, "the run's workspace") {
+            Value::String(s) if !s.is_empty() => match inside_making(&ws, &s, "the run's workspace") {
                 Ok(p) => p,
                 Err(e) => return fail(format!("gate {}: {e}", g.name)),
             },
@@ -1069,14 +1114,14 @@ mod tests {
         let root = std::fs::canonicalize(ws.path()).unwrap();
         let abs = outside.path().join("made").to_string_lossy().into_owned();
         for (cwd, why) in [("..", "leaves"), ("sub/../..", "leaves"), (abs.as_str(), "is absolute"), ("out/made", "by a symbolic link")] {
-            let e = super::super::plan::inside_making(&root, cwd, "the run's workspace").unwrap_err();
+            let e = super::inside_making(&root, cwd, "the run's workspace").unwrap_err();
             assert!(e.contains(why), "{cwd}: {e}");
             assert!(!outside.path().join("made").exists(), "{cwd}: nothing made outside");
         }
-        assert!(super::super::plan::inside_making(&root, "a/b", "w").unwrap().ends_with("a/b"));
+        assert!(super::inside_making(&root, "a/b", "w").unwrap().ends_with("a/b"));
         // An absolute path that is in the workspace (what `${output_dir}` resolves to) is a path in it.
         let inner = root.join("x/y").to_string_lossy().into_owned();
-        assert!(super::super::plan::inside_making(&root, &inner, "w").unwrap().ends_with("x/y"));
+        assert!(super::inside_making(&root, &inner, "w").unwrap().ends_with("x/y"));
     }
 
     /// A bundle's `exec.network: false` is the most a gate or a plan's run may have.
@@ -1086,12 +1131,12 @@ mod tests {
         let (ctx, dir) = (serde_json::json!({}), ws.path().join("s"));
         let site = |locked| GateSite { run: "r", station: "a", ws: ws.path(), station_dir: &dir, ctx: &ctx, network: false, network_locked: locked, settings: None, project_dir: None };
         let wants: crate::GateDef = serde_yaml::from_str("{name: g, kind: command, command: 'true', network: true}").unwrap();
-        assert_eq!(gate_access(&wants, &site(false), &[], None).unwrap().1, true, "no declaration: a gate may ask");
+        assert!(gate_access(&wants, &site(false), &[], None).unwrap().1, "no declaration: a gate may ask");
         let err = gate_access(&wants, &site(true), &[], None).unwrap_err();
         assert!(err.contains("exec.network"), "{err}");
         let quiet: crate::GateDef = serde_yaml::from_str("{name: g, kind: command, command: 'true'}").unwrap();
         assert!(gate_access(&quiet, &site(true), &[], Some(true)).is_err(), "a plan's run asks too");
-        assert_eq!(gate_access(&quiet, &site(true), &[], None).unwrap().1, false);
+        assert!(!gate_access(&quiet, &site(true), &[], None).unwrap().1);
     }
 
     /// A printed pass counts only with exit 0, unless the gate says `trust_exit: false`.
