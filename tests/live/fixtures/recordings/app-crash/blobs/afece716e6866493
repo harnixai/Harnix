@@ -1,1 +1,0 @@
-{"role":"assistant","content":[{"type":"text","text":"I'll call the crash tool three times in sequence."},{"type":"tool_use","id":"call_00_ET_MbLfYGiDeknlgBz8e0y35046","name":"ext__example_showcase__crash","input":{}}]}

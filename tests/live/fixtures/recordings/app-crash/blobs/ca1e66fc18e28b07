@@ -1,1 +1,0 @@
-{"role":"assistant","content":[{"type":"thinking","text":"Second call.","signature":"0d000b47-cce4-423c-8a2c-629e5f7a186c","provider":"anthropic"},{"type":"tool_use","id":"call_00_MUnc9ls0XBtgsTNuNpGW2505","name":"ext__example_showcase__crash","input":{}}]}
