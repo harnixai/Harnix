@@ -13,9 +13,17 @@
 // have to reach it.
 
 import { BUSY, CONTRIB_API_VERSION, INVALID_PARAMS, PROTOCOL_VERSION, type Hello } from "@harnix/core/protocol";
-import { assert, defineSuite, finish } from "@harnix/testkit";
+import { type TestClient, assert, defineSuite, finish, sleep } from "@harnix/testkit";
 
 import { startTestApp } from "./testapp";
+
+/** The first error the server answered under a null id, waited for. */
+async function unanswered(client: TestClient): Promise<any> {
+  for (const deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(50)) {
+    if (client.unanswered.length) return client.unanswered.shift();
+  }
+  return null;
+}
 
 defineSuite("limits", { feature: "connection" }, {
   tests: {
@@ -38,8 +46,11 @@ defineSuite("limits", { feature: "connection" }, {
         // Just over. Building the whole ceiling plus one is 16 MB of string
         // for a check that triggers at exactly the same place.
         const message = "x".repeat(limits.max_frame_bytes + 1024);
-        const e = await client.refused("harnix.session.send",
+        const answer = client.refused("harnix.session.send",
           { session_id: "no-such-session", message });
+        // Not parsed, so not answered under its id: on the socket the refusal comes under a null
+        // one, and the call itself stays unanswered.
+        const e = client.topology === "single_duplex" ? await unanswered(client) : await answer;
         assert(e, "a frame over the ceiling was accepted");
         assert(String(e.message).includes(String(limits.max_frame_bytes)),
           `the refusal does not name the ceiling: "${e.message}"`);
