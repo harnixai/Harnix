@@ -679,3 +679,14 @@ fn a_script_gate_says_so_when_this_build_cannot_run_scripts() {
     let problems = part_problems(PartKind::Gate, "g", "{name: g, kind: script, script: s}", &p).join("; ");
     assert_eq!(problems.contains("no script runtime"), !cfg!(feature = "script"), "{problems}");
 }
+
+#[test]
+fn a_command_gates_cwd_is_relative_and_stays_inside() {
+    let gate = |cwd: &str| part_problems(PartKind::Gate, "g", &format!("{{name: g, kind: command, command: 'true', cwd: '{cwd}'}}"), &packs()).join("; ");
+    for bad in ["..", "a/../..", "/tmp"] {
+        assert!(gate(bad).contains("leaves the run's workspace"), "{bad}: {}", gate(bad));
+    }
+    for fine in [".", "sub/dir", "${output_dir}"] {
+        assert_eq!(gate(fine), "", "{fine}");
+    }
+}

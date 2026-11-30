@@ -162,7 +162,7 @@ pub(crate) async fn command_gate(rn: &Runner, rec: &RunRecord, station: &str, g:
     };
     let ctx = gate_context(rec, task, ws.to_str(), engine.project_dir());
     let audit = super::exec::Audit::run(engine.clone(), &rec.id, Some(station), task.map(|t| t.task), format!("gate {}", g.name));
-    let site = GateSite { run: &rec.id, station, ws: &ws, station_dir: &station_dir, ctx: &ctx, network: exec_network(rec), settings: rec.parts.settings.as_ref(), project_dir: engine.project_dir() };
+    let site = GateSite { run: &rec.id, station, ws: &ws, station_dir: &station_dir, ctx: &ctx, network: exec_network(rec), network_locked: exec_network_locked(rec), settings: rec.parts.settings.as_ref(), project_dir: engine.project_dir() };
     command_at(rn, g, &site, &audit).await
 }
 
@@ -170,6 +170,12 @@ pub(crate) async fn command_gate(rn: &Runner, rec: &RunRecord, station: &str, g:
 /// run started; no bundle, no declaration, no network.
 pub(crate) fn exec_network(rec: &RunRecord) -> bool {
     rec.parts.exec.as_ref().is_some_and(|e| e.network)
+}
+
+/// Whether the bundle fixed its processes' network: it declared `exec`, and `network` in it is
+/// the most any gate may have, not a default a gate overrides.
+pub(crate) fn exec_network_locked(rec: &RunRecord) -> bool {
+    rec.parts.exec.as_ref().is_some_and(|e| !e.network)
 }
 
 /// Where a gate runs: the run and station it judges, the directory it judges, where its context
@@ -182,6 +188,8 @@ pub(crate) struct GateSite<'a> {
     pub ctx: &'a Value,
     /// Whether its processes may reach the network (the bundle's `exec.network`).
     pub network: bool,
+    /// Whether the bundle fixed it off: a gate or a plan's run asking for the network is refused.
+    pub network_locked: bool,
     /// The settings its `${settings.<path>}` read: what the run pinned; in a trial, the project's
     /// file now.
     pub settings: Option<&'a Value>,
@@ -222,6 +230,9 @@ pub(crate) fn gate_access(g: &crate::GateDef, site: &GateSite<'_>, more: &[Strin
             v => return Err(format!("network {s} is {v}, not true or false")),
         },
     };
+    if net && site.network_locked {
+        return Err(format!("network: true, but the bundle's `exec.network` is false: that is the most a gate may have"));
+    }
     let root = std::fs::canonicalize(site.ws).map_err(|e| format!("{}: {e}", site.ws.display()))?;
     let mut out = vec![];
     for d in &dirs {
@@ -293,14 +304,10 @@ async fn command_for(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, audit
     let (ws, station_dir, ctx) = (site.ws.to_path_buf(), site.station_dir, site.ctx);
     let cwd = match &g.cwd {
         Some(c) => match crate::kernel::refs::resolve_str(c, ctx) {
-            Value::String(s) if !s.is_empty() => {
-                let p = std::path::PathBuf::from(&s);
-                if p.is_absolute() {
-                    p
-                } else {
-                    ws.join(p)
-                }
-            }
+            Value::String(s) if !s.is_empty() => match super::plan::inside_making(&ws, &s, "the run's workspace") {
+                Ok(p) => p,
+                Err(e) => return fail(format!("gate {}: {e}", g.name)),
+            },
             _ => return fail(format!("gate {}: cwd {c} resolves to nothing", g.name)),
         },
         None => ws.clone(),
@@ -528,6 +535,8 @@ pub(crate) struct Trial {
     pub no_commands: Option<String>,
     /// Whether its processes may reach the network (its bundle's `exec.network`).
     pub network: bool,
+    /// Whether the bundle's `exec` fixed the network off (see [`exec_network_locked`]).
+    pub network_locked: bool,
     /// What the script may import and reach: the packs' bundle files (nothing is pinned in a trial).
     #[cfg(feature = "script")]
     pub env: super::scriptenv::Env,
@@ -597,7 +606,7 @@ async fn try_gate(rn: &Runner, t: Trial) -> Tried {
             let settings = t.env.settings.as_ref().ok();
             #[cfg(not(feature = "script"))]
             let settings = None;
-            let site = GateSite { run: "trial", station: &t.station, ws: &t.ws, station_dir: &dir, ctx: &ctx, network: t.network, settings, project_dir: rn.engine().project_dir() };
+            let site = GateSite { run: "trial", station: &t.station, ws: &t.ws, station_dir: &dir, ctx: &ctx, network: t.network, network_locked: t.network_locked, settings, project_dir: rn.engine().project_dir() };
             // A trial is no run: what it starts goes to the log.
             let audit = super::exec::Audit::log(format!("gate {} (tried)", g.name));
             #[cfg(feature = "script")]
@@ -1039,6 +1048,47 @@ mod tests {
         g.run_it().await;
         let (_, check, detail) = g.judged().await;
         assert_eq!(check, CheckStatus::Error, "{detail}");
+    }
+
+    /// A command gate's cwd that is made is made inside the workspace.
+    #[tokio::test]
+    async fn a_command_gates_cwd_is_made_inside_the_workspace() {
+        let g = Gated::new("{name: here, kind: command, cwd: 'deep/er', command: 'touch ran'}", Arc::new(MemStore::new()), command).await;
+        g.run_it().await;
+        let (_, check, detail) = g.judged().await;
+        assert_eq!(check, CheckStatus::Pass, "{detail}");
+        assert!(g._ws.path().join(&g.run).join("deep/er/ran").exists());
+    }
+
+    /// A cwd that leaves the workspace is refused before anything is made for it.
+    #[test]
+    fn a_cwd_outside_the_workspace_is_refused_and_nothing_is_made() {
+        let ws = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), ws.path().join("out")).unwrap();
+        let root = std::fs::canonicalize(ws.path()).unwrap();
+        let abs = outside.path().join("made").to_string_lossy().into_owned();
+        for (cwd, why) in [("..", "leaves"), ("sub/../..", "leaves"), (abs.as_str(), "is absolute"), ("out/made", "by a symbolic link")] {
+            let e = super::super::plan::inside_making(&root, cwd, "the run's workspace").unwrap_err();
+            assert!(e.contains(why), "{cwd}: {e}");
+            assert!(!outside.path().join("made").exists(), "{cwd}: nothing made outside");
+        }
+        assert!(super::super::plan::inside_making(&root, "a/b", "w").unwrap().ends_with("a/b"));
+    }
+
+    /// A bundle's `exec.network: false` is the most a gate or a plan's run may have.
+    #[test]
+    fn a_bundles_network_off_is_a_ceiling_not_a_default() {
+        let ws = tempfile::tempdir().unwrap();
+        let (ctx, dir) = (serde_json::json!({}), ws.path().join("s"));
+        let site = |locked| GateSite { run: "r", station: "a", ws: ws.path(), station_dir: &dir, ctx: &ctx, network: false, network_locked: locked, settings: None, project_dir: None };
+        let wants: crate::GateDef = serde_yaml::from_str("{name: g, kind: command, command: 'true', network: true}").unwrap();
+        assert_eq!(gate_access(&wants, &site(false), &[], None).unwrap().1, true, "no declaration: a gate may ask");
+        let err = gate_access(&wants, &site(true), &[], None).unwrap_err();
+        assert!(err.contains("exec.network"), "{err}");
+        let quiet: crate::GateDef = serde_yaml::from_str("{name: g, kind: command, command: 'true'}").unwrap();
+        assert!(gate_access(&quiet, &site(true), &[], Some(true)).is_err(), "a plan's run asks too");
+        assert_eq!(gate_access(&quiet, &site(true), &[], None).unwrap().1, false);
     }
 
     /// A printed pass counts only with exit 0, unless the gate says `trust_exit: false`.

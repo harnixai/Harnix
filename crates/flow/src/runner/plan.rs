@@ -99,7 +99,7 @@ pub(crate) async fn plan_gate(
     let input = super::gate::script_input(rec, station, round, g, &ctx);
     let scope = rn.run_exec_scope(rec, ws.clone(), crate::ExecProfile::Read, Some(station), task.map(|t| t.task), format!("flow.exec in gate {}", g.name));
     let env = Env::for_run(engine, rec, ws.clone(), Modules::script_path(&name), &source).await.with_exec(scope);
-    let site = GateSite { run: &rec.id, station, ws: &ws, station_dir: &station_dir, ctx: &ctx, network: super::gate::exec_network(rec), settings: rec.parts.settings.as_ref(), project_dir: engine.project_dir() };
+    let site = GateSite { run: &rec.id, station, ws: &ws, station_dir: &station_dir, ctx: &ctx, network: super::gate::exec_network(rec), network_locked: super::gate::exec_network_locked(rec), settings: rec.parts.settings.as_ref(), project_dir: engine.project_dir() };
     let audit = Audit::run(engine.clone(), &rec.id, Some(station), task.map(|t| t.task), format!("gate {}", g.name));
     run_plan(rn, g, &site, source, input, reader, env, &audit).await
 }
@@ -193,9 +193,8 @@ fn check(plan: &Plan, ws: &Path, budget: u64) -> Result<Vec<Checked>, String> {
     Ok(out)
 }
 
-/// `rel` as a directory of `root` (canonical; `what` names it in a refusal): relative, no `..`, and
-/// still inside once symbolic links are followed.
-pub(crate) fn inside(root: &Path, rel: &str, what: &str) -> Result<PathBuf, String> {
+/// The lexical part of [`inside`]: `rel` is relative and has no `..`.
+fn relative_only(rel: &str, what: &str) -> Result<PathBuf, String> {
     let p = Path::new(rel.trim());
     if p.is_absolute() {
         return Err(format!("cwd {rel} is absolute: it is a directory of {what}, written relative to it"));
@@ -203,6 +202,13 @@ pub(crate) fn inside(root: &Path, rel: &str, what: &str) -> Result<PathBuf, Stri
     if p.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
         return Err(format!("cwd {rel} leaves {what}"));
     }
+    Ok(p.to_path_buf())
+}
+
+/// `rel` as a directory of `root` (canonical; `what` names it in a refusal): relative, no `..`, and
+/// still inside once symbolic links are followed.
+pub(crate) fn inside(root: &Path, rel: &str, what: &str) -> Result<PathBuf, String> {
+    let p = relative_only(rel, what)?;
     let full = std::fs::canonicalize(root.join(p)).map_err(|e| format!("cwd {rel}: {e}"))?;
     if !full.starts_with(root) {
         return Err(format!("cwd {rel} leaves {what} by a symbolic link"));
@@ -211,6 +217,33 @@ pub(crate) fn inside(root: &Path, rel: &str, what: &str) -> Result<PathBuf, Stri
         return Err(format!("cwd {rel} is not a directory"));
     }
     Ok(full)
+}
+
+/// [`inside`], making the directory when it is not there yet: the host creates nothing before it
+/// has seen that the path stays inside `root`.
+pub(crate) fn inside_making(root: &Path, rel: &str, what: &str) -> Result<PathBuf, String> {
+    let p = relative_only(rel, what)?;
+    // The workspace is the host's own, and may not be made yet.
+    std::fs::create_dir_all(root).map_err(|e| format!("cwd {rel}: {e}"))?;
+    let root = std::fs::canonicalize(root).map_err(|e| format!("cwd {rel}: {e}"))?;
+    let mut at = root.clone();
+    for c in p.components() {
+        let Component::Normal(name) = c else { continue };
+        at.push(name);
+        match std::fs::symlink_metadata(&at) {
+            Ok(_) => {
+                at = std::fs::canonicalize(&at).map_err(|e| format!("cwd {rel}: {e}"))?;
+                if !at.starts_with(&root) {
+                    return Err(format!("cwd {rel} leaves {what} by a symbolic link"));
+                }
+            }
+            Err(_) => std::fs::create_dir(&at).map_err(|e| format!("cwd {rel}: {e}"))?,
+        }
+    }
+    if !at.is_dir() {
+        return Err(format!("cwd {rel} is not a directory"));
+    }
+    Ok(at)
 }
 
 /// Run the plan's runs one after another. Each that does not exit 0 is a finding and the rest

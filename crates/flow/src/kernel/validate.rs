@@ -1434,6 +1434,12 @@ fn gate_problems(g: &GateDef, packs: &dyn Packs) -> Vec<String> {
                 }
                 _ => {}
             }
+            if let Some(c) = g.cwd.as_deref().filter(|c| !c.contains("${")) {
+                let p = std::path::Path::new(c.trim());
+                if p.is_absolute() || p.components().any(|k| matches!(k, std::path::Component::ParentDir)) {
+                    out.push(format!("cwd {c} leaves the run's workspace: write it relative, without `..`"));
+                }
+            }
             if g.trust_exit.is_some() && g.result != Some(super::parts::CommandResult::Json) {
                 out.push("trust_exit goes with `result: json`".to_string());
             }

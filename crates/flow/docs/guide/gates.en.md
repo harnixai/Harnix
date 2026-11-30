@@ -168,7 +168,7 @@ same `params`.
 name: unit-tests
 kind: command
 command: cargo test --quiet
-cwd: "."                       # optional: relative to the working directory
+cwd: "."                       # optional: relative to the working directory, no `..`, made when missing
 timeout_seconds: 600           # default 600, at most 3600; past it the process is killed, an error
 env: [CARGO_HOME, RUSTUP_HOME] # optional: variables passed through; none by default (PATH, HOME, the locale are always there)
 writable: [target]             # optional: directories it may write, git-ignored ones where the run works; none by default
@@ -180,7 +180,8 @@ result: json                   # optional: judged by the result the command prin
   default**. A gate judges the work and may not change what it judges; a build that must write its output names the
   directories in `writable` (each relative to where the run works and ignored by git there — a `target/`, a cache), and
   one that must download says `network: true`. Both may be `"${settings.<path>}"`. An application that starts no
-  processes makes every command gate an `error`.
+  processes makes every command gate an `error`. A bundle that declares `exec` fixes the network: with `exec.network:
+  false` no gate or plan run may ask for it (that is an `error`); a bundle with no `exec` leaves it to its gates.
 - `plan: <script>` instead of `command`: a script of the pack decides what to run — it returns a gate result, or
   `{runs: [{name, argv, cwd?, timeout_seconds?}], summary?}`, each run then started by its `argv` with no shell. The script
   picks from what people declared; what a model wrote never reaches a command line.
