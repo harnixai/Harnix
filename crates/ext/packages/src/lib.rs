@@ -284,6 +284,9 @@ impl Extension for Packages {
         for provider in c.providers() {
             everywhere.provider(provider.clone());
         }
+        for gate in c.prompt_gates() {
+            r.engine().prompt_gate(gate.clone());
+        }
     }
 
     async fn start(&self, cx: ExtensionContext) -> anyhow::Result<()> {

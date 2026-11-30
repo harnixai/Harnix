@@ -18,7 +18,7 @@ use std::sync::Arc;
 use harnix_contract::s1::{caps, CallMeta, Capability, ExtId, PackageCarrier};
 use harnix_contract::ChainLink;
 pub use harnix_contract::SkillSource;
-use harnix_engine_api::ToolProvider;
+use harnix_engine_api::{PromptGate, ToolProvider};
 use harnix_ext::http::RouteHandler;
 use harnix_ext::{ExtensionContext, ExtensionDescriptor, Rpc, Service, TurnRecord};
 use serde::Serialize;
@@ -751,6 +751,7 @@ impl CarrierSettings {
 pub struct CarrierRegistrar<'a> {
     settings: CarrierSettings,
     providers: Vec<Arc<dyn ToolProvider>>,
+    prompt_gates: Vec<Arc<dyn PromptGate>>,
     routes: Vec<(String, Arc<dyn RouteHandler>)>,
     _carrier: std::marker::PhantomData<&'a ()>,
 }
@@ -771,6 +772,12 @@ impl CarrierRegistrar<'_> {
         self
     }
 
+    /// A gate on the `main` instance's sessions: what the carrier's packages decide on the words said there.
+    pub fn prompt_gate(&mut self, gate: Arc<dyn PromptGate>) -> &mut Self {
+        self.prompt_gates.push(gate);
+        self
+    }
+
     /// A route under the component's id.
     pub fn route(&mut self, prefix: &str, handler: Arc<dyn RouteHandler>) -> &mut Self {
         self.routes.push((prefix.to_string(), handler));
@@ -779,6 +786,10 @@ impl CarrierRegistrar<'_> {
 
     pub fn providers(&self) -> &[Arc<dyn ToolProvider>] {
         &self.providers
+    }
+
+    pub fn prompt_gates(&self) -> &[Arc<dyn PromptGate>] {
+        &self.prompt_gates
     }
 
     pub fn routes(&self) -> &[(String, Arc<dyn RouteHandler>)] {

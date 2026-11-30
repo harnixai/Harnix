@@ -409,3 +409,16 @@ async fn a_store_that_is_not_there_is_an_answer_and_not_a_failure() {
     assert!(catalog["reason"].as_str().unwrap().contains("the store did not answer"), "{catalog}");
     kernel.shutdown().await;
 }
+
+#[test]
+fn the_carriers_prompt_gate_is_the_main_instances_and_a_gate_with_no_package_up_lets_words_by() {
+    use harnix::ext::{ErasedExtension, ExtId};
+    use harnix::engine::{Delivery, PromptDecision, PromptFacts};
+    let descriptor = harnix::first_party::packages().register(&ExtId::native("packages").unwrap(), &Value::Null).unwrap();
+    let gates = descriptor.engine().expect("packages gives the main instance an engine contribution").prompt_gates();
+    assert_eq!(gates.len(), 1, "the carrier's prompt gate is registered on the main engine");
+    let said = PromptFacts::new("s1", "t1", "hello", Delivery::Turn);
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    assert_eq!(runtime.block_on(gates[0].inspect(&said)), PromptDecision::Proceed, "no package asked: the words go by");
+    assert!(descriptor.engine_everywhere().is_some_and(|e| e.prompt_gates().is_empty()), "gates are the main instance's only");
+}
