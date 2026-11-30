@@ -1113,6 +1113,8 @@ const en: Record<string, string> = {
   "chat.noCommands": "No matching commands",
   "chat.mentions": "Reference an item",
   "chat.noMentions": "No matching items",
+  "mention.noProject": "This session has no project, so files cannot be referenced.",
+  "mention.chooseProject": "Choose a project",
   "chat.toolInterrupted": "Interrupted",
   "chat.toolDone": "Done",
   "chat.expand": "Expand",

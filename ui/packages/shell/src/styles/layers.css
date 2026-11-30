@@ -29,6 +29,12 @@
   box-shadow: var(--shadow-float);
 }
 
+.hx-menu-facts {
+  overflow: hidden;
+  color: var(--label-caption);
+  text-overflow: ellipsis;
+}
+
 .hx-menu.anchored .hx-menu-title {
   padding: 6px 10px 4px;
   overflow: hidden;

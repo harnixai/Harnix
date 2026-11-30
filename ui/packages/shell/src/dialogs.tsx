@@ -123,6 +123,8 @@ export function confirmDialog(app: App, message: string, confirm: () => Promise<
 export interface MenuOrigin {
   origin: HTMLElement | null;
   at: { x: number; y: number };
+  /** A line of facts under the name (the header's pills, when it is too narrow to draw them). */
+  facts?: string;
 }
 
 /** The session a menu is about: where it is, and the name it shows. */
@@ -206,7 +208,7 @@ export function sessionMenu(app: App, session: MenuSession, from: MenuOrigin): v
   const target = { kind: "session" as const, session: { instance: key.instance, sessionId: key.session_id }, space: app.snapshot.space };
   items.splice(items.length - 1, 0, ...actionMenuItems(app, target));
   const name = session.name || t("sidebar.untitled");
-  openMenu({ label: t("sidebar.sessionActions"), title: name, items, at: from.at, returnTo: from.origin, testId: "session-menu", className: "session-menu" });
+  openMenu({ label: t("sidebar.sessionActions"), title: from.facts ? <>{name}<div className="hx-menu-facts">{from.facts}</div></> : name, items, at: from.at, returnTo: from.origin, testId: "session-menu", className: "session-menu" });
 }
 
 /* ── the connection ───────────────────────────────────────────────────── */

@@ -1111,6 +1111,8 @@ const zhCN: Record<string, string> = {
   "chat.noCommands": "没有匹配的命令",
   "chat.mentions": "引用条目",
   "chat.noMentions": "没有匹配的条目",
+  "mention.noProject": "这个会话没有项目，引用不了文件。",
+  "mention.chooseProject": "选项目",
   "chat.toolInterrupted": "⏸ 已中断",
   "chat.toolDone": "完成",
   "chat.expand": "展开",

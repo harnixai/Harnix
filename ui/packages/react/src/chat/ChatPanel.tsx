@@ -155,6 +155,8 @@ export interface ChatPanelProps {
   commands?: readonly ChatCommand[];
   /** "@" 的搜索 */
   mention?: (query: string) => Promise<MentionItem[]> | MentionItem[];
+  /** Drawn in the `@` menu when nothing matches, in place of "no matching items": why there is nothing to offer. */
+  mentionEmpty?: ReactNode;
   /** 正文里的编号变 chip，可点 */
   ids?: ChatIds;
   /** 工具的友好名字（覆盖或补充内建的表） */
@@ -510,6 +512,7 @@ function ChatFrame(props: ChatPanelProps & { state: SessionState | null; control
             hint={props.hint}
             commands={commands}
             mention={features.mention === false ? undefined : props.mention}
+            mentionEmpty={props.mentionEmpty}
             contextRing={ring}
             options={options}
             attachments={features.attachments !== false}

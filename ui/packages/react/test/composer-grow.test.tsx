@@ -42,3 +42,24 @@ describe("the composer's height", () => {
     expect(box.style.height).toBe("auto");
   });
 });
+
+describe("the @ offer", () => {
+  const view = (reason?: string) => (
+    <HarnixUiProvider client={new FakeClient().asClient()} strings={en}>
+      <ChatComposer state={null} send={async () => true} interrupt={() => undefined} sendMode="stop" disabled={false} placeholder="" quickReplies={[]} commands={null} contextRing={null} options={null} attachments={false} voice={false} model="m" mention={() => []} mentionEmpty={reason ? <span>{reason}</span> : undefined} />
+    </HarnixUiProvider>
+  );
+  const ask = () => fireEvent.change(screen.getByTestId("conv-input"), { target: { value: "@x", selectionStart: 2 } });
+
+  it("says why there is nothing to offer when the product gives a reason", async () => {
+    render(view("This session has no project"));
+    ask();
+    expect((await screen.findByTestId("conv-menu-empty")).textContent).toBe("This session has no project");
+  });
+
+  it("says the plain line otherwise", async () => {
+    render(view());
+    ask();
+    expect((await screen.findByTestId("conv-menu-empty")).textContent).toBe("No matching items");
+  });
+});

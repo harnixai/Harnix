@@ -151,7 +151,7 @@ function FirstRun({ r, host }: { r: Registry; host: HostApi }) {
     <div className="hx-home-setup" data-testid="home-setup">
       {ready === false ? <ModelSetupNote onOpen={() => host.settings.open("models")} /> : null}
       {cards.map((card) => (
-        <section key={`${card.owner}/${card.id}`} className="hx-home-card" data-card={card.id}>
+        <section key={`${card.owner}/${card.id}`} className="hx-home-card dcard" data-card={card.id}>
           {card.title ? <div className="dt">{card.title()}</div> : null}
           <Contributed registry={r} point="home.card" contribution={card}>
             {card.render()}

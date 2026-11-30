@@ -21,7 +21,7 @@
  * item, ↑/↓ and Home/End move, Escape or Tab closes, and the focus goes back to the button.
  */
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useStrings } from "../context";
 import type { HarnixUiStrings } from "../strings";
 import { MenuBox } from "../menu";
@@ -167,6 +167,8 @@ export interface ChatComposerProps {
   hint?: ReactNode;
   commands: readonly ChatCommand[] | null;
   mention?: (query: string) => Promise<MentionItem[]> | MentionItem[];
+  /** Drawn in the `@` menu when nothing matches, in place of "no matching items": why there is nothing to offer. */
+  mentionEmpty?: ReactNode;
   contextRing: ContextRingConfig | null;
   /** ⚙ 弹层的内容；null ⇒ 不画 ⚙ */
   options: ReactNode | null;
@@ -218,6 +220,17 @@ export function ChatComposer(props: ChatComposerProps) {
   const permissionButton = useRef<HTMLButtonElement>(null);
   const closePop = useCallback(() => setPop(null), []);
   const mentionRequest = useRef(0);
+  // Where the `/` and `@` offer opens: over the box, or under it when there is more room there (an empty page's box sits high).
+  const [place, setPlace] = useState<{ down: boolean; max: number } | null>(null);
+  const menuKind = menu?.kind;
+  useLayoutEffect(() => {
+    const rect = menuKind ? box.current?.getBoundingClientRect() : null;
+    if (!rect) return;
+    const above = rect.top - 8;
+    const below = window.innerHeight - rect.bottom - 8;
+    const down = above < 260 && below > above;
+    setPlace({ down, max: Math.max(140, Math.min(340, (down ? below : above) - 8)) });
+  }, [menuKind]);
   const running = props.running ?? state?.turn != null;
   const elsewhere = props.elsewhere ?? (!running && state?.session?.turn_state === "running");
   // Escape once while a turn runs: armed, and said so; again within the time: interrupted.
@@ -630,7 +643,14 @@ export function ChatComposer(props: ChatComposerProps) {
           </div>
         ) : null}
         {menu ? (
-          <div className="hx-pop" role="listbox" id={listId} data-testid="conv-menu" data-kind={menu.kind}>
+          <div
+            className={`hx-pop${place?.down ? " down" : ""}`}
+            style={place ? { maxHeight: place.max } : undefined}
+            role="listbox"
+            id={listId}
+            data-testid="conv-menu"
+            data-kind={menu.kind}
+          >
             <div className="hx-pop-h">{menu.kind === "/" ? strings.commands : strings.mentions}</div>
             {menu.items.length ? (
               menu.items.map((item, i) => (
@@ -655,7 +675,9 @@ export function ChatComposer(props: ChatComposerProps) {
                 </button>
               ))
             ) : (
-              <div className="hx-pop-f">{menu.kind === "/" ? strings.noCommands : strings.noMentions}</div>
+              <div className="hx-pop-f" data-testid="conv-menu-empty">
+                {menu.kind === "/" ? strings.noCommands : (props.mentionEmpty ?? strings.noMentions)}
+              </div>
             )}
           </div>
         ) : pop === "plus" ? (

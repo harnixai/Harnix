@@ -728,6 +728,35 @@ function HomeCards({ app }: { app: App }) {
   );
 }
 
+/** The `@` menu's answer in a session with no project: why there are no files to reference, and the way to a project. */
+function NoProjectNote({ app }: { app: App }) {
+  const t = useT();
+  const projects = spacesOf(app).find((c) => c.id === "projects");
+  return (
+    <span data-testid="mention-no-project">
+      {t("mention.noProject")}
+      {projects ? (
+        <>
+          {" "}
+          <button type="button" className="link" onMouseDown={(e) => e.preventDefault()} onClick={() => void app.switchSpace(projects.id)}>
+            {t("mention.chooseProject")}
+          </button>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+/** The header's pills, said in the title's menu instead when the header is too narrow to draw them. */
+export function narrowFacts(from: HTMLElement, facts: (string | null | undefined)[]): string | undefined {
+  const head = from.closest("#head");
+  if (!head || head.clientWidth > NARROW_HEAD) return undefined;
+  return facts.filter(Boolean).join(" · ") || undefined;
+}
+
+/** Below this width (px) the header keeps the status dot, the title and the right column's button; keep it in step with `shell.css`. */
+const NARROW_HEAD = 560;
+
 /* What the turn spent: the four usage figures do not overlap, so the total is all four, and the
  * cache pill names the part of that total the cache served. */
 function usagePills(t: (k: string, v?: Record<string, unknown>) => string, usage: SessionState["usage"]) {
@@ -797,7 +826,7 @@ function Header({
           data-testid="head-title"
           title={t("sidebar.sessionActions")}
           aria-haspopup="menu"
-          onClick={(e) => sessionMenu(app, row, { origin: e.currentTarget, at: menuBelow(e.currentTarget) })}
+          onClick={(e) => sessionMenu(app, row, { origin: e.currentTarget, at: menuBelow(e.currentTarget), facts: narrowFacts(e.currentTarget, [space?.title(), scene]) })}
         >
           <span className="title truncate">{name || t("sidebar.untitled")}</span>
           <Glyph name="chevronDown" className="glyph" />
@@ -809,7 +838,7 @@ function Header({
         {space ? (
           <span className="pill acc" data-testid="space-pill">
             {space.title()}
-            {space.conversation?.subtitle ? <span className="sub"> · {space.conversation?.subtitle()}</span> : null}
+            {space.conversation?.subtitle && !(row && !overview) ? <span className="sub"> · {space.conversation?.subtitle()}</span> : null}
           </span>
         ) : null}
         {!overview && scene ? <span className="pill">{scene}</span> : null}
@@ -833,7 +862,7 @@ function Header({
       {row && !overview ? (
         <ActionButtons app={app} place="header" target={{ kind: "session", session: { instance: row.instance, sessionId: row.session_id }, space: s.space }} />
       ) : null}
-      <button type="button" className="ib" data-testid="theme-toggle" title={t("app.theme")} onClick={() => app.setTheme(isDark() ? "light" : "dark")}>
+      <button type="button" className="ib" data-testid="theme-toggle" title={t("app.theme")} aria-label={t("app.theme")} onClick={() => app.setTheme(isDark() ? "light" : "dark")}>
         <Glyph name={isDark() ? "sun" : "moon"} className="glyph" />
       </button>
       {/* The way back into a collapsed right column, at the corner of the session's header; open, it collapses it. */}
@@ -1002,6 +1031,7 @@ function Conversation({ app, s, onController, hidden = false }: { app: App; s: S
     ),
   }));
 
+  const sessionHasProject = Boolean(s.sessions.find((r) => r.session_id === current.sessionId && r.instance === current.instance)?.project_root);
   // What the front space says about this session: read at every draw, each one failing on its own.
   const space = spacesOf(app).find((c) => c.id === s.space);
   const ref = { instance: current.instance, sessionId: current.sessionId };
@@ -1064,6 +1094,7 @@ function Conversation({ app, s, onController, hidden = false }: { app: App; s: S
         draftKey={keyOf(current.instance, current.sessionId)}
         commands={commands}
         mention={mention}
+        mentionEmpty={sessionHasProject ? undefined : <NoProjectNote app={app} />}
         upload={upload}
         composer={bindComposer}
         notice={notice}

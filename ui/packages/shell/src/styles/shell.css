@@ -427,9 +427,16 @@
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
   padding: 0 var(--chat-clearance) 48px;
   overflow: auto;
+}
+
+/* Centered by the spacers, not by justify-content: when the page is taller than the window it
+ * starts at the top and scrolls instead of losing its head above the edge. */
+#main.empty .hero-wrap::before,
+#main.empty .hero-wrap::after {
+  content: "";
+  flex: 1 1 0;
 }
 
 .hero {
@@ -786,4 +793,15 @@
 
 #main .hx-tool-arg.arg-link:hover {
   text-decoration: underline;
+}
+
+/* A link-looking button inside a line of text (the `@` offer's way to a project). */
+.hx-pop-f .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }

@@ -331,6 +331,14 @@ html.resizing #frame {
   margin-top: 10px;
 }
 
+/* A button keeps its words on one line; one too long for the card is cut with an ellipsis. */
+.setup-step .setup-actions .btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Settings' diagnostics: the import map. */
 .kv-table {
   margin: 4px 0 10px;
@@ -391,5 +399,22 @@ html.resizing #frame {
 @container head (max-width: 720px) {
   #head .pill .sub {
     display: none;
+  }
+}
+
+/* Narrow: the status dot, the title and the right column's button; the pills move into the title's menu. */
+@container head (max-width: 560px) {
+  #head .meta,
+  #head [data-testid="theme-toggle"] {
+    display: none;
+  }
+
+  #head .title-btn {
+    flex: 0 1 auto;
+    max-width: none;
+  }
+
+  #head .tpill {
+    white-space: nowrap;
   }
 }
