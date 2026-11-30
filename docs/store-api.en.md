@@ -183,7 +183,7 @@ One `.hxext` may hold the compiled components of several engines, in which case 
 
 - The catalog is at `https://store.harnix.app/index.json` (the built-in default, `harnix_pkg::store::DEFAULT_STORE`; a product can change it in the profile's `[ext.packages] store`).
 - An artifact's `url` is resolved against **the catalog's address** (RFC 3986): `packages/acme.notes-1.2.0.hxext` becomes `https://store.harnix.app/packages/acme.notes-1.2.0.hxext`;
-  an absolute `https://cdn.example.com/…` also works (packages on a CDN). The result SHOULD be `https://`: the client only checks that the scheme is `https` or `file` (`file://` is for a directory on this machine) and does not limit the host,
+  an absolute `https://cdn.example.com/…` also works (packages on a CDN). The result SHOULD be `https://`: the client checks that the scheme is `https` or `file`, and when the catalog was fetched over `https://` an artifact must be `https://` too (`file://` is allowed only when the catalog itself is a local `file://`: tests and mirrors); it does not limit the host,
   since the catalog is the store's signed word and the store chooses the host; the cloud service's catalog writes `https://` only.
 - What `harnix-pack index` writes: every package under `packages/` beside the catalog, named `<id>-<version>[.<engine>].hxext`; when one file holds several engines, those engines' `url`s are the same.
 - There is no other interface between versions and files: no list, search, paging, fetch-by-id, or `latest` alias; the client reads the whole catalog and chooses.

@@ -493,6 +493,13 @@ impl Store {
             .join(&artifact.url)
             .map_err(|e| format!("the artifact's URL `{}`: {e}", artifact.url))?;
         check_scheme(&url)?;
+        // A catalog read over https cannot point at this machine's files.
+        if self.url.scheme() == "https" && url.scheme() != "https" {
+            return Err(format!(
+                "`{url}` is {}://, and a package listed by an https:// store is https:// too",
+                url.scheme()
+            ));
+        }
         Ok(Resolved {
             package: package.clone(),
             version: chosen.clone(),
@@ -717,6 +724,37 @@ mod tests {
         assert_eq!(compare_versions("1.2.0-rc.1", "1.2.0"), Ordering::Less);
         assert_eq!(compare_versions("1.2.0", "1.2.0"), Ordering::Equal);
         assert_eq!(compare_versions("0.2.0", "0.10.0"), Ordering::Less);
+    }
+
+    #[test]
+    fn an_https_store_refuses_a_file_artifact_and_a_file_store_allows_one() {
+        let fp = "engine-47+here+123";
+        let mk = |url: &str| {
+            Index::parse(
+                json!({
+                    "format": INDEX_FORMAT,
+                    "packages": [{
+                        "id": "acme.notes", "publisher": "acme",
+                        "versions": [{"version": "1.0.0", "harnix_api": 3,
+                            "artifacts": {fp: {"url": url, "sha256": "aa"}}}]
+                    }]
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let https = Store::new("https://store.example.com/index.json", vec![]).unwrap();
+        let err = https
+            .resolve(&mk("file:///etc/x.hxext"), "acme.notes", None, fp)
+            .unwrap_err();
+        assert!(err.contains("https:// too"), "{err}");
+        assert!(https.resolve(&mk("p/1.hxext"), "acme.notes", None, fp).is_ok());
+        let local = Store::new("file:///srv/store/index.json", vec![]).unwrap();
+        let r = local
+            .resolve(&mk("file:///srv/other/1.hxext"), "acme.notes", None, fp)
+            .unwrap();
+        assert_eq!(r.url.scheme(), "file");
     }
 
     #[test]

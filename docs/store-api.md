@@ -183,7 +183,7 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
 
 - 目录在 `https://store.harnix.app/index.json`（内置缺省，`harnix_pkg::store::DEFAULT_STORE`；产品可在 profile 的 `[ext.packages] store` 换成自己的商店）。
 - 产物的 `url` 按 RFC 3986 相对**目录的地址**解析：`packages/acme.notes-1.2.0.hxext` 解析成 `https://store.harnix.app/packages/acme.notes-1.2.0.hxext`；
-  写成绝对的 `https://cdn.example.com/…` 也行（包放在 CDN 上）。解析出来应当是 `https://`：客户端只检查协议是 `https` 或 `file`（`file://` 供本机的目录用），不限主机，
+  写成绝对的 `https://cdn.example.com/…` 也行（包放在 CDN 上）。解析出来应当是 `https://`：客户端检查协议是 `https` 或 `file`，且目录经 `https://` 取得时，产物只接受 `https://`（`file://` 只在目录本身来自本机的 `file://` 时可用，测试与镜像），不限主机，
   因为目录是商店签的，主机由商店定；云服务的目录只写 `https://`。
 - `harnix-pack index` 写的约定：所有包在目录旁的 `packages/` 下，文件名 `<id>-<version>[.<engine>].hxext`，一个文件含多个引擎时，这些引擎的 `url` 相同。
 - 版本与文件之间没有别的接口：没有列表、搜索、分页、按 id 取，也没有 `latest` 的别名；客户端读完整份目录自己选。
