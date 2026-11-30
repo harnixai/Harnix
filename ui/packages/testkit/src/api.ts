@@ -52,12 +52,6 @@ export interface TestClient {
   handshake: any;
   /** Every server-initiated frame, in arrival order. */
   events: Frame[];
-  /**
-   * Errors the server answered under a null id, on `single_duplex`: a frame it would not read far
-   * enough to find the id of (one over the ceiling). On `split_streams` the request's own answer
-   * carries them, and the call is refused as usual.
-   */
-  unanswered: any[];
   backend: Backend;
   /** The project this backend's sessions run in. */
   project: string;
@@ -79,22 +73,7 @@ export async function connect(
   { topology = topologyOfRun() }: { topology?: Topology } = {},
 ): Promise<TestClient> {
   const sources: FetchEventSource[] = [];
-  const unanswered: any[] = [];
-  const Socket = (globalThis as { WebSocket?: any }).WebSocket;
   const client = new HarnixClient({
-    WebSocket: Socket && class extends Socket {
-      constructor(url: string) {
-        super(url);
-        this.addEventListener("message", (event: { data: unknown }) => {
-          try {
-            const frame = JSON.parse(String(event.data));
-            if (frame && frame.id === null && frame.error) unanswered.push(frame.error);
-          } catch {
-            /* not JSON: the client under test ignores it too */
-          }
-        });
-      }
-    },
     token: backend.token,
     baseUrl: backend.url,
     speaks: [topology],
@@ -144,7 +123,6 @@ export async function connect(
     topology,
     handshake,
     events,
-    unanswered,
     backend,
     project: backend.project,
     call,

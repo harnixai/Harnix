@@ -12,17 +12,44 @@
 // So these are slow and allocate. That is the cost of testing a limit: you
 // have to reach it.
 
-import { BUSY, CONTRIB_API_VERSION, INVALID_PARAMS, PROTOCOL_VERSION, type Hello } from "@harnix/core/protocol";
-import { type TestClient, assert, defineSuite, finish, sleep } from "@harnix/testkit";
+import { BUSY, CONTRIB_API_VERSION, INVALID_PARAMS, INVALID_REQUEST, PROTOCOL_VERSION, type Hello, type Topology } from "@harnix/core/protocol";
+import { type Backend, assert, defineSuite, finish } from "@harnix/testkit";
 
 import { startTestApp } from "./testapp";
 
-/** The first error the server answered under a null id, waited for. */
-async function unanswered(client: TestClient): Promise<any> {
-  for (const deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(50)) {
-    if (client.unanswered.length) return client.unanswered.shift();
+/**
+ * A connection with no client in front of it, speaking `topology`: the client refuses a frame over
+ * the ceiling before it sends it, so what the server does with one is only seen from here. `send`
+ * takes the frame as text and resolves with the next frame the server answers.
+ */
+async function rawConnection(backend: Backend, topology: Topology) {
+  const handshake = {
+    token: backend.token, protocol_version: PROTOCOL_VERSION, contrib_api_version: CONTRIB_API_VERSION, topology,
+  };
+  if (topology === "split_streams") {
+    const base = `http://127.0.0.1:${backend.port}`;
+    const shaken = await (await fetch(`${base}/handshake`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(handshake),
+    })).json();
+    const credential = shaken.credential as string;
+    assert(credential, `the handshake was refused: ${JSON.stringify(shaken)}`);
+    return {
+      send: async (text: string) => (await fetch(`${base}/rpc?token=${encodeURIComponent(credential)}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: text,
+      })).json(),
+      close: () => {},
+    };
   }
-  return null;
+  const ws = new WebSocket(`ws://127.0.0.1:${backend.port}/ws?token=${encodeURIComponent(backend.token)}`);
+  await new Promise((r) => { ws.onopen = r; });
+  const next = () => new Promise<any>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("the server did not answer in 15 s")), 15_000);
+    ws.onmessage = (e) => { clearTimeout(timer); resolve(JSON.parse(String(e.data))); };
+  });
+  const send = (text: string) => { const answer = next(); ws.send(text); return answer; };
+  const shaken = await send(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "harnix.handshake", params: handshake }));
+  assert(shaken.result, `the handshake was refused: ${JSON.stringify(shaken.error)}`);
+  return { send, close: () => ws.close() };
 }
 
 defineSuite("limits", { feature: "connection" }, {
@@ -41,24 +68,37 @@ defineSuite("limits", { feature: "connection" }, {
     },
 
     "a frame over the ceiling is refused, and the connection survives":
-      async ({ client }) => {
+      async ({ backend, client }) => {
         const { limits } = await client.call("harnix.hello");
         // Just over. Building the whole ceiling plus one is 16 MB of string
         // for a check that triggers at exactly the same place.
-        const message = "x".repeat(limits.max_frame_bytes + 1024);
-        const answer = client.refused("harnix.session.send",
-          { session_id: "no-such-session", message });
-        // Not parsed, so not answered under its id: on the socket the refusal comes under a null
-        // one, and the call itself stays unanswered.
-        const e = client.topology === "single_duplex" ? await unanswered(client) : await answer;
-        assert(e, "a frame over the ceiling was accepted");
-        assert(String(e.message).includes(String(limits.max_frame_bytes)),
-          `the refusal does not name the ceiling: "${e.message}"`);
+        const params = { session_id: "no-such-session", message: "x".repeat(limits.max_frame_bytes + 1024) };
 
-        // Still usable. Dropping the connection would leave the client
-        // guessing which frame did it, and reconnecting to find out.
-        const hello = await client.call("harnix.hello");
-        assert(hello.protocol_version, "the connection did not survive the refusal");
+        // The client checks it against hello's number first, and refuses it as the server would.
+        const local = await client.refused("harnix.session.send", params);
+        assert(local?.code === INVALID_REQUEST, `the client refused it with ${JSON.stringify(local)}`);
+        assert(String(local.message).includes(String(limits.max_frame_bytes)),
+          `the client's refusal does not name the ceiling: "${local.message}"`);
+
+        // The server, sent the frame by something that does not check: not parsed, so not
+        // answered under its id — on the socket the refusal comes under a null one.
+        const raw = await rawConnection(backend, client.topology);
+        try {
+          const answer = await raw.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "harnix.session.send", params }));
+          const e = answer.error;
+          assert(e, "a frame over the ceiling was accepted");
+          assert(e.code === INVALID_REQUEST, `refused with ${e.code}`);
+          assert(answer.id === null, `answered under id ${JSON.stringify(answer.id)}`);
+          assert(String(e.message).includes(String(limits.max_frame_bytes)),
+            `the refusal does not name the ceiling: "${e.message}"`);
+
+          // Still usable. Dropping the connection would leave the client
+          // guessing which frame did it, and reconnecting to find out.
+          const hello = await raw.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "harnix.hello", params: {} }));
+          assert(hello.result?.protocol_version, "the connection did not survive the refusal");
+        } finally {
+          raw.close();
+        }
       },
 
     "a frame just under the ceiling goes through": async ({ client }) => {
