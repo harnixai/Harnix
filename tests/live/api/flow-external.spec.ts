@@ -6,7 +6,8 @@
  *   tools (`tests/live/fixtures/fake-approval-mcp.mjs`, configured in the engine's settings),
  *   polls it, and the run goes on when the decision reads approved;
  * - a command gate runs with none of the application's credentials, whatever their names end in
- *   (`*_API_KEY`, `*_TOKEN`, `*_PASSWORD`, `AWS_*`…), while its plain variables stay.
+ *   (`*_API_KEY`, `*_TOKEN`, `*_PASSWORD`, `AWS_*`…), even when its `env` names them, while a plain
+ *   variable it names is passed.
  */
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -129,8 +130,10 @@ test("an approval via mcp opens a request in the outside system, polls it, and t
 
 test("a command gate cannot see the application's credentials, whatever their names end in", TAGS, async () => {
   // The test application runs with SECRETS (and the probe credential) in its environment, and one
-  // plain variable that is the control: the gate does run in that environment, less the secrets.
-  const names = [...Object.keys(SECRETS), "HARNIX_CREDENTIAL_PROBE_KEY", "ANTHROPIC_API_KEY"].join("|");
+  // plain variable that is the control. A gate gets the basics and what its `env` names, less the
+  // deny list: it names every one of them here, and only the plain one comes through.
+  const secretNames = [...Object.keys(SECRETS), "HARNIX_CREDENTIAL_PROBE_KEY", "ANTHROPIC_API_KEY"];
+  const names = secretNames.join("|");
   await api.call("flow.part.save", {
     kind: "gate",
     name: "no-secrets",
@@ -138,6 +141,7 @@ test("a command gate cannot see the application's credentials, whatever their na
       "name: no-secrets",
       "kind: command",
       `command: 'leaked=$(env | grep -cE "^(${names})="); test "$leaked" = 0 && echo "clean plain=$HARNIX_PLAIN_PROBE"'`,
+      `env: [${[...secretNames, "HARNIX_PLAIN_PROBE"].join(", ")}]`,
       "",
     ].join("\n"),
   });
