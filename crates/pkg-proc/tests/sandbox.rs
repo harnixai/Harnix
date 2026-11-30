@@ -63,6 +63,8 @@ impl Layout {
         write(&ext.join("install.json"), r#"{"calls": []}"#);
         write(&ext.join("0.1.0/harnix-ext.toml"), "[extension]\n");
         write(&ext.join("0.1.0/ui/index.html"), "<p>");
+        // What the product holds its engine to, beside its run directory.
+        write(&ext.join("engine-held/managed.json"), r#"{"providers": []}"#);
         for dir in ["data", "kv", "engine", "work", "home", "tmp"] {
             std::fs::create_dir_all(ext.join("run").join(dir)).unwrap();
         }
@@ -103,6 +105,12 @@ async fn an_extension_process_reaches_its_own_paths_and_nothing_else_of_the_stat
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || while listener.accept().is_ok() {});
+    // A daemon of the product's, listening on a socket in a directory of this user's.
+    let daemon = root.join("sock");
+    std::fs::create_dir_all(&daemon).unwrap();
+    let daemon = daemon.join("main.sock");
+    let socket = std::os::unix::net::UnixListener::bind(&daemon).unwrap();
+    std::thread::spawn(move || while socket.accept().is_ok() {});
 
     let other = layout.state.join("ext/example.other");
     let targets = json!({
@@ -119,12 +127,18 @@ async fn an_extension_process_reaches_its_own_paths_and_nothing_else_of_the_stat
         "unwritable": {
             "its package": layout.package(),
             "its install.json": layout.ext().join("install.json"),
+            "what its engine is held to": layout.ext().join("engine-held/managed.json"),
         },
         "tcp": addr.to_string(),
     });
+    // Landlock has no rule for a unix socket reached by its path: only macOS keeps it from one.
+    let mut targets = targets;
+    if cfg!(target_os = "macos") {
+        targets["unconnectable"] = json!({"a daemon's socket": daemon});
+    }
 
     let (ours, theirs) = UnixStream::pair().unwrap();
-    let spec = SandboxSpec::new().read_write(layout.run()).read_only(layout.package());
+    let spec = SandboxSpec::new().read_write(layout.run()).read_only(layout.package()).read_only(layout.ext().join("engine-held"));
     let mut child = ChildSpec::new(&program)
         .args(["ext-proc", "--ext", ID, "--wire-fd", "3", "--probe", &targets.to_string()])
         .args(["--pkg".to_string(), layout.package().display().to_string()])
@@ -160,6 +174,9 @@ async fn an_extension_process_reaches_its_own_paths_and_nothing_else_of_the_stat
     for what in targets["unwritable"].as_object().unwrap().keys() {
         expected.push(format!("cannot write {what}"));
         expected.push(format!("a child cannot write {what}"));
+    }
+    for what in targets["unconnectable"].as_object().into_iter().flat_map(|o| o.keys()) {
+        expected.push(format!("cannot connect to {what}"));
     }
     expected.extend(["can read its package", "can read and write run", "a child can write run", "its VM engine builds"].map(String::from));
     expected.extend(["data", "engine", "home", "kv", "tmp", "work"].map(|d| format!("can read and write run/{d}")));

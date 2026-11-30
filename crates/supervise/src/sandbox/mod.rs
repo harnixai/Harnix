@@ -3,8 +3,15 @@
 //! A [`SandboxSpec`] names the child's own directories — read and write, or read only. The
 //! mechanism adds what any program needs to run on the system: the program itself, the system's
 //! libraries, `/bin` and `/usr/bin` for the shells it starts (which inherit the sandbox), what TLS
-//! and DNS reach, `/dev/null` and `/dev/urandom`. Nothing else of the file system is reachable, and
-//! the network stays open.
+//! and DNS reach, `/dev/null` and `/dev/urandom`. Nothing else of the file system is reachable.
+//! IP stays open. Unix sockets, which are reached by path and so reach whatever of this user's
+//! listens on one (the product's own daemons among them), are not on Linux:
+//!
+//! | | unix socket by path | abstract unix socket | signal to another process |
+//! |---|---|---|---|
+//! | macOS | only under the paths it writes, and the name resolver's | — | its own sandbox's |
+//! | Linux, Landlock ABI ≥ 6 | open: Landlock has no rule for connecting to one | its own domain's | its own domain's |
+//! | Linux, ABI < 6 | open | open | open (said in the log as each ruleset is made) |
 //!
 //! | system | mechanism | applied |
 //! |---|---|---|

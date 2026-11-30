@@ -21,6 +21,9 @@ const SYSTEM_TOOLS: &[&str] = &["/bin", "/usr/bin"];
 /// `/private/var/select`, where `/bin/sh` learns which shell it is.
 const SYSTEM_READ: &[&str] = &["/private/var/db/xcode_select_link", "/private/var/select"];
 
+/// The one unix socket outside its own paths the child connects to: the system's name resolver.
+const SYSTEM_SOCKETS: &[&str] = &["/private/var/run/mDNSResponder"];
+
 /// Mach services the child looks up: certificate trust (`trustd`) and name resolution
 /// (`mDNSResponder`), for the model its own engine calls.
 const MACH_SERVICES: &[&str] = &[
@@ -62,6 +65,12 @@ fn developer_dir() -> Option<&'static Path> {
 /// (the system's libraries, the dyld cache, `/dev/null`, `/dev/urandom`, file metadata) and what
 /// is added here. A path is named by its real path, which is what the sandbox compares
 /// (`/var/folders/…` is `/private/var/folders/…`); `program` is taken to be one already.
+///
+/// The network is IP: out to anywhere, in and bound locally. A unix socket is not reached by its
+/// address but by a path, and the paths are this user's — the product's daemons, an agent, a
+/// container runtime: the child binds and connects to one only under the paths it writes, and to
+/// the system's name resolver ([`SYSTEM_SOCKETS`]). What it inherited is not connected to, and
+/// stays open to it.
 pub fn profile(spec: &SandboxSpec, program: &Path) -> io::Result<String> {
     let program = quote(text(program)?);
     let subpaths = |paths: &[PathBuf]| -> io::Result<String> {
@@ -79,6 +88,15 @@ pub fn profile(spec: &SandboxSpec, program: &Path) -> io::Result<String> {
     let system: String = SYSTEM_READ.iter().map(|p| format!(" (subpath {})", quote(p))).collect();
     let read_write = subpaths(&spec.read_write)?;
     let read_only = subpaths(&spec.read_only)?;
+    let own_sockets = |side: &str| -> io::Result<String> {
+        let mut out = String::new();
+        for path in &spec.read_write {
+            let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            out.push_str(&format!(" ({side} unix-socket (subpath {}))", quote(text(&real)?)));
+        }
+        Ok(out)
+    };
+    let system_sockets: String = SYSTEM_SOCKETS.iter().map(|p| format!(" (remote unix-socket (path-literal {}))", quote(p))).collect();
     let services: String = MACH_SERVICES.iter().map(|s| format!(" (global-name {})", quote(s))).collect();
 
     let mut p = String::from("(version 1)\n(deny default)\n(import \"bsd.sb\")\n");
@@ -90,7 +108,14 @@ pub fn profile(spec: &SandboxSpec, program: &Path) -> io::Result<String> {
         p.push_str(&format!("(allow file-write*{read_write})\n"));
     }
     p.push_str("(allow file-read* file-write-data (literal \"/dev/null\") (literal \"/dev/urandom\"))\n");
-    p.push_str("(allow network*)\n");
+    p.push_str("(allow network-outbound (remote ip))\n");
+    p.push_str("(allow network-inbound (local ip))\n");
+    p.push_str("(allow network-bind (local ip))\n");
+    p.push_str(&format!("(allow network-outbound{}{system_sockets})\n", own_sockets("remote")?));
+    // A rule with no filter allows everything: none at all when there is nothing to write.
+    if !spec.read_write.is_empty() {
+        p.push_str(&format!("(allow network-bind{})\n", own_sockets("local")?));
+    }
     p.push_str(&format!("(allow mach-lookup{services})\n"));
     p.push_str("(allow sysctl-read)\n");
     p.push_str("(allow process-info* (target self))\n");
@@ -135,6 +160,19 @@ mod tests {
     fn nothing_to_write_is_no_write_rule_at_all() {
         let p = profile(&SandboxSpec::new().read_only("/pkg"), Path::new("/opt/product")).unwrap();
         assert!(!p.contains("(allow file-write*"), "{p}");
+        assert!(!p.lines().any(|l| l == "(allow network-bind)"), "{p}");
+    }
+
+    /// IP is open; a unix socket only under its own paths, and the system's name resolver: not
+    /// the product's daemons', nor any other of this user's.
+    #[test]
+    fn a_unix_socket_is_reached_only_under_its_own_paths() {
+        let p = profile(&SandboxSpec::new().read_write("/s/ext/a.b/run").read_only("/pkg"), Path::new("/opt/product")).unwrap();
+        assert!(!p.contains("(allow network*)"), "{p}");
+        assert!(p.contains("(allow network-outbound (remote ip))\n"), "{p}");
+        assert!(p.contains("(allow network-outbound (remote unix-socket (subpath \"/s/ext/a.b/run\")) (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))"), "{p}");
+        assert!(p.contains("(allow network-bind (local unix-socket (subpath \"/s/ext/a.b/run\")))"), "{p}");
+        assert!(!p.contains("unix-socket (subpath \"/pkg\")"), "{p}");
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! ```json
 //! {"unreadable": {"token": "/state/token", "devices.json": "…", …},
 //!  "unwritable": {"its package": "/state/ext/<id>/<version>", "install.json": "…"},
+//!  "unconnectable": {"a daemon's socket": "/tmp/harnix-1-0/main.sock"},
 //!  "tcp": "127.0.0.1:<port>"}
 //! ```
 //!
@@ -48,7 +49,7 @@ pub(crate) fn run(targets: &str, args: &Args, mut wire: UnixStream) -> anyhow::R
             .map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), PathBuf::from(v.as_str()?)))).collect())
             .unwrap_or_default()
     };
-    let (unreadable, unwritable) = (named("unreadable"), named("unwritable"));
+    let (unreadable, unwritable, unconnectable) = (named("unreadable"), named("unwritable"), named("unconnectable"));
     let mut checks = Vec::new();
 
     for (what, path) in &unreadable {
@@ -56,6 +57,9 @@ pub(crate) fn run(targets: &str, args: &Args, mut wire: UnixStream) -> anyhow::R
     }
     for (what, path) in &unwritable {
         checks.push(refused(format!("cannot write {what}"), write(path)));
+    }
+    for (what, path) in &unconnectable {
+        checks.push(refused(format!("cannot connect to {what}"), UnixStream::connect(path).map(drop)));
     }
     if let Some(pkg) = &args.pkg {
         checks.push(allowed("can read its package".into(), read(pkg)));

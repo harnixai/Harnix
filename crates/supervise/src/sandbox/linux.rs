@@ -5,7 +5,9 @@
 //! kernel has that handles every file system right it knows, so whatever a rule does not grant is
 //! denied — the spec's paths, the program, and what any program needs to run here ([`SYSTEM`]).
 //! From ABI 6 it also scopes signals and abstract unix sockets to the child's own domain, so the
-//! child cannot signal this process. The network is not handled: it stays open. In the child,
+//! child cannot signal this process; before 6 it can, and connect to an abstract socket, and each
+//! ruleset made says so in the log. The network is not handled: it stays open, and so does
+//! connecting to a unix socket by its path, which Landlock has no rule for. In the child,
 //! [`restrict`] only sets `PR_SET_NO_NEW_PRIVS` (Landlock asks for it, and nothing the child
 //! starts gains privileges by exec) and restricts itself to the ruleset: two system calls, as
 //! between fork and exec allows. What the child starts inherits all of it.
@@ -90,11 +92,14 @@ impl Ruleset {
 
 /// The ruleset `program`, run under `spec`, is restricted to, at Landlock ABI `abi`.
 pub(crate) fn ruleset(spec: &SandboxSpec, program: &Path, abi: u32) -> io::Result<Ruleset> {
+    if !scopes(abi) {
+        tracing::warn!(abi, program = %program.display(), "Landlock before ABI 6: the sandboxed child can signal this process and reach abstract unix sockets (a kernel from 6.12 scopes both)");
+    }
     let handled = handled(abi);
     let attr = RulesetAttr {
         handled_access_fs: handled,
         handled_access_net: 0,
-        scoped: if abi >= 6 { SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL } else { 0 },
+        scoped: if scopes(abi) { SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL } else { 0 },
     };
     // An ABI before 6 knows no `scoped`, and one before 4 no `handled_access_net`: it is handed
     // only the part it knows.
@@ -143,6 +148,11 @@ pub(crate) unsafe fn restrict(ruleset: RawFd) -> io::Result<()> {
 
 fn landlock(what: &str, e: io::Error) -> io::Error {
     io::Error::new(e.kind(), format!("Landlock: {what}: {e}"))
+}
+
+/// Whether ABI `abi` scopes signals and abstract unix sockets to the child's own domain.
+fn scopes(abi: u32) -> bool {
+    abi >= 6
 }
 
 /// Every file system right ABI `abi` knows.
@@ -205,5 +215,12 @@ mod tests {
         assert_ne!(rights(Access::ReadWrite, handled(3)) & FS_TRUNCATE, 0);
         assert_eq!(rights(Access::ReadWrite, handled(6)) & FS_EXECUTE, 0);
         assert_eq!(rights(Access::ReadOnly, handled(6)), FS_READ_FILE | FS_READ_DIR);
+    }
+
+    #[test]
+    fn signals_and_abstract_sockets_are_scoped_from_abi_6() {
+        assert!(!scopes(5));
+        assert!(scopes(6));
+        assert!(scopes(7));
     }
 }
