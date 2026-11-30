@@ -76,7 +76,7 @@ test.describe("unsigned, under [ext.packages] dev", () => {
     expect(centre).toMatchObject({
       frame: `/ext/${SHOWCASE_ID}/ui/frame/index.html`,
       surface: { id: "space", space: SHOWCASE_ID, sessions: SHOWCASE_ID, icon: "file", center: "hidden", title: { en: "Showcase", "zh-CN": "示例应用" } },
-      interface: { calls: ["harnix.sessions.list", "engine.session.get"], links: true, trust: "unsigned", spaces: [SHOWCASE_ID, SHOWCASE_CHATS] },
+      interface: { calls: ["harnix.sessions.list", "engine.session.get", "harnix.session.create"], links: true, trust: "unsigned", spaces: [SHOWCASE_ID, SHOWCASE_CHATS] },
     });
     // The second space has no page: its centre is the conversation, its left column the shell's list.
     expect(listed.at(-1)).toMatchObject({ frame: null, surface: { space: SHOWCASE_CHATS, sessions: SHOWCASE_CHATS, center: "chat" } });
@@ -131,11 +131,11 @@ test.describe("unsigned, under [ext.packages] dev", () => {
   });
 
   test("a frame is never given what is the shell's own, nor a page its package does not carry", TAGS, async () => {
-    const shells = edited("calls", (m) => m.replace('calls = ["harnix.sessions.list", "engine.session.get"]', 'calls = ["harnix.sessions.list", "packages.uninstall"]'));
+    const shells = edited("calls", (m) => m.replace('calls = ["harnix.sessions.list", "engine.session.get", "harnix.session.create"]', 'calls = ["harnix.sessions.list", "packages.uninstall"]'));
     expect((await installFileRefused(api, { path: shells }))?.message).toContain("the shell's own");
     // Beyond the shell's own, a name is not refused at install: the router narrows the frame's
     // call by its row, to the package's own spaces and their sessions.
-    const unlisted = edited("unlisted", (m) => m.replace('calls = ["harnix.sessions.list", "engine.session.get"]', 'calls = ["harnix.sessions.list", "harnix.session.delete"]'));
+    const unlisted = edited("unlisted", (m) => m.replace('calls = ["harnix.sessions.list", "engine.session.get", "harnix.session.create"]', 'calls = ["harnix.sessions.list", "harnix.session.delete"]'));
     await installFile(api, { path: unlisted });
     const elsewhere = await api.call("harnix.session.create", {});
     const narrowed = await api.refused("harnix.session.delete", { session_id: elsewhere.session_id, $ext: SHOWCASE_ID });

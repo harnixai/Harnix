@@ -270,10 +270,11 @@ api_version = 5
 # goes through the shell's bridge: its own package.example.showcase.* methods and topics, and what is
 # listed here.
 [interface]
-# Besides its own names: the session list (the left column counts the space's sessions), and a
-# session's details. Each only as far as the showcase's own spaces: `harnix.sessions.list` lists those,
-# and `engine.session.get` is refused a session in any other.
-calls = ["harnix.sessions.list", "engine.session.get"]
+# Besides its own names: the session list (the left column counts the space's sessions), a
+# session's details, and a new session (the left column's button, `app.session.create`). Each only as
+# far as the showcase's own spaces: `harnix.sessions.list` lists those, `engine.session.get` is refused
+# a session in any other, and a session made lands in the first of them.
+calls = ["harnix.sessions.list", "engine.session.get", "harnix.session.create"]
 # The card links to the showcase's README; the shell asks before it opens.
 links = true
 
