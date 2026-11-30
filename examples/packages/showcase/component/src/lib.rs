@@ -232,6 +232,23 @@ impl Backend for Showcase {
                 json!({"count": 0})
             }
             "counter.bump" => json!({"counter": memory(|m| { m.counter += 1; m.counter })}),
+            // An inbound HTTP request, when the manifest declares a `[[route]]`: answered with
+            // what the backend was told of it, so a test sees the method, the path and the caller.
+            route if route.starts_with("route:") => {
+                let caller: Value = serde_json::from_str(&caller).unwrap_or(Value::Null);
+                json!({
+                    "status": 200,
+                    "headers": [["content-type", "application/json"]],
+                    "body": json!({
+                        "route": &route["route:".len()..],
+                        "method": params["method"],
+                        "path": params["path"],
+                        "query": params["query"],
+                        "body_bytes": params["body_b64"].as_str().map_or(0, str::len),
+                        "caller": caller["subject"],
+                    }).to_string(),
+                })
+            }
             "state" => state(),
             "timer.start" => {
                 let ms = params["ms"].as_u64().unwrap_or(500);

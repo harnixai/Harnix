@@ -52,6 +52,12 @@
 //! [[topic]]                     # <id>.<name>, published by the backend (`backend-ext` only)
 //! name = "notes"
 //!
+//! [[route]]                     # an inbound HTTP request, answered by the backend as
+//! name = "github"               #   `route:<name>` (`backend-ext` only); anyone who can reach this
+//! path = "/hooks/github"        #   process may send it, so the installer is told: served at
+//! methods = ["POST"]            #   /ext/<id>/route<path>, anonymous, only these methods
+//! max_body_kb = 64              #   (default POST, 64): a larger body is refused unread
+//!
 //! [[space]]                     # a backend space: where its sessions land
 //! id = "acme.showcase"          # the package's id, or `<id>.<name>`
 //! scene = "harnix"              # optional: the scene a new session starts in
@@ -146,6 +152,7 @@ const SECTIONS: &[&str] = &[
     "surface",
     "backend",
     "events",
+    "route",
 ];
 
 /// The capabilities there are.
@@ -175,6 +182,49 @@ pub struct Manifest {
     pub backend: Backend,
     /// `[events]`: which tool calls its `events` export is offered.
     pub events: Events,
+    /// `[[route]]`: the inbound HTTP its backend answers.
+    pub routes: Vec<Route>,
+}
+
+/// The methods a `[[route]]` may take.
+pub const ROUTE_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/// The most routes a package may declare.
+pub const MAX_ROUTES: usize = 16;
+
+/// The largest body a `[[route]]` may ask to be given, in KiB.
+pub const MAX_ROUTE_BODY_KB: u32 = 1024;
+
+/// One `[[route]]`: an inbound HTTP request the backend answers as `route:<name>`
+/// (`harnix:ext@3.2.0`). The request carries no Harnix credential, so the backend is told its
+/// subject is anonymous; what it may do about it is up to the backend, which is why the installer
+/// is shown the route.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    pub name: String,
+    /// Where it is served, under `/ext/<id>/route`: `/` and segments of letters, digits and
+    /// `-_.~`.
+    pub path: String,
+    /// The methods it answers; a request by another is refused before the backend hears of it.
+    #[serde(default = "default_route_methods")]
+    pub methods: Vec<String>,
+    /// The largest body it takes: a request that says it is larger, or turns out to be, is refused.
+    #[serde(default = "default_route_body_kb")]
+    pub max_body_kb: u32,
+}
+
+fn default_route_methods() -> Vec<String> {
+    vec!["POST".to_string()]
+}
+
+fn default_route_body_kb() -> u32 {
+    64
+}
+
+/// The method name the backend's `handle` is called with for the route `name`.
+pub fn route_method(name: &str) -> String {
+    format!("route:{name}")
 }
 
 /// What `[events] tools` may say: the calls of the package's own tools only, or every tool

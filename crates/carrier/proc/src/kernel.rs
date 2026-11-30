@@ -138,6 +138,7 @@ pub(crate) fn descriptor(
     manifest: &Manifest,
     r: &Registration,
     registry: &Arc<Registry>,
+    inbound: Option<harnix_carrier_shared::Inbound>,
     engine: Option<&str>,
 ) -> Result<ExtensionDescriptor, RpcError> {
     let forward = |package: &str, name: &str| -> Arc<dyn MethodHandler> {
@@ -149,7 +150,7 @@ pub(crate) fn descriptor(
         r,
         PackageCarrier::Process,
         forward,
-        UiFiles::new(registry.clone()),
+        harnix_carrier_shared::descriptor::Routes { ui: UiFiles::new(registry.clone()), inbound },
         engine,
     )
 }

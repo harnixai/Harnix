@@ -627,6 +627,9 @@ pub struct Method {
     pub package: String,
     pub name: String,
     pub schema: Option<jsonschema::Validator>,
+    /// An inbound HTTP request (`route:<name>`): whoever the carrier says called, the backend is
+    /// told the caller is anonymous — the request carried no Harnix credential.
+    pub anonymous: bool,
 }
 
 /// What the backend's `handle` is told of who called: `{"subject": "device:d1", "kind", "id"}`.
@@ -636,6 +639,11 @@ fn caller_json(caller: &Subject) -> Value {
         obj.insert("subject".into(), json!(caller.label()));
     }
     caller_value
+}
+
+/// What the backend's `handle` is told of a caller that carried no credential.
+fn anonymous_json() -> Value {
+    json!({"kind": "anonymous", "subject": "anonymous"})
 }
 
 pub(crate) fn failure_of(failure: &CallFailure) -> Failure {
@@ -682,7 +690,8 @@ impl Method {
         let Some(vm) = vm else {
             return Err(unavailable(&self.package, &self.full(), "the package is not running", "stopped"));
         };
-        match vm.handle_as(Some(serving), &self.name, &params, &caller_json(caller)).await {
+        let caller = if self.anonymous { anonymous_json() } else { caller_json(caller) };
+        match vm.handle_as(Some(serving), &self.name, &params, &caller).await {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(e)) => {
                 let mut error = RpcError::new(e.code, e.message);

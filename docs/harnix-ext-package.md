@@ -255,10 +255,27 @@ idle_secs = 600                  # 60–86400，缺省 600
 ```
 
 ```toml
-[events]                         # 只在有组件时；它的 events 导出（§4）看到哪些工具调用，`on = [...]` 要哪些轮次事件
+[events]                         # 只在有组件时；它的 events 导出（§4）看到哪些工具调用，`on = [...]` 要哪些事件
 tools = "own"                    # own（缺省）：只有它自己的工具；all：每个会话的每一次工具调用，连同输入
 ```
 
+```toml
+[[route]]                        # 入站 HTTP（`3.2.0` 起），只有 backend-ext；一个路由一张表
+name = "github"                  # 小写字母、数字、`-`，包内唯一；后端用方法名 `route:github` 收到它
+path = "/hooks/github"           # 以 `/` 开头；每段是字母、数字或 `-_.~`；服务在 /ext/<id>/route/hooks/github
+methods = ["POST"]               # 缺省 POST；GET、POST、PUT、PATCH、DELETE 里选
+max_body_kb = 64                 # 1–1024，缺省 64：更大的请求体不读就拒
+```
+
+- **`[[route]]`（入站 HTTP）是一项要进披露的能力**：披露里每个方法加地址一行（`route`）。能连到这个进程的任何人都能发这样的请求，**不需要 Harnix 的凭据**，所以：
+  产品在后端听说请求之前就判——路径不是清单里的（404）、方法不收（405）、请求体超过 `max_body_kb`（413，声明的长度先判、没声明的读到超限就拒），
+  每次拒绝都进审计（`route.unknown`、`route.method`、`route.size`）；放行的请求以方法 `route:<名>` 调后端的 `handle`，
+  `params-json` 是 `{method, path, query, headers, body_b64}`（`path` 是清单里写的那条；`Authorization`、`Cookie` 这类 Harnix 自己的凭据头不传给包），
+  `caller-json` 是 `{"kind": "anonymous", "subject": "anonymous"}`：后端不能当作认识来者；要认来者，请求里放它自己的签名或令牌（`host.secret` 取密钥）自己验。
+  后端答 `{status, headers?, body?}`（`body` 是文本）或 `{status, headers?, body_b64}`，至多 1 MiB；答不出来、答了不合格式的是 502。
+  答案按「没有任何权力的页面」送出：产品加 `Content-Security-Policy: default-src 'none'; sandbox`、`nosniff`、`no-store`，包设的 `Set-Cookie`、CORS、CSP 都丢掉——
+  包不能借这个地址以应用的身份在页面里跑脚本或设 cookie。路由由载体登记在包的描述符里（`/ext/<id>/route/`）；模式 3 的请求会把闲置的进程唤醒，和方法一样。
+  `route:<名>` 不是 `[[method]]` 能起的名字，所以只有这条路能走到它。
 - **`[[tool]]` 是工具的权威**：安装时给人看的、宿主登记的，都是它；组件的 `list-tools` 与它不一致（名字、说明、schema、标志）就拒绝启动，不是以组件为准。
   `harnix-pack build` 检查两边一致。只有有 `[[component]]` 才能写 `[[tool]]`。
 - `tools-ext`：给 Agent 工具、观察与否决事件，自己不留状态（kv 除外）。
@@ -804,6 +821,10 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | `… description` | string | 无 | |
 | `… params` | 表 | 无 | 一份 JSON Schema（写成 TOML） |
 | `[[topic]] name`、`description` | string | | 同方法名的规则；只有 backend-ext |
+| `[[route]] name` | string | 必填 | 小写字母、数字、`-`，唯一；至多 16 个路由；只有 backend-ext；进披露 |
+| `… path` | string | 必填 | 以 `/` 开头，段是字母、数字、`-_.~`，不含空段与 `..`；同一路径同一方法只能一个路由 |
+| `… methods` | [string] | `["POST"]` | `GET`、`POST`、`PUT`、`PATCH`、`DELETE`，至少一个 |
+| `… max_body_kb` | int | 64 | 1–1024 |
 | `[[space]] id` | string | 必填 | 包的 id 或 `<id>.<名字>`，唯一 |
 | `… scene`、`instance` | string | 无 | |
 | `[config]` | 表 | `{}` | 任意；profile 的 `[ext."<id>"]` 按顶层键覆盖 |

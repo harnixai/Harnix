@@ -327,8 +327,26 @@ impl Carrier for ProcCarrier {
         // With an agent package or a space, its process runs an engine of its own.
         let instance = (package.pkg_dir().join("agent").is_dir() || !manifest.spaces.is_empty()).then(|| format!("proc.{id}"));
         // The product's to register, from what was consented to, before the process says a word.
-        let descriptor = kernel::descriptor(&package, &manifest, &expected, &me.registry, instance.as_deref())?;
+        // Its `[[route]]`s: a request wakes its process like a method does; a refused one is put on
+        // the record through its handle, which exists once the descriptor is registered.
+        let slot: Arc<OnceLock<harnix_host_api::ExtensionHandle>> = Arc::new(OnceLock::new());
+        let audit: harnix_carrier_shared::Audit = {
+            let slot = slot.clone();
+            Arc::new(move |what, why| {
+                if let Some(handle) = slot.get() {
+                    handle.refused(what, why);
+                }
+            })
+        };
+        let inbound = harnix_carrier_shared::Inbound::new(
+            id.as_str(),
+            manifest.routes.clone(),
+            Arc::new(harnix_carrier_shared::ViaSource(Arc::new(tools::ProcControl::new(me.registry.clone())))),
+            audit,
+        );
+        let descriptor = kernel::descriptor(&package, &manifest, &expected, &me.registry, Some(inbound), instance.as_deref())?;
         let handle = host.registrar().register(descriptor, package.capabilities().to_vec()).await?;
+        let _ = slot.set(handle.clone());
         handle.mark(Availability::Starting);
         let (commands, received) = tokio::sync::mpsc::unbounded_channel();
         let given_up = |e: RpcError| {

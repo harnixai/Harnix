@@ -102,6 +102,10 @@ impl Manifest {
             Some(v) => v.try_into().map_err(|e| field_error("events", e))?,
             None => Events::default(),
         };
+        let routes: Vec<Route> = match section("route") {
+            Some(v) => v.try_into().map_err(|e| field_error("[route]]", e))?,
+            None => Vec::new(),
+        };
         let manifest = Manifest {
             package,
             capabilities,
@@ -118,6 +122,7 @@ impl Manifest {
             surfaces,
             backend,
             events,
+            routes,
         };
         manifest.check()?;
         Ok(manifest)

@@ -36,6 +36,9 @@ pub fn access(package: &ExtId, method: &str, subjects: &[String]) -> Result<Acce
     Ok(access)
 }
 
+/// Where a package's inbound routes are served, under `/ext/<id>/`.
+pub const ROUTE_PREFIX: &str = "route";
+
 /// A package's tools as the descriptor lists them, from its manifest's `[[tool]]`.
 pub fn tool_specs(package: &str, tools: &[ToolDef]) -> Vec<ToolSpec> {
     tools
@@ -64,6 +67,13 @@ fn space_on(package: &str, space: &SpaceDecl, engine: Option<&str>) -> SpaceDecl
     on
 }
 
+/// What a package serves over HTTP under `/ext/<id>/`: its interface's files, and its declared
+/// `[[route]]`s when it has any.
+pub struct Routes<U> {
+    pub ui: U,
+    pub inbound: Option<crate::routes::Inbound>,
+}
+
 /// What was installed and consented to: the version, and the calls it may make.
 pub struct Consented<'a> {
     pub version: &'a str,
@@ -81,7 +91,7 @@ pub fn descriptor(
     r: &Registration,
     carrier: PackageCarrier,
     forward: impl Fn(&str, &str) -> Arc<dyn MethodHandler>,
-    ui: impl RouteHandler,
+    routes: Routes<impl RouteHandler>,
     engine: Option<&str>,
 ) -> Result<ExtensionDescriptor, RpcError> {
     let id = ExtId::package(&r.package).map_err(|e| refused(e.to_string()))?;
@@ -106,6 +116,11 @@ pub fn descriptor(
     for spec in tool_specs(&r.package, &r.tools) {
         d.tool(spec);
     }
-    d.route("ui", Access::device(), ui);
+    d.route("ui", Access::device(), routes.ui);
+    // Its `[[route]]`s, under `/ext/<id>/route/`: served to whoever sends a request, decided by
+    // the handler from what the manifest declared (`routes::Inbound`).
+    if let Some(inbound) = routes.inbound.filter(|_| !manifest.routes.is_empty()) {
+        d.route(ROUTE_PREFIX, Access::device(), inbound);
+    }
     Ok(d.build())
 }

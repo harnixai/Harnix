@@ -265,6 +265,7 @@ impl Host {
                     package: id.clone(),
                     name: m.name.clone(),
                     schema,
+                    anonymous: false,
                 },
             );
             decls.push(MethodDecl {
@@ -272,6 +273,12 @@ impl Host {
                 description: m.description.clone().unwrap_or_default(),
                 subjects: m.subject.names().iter().map(|s| s.to_string()).collect(),
             });
+        }
+        // Each `[[route]]` is answered as the method `route:<name>`, which is not a name a
+        // `[[method]]` can have, so nothing but the carrier's route handler reaches it.
+        for r in &manifest.routes {
+            let name = harnix_pkg::manifest::route_method(&r.name);
+            methods.insert(name.clone(), Method { package: id.clone(), name, schema: None, anonymous: true });
         }
         let spaces = manifest
             .spaces

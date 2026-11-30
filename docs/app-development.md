@@ -62,7 +62,7 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 | 进页面的界面模块 | C | 编进外壳的 UI 包 | `[[ui]]`（只 `trusted` 发布者） | `[[x-harnix-ui]]` | ext §22.6；包 §6.6 |
 | 自己的能力 | B | `Manifest::defines(CapabilitySpec)` | ✗ | ✗ | ext §5.2、§17.4 |
 | 自己的贡献点 | C | 后端 `r.ui().point(..)` + UI 包 `definePoint` | ✗ | ✗ | ext §22.3 |
-| HTTP 路由、入站 webhook | B | `r.route(..)`、`r.static_dir(..)` | 只有 `ui/` 的静态文件 | ✗ | ext §5.3 |
+| HTTP 路由、入站 webhook | B | `r.route(..)`、`r.static_dir(..)` | `[[route]]`：后端以 `route:<名>` 收到，来者匿名，产品先按清单判方法、路径、体积，进审计与披露；另有 `ui/` 的静态文件 | ✗ | ext §5.3；包 §3.3 |
 | 定时 | B | 调 `schedule.*`（要被授予 `schedule.manage`） | 只有非持久计时器（`set-timer`，进程重启即失） | ✗（模型用引擎的 `CronCreate`） | harnix-app §9 |
 | 流程包 | B | `Flow::builder().packs(..)`（内置的 xforge：feature `harnix/flow-bundles`）；项目自带 `<项目>/.harnix/flows/` | ✗ | `[x-harnix-flows] dir = ".."` | ext §23 |
 | 流程的程序、只读工具、检查、外部审批、进程、钩子的出网 | B | `FlowBuilder::programs`、`tools`、`gates`、`approvals`、`exec`、`hook_transport` | ✗ | 检查与程序步骤：`[x-harnix-flows.gates]`、`.steps` | ext §23；`crates/flow/docs/guide.zh-CN.md` |

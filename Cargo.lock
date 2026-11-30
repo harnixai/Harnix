@@ -1982,10 +1982,12 @@ name = "harnix-carrier-shared"
 version = "0.4.8-2026112501"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "harnix-ext",
  "harnix-pkg",
  "harnix-pkg-port",
  "http",
+ "http-body-util",
  "serde_json",
  "tokio",
  "tracing",

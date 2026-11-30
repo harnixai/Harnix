@@ -23,7 +23,7 @@ pub use limits::limits;
 pub use harnix_pkg::tool_name;
 pub use registry::{Listener, Loaded, OnProgress, Roster, DEFAULT_TIMEOUT};
 pub use provider::{ControlSource, PackageEvents, PackageTools};
-pub use routes::{Hosted, UiFiles, FRAME_CSP};
+pub use routes::{Audit, Hosted, Inbound, InboundHost, UiFiles, ViaSource, FRAME_CSP};
 pub use tools::{EventScope, MAX_NOTE, NAME as TOOLS_NAME};
 pub use turns::settled_turn;
 pub use ui_stamp::ui_stamp;

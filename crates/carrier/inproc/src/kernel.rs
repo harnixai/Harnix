@@ -32,7 +32,24 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use crate::registry::Registry;
-use harnix_carrier_shared::UiFiles;
+use harnix_carrier_shared::{Audit, Inbound, InboundHost, Loaded, UiFiles};
+
+/// What an inbound request is answered from: which packages run, and this process's one host.
+struct Direct {
+    registry: Arc<Registry>,
+    control: Weak<dyn Control>,
+}
+
+#[async_trait]
+impl InboundHost for Direct {
+    fn running(&self, id: &str) -> Option<Arc<Loaded>> {
+        self.registry.get(id)
+    }
+
+    async fn control(&self, _: &str) -> Option<Arc<dyn Control>> {
+        self.control.upgrade()
+    }
+}
 
 pub(crate) struct CarrierKernel {
     /// The component's context, from the first package it started.
@@ -187,17 +204,35 @@ impl Kernel for CarrierKernel {
         let forward = |package: &str, name: &str| -> Arc<dyn MethodHandler> {
             Arc::new(Forward { package: package.to_string(), name: name.to_string(), control: control.clone() })
         };
+        // Refused requests are put on the record through the package's handle, which exists once
+        // the descriptor is registered.
+        let slot: Arc<OnceLock<ExtensionHandle>> = Arc::new(OnceLock::new());
+        let audit: Audit = {
+            let slot = slot.clone();
+            Arc::new(move |what, why| {
+                if let Some(handle) = slot.get() {
+                    handle.refused(what, why);
+                }
+            })
+        };
+        let inbound = Inbound::new(
+            &r.package,
+            manifest.routes.clone(),
+            Arc::new(Direct { registry: self.registry.clone(), control: control.clone() }),
+            audit,
+        );
         let descriptor = harnix_carrier_shared::descriptor::descriptor(
             harnix_carrier_shared::descriptor::Consented { version: installed.version(), calls: installed.calls().iter().cloned().collect() },
             &manifest,
             &r,
             PackageCarrier::Wasm,
             forward,
-            UiFiles::new(self.registry.clone()),
+            harnix_carrier_shared::descriptor::Routes { ui: UiFiles::new(self.registry.clone()), inbound: Some(inbound) },
             None,
         )?;
         let host = self.cx()?.service::<HostServices>()?;
         let handle = host.registrar().register(descriptor, installed.capabilities().to_vec()).await?;
+        let _ = slot.set(handle.clone());
         handle.mark(Availability::Ready);
         write(&self.handles).insert(r.package.clone(), handle);
         // Read from the package's own directory: what a call of its own functions is held to.

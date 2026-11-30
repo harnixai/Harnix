@@ -278,6 +278,37 @@ async fn what_is_said_in_a_session_reaches_its_hook_only_when_its_manifest_asks_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_inbound_request_reaches_the_backend_as_its_route_and_from_nobody() {
+    let route = |edit: &str| {
+        let edit = edit.to_string();
+        move |m: String| format!("{m}\n{edit}")
+    };
+    let rig = Rig::new(|_| {});
+    rig.install(route("[[route]]\nname = \"echo\"\npath = \"/echo\"\n")).await;
+    let request = |method: &str, who: Subject| MethodCall {
+        package: ID.into(),
+        method: method.into(),
+        caller: who,
+        params: json!({"method": "POST", "path": "/echo", "query": "a=1", "body_b64": "aGk="}),
+    };
+    // Whoever the carrier says called, the backend is told the request has no subject.
+    for who in [Subject::Kernel, Subject::Device { id: "d1".into() }] {
+        let answer = rig.control.call_method(CallMeta::default(), request("route:echo", who)).await.unwrap();
+        assert_eq!(answer["status"], json!(200));
+        let seen: serde_json::Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
+        assert_eq!(seen, json!({"route": "echo", "method": "POST", "path": "/echo", "query": "a=1", "body_bytes": 4, "caller": "anonymous"}));
+    }
+    // A route that was not declared is no method: not found, the backend never asked.
+    let missing = rig.control.call_method(CallMeta::default(), request("route:other", Subject::Kernel)).await.unwrap_err();
+    assert_eq!(missing.code, codes::METHOD_NOT_FOUND);
+    // A package that declares none has none, whatever the name.
+    let plain = Rig::new(|_| {});
+    plain.install(|m| m).await;
+    let none = plain.control.call_method(CallMeta::default(), request("route:echo", Subject::Kernel)).await.unwrap_err();
+    assert_eq!(none.code, codes::METHOD_NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn its_secret_is_the_profiles_never_the_processs() {
     // This process has one by that name; the package is not given it.
     std::env::set_var("SHOWCASE_TOKEN", "the-process-own");

@@ -130,6 +130,46 @@ fn prompt_before_is_a_gate_on_its_own_spaces_that_needs_no_status_topic() {
     assert!(err.contains("one of turn.started, turn.settled, prompt.before, not `prompt.after`"), "{err}");
 }
 
+fn with_backend(extra: &str) -> Result<Manifest, Error> {
+    with(|m| format!("{}\n{extra}", m.replace("tools-ext@3.0.0", "backend-ext@3.0.0")))
+}
+
+#[test]
+fn an_inbound_route_names_its_methods_and_path_and_bounds_its_body() {
+    let m = with_backend("[[route]]\nname = \"github\"\npath = \"/hooks/github\"\n").unwrap();
+    let r = &m.routes[0];
+    assert_eq!((r.name.as_str(), r.path.as_str()), ("github", "/hooks/github"));
+    assert_eq!(r.methods, ["POST"], "a hook is a POST unless it says otherwise");
+    assert_eq!(r.max_body_kb, 64);
+    let m = with_backend("[[route]]\nname = \"feed\"\npath = \"/feed\"\nmethods = [\"GET\", \"POST\"]\nmax_body_kb = 8\n").unwrap();
+    assert_eq!((m.routes[0].methods.clone(), m.routes[0].max_body_kb), (vec!["GET".to_string(), "POST".to_string()], 8));
+    assert!(Manifest::parse(GOOD).unwrap().routes.is_empty(), "none unless written");
+    for (route, says) in [
+        ("name = \"A\"\npath = \"/a\"", "route name `A`"),
+        ("name = \"a\"\npath = \"a\"", "starts with `/`"),
+        ("name = \"a\"\npath = \"/a/../b\"", "path `/a/../b`"),
+        ("name = \"a\"\npath = \"/a b\"", "path `/a b`"),
+        ("name = \"a\"\npath = \"/a\"\nmethods = [\"TRACE\"]", "`TRACE`"),
+        ("name = \"a\"\npath = \"/a\"\nmethods = []", "at least one method"),
+        ("name = \"a\"\npath = \"/a\"\nmax_body_kb = 0", "`max_body_kb` is 1 to 1024"),
+        ("name = \"a\"\npath = \"/a\"\nmax_body_kb = 2048", "`max_body_kb` is 1 to 1024"),
+        ("name = \"a\"\npath = \"/a\"\nbody = 1", "unknown field `body`"),
+    ] {
+        let err = with_backend(&format!("[[route]]\n{route}\n")).unwrap_err();
+        assert!(err.contains(says), "{route}: {err}");
+    }
+    // Two routes may not answer one request, nor share a name.
+    let twice = "[[route]]\nname = \"a\"\npath = \"/a\"\n[[route]]\nname = \"b\"\npath = \"/a\"\n";
+    assert!(with_backend(twice).unwrap_err().contains("both answer"), "one request, two routes");
+    let same = "[[route]]\nname = \"a\"\npath = \"/a\"\n[[route]]\nname = \"a\"\npath = \"/b\"\n";
+    assert!(with_backend(same).unwrap_err().contains("route name `a`"));
+    let apart = "[[route]]\nname = \"a\"\npath = \"/a\"\nmethods = [\"GET\"]\n[[route]]\nname = \"b\"\npath = \"/a\"\n";
+    assert!(with_backend(apart).is_ok(), "the same path by other methods is two routes");
+    // Answered by the backend: a tools-only component has nobody to answer.
+    let err = with(|m| format!("{m}\n[[route]]\nname = \"a\"\npath = \"/a\"\n")).unwrap_err();
+    assert!(err.contains("`[[route]]` is a backend's"), "{err}");
+}
+
 #[test]
 fn local_hosts_are_told_apart() {
     for host in ["127.0.0.1", "127.8.9.1", "localhost", "LOCALHOST.", "api.localhost", "printer.local", "10.0.0.2", "192.168.1.20", "172.16.0.1", "169.254.1.1", "0.0.0.0"] {

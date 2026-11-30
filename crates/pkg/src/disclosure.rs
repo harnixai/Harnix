@@ -33,7 +33,7 @@ fn line(capability: &str, value: impl Into<Value>) -> Value {
 /// services on this machine" is what that line means, and it reads nothing like "it can reach
 /// api.example.com". `env` names secrets the profile gives it (`[ext.packages.secrets."<id>"]`), never
 /// the process's environment. `events` is there when it is offered every tool call, not only its
-/// own tools'; `prompt` when it is offered what is said in its own spaces' sessions (`prompt.before`); `frames` when it has pages of its own, which run isolated: no network, and a page
+/// own tools'; `prompt` when it is offered what is said in its own spaces' sessions (`prompt.before`); `route` for each inbound request it answers, by method and address; `frames` when it has pages of its own, which run isolated: no network, and a page
 /// that navigates itself is kept to this origin (the shell's `frame-src 'self'`) and taken down.
 pub fn lines(manifest: &Manifest, agent: Option<&AgentPackage>) -> Vec<Value> {
     let caps = &manifest.capabilities;
@@ -55,6 +55,12 @@ pub fn lines(manifest: &Manifest, agent: Option<&AgentPackage>) -> Vec<Value> {
     if manifest.component.is_some() && manifest.events.wants_prompt() {
         out.push(line("prompt", "own"));
     }
+    // Anyone who can reach this process may send a request to a route: each is a line of its own,
+    // by the address it is served at.
+    out.extend(manifest.routes.iter().flat_map(|r| {
+        let at = format!("/ext/{}/route{}", manifest.package.id, r.path);
+        r.methods.iter().map(move |m| line("route", format!("{m} {at}")))
+    }));
     // The interface modules run in the page, with its rights: each is a line of its own.
     out.extend(
         manifest
@@ -334,6 +340,19 @@ publisher = "acme"
         let gate = tools("\n[events]\non = [\"prompt.before\"]\n");
         assert_eq!(lines(&gate, None), [json!({"capability": "prompt", "value": "own"})]);
         assert_eq!(added((&own, None), (&gate, None)), [json!({"capability": "prompt", "value": "own"})]);
+        let hooked = Manifest::parse(
+            "[extension]\nid = \"acme.notes\"\nversion = \"1.0.0\"\nharnix_api = 3\npublisher = \"acme\"\n\n\
+             [[component]]\nname = \"b\"\nworld = \"harnix:ext/backend-ext@3.0.0\"\n\n\
+             [[route]]\nname = \"gh\"\npath = \"/hooks/gh\"\nmethods = [\"POST\", \"GET\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lines(&hooked, None),
+            [
+                json!({"capability": "route", "value": "POST /ext/acme.notes/route/hooks/gh"}),
+                json!({"capability": "route", "value": "GET /ext/acme.notes/route/hooks/gh"}),
+            ]
+        );
     }
 
     fn agent_with(toml: &str) -> AgentPackage {

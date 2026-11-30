@@ -161,6 +161,7 @@ impl Manifest {
                 WORLDS[1]
             ));
         }
+        self.check_routes(backend)?;
         let mut names = std::collections::BTreeSet::new();
         for m in &self.methods {
             if !valid_dotted(&m.name) || !names.insert(format!("method {}", m.name)) {
@@ -222,3 +223,69 @@ impl Manifest {
         self.inline.check(self)
     }
 }
+
+impl Manifest {
+    /// `[[route]]`: a backend's, each with a name, a path that reads as one, methods from the
+    /// short list, a bounded body — and no two that would answer the same request.
+    fn check_routes(&self, backend: bool) -> Result<(), Error> {
+        if self.routes.is_empty() {
+            return Ok(());
+        }
+        if !backend {
+            return Err(format!(
+                "{MANIFEST}: `[[route]]` is a backend's: the component's world is `{}`",
+                WORLDS[1]
+            ));
+        }
+        if self.routes.len() > MAX_ROUTES {
+            return Err(format!("{MANIFEST}: a package has at most {MAX_ROUTES} routes"));
+        }
+        let mut names = std::collections::BTreeSet::new();
+        let mut taken: Vec<(&str, &str)> = Vec::new();
+        for r in &self.routes {
+            if !valid_name(&r.name) || !names.insert(r.name.as_str()) {
+                return Err(format!(
+                    "{MANIFEST}: the route name `{}` is a unique name of lowercase letters, digits and `-`",
+                    r.name
+                ));
+            }
+            if !r.path.starts_with('/') {
+                return Err(format!("{MANIFEST}: the route `{}`'s path `{}` starts with `/`", r.name, r.path));
+            }
+            let segments_ok = r.path.len() <= 200
+                && r.path[1..].split('/').all(|s| {
+                    !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.~".contains(c))
+                });
+            if !segments_ok {
+                return Err(format!(
+                    "{MANIFEST}: the route `{}`'s path `{}` is segments of letters, digits and `-_.~`, none empty or `..`",
+                    r.name, r.path
+                ));
+            }
+            if r.methods.is_empty() {
+                return Err(format!("{MANIFEST}: the route `{}` answers at least one method", r.name));
+            }
+            if let Some(m) = r.methods.iter().find(|m| !ROUTE_METHODS.contains(&m.as_str())) {
+                return Err(format!(
+                    "{MANIFEST}: the route `{}` names the method `{m}`, one of {}",
+                    r.name,
+                    ROUTE_METHODS.join(", ")
+                ));
+            }
+            if !(1..=MAX_ROUTE_BODY_KB).contains(&r.max_body_kb) {
+                return Err(format!("{MANIFEST}: the route `{}`'s `max_body_kb` is 1 to {MAX_ROUTE_BODY_KB}", r.name));
+            }
+            for m in &r.methods {
+                if taken.contains(&(r.path.as_str(), m.as_str())) {
+                    return Err(format!(
+                        "{MANIFEST}: two routes both answer {m} {}: one request is one route's",
+                        r.path
+                    ));
+                }
+                taken.push((r.path.as_str(), m.as_str()));
+            }
+        }
+        Ok(())
+    }
+}
+
