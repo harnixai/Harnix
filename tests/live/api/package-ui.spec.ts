@@ -72,7 +72,8 @@ test.describe("runtime modules on", () => {
       const hello = await fresh.call("harnix.hello");
       expect(hello.contrib_api_version).toBe(CONTRIB_API_VERSION);
       expect(hello.shell.runtime_modules).toBe(true);
-      expect((await fresh.call("harnix.ui")).contributions).toEqual([{ plugin: "demo-rows-v2", point: "tool.row", api_version: CONTRIB_API_VERSION, module: "/ext/plugins/ui/demo-rows-v2/rows.js" }]);
+      // The owner is namespaced: a plugin named like a native extension must not withdraw its entries.
+      expect((await fresh.call("harnix.ui")).contributions).toEqual([{ plugin: "plugin:demo-rows-v2", point: "tool.row", api_version: CONTRIB_API_VERSION, module: "/ext/plugins/ui/demo-rows-v2/rows.js" }]);
     } finally {
       fresh.close();
     }
@@ -125,7 +126,7 @@ test.describe("a package's lifecycle", () => {
   }
 
   test("disabled, its interface module is neither offered nor served; enabled, both again; uninstalled, gone", TAGS, async () => {
-    expect(await offered()).toMatchObject({ contributions: [{ plugin: "demo-rows-v2" }], served: 200 });
+    expect(await offered()).toMatchObject({ contributions: [{ plugin: "plugin:demo-rows-v2" }], served: 200 });
 
     await api.call("plugins.disable", { name: "demo-rows-v2" });
     const disabled = await offered();
@@ -135,7 +136,7 @@ test.describe("a package's lifecycle", () => {
     expect(listed, "a disabled package is still installed").toBeTruthy();
 
     await api.call("plugins.enable", { name: "demo-rows-v2" });
-    expect(await offered()).toMatchObject({ contributions: [{ plugin: "demo-rows-v2" }], served: 200 });
+    expect(await offered()).toMatchObject({ contributions: [{ plugin: "plugin:demo-rows-v2" }], served: 200 });
 
     await api.call("plugins.uninstall", { name: "demo-rows-v2" });
     const gone = await offered();

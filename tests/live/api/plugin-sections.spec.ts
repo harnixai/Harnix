@@ -78,7 +78,8 @@ test("[[x-harnix-ui]] is the plugins extension's: its module is offered, and the
   expect(mine.ui.map((e: any) => [e.point, e.module, e.api_version])).toEqual([["tool.row", "rows.js", CONTRIB_API_VERSION]]);
   expect(mine.inert).toEqual([]);
   expect(JSON.stringify(mine)).not.toContain("x-acme");
-  expect((await api.call("harnix.ui")).contributions).toContainEqual(expect.objectContaining({ plugin: PLUGIN, point: "tool.row" }));
+  // Owned as `plugin:<name>`, apart from a native extension of the same name.
+  expect((await api.call("harnix.ui")).contributions).toContainEqual(expect.objectContaining({ plugin: `plugin:${PLUGIN}`, point: "tool.row" }));
 });
 
 test("[x-harnix-flows] is the flow extension's: the pack's flow is offered as the plugin's, read-only", FLOWS, async () => {
