@@ -62,8 +62,6 @@ pub(super) fn set_up(mut params: Value, setup: &SessionSetup) -> Value {
     params
 }
 
-/// `harnix.session.respond`'s answer as the engine takes it: a question's `decline` gives a
-/// reason (the model reads "has not answered: <reason>"), an MCP server's gives none.
 /// `session.resume`'s params for a session as `from` describes it.
 pub(super) fn resume_params(session: &str, from: &SessionInfo) -> Value {
     let mut params = json!({"session_id": session, "options": {"attended": true}});
@@ -141,6 +139,8 @@ pub(super) fn set_model_params(session: &str, choice: &ModelChoice) -> Value {
     params
 }
 
+/// `harnix.session.respond`'s answer as the engine takes it: a question's `decline` gives a
+/// reason (the model reads "has not answered: <reason>"), an MCP server's gives none.
 pub(super) fn respond_params(mut params: Value) -> Value {
     let kind = params.get("prompt_type").and_then(Value::as_str).map(str::to_string);
     if let Some(Value::Object(answer)) = params.get_mut("answer") {
