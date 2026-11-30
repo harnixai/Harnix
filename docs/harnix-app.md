@@ -626,6 +626,7 @@ Harnix app 的项目在项目根 `projects_dir`（`--data-dir`，缺省 `$HARNIX
 provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）；状态目录被 `HARNIX_STATE_DIR` 挪走时（测试、第二份副本）
 一律用那份文件，不读写这个人自己的钥匙串。钥匙串经 `/usr/bin/security` 读写，每次至多等 30 s：没有登录钥匙串时它会一直等，
 过时 Harnix 停掉它，报「`security` gave no answer in 30 s — is there a login keychain, and is it unlocked?」，存不上、读不到就照这个错答。页面只知道存没存（`key_saved`）与引擎有没有拿到（`credential_present`），从不读回密钥。
+`settings.setProvider` 改了 `base_url` 的主机、又没给新 key 时，已存的 key 会随下一次调用发往新端点，所以要带 `keep_key: true` 才接受，否则答错、要人重输 key。
 
 ### 7.3 `harnix.hello` 里的 `shell`
 
@@ -654,7 +655,7 @@ provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）�
 字体列表进样式声明，含 `;{}<>\` 的值不接受。
 
 **设置文件**：「引擎」「隐私」「高级」节列出各层 `settings.json` 的路径并带「复制路径」。没有新增在系统里定位文件的特权接口，
-由人用自己的编辑器或文件管理器打开。
+由人用自己的编辑器或文件管理器打开。设置的方法（`settings.describe`、`set`、`write`、`mcp.*`）收的 `project_root` 只接受 harnix-app 认定的项目（登记过的工作区，或某个会话跑在里面的目录，同 §3.1 的信任），别的目录一律 `REFUSED`。
 
 **隐私**：遥测是引擎对自己做了什么的记录，每个会话一个 JSONL，有项目的会话写在项目的 `.agix/state/telemetry/` 下（随 `state/` 不进仓库），没有项目的写在引擎数据目录的 `state/telemetry/` 下，不含提示词、消息文本和工具的输入输出
 （`agix/docs/telemetry.md`）。字段 `telemetry.enabled` 与 `telemetry.otlp_endpoint`（OTLP 端点，只有带 `otel` feature 编译的应用才用，`harnix.hello` 的 `engine.features` 列出它；没有时设置页把该字段画成禁用并写明原因）只写全局层，项目没有发言权。
