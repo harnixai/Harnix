@@ -13,7 +13,21 @@
 }
 
 /* ── Button: .hx-btn (styles.css) holds the looks; here its size and states ── */
-.hx-btn.hx-btn-sm { font-size: 12px; padding: 2px 8px; border-radius: 6px; }
+/* The primitive is the shell's capsule (`.btn`: h36 / pill / 0 14, and h28 / 0 10 / 12px for dense rows);
+   `.hxp-btn` is on the primitive only, so it outranks `.hx-chat .hx-btn`'s square corners. */
+.hx-btn.hxp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  font-size: 14px;
+  line-height: 22px;
+}
+.hx-btn.hxp-btn.hx-btn-sm { min-height: 28px; padding: 0 10px; font-size: 12px; line-height: 18px; }
 .hx-btn.hx-btn-danger:hover:not(:disabled) { background: var(--hx-danger-soft); }
 .hx-btn.hx-btn-ghost:hover:not(:disabled) { color: var(--hx-fg); }
 .hx-btn:focus-visible,

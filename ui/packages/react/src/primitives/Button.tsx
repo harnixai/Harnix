@@ -17,5 +17,5 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export function Button({ variant = "secondary", size = "md", type = "button", className, ...rest }: ButtonProps) {
-  return <button {...rest} type={type} className={cx("hx-btn", variant !== "secondary" && `hx-btn-${variant}`, size === "sm" && "hx-btn-sm", className)} />;
+  return <button {...rest} type={type} className={cx("hx-btn", "hxp-btn", variant !== "secondary" && `hx-btn-${variant}`, size === "sm" && "hx-btn-sm", className)} />;
 }
