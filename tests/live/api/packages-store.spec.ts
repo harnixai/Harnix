@@ -227,6 +227,11 @@ test.describe("the store, trusted", () => {
       "links",
       "frames",
       "agent",
+      // What the agent part can do is disclosed item by item, after the part itself.
+      "agent_agent",
+      "agent_command",
+      "agent_function",
+      "agent_prompt",
     ]);
     // Disclosed, and nothing done.
     expect((await api.call("packages.list")).packages).toEqual([]);

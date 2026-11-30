@@ -79,15 +79,31 @@ export function mockStore(): MockStore {
     "0.2.0": new Map([...unsigned].map(([n, b]) => [n, n === "harnix-ext.toml" ? Buffer.from(grown(b.toString())) : b])),
   };
   const packages: Record<string, string> = {};
-  for (const [version, entries] of Object.entries(versions)) {
-    const plain = join(staging, `${version}.hxext`);
+  const sign = (entries: Entries, name: string) => {
+    const plain = join(staging, `${name}.hxext`);
     writeZip(plain, entries);
-    const signed = join(staging, `${version}.signed.hxext`);
+    const signed = join(staging, `${name}.signed.hxext`);
     tool(["sign", plain, "--key", key("mock-publisher.key"), "-o", signed]);
+    return signed;
+  };
+  for (const [version, entries] of Object.entries(versions)) {
+    // A store countersigns only compiled components it adds itself: the publisher signs the
+    // portable files, and the mock store adds the .cwasm as its own.
+    const compiled = [...entries.keys()].filter((n) => n.endsWith(".cwasm"));
+    const artifacts = join(staging, `${version}-compiled`);
+    mkdirSync(artifacts, { recursive: true });
+    const added = compiled.flatMap((n) => {
+      const at = join(artifacts, n.slice(n.lastIndexOf("/") + 1));
+      writeFileSync(at, entries.get(n)!);
+      return ["--artifact", at];
+    });
+    const portable = sign(new Map([...entries].filter(([n]) => !compiled.includes(n))), `${version}.portable`);
     const listed = join(dir, "packages", `${SHOWCASE_ID}-${version}.hxext`);
-    tool(["countersign", signed, "--key", key("mock-store.key"), "-o", listed]);
+    tool(["countersign", portable, "--key", key("mock-store.key"), ...added, "-o", listed]);
     packages[version] = listed;
   }
+  // As a trusted publisher ships it: its own compiled component signed with the rest.
+  const publisherOnly = sign(unsigned, "0.1.0");
   tool(["index", dir, "--name", "Mock store", "--key", key("mock-store.key")]);
   const indexPath = join(dir, "index.json");
   const index = JSON.parse(readFileSync(indexPath, "utf8"));
@@ -95,7 +111,7 @@ export function mockStore(): MockStore {
     dir,
     url: pathToFileURL(indexPath).href,
     packages,
-    publisherOnly: join(staging, "0.1.0.signed.hxext"),
+    publisherOnly,
     index,
     write(next: any, options: { sign?: boolean; expires?: string } = {}) {
       const { signature: _, ...unsigned } = next;
