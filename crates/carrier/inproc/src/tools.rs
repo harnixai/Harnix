@@ -16,6 +16,7 @@ use std::sync::Arc;
 use harnix_carrier_shared::{ControlSource, PackageTools, Roster};
 use harnix_pkg_port::Control;
 
+use crate::kernel::CarrierKernel;
 use crate::registry::Registry;
 
 pub use harnix_carrier_shared::tools::{MAX_NOTE, NAME};
@@ -26,11 +27,12 @@ pub type WasmTools = PackageTools<InProcess>;
 /// This process's one host, for every package.
 pub struct InProcess {
     registry: Arc<Registry>,
+    kernel: Arc<CarrierKernel>,
 }
 
 impl InProcess {
-    pub fn new(registry: Arc<Registry>) -> Self {
-        Self { registry }
+    pub(crate) fn new(registry: Arc<Registry>, kernel: Arc<CarrierKernel>) -> Self {
+        Self { registry, kernel }
     }
 }
 
@@ -50,5 +52,17 @@ impl ControlSource for InProcess {
 
     fn gives_project(&self) -> bool {
         true
+    }
+
+    /// Opening the session claiming the space: the engine answers a session of another space
+    /// with `SPACE_MISMATCH`.
+    async fn in_spaces(&self, spaces: &[(String, String)], session: &str) -> bool {
+        let Ok(cx) = self.kernel.cx() else { return false };
+        for (space, instance) in spaces {
+            if cx.sessions().in_space(space).open(instance, session).await.is_ok() {
+                return true;
+            }
+        }
+        false
     }
 }

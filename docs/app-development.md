@@ -26,7 +26,7 @@ Harnix 本身是**框架 + 第一方扩展**：Harnix app（首页、会话 spac
 | 部分 | 模式 1：纯 Rust | 模式 2：同进程（缺省） | 模式 3：每个扩展一个进程 |
 |---|---|---|---|
 | **A Agent** | 原生扩展的 Rust 一层：`SceneLayer`、`Tool`/`ToolProvider`、`ToolHook`、`PromptGate`（要读宿主状态时用），在产品的引擎里；`EngineContribution::agent_package` 带一个 Agix 插件（宿主自带插件），也在产品的引擎里 | 同模式 1；扩展包的 `agent/` 装进 `install_into` 列出的产品实例，与产品的其它会话共用那个实例的 Agix，现在作用于该实例的每个会话（按 space 收窄等 harnixai/Agix#100） | 原生扩展同模式 1；扩展包的 `agent/` 装进**它自己进程里的 Agix**，只看得到自己 space 的会话；产品的 Rust 一层（`PromptGate`、工具钩子、场景层）不进它的引擎 |
-| **B 后端** | 原生 `Extension` + `Registrar`，在产品进程里；没有扩展包，没有载体 | 同模式 1，再加 WASM 组件（WIT `harnix:ext@3.1.0`）：载体 `harnix-carrier-inproc`，每个包一台虚拟机，在产品进程里 | 同模式 1，再加同一个 WASM 组件：载体 `harnix-carrier-proc`（产品侧）+ `harnix-pkg-proc`（扩展进程的入口），在沙箱里的 `ext-proc`；产品只路由 |
+| **B 后端** | 原生 `Extension` + `Registrar`，在产品进程里；没有扩展包，没有载体 | 同模式 1，再加 WASM 组件（WIT `harnix:ext@3.2.0`）：载体 `harnix-carrier-inproc`，每个包一台虚拟机，在产品进程里 | 同模式 1，再加同一个 WASM 组件：载体 `harnix-carrier-proc`（产品侧）+ `harnix-pkg-proc`（扩展进程的入口），在沙箱里的 `ext-proc`；产品只路由 |
 | **C 前端** | 编进外壳的 UI 包 | 同模式 1，再加扩展包的 iframe 面与声明式行内点；受信发布者另可带进页面的 ES 模块 | 同模式 2，前端完全一样；它的会话内容外壳按不受信内容画 |
 | 谁能写 | 产品方 | 同模式 1，加扩展包作者（第三方也可以） | 同模式 2，同一个包 |
 
@@ -43,7 +43,7 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 | 模型能调的工具 | A / B | `Tool`、`ToolProvider`：`r.engine().provider(..)`；每台进程内实例都要：`r.engine_everywhere()` | `[[tool]]` + 组件的 `tools`（有状态、要 `net`、`secret` 的放这里） | `[[mcp]]`（外部进程）；`[[command]]` 经 `RunExt` | ext §6.1、§6.4；包 §3.3 |
 | 改模型看到的提示词、场景 | A | `SceneLayer`：`r.engine().scene(..)`（块的来源由宿主记成 `harnix:<id>`） | `agent/` 里的 Agix 插件 | `[scene]`、`[[script]]` 的 `prompt.block` | ext §6.1、§6.3 |
 | skill、agent 类型 | A | 随二进制带一个 Agix 插件：`r.engine().agent_package(AgentPackage::new(..))`（只到 `main`；space 自己的实例在 `InstanceTemplate::contribute` 里给）；例：`examples/hello-app/agent/`（起步模板在 `templates/app`） | `agent/` 的 `skills/`（按 space 给）、`[[agent]]` | `skills/`、`[[agent]]` | ext §6.3；包 §5 |
-| 拦人说的话 | A | `PromptGate`：`r.engine().prompt_gate(..)` | ✗ | ✗（设置层的 `UserPromptSubmit` hook 是引擎的） | ext §6.1 |
+| 拦人说的话 | A | `PromptGate`：`r.engine().prompt_gate(..)` | `[events] on = ["prompt.before"]`：只观察与否决（不改写），只限包自己 space 的会话；模式 2（`main` 实例的会话）；模式 3 的会话在包自己的引擎里，没有这道门 | ✗（设置层的 `UserPromptSubmit` hook 是引擎的） | ext §6.1 |
 | 工具调用前拦、加话 | A / B | `ToolHook`（`ToolProvider::hooks()`），要读宿主状态时用 | `[events]` 的 `tool.before` | `[[script]]` 的 `tool.around`、`tool.result` | ext §6.5 |
 | 人或模型用的 `/命令` | A | 同 Agix 插件（经 `agent_package`）；例：hello-app 的 `greet`（`examples/hello-app/agent/`） | 同 Agix 插件（`agent/`） | `[[command]]`（工具 `RunExt`，输入框的 `/名字`） | ext §6.3、§6.4 |
 | 宿主按名字调的一段 Agent 侧逻辑 | A，B 调它 | 写进带的插件；调：`engine.plugin.call`（能力 `engine.functions`） | 写进 `agent/`；后端调：`call-function`（只能调自己 A 部分的） | `[[function]]`（不进模型的工具表；Agix 插件调不到 Harnix） | ext §6.3；包 §4 |
@@ -184,7 +184,7 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 - **开发工具：开发用的 profile 写 `[dev] devtools = true`。** 产品把 `devtools` 扩展链进来（feature `devtools`，
   `App::builder()….devtools(harnix::first_party::devtools())`，`harnix` 自己就这样），它只在 profile 写了这一行时才登记：
   不写（发布用的 profile 都不写）就完全没有它，没有方法、没有 space、路由表里没有它的行，界面包 `@harnix/devtools` 也就不激活。
-  `dev profile` 打印 `[dev]` 这一节。它授予 `engine.inspect`、`engine.functions`、`sessions.observe`、`recordings.rerun`，space `devtools` 跨 space
+  `harnix --dev` 等价于 profile 里 `[dev] devtools = true` 加 `[ext.packages] dev = true`（开发工具登记、扩展包的开发者模式开），启动时打印一行提示；profile 里 `[ext.packages]` 的其它键不动。`dev profile` 打印 `[dev]` 这一节。它授予 `engine.inspect`、`engine.functions`、`sessions.observe`、`recordings.rerun`，space `devtools` 跨 space
   （`cross_space`），在左栏底部，左栏下面是四个面与所有 space 的会话：
   - **原始帧**：选中会话的帧，和中枢发给客户端的一模一样（`devtools.frames`：第一次读时开一个 tap，留最近 2000 帧，带游标 `after`
     接着读，按 `turn_id` 筛；同时至多看 8 个会话，`devtools.unwatch` 放开）；
@@ -346,7 +346,7 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 | 扩展进程的入口 | `harnix-pkg-proc`（库） | `ext-proc` 子命令跑的那一份：宿主核心 + 虚拟机 + 线的客户端 + 它自己的 Agix；沙箱由产品在 exec 时套好 | | | ✔ |
 | 前端 | 外壳核心、第一方 UI 包、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`、行内点 | | ✔ | ✔ | ✔（完全一样） |
 
-feature 的链：库 `harnix` 的缺省不带载体，应用自己选；`harnix-cli` 缺省开 `wasm`、`proc`、`flow`、`schedule`、`devtools`（两个载体都链，不写 `carrier` 取 `wasm`）。`flow` 链进 `harnix-ext-flow` 与它的库 `harnix-flow`，`schedule` 链进 `harnix-ext-schedule`，`devtools` 链进 `harnix-ext-devtools`（只在 `[dev] devtools = true` 时登记）；`otel` 给引擎带上 OTLP 导出，谁都不缺省开。`wasm` 链进 `harnix-ext-packages` 与 `harnix-carrier-inproc`；
+feature 的链：库 `harnix` 的缺省不带载体，应用自己选；`harnix-cli` 缺省开 `wasm`、`proc`、`flow`、`schedule`、`devtools`、`otel`（两个载体都链，不写 `carrier` 取 `wasm`）。`flow` 链进 `harnix-ext-flow` 与它的库 `harnix-flow`，`schedule` 链进 `harnix-ext-schedule`，`devtools` 链进 `harnix-ext-devtools`（只在 `[dev] devtools = true` 时登记）；`otel` 给引擎带上 OTLP 导出：库 `harnix` 缺省不开，官方二进制 `harnix-cli` 缺省开（设了 `telemetry.otlp_endpoint` 才发）。`wasm` 链进 `harnix-ext-packages` 与 `harnix-carrier-inproc`；
 `proc` 链进 `harnix-ext-packages`、`harnix-carrier-proc` 与 `harnix-pkg-proc`，并登记子命令 `ext-proc`。两个都不开的构建里这些 crate 一个都不链，二进制里没有 wasmtime。
 
 - **编译器**：产品构建不带 Cranelift。`harnix-pkg` 的 `compile` 拉上 `harnix-pkg-vm/compile`，只给打包工具 `harnix-pack` 和测试用。

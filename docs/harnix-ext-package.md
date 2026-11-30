@@ -63,7 +63,7 @@ printf '[ext.packages]\ndev = true\n' > dev.toml
 
 | 部分 | 是什么 | 在哪跑 |
 |---|---|---|
-| 后端与工具 | 一个 WASM 组件（WIT `harnix:ext@3.1.0`）：常驻的后端（方法、主题、定时器、订阅），给 Agent 的工具，工具调用的观察与否决 | 模式 2：产品进程里的 wasmtime，每个包一台虚拟机；模式 3：它自己的进程（§4） |
+| 后端与工具 | 一个 WASM 组件（WIT `harnix:ext@3.2.0`）：常驻的后端（方法、主题、定时器、订阅），给 Agent 的工具，工具调用的观察与否决 | 模式 2：产品进程里的 wasmtime，每个包一台虚拟机；模式 3：它自己的进程（§4） |
 | Agent 能力 | `agent/`：一个 Agix 插件（skill、agent 类型、场景、QuickJS 脚本） | 模式 2：装进清单声明的产品实例；模式 3：装进它自己进程里的 Agix（§5） |
 | 界面 | `ui/`：iframe 里的页面，经桥借外壳的手；外壳照清单画的行内点；受信发布者另可以带进页面的模块 | 浏览器（§6） |
 | 清单 | `harnix-ext.toml`：它是什么、要什么能力、有哪些方法、主题与工具、界面放在哪 | 安装时读、给人看（§3） |
@@ -350,7 +350,7 @@ install_into = ["main"]        # agent/ 装进哪些实例：`main`，或安装�
 
 `install_into` 在安装时核对，**两种载体都是**，同一句拒绝；模式 2 里它决定 agent 包装在哪，模式 3 里装完就没有别的作用（它的工具到所有进程内实例，与这个字段无关）。
 
-## 4. 后端部分（B）：WIT `harnix:ext@3.1.0`
+## 4. 后端部分（B）：WIT `harnix:ext@3.2.0`
 
 组件对着 `crates/pkg-vm/wit/ext.wit` 写（`harnix-pack new` 拷一份到 `component/wit/ext.wit`）。两个 world，各有一个带 `events` 的版本：
 
@@ -464,7 +464,7 @@ export!(Ext);
 - **调用 Store 不 `init`。** 它们要的包状态，向后端 `host.call` 要；配置用 `host.config()` 读。
 - **工具的权限照常。** `tool-def.read-only` 只用于调度，宿主不因为组件说自己无害就放宽权限。
 
-**稳定性**：在一个 `harnix_api` 之内，函数与类型只增不改（新函数是这个包的次版本：`3.1.0` 加了 `call-function` 与 `turn.*` 事件，老组件照样链接；清单的 `world` 仍写 `@3.0.0`）；**已有记录的字段与变体的分支冻结**
+**稳定性**：在一个 `harnix_api` 之内，函数与类型只增不改（新函数是这个包的次版本：`3.1.0` 加了 `call-function` 与 `turn.*` 事件，`3.2.0` 加了 `prompt.before` 事件、入站 HTTP 的方法名 `route:<名>` 与能力 `schedule.own`，三者都没有新函数或新类型；老组件照样链接；清单的 `world` 仍写 `@3.0.0`）；**已有记录的字段与变体的分支冻结**
 （组件模型的类型在链接时按结构检查，记录加一个字段就是另一个类型，老组件全链接不上）。要长的形状一律是 JSON 字符串
 （`params-json`、`caller-json`、`config-json`、`payload-json`），那里只加字段、不认识的字段忽略。别的变化是新的 `harnix_api`。
 
@@ -762,7 +762,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | 名字 | 现在 | 在哪 | 什么时候升 |
 |---|---|---|---|
 | 扩展包接口 | `3` | 清单的 `[extension] harnix_api`；`harnix_pkg::HARNIX_API` | 破坏性的变化（改签名、删函数、新的必需导出、清单的改名）。宿主认 `[HARNIX_API_MIN, HARNIX_API]`，范围外拒装并说清范围 |
-| WIT 包 | `harnix:ext@3.1.0` | `crates/pkg-vm/wit/ext.wit` | 大版本等于 `harnix_api`；只增函数、事件时升次版本，老组件照样链接 |
+| WIT 包 | `harnix:ext@3.2.0` | `crates/pkg-vm/wit/ext.wit` | 大版本等于 `harnix_api`；只增函数、事件时升次版本，老组件照样链接 |
 | 桥 | `harnix-ui-bridge@3` | `@harnix/ext-sdk/protocol` 的 `PROTOCOL` | 协议有不兼容的变化 |
 | SDK | `0.1.0` | `@harnix/ext-sdk` 的 `SDK_VERSION`，`hello` 时带给外壳 | |
 | 贡献点 API | `5` | `[[ui]]` 的 `api_version`；`harnix_contract::CONTRIB_API_VERSION` | 进页面的模块的契约变了。宿主认 `[CONTRIB_API_MIN, CONTRIB_API_VERSION]` 里的 `api_version`（现在 3 到 5） |
@@ -796,7 +796,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | `… input_schema` | 表 | 必填 | JSON Schema，对象（写成 TOML） |
 | `… read_only`、`concurrency_safe` | bool | false | 只用于调度 |
 | `[events] tools` | string | `own` | `own` 或 `all`；只在有组件时；`all` 进披露 |
-| `[events] on` | string[] | `[]` | 要的轮次事件：`turn.started`、`turn.settled`；非空时 `calls` 必须列 `topic:harnix.sessions.status`；只在有组件、且组件导出了 `events` 时有用（§15） |
+| `[events] on` | string[] | `[]` | 要的事件：轮次事件 `turn.started`、`turn.settled`（有这两项之一时 `calls` 必须列 `topic:harnix.sessions.status`），以及 `prompt.before`（人说的话，下）；只在有组件、且组件导出了 `events` 时有用（§15） |
 | `[backend] resident` | string | `always` | `always` 或 `on-demand`；不是缺省值时只有 backend-ext 能写 |
 | `[backend] idle_secs` | int | 600 | 60–86400 |
 | `[[method]] name` | string | 必填 | 点分，字母、数字、`_`、`-`，至多 128，唯一；只有 backend-ext |
@@ -886,6 +886,15 @@ interface host {
 也照样报结束。没等到记录、会话状态里这一轮已经没了的（产品没授予 `packages` 这项能力、借给这个 space 的别处会话、记录在路上丢了），这时报，`outcome`
 为 `null`。一轮只报一次结束；同一会话下一轮顶替上一轮时先报 `turn.settled` 再报 `turn.started`。只有这五项过线：这一轮的步骤、工具、项目路径留在产品里。事件一个一个按序进 `on-event`（每次一个调用 Store），错误只记日志，不影响别的。
 这个订阅和后端自己对同一主题的 `subscribe` 互不影响：状态值只在后端自己订过时才进 `on-topic`。
+
+**人说的话**（`3.2.0` 起，清单 `[events] on = ["prompt.before"]` 里写了才有）：
+
+| `event` | 什么时候 | `payload-json` | 答 |
+|---|---|---|---|
+| `prompt.before` | 包**自己 space** 的一个会话收到一句话，模型看到它之前（开一轮的和并进正在跑的一轮的都算） | `{session_id, turn_id, content, delivery}`；`delivery` 是 `turn`（开一轮）或 `steer`（并进当前轮） | `proceed` 放行；`block(理由)` 拒绝这句话（开一轮的那句让这一轮在任何模型调用之前结束，并进的那句被略去、这一轮照常），人看到「refused by the package `<id>`: 理由」；`add-context` 不读。**只观察与否决，不改写。** 钩子陷阱、超时都当 `proceed`；包该答而起不来时这句话被拒，和工具钩子一样 |
+
+它是一项要进披露的能力（披露里一行 `prompt`）：它看得到人在自己 space 的会话里说的每一句话。产品在把话交给包之前先判这个会话是不是包自己 space 的（按引擎的 space 声明查），别的会话的话不出产品。
+这道门是产品给 `main` 实例的会话的一道 `PromptGate`，所以只有模式 2 有；模式 3 的包在自己的引擎里，没有它。
 
 以后加的事件名照样列在这里，所以组件对不认识的事件答 `proceed`。
 

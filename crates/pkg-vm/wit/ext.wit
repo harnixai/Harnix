@@ -15,7 +15,7 @@
 /// this package is its WIT form. Within one `harnix_api`:
 ///
 /// - **Functions and types are only added**, never changed or removed. A new
-///   function ships as a new minor version of this package (3.1.0, …), which
+///   function ships as a new minor version of this package (3.2.0, …), which
 ///   a component built against an earlier 3.x still links to: wasmtime matches
 ///   imports and exports semver-compatibly, and a component imports only what
 ///   it calls. The manifest's `world` keeps naming the base (`@3.0.0`).
@@ -24,6 +24,11 @@
 ///
 /// - 3.1.0: `host.call-function` (the package's own agent functions), and the
 ///   events `turn.started` and `turn.settled` (`events.on-event`).
+/// - 3.2.0: the event `prompt.before` (`events.on-event`), and two things that are not
+///   functions of this package but names carried by existing ones: the methods
+///   `route:<name>` that `backend.handle` is called with for an inbound HTTP request the
+///   manifest declared (`[[route]]`), and the capability `schedule.own`, which lets `host.call`
+///   reach the schedule methods for the package's own schedules. No function and no type changed.
 /// - **An existing record's fields and an existing variant's cases are
 ///   frozen.** Unlike JSON, component-model types are checked structurally
 ///   when a component is linked: a field added to `tool-def` makes it a
@@ -35,7 +40,7 @@
 ///   know.
 /// - Anything else — a changed signature, a removed function, a new required
 ///   export — is a new `harnix_api` and a new major version of this package.
-package harnix:ext@3.1.0;
+package harnix:ext@3.2.0;
 
 interface types {
   /// One tool a component exports.
@@ -216,6 +221,11 @@ interface tools {
 /// and, for `turn.settled`, an `outcome` (null while the host cannot tell).
 /// A turn event is a notification: the answer is ignored.
 /// `add-context` is attached only to the result of one of its own tools.
+/// `prompt.before` (`on = ["prompt.before"]`) is offered what is said in a session of the
+/// package's own spaces, before the model sees it: `{session_id, turn_id, content, delivery}`
+/// (`delivery` is `turn`, which opens a turn, or `steer`, which joins the running one). `block`
+/// refuses the words, with the reason the person sees; `proceed` lets them through; `add-context`
+/// is not read. The words cannot be changed.
 interface events {
   use types.{hook-decision};
   on-event: func(event: string, payload-json: string) -> hook-decision;
@@ -237,6 +247,12 @@ interface backend {
   init: func(config-json: string) -> result<_, string>;
   /// Answer the method `<id>.<method>`. `caller-json` describes who
   /// called (`{"subject": …}`); the hub has already admitted the call.
+  ///
+  /// A method named `route:<name>` is an inbound HTTP request to the manifest's
+  /// `[[route]] name`: `params-json` is `{method, path, query, headers, body_b64}` (the body is
+  /// bounded by the route's `max_body`), `caller-json`'s subject is `{"kind": "anonymous"}`
+  /// — whoever sent it carried no Harnix credential — and the answer is
+  /// `{status, headers?, body?}` (`body` text) or `{status, headers?, body_b64}`.
   handle: func(method: string, params-json: string, caller-json: string) -> result<string, ext-error>;
   /// A value on a topic this instance subscribed to.
   on-topic: func(topic: string, value-json: string);

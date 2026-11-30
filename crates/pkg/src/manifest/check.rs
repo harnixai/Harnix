@@ -136,10 +136,11 @@ impl Manifest {
                 self.events.tools
             ));
         }
-        if let Some(unknown) = self.events.on.iter().find(|e| !TURN_EVENTS.contains(&e.as_str())) {
+        let known = |e: &str| TURN_EVENTS.contains(&e) || e == PROMPT_EVENT;
+        if let Some(unknown) = self.events.on.iter().find(|e| !known(e.as_str())) {
             return Err(format!(
-                "{MANIFEST}: `[events] on` lists turn events, one of {}, not `{unknown}`",
-                TURN_EVENTS.join(", ")
+                "{MANIFEST}: `[events] on` lists events of its own spaces' sessions, one of {}, not `{unknown}`",
+                TURN_EVENTS.iter().chain([&PROMPT_EVENT]).copied().collect::<Vec<_>>().join(", ")
             ));
         }
         if self.events.wants_turns() && !self.capabilities.calls.iter().any(|c| c == TURN_TOPIC) {

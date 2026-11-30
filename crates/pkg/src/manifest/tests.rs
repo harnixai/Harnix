@@ -115,7 +115,19 @@ fn turn_events_are_named_and_need_the_status_topic() {
     assert!(m.events.wants("turn.settled") && m.events.wants("turn.started") && m.events.wants_turns());
     assert!(!Manifest::parse(GOOD).unwrap().events.wants_turns(), "none unless written");
     let err = granted("on = [\"turn.finished\"]").unwrap_err();
-    assert!(err.contains("one of turn.started, turn.settled, not `turn.finished`"), "{err}");
+    assert!(err.contains("one of turn.started, turn.settled, prompt.before, not `turn.finished`"), "{err}");
+}
+
+#[test]
+fn prompt_before_is_a_gate_on_its_own_spaces_that_needs_no_status_topic() {
+    let m = with(|m| format!("{m}\n[events]\non = [\"prompt.before\"]\n")).unwrap();
+    assert!(m.events.wants_prompt() && !m.events.wants_turns(), "a gate is not a turn notification");
+    assert!(!Manifest::parse(GOOD).unwrap().events.wants_prompt(), "none unless written");
+    // Alongside a turn event, the status topic is asked for the turn event only.
+    let err = with(|m| format!("{m}\n[events]\non = [\"prompt.before\", \"turn.settled\"]\n")).unwrap_err();
+    assert!(err.contains("must list `topic:harnix.sessions.status`"), "{err}");
+    let err = with(|m| format!("{m}\n[events]\non = [\"prompt.after\"]\n")).unwrap_err();
+    assert!(err.contains("one of turn.started, turn.settled, prompt.before, not `prompt.after`"), "{err}");
 }
 
 #[test]

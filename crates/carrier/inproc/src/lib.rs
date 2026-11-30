@@ -78,6 +78,13 @@ impl WasmCarrier {
         Self::default()
     }
 
+    /// What a package's words in a session are offered through, as a gate on the `main`
+    /// instance's sessions: the running packages' `prompt.before`. Registered where the host
+    /// gathers an extension's engine contribution.
+    pub fn prompt_gate(&self) -> Arc<dyn harnix_ext::engine::PromptGate> {
+        Arc::new(harnix_carrier_shared::PackageGate::new(Arc::new(self.0.process_source())))
+    }
+
     /// What is running, for the tool provider and the routes.
     pub fn registry(&self) -> Arc<Registry> {
         self.0.registry.clone()
@@ -101,6 +108,10 @@ impl Default for Inner {
 }
 
 impl Inner {
+    fn process_source(&self) -> tools::InProcess {
+        tools::InProcess::new(self.registry.clone(), self.kernel.clone())
+    }
+
     /// The host, made the first time it is needed, under the settings the component registered.
     fn host(&self) -> Rpc<Arc<Host>> {
         if let Some(host) = self.host.get() {
@@ -231,7 +242,7 @@ impl Carrier for WasmCarrier {
 
     fn register(&self, r: &mut CarrierRegistrar<'_>) {
         let _ = self.0.settings.set(r.settings().clone());
-        r.provider(Arc::new(WasmTools::new(Arc::new(tools::InProcess::new(self.0.registry.clone())))));
+        r.provider(Arc::new(WasmTools::new(Arc::new(self.0.process_source()))));
     }
 
     async fn start(&self, _host: &dyn HostApi, cx: &ExtensionContext, package: Installed) -> Rpc<Running> {
@@ -306,6 +317,7 @@ impl Carrier for WasmCarrier {
             trust: Trust::parse(&started.trust),
             backend_spaces: manifest.spaces.iter().map(|s| s.id.clone()).collect(),
             inline: serde_json::to_value(&manifest.inline).unwrap_or(Value::Null),
+            prompt_spaces: harnix_carrier_shared::prompt_spaces(&manifest),
             // Only a call over a wire has a deadline made of it; the VM keeps its own.
             timeout: manifest.component.as_ref().map(|c| Duration::from_millis(c.timeout_ms)).unwrap_or(DEFAULT_TIMEOUT),
         });

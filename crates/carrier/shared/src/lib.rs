@@ -7,6 +7,7 @@
 pub mod descriptor;
 pub mod frames;
 pub mod function;
+pub mod gate;
 mod limits;
 pub mod provider;
 pub mod registry;
@@ -17,6 +18,7 @@ mod turns;
 mod ui_stamp;
 
 pub use function::OwnAgent;
+pub use gate::{prompt_spaces, PackageGate};
 pub use limits::limits;
 pub use harnix_pkg::tool_name;
 pub use registry::{Listener, Loaded, OnProgress, Roster, DEFAULT_TIMEOUT};

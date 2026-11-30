@@ -33,7 +33,7 @@ fn line(capability: &str, value: impl Into<Value>) -> Value {
 /// services on this machine" is what that line means, and it reads nothing like "it can reach
 /// api.example.com". `env` names secrets the profile gives it (`[ext.packages.secrets."<id>"]`), never
 /// the process's environment. `events` is there when it is offered every tool call, not only its
-/// own tools'; `frames` when it has pages of its own, which run isolated: no network, and a page
+/// own tools'; `prompt` when it is offered what is said in its own spaces' sessions (`prompt.before`); `frames` when it has pages of its own, which run isolated: no network, and a page
 /// that navigates itself is kept to this origin (the shell's `frame-src 'self'`) and taken down.
 pub fn lines(manifest: &Manifest, agent: Option<&AgentPackage>) -> Vec<Value> {
     let caps = &manifest.capabilities;
@@ -50,6 +50,10 @@ pub fn lines(manifest: &Manifest, agent: Option<&AgentPackage>) -> Vec<Value> {
     out.extend(caps.fs.iter().map(|p| line("fs", p.as_str())));
     if manifest.component.is_some() && manifest.events.all() {
         out.push(line("events", "all"));
+    }
+    // The words said in its own spaces' sessions, offered to it before the model sees them.
+    if manifest.component.is_some() && manifest.events.wants_prompt() {
+        out.push(line("prompt", "own"));
     }
     // The interface modules run in the page, with its rights: each is a line of its own.
     out.extend(
@@ -327,6 +331,9 @@ publisher = "acme"
         let all = tools("\n[events]\ntools = \"all\"\n");
         assert_eq!(lines(&all, None), [json!({"capability": "events", "value": "all"})]);
         assert_eq!(added((&own, None), (&all, None)), [json!({"capability": "events", "value": "all"})]);
+        let gate = tools("\n[events]\non = [\"prompt.before\"]\n");
+        assert_eq!(lines(&gate, None), [json!({"capability": "prompt", "value": "own"})]);
+        assert_eq!(added((&own, None), (&gate, None)), [json!({"capability": "prompt", "value": "own"})]);
     }
 
     fn agent_with(toml: &str) -> AgentPackage {

@@ -77,6 +77,14 @@ struct Running {
     /// tools' (`own_tools`, by the names a session knows them by).
     events_all: bool,
     own_tools: std::collections::BTreeSet<String>,
+    /// `[events] on` lists `prompt.before`: its `events` export is offered what is said in its own
+    /// spaces' sessions. Which sessions those are, the product decides before it sends one.
+    prompt: bool,
+}
+
+/// The turn events of `[events] on`: the notifications, not the gate.
+fn turn_events(on: &[String]) -> Vec<String> {
+    on.iter().filter(|e| harnix_pkg::manifest::TURN_EVENTS.contains(&e.as_str())).cloned().collect()
 }
 
 /// What starting a package's VM made.
@@ -532,6 +540,7 @@ impl Host {
             spaces: manifest.spaces.iter().map(|s| s.id.clone()).collect(),
             calls: manifest.capabilities.calls.clone(),
             events_all: manifest.events.all(),
+            prompt: manifest.events.wants_prompt(),
             own_tools: booted
                 .tools
                 .iter()
@@ -552,7 +561,7 @@ impl Host {
             // that cannot be told still runs.
             if !events {
                 tracing::warn!(package = %id, "it asks for turn events, and its component exports no `events`");
-            } else if let Err(e) = bridge.watch_turns(manifest.events.on.clone()).await {
+            } else if let Err(e) = bridge.watch_turns(turn_events(&manifest.events.on)).await {
                 tracing::warn!(package = %id, error = %e, "its turn events are not watched");
             }
         }
@@ -863,7 +872,12 @@ impl Control for Host {
         // `[events]`: what it was not granted, it is not shown — not even that it happened. The
         // product decides this before it sends anything (`harnix_carrier_shared::tools::offered`,
         // with what it granted); this is its manifest held to again, where the call arrives.
-        if !package.events_all && !Self::about_own_tool(&package, &call) {
+        // `prompt.before` is offered only to a package whose manifest asked for it.
+        let allowed = match call.event.as_str() {
+            harnix_pkg::manifest::PROMPT_EVENT => package.prompt,
+            _ => package.events_all || Self::about_own_tool(&package, &call),
+        };
+        if !allowed {
             return Ok(HookReply::Proceed);
         }
         let (cancel, _running) = self.cancellation(&call.call_id);

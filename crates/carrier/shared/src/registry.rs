@@ -47,6 +47,9 @@ pub struct Loaded {
     pub backend_spaces: Vec<String>,
     /// `[inline]`, as the shell draws it (`packages.list` → `runtime.inline`).
     pub inline: Value,
+    /// The spaces, as `(space, instance)`, whose sessions' words its `events` is offered before
+    /// the model sees them (`[events] on = ["prompt.before"]`); none when it asked for none.
+    pub prompt_spaces: Vec<(String, String)>,
     /// How long one of its calls is given (its component's `timeout_ms`). Only a call over a
     /// wire has a deadline made from it.
     pub timeout: Duration,
@@ -148,6 +151,7 @@ mod tests {
             trust: Trust::parse("unsigned"),
             backend_spaces: Vec::new(),
             inline: Value::Null,
+            prompt_spaces: Vec::new(),
             timeout: DEFAULT_TIMEOUT,
         })
     }

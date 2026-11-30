@@ -194,6 +194,7 @@ mod tests {
             trust: Trust::parse("unsigned"),
             backend_spaces: Vec::new(),
             inline: Value::Null,
+            prompt_spaces: Vec::new(),
             timeout: DEFAULT_TIMEOUT,
         }
     }

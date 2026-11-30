@@ -387,6 +387,8 @@ impl Carrier for ProcCarrier {
             trust: Trust::parse(package.trust_level()),
             backend_spaces: manifest.spaces.iter().map(|s| s.id.clone()).collect(),
             inline: serde_json::to_value(&manifest.inline).unwrap_or(Value::Null),
+            // Its sessions are on an engine of its own, where no gate of the product's is installed.
+            prompt_spaces: Vec::new(),
             timeout,
         });
         // What its process is told to hold it to: an on-demand backend's process is let go once

@@ -57,6 +57,14 @@ pub trait ControlSource: Send + Sync + 'static {
 
     /// Whether a tool call is given the calling session's project (a read-only `/project`).
     fn gives_project(&self) -> bool;
+
+    /// Whether `session` is a session of one of `spaces` (`(space, instance)`), as the engine's
+    /// own check of a space claim answers it. A source that cannot tell says no: what a package
+    /// is offered of the words in a session is held to its own spaces ([`crate::gate`]).
+    async fn in_spaces(&self, spaces: &[(String, String)], session: &str) -> bool {
+        let _ = (spaces, session);
+        false
+    }
 }
 
 /// Wall-clock milliseconds since the Unix epoch, as [`CallMeta`]'s deadline counts.
@@ -360,6 +368,7 @@ mod tests {
             trust: Trust::parse("unsigned"),
             backend_spaces: Vec::new(),
             inline: Value::Null,
+            prompt_spaces: Vec::new(),
             timeout,
         })
     }

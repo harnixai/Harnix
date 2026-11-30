@@ -246,6 +246,37 @@ async fn its_hook_sees_every_tool_call_only_when_its_manifest_asks() {
     assert!(matches!(hook_for(&all, OTHERS_TOOL).await, HookReply::Block(_)));
 }
 
+/// What is said in a session, as the product sends it to a package that was offered it.
+async fn prompt_for(rig: &Rig) -> HookReply {
+    rig.control
+        .hook(CallMeta::default(), HookCall {
+            package: ID.into(),
+            event: "prompt.before".into(),
+            payload: json!({"session_id": "s1", "turn_id": "t1", "content": "hello", "delivery": "turn"}),
+            call_id: "h-prompt".into(),
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_said_in_a_session_reaches_its_hook_only_when_its_manifest_asks_for_prompt_before() {
+    // Not asked for: not shown, and no instance is even started for it.
+    let quiet = Rig::new(|_| {});
+    quiet.install(|m| m).await;
+    let calls = quiet.status().await["health"]["calls"].clone();
+    assert_eq!(prompt_for(&quiet).await, HookReply::Proceed);
+    assert_eq!(quiet.status().await["health"]["calls"], calls, "the hook ran for a prompt it was not offered");
+
+    // Asked for: the component is run, and what it answers is the answer (the showcase has
+    // nothing to say about words, so it lets them through).
+    let asked = Rig::new(|_| {});
+    asked.install(|m| m.replace("on = [\"turn.settled\"]", "on = [\"turn.settled\", \"prompt.before\"]")).await;
+    let calls = asked.status().await["health"]["calls"].clone();
+    assert_eq!(prompt_for(&asked).await, HookReply::Proceed);
+    assert_ne!(asked.status().await["health"]["calls"], calls, "the hook was not run for a prompt it asked for");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn its_secret_is_the_profiles_never_the_processs() {
     // This process has one by that name; the package is not given it.

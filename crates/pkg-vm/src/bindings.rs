@@ -1,4 +1,4 @@
-//! Generated host-side bindings for `harnix:ext@3.1.0`.
+//! Generated host-side bindings for `harnix:ext@3.2.0`.
 //!
 //! `wit/ext.wit` is the contract; this is the typed glue wasmtime derives
 //! from it. Nothing here is written by hand: host and guest types maintained
@@ -23,7 +23,7 @@ wasmtime::component::bindgen!({
 /// The package the WIT is published under. A component carries it in its
 /// export names, which is how its world is told apart from the manifest's
 /// claim about it.
-pub const WIT_PACKAGE: &str = "harnix:ext@3.1.0";
+pub const WIT_PACKAGE: &str = "harnix:ext@3.2.0";
 
 #[cfg(test)]
 mod tests {

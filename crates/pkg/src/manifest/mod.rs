@@ -184,6 +184,11 @@ pub const EVENT_SCOPES: &[&str] = &["own", "all"];
 /// The turn events a package may ask for with `[events] on`.
 pub const TURN_EVENTS: &[&str] = &["turn.started", "turn.settled"];
 
+/// The event a package may ask for with `[events] on` that is a gate, not a notification
+/// (`harnix:ext@3.2.0`): what is said in a session of its own spaces, offered before the model
+/// sees it, to observe or to refuse.
+pub const PROMPT_EVENT: &str = "prompt.before";
+
 /// The topic the host watches to learn of turns; a package that asks for turn events must be
 /// allowed to subscribe to it, since the host does it in the package's name.
 pub const TURN_TOPIC: &str = "topic:harnix.sessions.status";
@@ -195,6 +200,8 @@ pub const TURN_TOPIC: &str = "topic:harnix.sessions.status";
 /// it has to be told, because seeing another tool's input is seeing what the session does with it
 /// — the commands it runs, the files it writes. `on` lists the turn events it wants: they say
 /// that a turn of one of its own space's sessions started or settled, nothing of its content.
+/// `prompt.before` is the exception, and a capability: it is offered the words said in its own
+/// spaces' sessions, and may refuse them (never rewrite them).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Events {
@@ -221,7 +228,12 @@ impl Events {
 
     /// Whether it asked for any turn event.
     pub fn wants_turns(&self) -> bool {
-        !self.on.is_empty()
+        self.on.iter().any(|e| TURN_EVENTS.contains(&e.as_str()))
+    }
+
+    /// Whether it asked to be offered what is said in its own spaces' sessions ([`PROMPT_EVENT`]).
+    pub fn wants_prompt(&self) -> bool {
+        self.wants(PROMPT_EVENT)
     }
 
     /// Whether it asked for the turn event `event`.

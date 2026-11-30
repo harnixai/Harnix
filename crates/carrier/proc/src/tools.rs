@@ -181,6 +181,7 @@ mod tests {
             trust: Trust::parse("unsigned"),
             backend_spaces: Vec::new(),
             inline: Value::Null,
+            prompt_spaces: Vec::new(),
             timeout: harnix_carrier_shared::DEFAULT_TIMEOUT,
         })
     }
