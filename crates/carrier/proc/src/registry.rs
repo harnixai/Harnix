@@ -3,9 +3,10 @@
 //! (`frames.rs`). A package is in it exactly while its process answers: one whose process exited
 //! is out until it is up again. One whose process was let go while idle stays in, asleep: what
 //! needs its process wakes it ([`Registry::awake`]), and the rest — its interface, its tools as
-//! sessions list them — go on as they were.
+//! sessions list them — go on as they were. What is to decide on a call — its `events` — wakes it
+//! too, or waits for one that exited and is started again ([`Registry::deciding`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -25,6 +26,8 @@ pub struct Registry {
     sleeping: RwLock<BTreeMap<String, Arc<dyn Waker>>>,
     /// What the product has in flight into each package's process, and when the last of it ended.
     activity: Mutex<HashMap<String, (usize, Instant)>>,
+    /// Packages whose processes exited and are being started again.
+    restarting: RwLock<BTreeSet<String>>,
 }
 
 /// One call into a package's process in flight, for as long as it is held.
@@ -55,6 +58,7 @@ impl Registry {
     /// Its process is up: what reaches it goes over `control`.
     pub(crate) fn insert(&self, loaded: Arc<Loaded>, control: Arc<dyn Control>) {
         write(&self.sleeping).remove(&loaded.id);
+        write(&self.restarting).remove(&loaded.id);
         lock(&self.activity).entry(loaded.id.clone()).or_insert((0, Instant::now())).1 = Instant::now();
         write(&self.controls).insert(loaded.id.clone(), control);
         self.roster.insert(loaded);
@@ -62,6 +66,7 @@ impl Registry {
 
     pub(crate) fn remove(&self, id: &str) -> Option<Arc<Loaded>> {
         write(&self.sleeping).remove(id);
+        write(&self.restarting).remove(id);
         write(&self.controls).remove(id);
         self.roster.remove(id)
     }
@@ -70,6 +75,46 @@ impl Registry {
     pub(crate) fn sleep(&self, id: &str, waker: Arc<dyn Waker>) {
         write(&self.controls).remove(id);
         write(&self.sleeping).insert(id.to_string(), waker);
+    }
+
+    /// Whether `id`'s process, gone, is being started again: until it is up, or given up on.
+    pub(crate) fn restarting(&self, id: &str, again: bool) {
+        match again {
+            true => write(&self.restarting).insert(id.to_string()),
+            false => write(&self.restarting).remove(id),
+        };
+    }
+
+    /// The process that is to decide on a call for `id`: up, woken when it sleeps, waited for
+    /// while it is started again — within `within`, or why not. `Ok(None)` for a package that runs
+    /// no more (stopped, set aside): nothing of it is to decide.
+    pub(crate) async fn deciding(&self, id: &str, within: Duration) -> Result<Option<Arc<dyn Control>>, String> {
+        if let Some(control) = self.control(id) {
+            return Ok(Some(control));
+        }
+        let deadline = tokio::time::Instant::now() + within;
+        let waker = read(&self.sleeping).get(id).cloned();
+        match waker {
+            Some(waker) => match tokio::time::timeout(within, waker.wake()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => return Err(format!("its process did not wake: {}", e.message)),
+                Err(_) => return Err(format!("its process did not wake within {}s", within.as_secs())),
+            },
+            None if !read(&self.restarting).contains(id) => return Ok(None),
+            None => {}
+        }
+        loop {
+            if let Some(control) = self.control(id) {
+                return Ok(Some(control));
+            }
+            if !read(&self.restarting).contains(id) && !read(&self.sleeping).contains_key(id) {
+                return Err("its process is not up".into());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(format!("its process was not up within {}s", within.as_secs()));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// The process that runs `id` now, while it is up.

@@ -420,6 +420,8 @@ pub(crate) async fn keep(
                             engine.detach("its extension process exited").await;
                         }
                         let was_up = me.registry.remove(&id).is_some();
+                        // Started again by its supervisor: what is to decide on a call waits for it.
+                        me.registry.restarting(&id, true);
                         package.handle.mark(Availability::Starting);
                         package.set(|p| {
                             p.state = "starting";
@@ -461,7 +463,10 @@ pub(crate) async fn keep(
                         answer(&mut waiting, Err(unavailable("faulted", why)));
                         return;
                     }
-                    ChildEvent::Stopped => return,
+                    ChildEvent::Stopped => {
+                        me.registry.restarting(&id, false);
+                        return;
+                    }
                     _ => {}
                 }
             }

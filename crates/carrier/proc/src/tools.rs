@@ -24,9 +24,13 @@
 //!   about it. A note is about one of its own tools only, and only so long ([`MAX_NOTE`]): a
 //!   downloaded package does not get to write into what the model reads of every tool it calls. It
 //!   cannot change the call. A hook that fails lets the call through: a package's fault is not the
-//!   user's.
+//!   user's. Its process not up is another matter: it is woken if it was let go while idle, and
+//!   waited for if it exited and is started again, as in-process (where its hook always runs) it
+//!   would have decided; up within [`DECIDE_WITHIN`], or the call is refused. A package stopped
+//!   decides nothing.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use harnix_carrier_shared::tools::{cancellable, hook_decision, offered, permission, tool_output, tool_spec, EventScope};
 use harnix_carrier_shared::Loaded;
@@ -41,6 +45,10 @@ use serde_json::{json, Value};
 use crate::registry::Registry;
 
 pub use harnix_carrier_shared::tools::{MAX_NOTE, NAME};
+
+/// How long a tool call waits for the process of a package that is to decide on it: woken, or
+/// started again.
+pub const DECIDE_WITHIN: Duration = Duration::from_secs(30);
 
 /// The running packages' tools and hooks, for an instance's sessions: a provider of the
 /// instance's engine.
@@ -81,7 +89,7 @@ impl ProcTools {
             .into_iter()
             .filter(|package| package.component && package.events != EventScope::None)
             .map(|package| {
-                Arc::new(PackageEvents { package, registry: self.registry.clone() }) as Arc<dyn ToolHook>
+                Arc::new(PackageEvents { package, registry: self.registry.clone(), within: DECIDE_WITHIN }) as Arc<dyn ToolHook>
             })
             .collect()
     }
@@ -178,21 +186,30 @@ impl Tool for PackageTool {
 struct PackageEvents {
     package: Arc<Loaded>,
     registry: Arc<Registry>,
+    /// How long it waits for the package's process ([`DECIDE_WITHIN`]).
+    within: Duration,
 }
 
 #[async_trait::async_trait]
 impl ToolHook for PackageEvents {
-    /// Not for a process let go while idle: a session's every tool call does not wake it.
+    /// Its process woken, or waited for, when it is not up: a call it may refuse does not go by
+    /// unasked. Not up within [`DECIDE_WITHIN`], the call is refused.
     async fn before(&self, call: &ToolCallFacts) -> HookDecision {
         // Decided before anything crosses to its process: what it was not granted to see, it is
         // not sent.
         if !offered(&self.package, call.name()) {
             return HookDecision::Proceed;
         }
-        let Some(control) = self.registry.control(&self.package.id) else {
-            return HookDecision::Proceed;
-        };
         let _held = self.registry.hold(&self.package.id);
+        let control = match self.registry.deciding(&self.package.id, self.within).await {
+            Ok(Some(control)) => control,
+            // Stopped: none of it decides any more.
+            Ok(None) => return HookDecision::Proceed,
+            Err(why) => {
+                tracing::warn!(package = %self.package.id, tool = %call.name(), %why, "a tool call refused: the package that decides on it is not up");
+                return HookDecision::Block(format!("refused: the package `{}`, which decides on this call, is not up ({why})", self.package.id));
+            }
+        };
         let payload = json!({
             "tool": call.name(),
             "input": call.input(),
@@ -338,5 +355,71 @@ mod tests {
                 format!("acme.own {own_tool}"),
             ]
         );
+    }
+
+    /// Wakes a package's process by putting it back, or fails to.
+    struct Wakes {
+        registry: std::sync::Weak<Registry>,
+        package: Arc<Loaded>,
+        heard: Arc<Heard>,
+        wakes: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl harnix_host_api::Waker for Wakes {
+        async fn wake(&self) -> harnix_ext::Rpc<()> {
+            if !self.wakes {
+                return Err(RpcError::new(harnix_ext::codes::INSTANCE_UNAVAILABLE, "it did not come up"));
+            }
+            self.registry.upgrade().unwrap().insert(self.package.clone(), self.heard.clone());
+            Ok(())
+        }
+    }
+
+    /// A process let go while idle is woken to decide, as in-process its hook would run; one that
+    /// does not wake, or one that exited and is not up again in time, has the call refused. A
+    /// package stopped decides nothing.
+    #[tokio::test]
+    async fn a_package_not_up_is_woken_to_decide_or_the_call_is_refused() {
+        let registry = Arc::new(Registry::default());
+        let heard = Arc::new(Heard::default());
+        let own = package("acme.own", EventScope::Own);
+        let hook = PackageEvents { package: own.clone(), registry: registry.clone(), within: Duration::from_millis(300) };
+        let tool = harnix_pkg::tool_name("acme.own", "search");
+        let facts = ToolCallFacts::new(&tool, json!({}), Cancel::new());
+        let asleep = |wakes: bool| {
+            registry.insert(own.clone(), heard.clone());
+            let waker = Wakes { registry: Arc::downgrade(&registry), package: own.clone(), heard: heard.clone(), wakes };
+            registry.sleep("acme.own", Arc::new(waker));
+        };
+
+        asleep(true);
+        assert!(matches!(hook.before(&facts).await, HookDecision::Proceed));
+        assert_eq!(heard.0.lock().unwrap().as_slice(), [format!("acme.own {tool}")], "woken, and asked");
+        assert!(registry.control("acme.own").is_some());
+
+        asleep(false);
+        let HookDecision::Block(why) = hook.before(&facts).await else { panic!("a call went by unasked") };
+        assert!(why.contains("acme.own") && why.contains("not up"), "{why}");
+
+        // Exited, started again: waited for, and refused when it is not up in time.
+        registry.remove("acme.own");
+        registry.restarting("acme.own", true);
+        assert!(matches!(hook.before(&facts).await, HookDecision::Block(_)));
+        let back = {
+            let (registry, own, heard) = (registry.clone(), own.clone(), heard.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                registry.insert(own, heard);
+            })
+        };
+        assert!(matches!(hook.before(&facts).await, HookDecision::Proceed));
+        back.await.unwrap();
+        assert_eq!(heard.0.lock().unwrap().len(), 2);
+
+        // Stopped.
+        registry.remove("acme.own");
+        assert!(matches!(hook.before(&facts).await, HookDecision::Proceed));
+        assert_eq!(heard.0.lock().unwrap().len(), 2);
     }
 }
