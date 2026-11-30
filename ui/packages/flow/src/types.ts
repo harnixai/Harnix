@@ -514,6 +514,8 @@ export interface BundleJob {
   id: string;
   name: string;
   cron: string;
+  /** The IANA zone the cron is in, when the bundle names one. */
+  time_zone?: string | null;
   kind?: unknown;
   catch_up?: boolean | null;
   guard?: unknown;

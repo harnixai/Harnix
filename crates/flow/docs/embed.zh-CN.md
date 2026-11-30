@@ -393,7 +393,7 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
 - **包的自检**：`doctor(packs, layout, bundle, project)`（feature `script`）在运行之外为一个项目跑包的自检脚本，只读，回一个
   `DoctorReport`（`findings` 分 `info`、`warn`、`error`，每条带一句给人看的 `fix`）；`doctor_with(…, Some(&DoctorExec))` 让它
   经宿主的 `Exec` 起进程。
-- **包建议的作业**（`bundle.yaml` 的 `jobs`，`JobDecl`）：只查形状；库一个都不跑——把它们加进项目的日程是宿主的事。
+- **包建议的作业**（`bundle.yaml` 的 `jobs`，`JobDecl`）：只查形状（作业可写 `time_zone`，是它的 cron 所在的 IANA 时区）；库一个都不跑——把它们加进项目的日程是宿主的事。
 - **没有项目的运行**：`Engine::with_workspaces(dir)`——没有项目、又需要目录的运行（`project_profiles` 场景上的会话、门禁、
   输出目录）得到 `<dir>/<run>`。既没有项目、也没有这样的目录的运行没有自己的地方，进程工作的地方什么都不建。
 - **在项目里**（`ProjectLayout`，见上）：项目自己的流程包在 `<project>/<dir>/flows/`，受信时才读；每个运行的过程目录

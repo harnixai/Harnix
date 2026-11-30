@@ -167,13 +167,20 @@ fn suggested_jobs(meta: &BundleMeta, name: &str, flows: &[String], project: Opti
                 if !decl.inputs.is_null() {
                     target["inputs"] = decl.inputs.clone();
                 }
-                v["schedule"] = json!({
+                let mut schedule = json!({
                     "title": job.name,
                     "timing": {"kind": "cron", "expr": job.cron},
                     "target": target,
                     "missed": if job.catch_up { "catch_up_latest" } else { "skip" },
                     "enabled": false,
+                    // The same job is not proposed twice: the scheduler answers the one it has.
+                    "origin": {"bundle": name, "job": job.id},
                 });
+                // A zone the bundle does not name is not guessed: the scheduler takes the machine's and says so.
+                if let Some(zone) = job.time_zone.as_deref().map(str::trim).filter(|z| !z.is_empty()) {
+                    schedule["time_zone"] = json!(zone);
+                }
+                v["schedule"] = schedule;
             }
             v
         })
@@ -413,7 +420,7 @@ mod tests {
         std::fs::create_dir_all(b.join("commands")).unwrap();
         std::fs::write(
             b.join("bundle.yaml"),
-            "name: demo\ntitle: Demo\nflows: [quick, flow]\ncommands: {notes: {read_only: [list], description: the notes}}\nrequires: {flow_api: 99}\njobs:\n  - {id: weekly, name: Weekly, cron: '0 9 * * 1', kind: {flow: {flow: demo/quick, inputs: {days: 7}}}}\n  - {id: look, name: Look, cron: '0 8 * * *', catch_up: true, kind: {simple: {prompt: look}}}\n",
+            "name: demo\ntitle: Demo\nflows: [quick, flow]\ncommands: {notes: {read_only: [list], description: the notes}}\nrequires: {flow_api: 99}\njobs:\n  - {id: weekly, name: Weekly, cron: '0 9 * * 1', time_zone: Asia/Shanghai, kind: {flow: {flow: demo/quick, inputs: {days: 7}}}}\n  - {id: look, name: Look, cron: '0 8 * * *', catch_up: true, kind: {simple: {prompt: look}}}\n",
         )
         .unwrap();
         std::fs::write(b.join("flow.yaml"), "name: demo\ntitle: Full\nstations: [{id: a, exit: [{kind: confirm}]}]").unwrap();
@@ -471,6 +478,7 @@ mod tests {
         assert_eq!(
             jobs[0]["schedule"],
             json!({"title": "Weekly", "timing": {"kind": "cron", "expr": "0 9 * * 1"}, "missed": "skip", "enabled": false,
+                "origin": {"bundle": "demo", "job": "weekly"}, "time_zone": "Asia/Shanghai",
                 "target": {"kind": "task", "flow": "demo/quick", "subject": "Weekly", "project_root": "/work/app", "inputs": {"days": 7}}})
         );
         assert!(jobs[1].get("schedule").is_none() && jobs[1].get("flow").is_none(), "a simple job is only listed: {}", jobs[1]);

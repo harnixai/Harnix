@@ -98,6 +98,9 @@ pub struct JobDecl {
     pub name: String,
     /// Five fields (minute hour day month weekday); the host parses it.
     pub cron: String,
+    /// The IANA zone the cron is in; absent, the host's (the machine's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
     pub kind: JobKindDecl,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub catch_up: bool,
@@ -1156,11 +1159,12 @@ mod tests {
     fn a_bundles_suggested_jobs_are_read_for_their_shape_and_name_only_its_own_flows() {
         let stems: BTreeSet<String> = ["quick".to_string(), "solid".to_string()].into();
         let m = BundleMeta::parse(
-            "name: dev\njobs:\n  - {id: daily, name: 每日巡检, cron: \"0 9 * * *\", kind: {simple: {prompt: 看看}}, guard: {timeout_ms: 60000}}\n  - {id: weekly, name: 周报, cron: \"0 10 * * 1\", kind: {flow: {flow: dev/quick, inputs: {risk: low}}}}\n",
+            "name: dev\njobs:\n  - {id: daily, name: 每日巡检, cron: \"0 9 * * *\", kind: {simple: {prompt: 看看}}, guard: {timeout_ms: 60000}}\n  - {id: weekly, name: 周报, cron: \"0 10 * * 1\", time_zone: Asia/Shanghai, kind: {flow: {flow: dev/quick, inputs: {risk: low}}}}\n",
         )
         .unwrap();
         assert!(m.jobs_problems(&stems).is_empty(), "{:?}", m.jobs_problems(&stems));
         assert_eq!(m.jobs[1].flow_of("dev", &stems).as_deref(), Some("dev/quick"));
+        assert_eq!((m.jobs[0].time_zone.as_deref(), m.jobs[1].time_zone.as_deref()), (None, Some("Asia/Shanghai")));
         assert!(BundleMeta::parse("name: dev\njobs: [{id: a, name: a, cron: \"* * * * *\", kind: {simple: {prompt: x, project: /tmp}}}]\n").is_err(), "a project is the machine's");
         let bad = BundleMeta::parse(concat!(
             "name: dev\njobs:\n",

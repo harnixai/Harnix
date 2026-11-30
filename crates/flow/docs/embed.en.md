@@ -533,7 +533,7 @@ session. `opened_with` is the host's own JSON; the kernel only keeps it.
   bundle's doctor script for a project outside any run, read-only, and answers a `DoctorReport`
   (`findings` at `info`, `warn` or `error`, each with a `fix` for a person); `doctor_with(…,
   Some(&DoctorExec))` lets it start processes through the host's `Exec`.
-- **A bundle's suggested jobs** (`bundle.yaml`'s `jobs`, `JobDecl`): checked for their shape; the
+- **A bundle's suggested jobs** (`bundle.yaml`'s `jobs`, `JobDecl`): checked for their shape (`time_zone`, when a job names one, is the IANA zone its cron is in); the
   library runs none — adding them to a project's schedule is the host's.
 - **Runs of no project**: `Engine::with_workspaces(dir)` — a run of no project that needs a
   directory (a session on a `project_profiles` profile, a gate, its output directory) gets

@@ -150,7 +150,12 @@ export function BundleJobs({ jobs, project }: { jobs: BundleJob[]; project: stri
       {jobs.map((job) => (
         <div key={job.id} className="hx-flow-job" data-testid={`flow-bundle-job-${job.id}`}>
           <span>{job.name}</span> <code className="hx-flow-chip">{job.cron}</code>
-          {job.flow ? <code className="hx-flow-chip">{job.flow}</code> : null}{" "}
+          {job.flow ? <code className="hx-flow-chip">{job.flow}</code> : null}
+          {job.schedule ? (
+            <code className="hx-flow-chip" data-testid="flow-bundle-job-zone">
+              {typeof job.schedule.time_zone === "string" ? job.schedule.time_zone : t("flowui.jobs.localZone")}
+            </code>
+          ) : null}{" "}
           {added[job.id] ? (
             <span className="hx-flow-faint hx-flow-tone-ok" data-testid="flow-bundle-job-added">
               {t("flowui.jobs.added")}
