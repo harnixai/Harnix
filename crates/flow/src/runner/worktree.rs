@@ -225,7 +225,8 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
     let done = blocking(move || {
         let wkts = ours.as_deref().and_then(|r| root_in_repo(&project, &prefix, r));
         let places = Places { own: own.as_deref(), ours: ours.as_deref(), wkts: wkts.as_deref() };
-        if how != WorktreeEnd::Discarded {
+        // Not when the worktree is gone already: an earlier end got that far.
+        if how != WorktreeEnd::Discarded && path_dir.is_dir() {
             bring_back_ignored(&path_dir, &project, &rels).map_err(MergeFailed::Other)?;
         }
         carry_out(&project, &path, &branch, &places, how, &message, &merge_message)
@@ -247,7 +248,15 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
         commit,
         how: merged_how.map(String::from),
     };
-    Ok(engine.worktree_ended(run, outcome, by).await?)
+    let ended = engine.worktree_ended(run, outcome, by).await?;
+    if how == WorktreeEnd::Merged {
+        // Recorded: the merged branch has nothing left to keep.
+        let (project, branch) = (PathBuf::from(&root), w.branch.clone());
+        if let Ok(Err(e)) = blocking(move || git::delete_branch(&project, &branch, false)).await {
+            tracing::warn!(branch = w.branch, error = %e, "a merged branch not removed");
+        }
+    }
+    Ok(ended)
 }
 
 /// Where a run's deliverables are, as paths relative to its directory `dir` in a worktree: its
@@ -330,7 +339,19 @@ pub(crate) async fn tidy(engine: &Engine, rec: &RunRecord, deliverables: Option<
     let Some(w) = rec.worktree.clone().filter(|_| rec.workspace == crate::kernel::run::Workspace::Worktree) else {
         return Tidied::Nothing;
     };
-    if (rec.parent.is_some() && w.fork.is_none()) || w.settled() {
+    if rec.parent.is_some() && w.fork.is_none() {
+        return Tidied::Nothing;
+    }
+    if w.settled() {
+        // A merged branch is left until its run goes (a stop between the merge and its record
+        // would otherwise lose what the merge was); `-d` takes only one that is merged.
+        if let (Some(root), true) = (rec.project_root.clone(), w.outcome.as_ref().is_some_and(|o| o.kind == WorktreeEnd::Merged)) {
+            let branch = w.branch.clone();
+            return match blocking(move || git::has_branch(Path::new(&root), &branch).and_then(|had| git::delete_branch(Path::new(&root), &branch, false).map(|()| had))).await {
+                Ok(Ok(true)) => Tidied::Removed { worktree: None, branch: Some(w.branch.clone()) },
+                _ => Tidied::Nothing,
+            };
+        }
         return Tidied::Nothing;
     }
     let Some(root) = rec.project_root.clone() else {
@@ -426,9 +447,11 @@ fn carry_out(
         WorktreeEnd::Merged => {
             git::snapshot(path, at.own, at.wkts, message).map_err(other)?;
             let m = git::merge(project, branch, &git::scratch_for(path), at.ours, merge_message)?;
-            // Merged: the worktree and the branch have nothing left the project lacks.
-            if let Err(e) = git::remove_worktree(project, path, at.ours).and_then(|()| git::delete_branch(project, branch, false)) {
-                tracing::warn!(branch, error = %e, "a merged worktree or branch not removed");
+            // Merged: the worktree has nothing left the project lacks. The branch stays until the
+            // merge is recorded: ending again after a stop in between then finds its commits in the
+            // project (`up_to_date`) instead of a branch that is gone.
+            if let Err(e) = git::remove_worktree(project, path, at.ours) {
+                tracing::warn!(branch, error = %e, "a merged worktree not removed");
             }
             Ok((Some(m.into), Some(m.commit), Some(m.how)))
         }
@@ -670,6 +693,32 @@ mod tests {
         assert_eq!(outcome.how.as_deref(), Some("merge"));
         assert_eq!(outcome.commit.unwrap(), git_out(p, &["rev-parse", "HEAD"]));
         assert!(p.join("c.txt").is_file());
+    }
+
+    /// The process stopped after the git side of a merge and before the run recorded it: ending the
+    /// worktree again finds the work in the project already and records it, instead of failing on a
+    /// branch it no longer finds.
+    #[tokio::test]
+    async fn a_merge_whose_record_was_lost_is_recorded_when_ended_again() {
+        if !have_git() {
+            return;
+        }
+        let r = repo();
+        let p = r.path();
+        let data = tempfile::tempdir().unwrap();
+        let e = engine(data.path());
+        let (run, wt) = finished_with(&e, p, "b.txt", "b\n").await;
+        let w = e.record(&run).await.unwrap().worktree.unwrap();
+        // Everything `end` does but the recording.
+        let places = Places { own: Some(".harnix"), ours: None, wkts: None };
+        carry_out(p, &wt, &w.branch, &places, WorktreeEnd::Merged, "work", "merge").unwrap();
+        assert!(!wt.exists());
+        assert_eq!(e.record(&run).await.unwrap().worktree.unwrap().outcome, None);
+        end(&e, &run, WorktreeEnd::Merged, by()).await.unwrap();
+        let outcome = e.record(&run).await.unwrap().worktree.unwrap().outcome.unwrap();
+        assert_eq!((outcome.kind, outcome.how.as_deref()), (WorktreeEnd::Merged, Some("up_to_date")));
+        assert_eq!(std::fs::read_to_string(p.join("b.txt")).unwrap(), "b\n");
+        assert_eq!(git_out(p, &["branch", "--list", "harnix/*"]), "", "the branch goes once the merge is recorded");
     }
 
     #[tokio::test]

@@ -213,13 +213,20 @@ pub(crate) async fn run_join(rn: &Arc<Runner>, run: String, station: String, tas
         outs: c.output_dir.as_deref().and_then(|o| Some((PathBuf::from(o), mapped(o, Path::new(&w.path), Path::new(&fork.parent_path))?))),
         delivered,
     };
+    let (parent, branch) = (job.parent.clone(), job.branch.clone());
     let (kind, into, commit, how, failed) = match super::worktree::blocking(move || job.carry_out()).await {
         Ok(d) => d,
         Err(e) => (WorktreeEnd::Kept, None, None, None, Some(e)),
     };
     let outcome = WorktreeOutcome { kind, at: engine.clock().now_ms(), by: Actor::flow("dispatch"), into, commit, how: how.map(String::from) };
     let r = engine.subflow_joined(&child, outcome, failed).await;
-    settle(rn, &child, "subflow_joined", r).await;
+    let recorded = settle(rn, &child, "subflow_joined", r).await;
+    // Recorded as merged: the branch has nothing left to keep.
+    if recorded && kind == WorktreeEnd::Merged {
+        if let Ok(Err(e)) = super::worktree::blocking(move || git::delete_branch(&parent, &branch, false)).await {
+            tracing::warn!(child, error = %e, "a merged child's branch not removed");
+        }
+    }
 }
 
 /// What a join works with.
@@ -283,8 +290,11 @@ impl Join {
                 if let Err(e) = super::worktree::bring_back_ignored(&self.dir, &self.parent_dir, &self.rels) {
                     tracing::warn!(error = %e, "a merged child's ignored deliverables not copied into its parent's worktree");
                 }
-                if let Err(e) = git::remove_worktree(&self.parent, &self.path, Some(&self.ours)).and_then(|()| git::delete_branch(&self.parent, &self.branch, false)) {
-                    tracing::warn!(branch = self.branch, error = %e, "a merged child's worktree or branch not removed");
+                // The branch is left: a join that stops before its record is made again finds the
+                // child's commits in the parent (`up_to_date`), where a deleted branch says nothing.
+                // It goes once the join is recorded, and with the run if that stop came first.
+                if let Err(e) = git::remove_worktree(&self.parent, &self.path, Some(&self.ours)) {
+                    tracing::warn!(branch = self.branch, error = %e, "a merged child's worktree not removed");
                 }
                 (WorktreeEnd::Merged, Some(m.into), Some(m.commit), Some(m.how), None)
             }
