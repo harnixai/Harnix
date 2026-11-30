@@ -34,6 +34,18 @@ fn package(dir: &Path, id: &str, calls: &[&str], more: &str) -> PathBuf {
 /// The tests set the process's directory and state directory: one at a time.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// `installFile` the way it now goes: disclosed, then installed on consent to the digest it names.
+async fn install_file<F, Fut>(call: F, path: &Path) -> Result<Value, harnix::RpcError>
+where
+    F: Fn(&'static str, Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, harnix::RpcError>>,
+{
+    let asked = call("packages.installFile", json!({"path": path})).await?;
+    assert_eq!(asked["consent"], "required", "{asked}");
+    let digest = asked["digest"].as_str().unwrap().to_string();
+    call("packages.installFile", json!({"path": path, "consent": digest})).await
+}
+
 fn listed<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
     list["packages"].as_array()?.iter().find(|a| a["id"] == id)
 }
@@ -62,7 +74,7 @@ async fn a_package_is_installed_registered_switched_and_taken_out() {
 
     // Installed from a file, unsigned (the profile's `dev`), and running: an extension like any.
     let board = package(dir.path(), "acme.board", &["harnix.session.create"], "");
-    let installed = call("packages.installFile", json!({"path": board})).await.unwrap();
+    let installed = install_file(&call, &board).await.unwrap();
     assert_eq!((installed["id"].as_str(), installed["trust"].as_str()), (Some("acme.board"), Some("unsigned")));
     let list = call("packages.list", json!({})).await.unwrap();
     let entry = listed(&list, "acme.board").expect("listed");
@@ -87,7 +99,7 @@ async fn a_package_is_installed_registered_switched_and_taken_out() {
     // A consent that lists a first-party power (a session's context): refused at registration, and
     // nothing of it stays — no record, no directory, no extension.
     let borrower = package(dir.path(), "acme.borrow", &["observability.context"], "");
-    let e = call("packages.installFile", json!({"path": borrower})).await.unwrap_err();
+    let e = install_file(&call, &borrower).await.unwrap_err();
     assert_eq!(e.code, codes::REFUSED);
     assert!(e.message.contains("observability.context"), "{}", e.message);
     assert!(!dir.path().join("state/ext/acme.borrow").exists());
@@ -96,7 +108,7 @@ async fn a_package_is_installed_registered_switched_and_taken_out() {
     // Its agent side named for an instance there is none of: refused on install, on either
     // carrier, before anything of it is unpacked.
     let nowhere = package(dir.path(), "acme.nowhere", &[], "\n[agent]\ninstall_into = [\"nowhere\"]\n");
-    let e = call("packages.installFile", json!({"path": nowhere})).await.unwrap_err();
+    let e = install_file(&call, &nowhere).await.unwrap_err();
     assert_eq!(e.code, codes::REFUSED);
     assert!(e.message.contains("`nowhere`, and there is no such instance"), "{}", e.message);
     assert!(!dir.path().join("state/ext/acme.nowhere").exists());
@@ -184,4 +196,108 @@ async fn replace_needs_dev_and_keeps_the_data() {
         assert_eq!((entry["version"].as_str(), entry["enabled"].as_bool()), (Some("1.1.0"), Some(true)), "{entry}");
         kernel.shutdown().await;
     }
+}
+
+/// `installFile` without `ask` is still asked: the disclosure comes back, and only the same call
+/// with its digest installs.
+#[tokio::test]
+async fn a_file_is_not_installed_without_consent_to_its_digest() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    std::env::set_var("HARNIX_STATE_DIR", dir.path().join("state"));
+    let app = harnix::App::builder()
+        .extensions(harnix::first_party::standard_with(harnix::first_party::packages()));
+    let profile = format!("[ext.packages]\ndev = true\nstore = \"file://{}/none/index.json\"\n", dir.path().display());
+    let kernel = harnix::testing::Kernel::start_with(app, dir.path(), Some(&profile)).await.expect("starts");
+    let device = Subject::device("d");
+    let call = |method: &'static str, params: Value| {
+        let kernel = &kernel;
+        let device = device.clone();
+        async move { kernel.call(device, method, params).await }
+    };
+    let board = package(dir.path(), "acme.board", &[], "");
+    let record = dir.path().join("state/ext/acme.board/install.json");
+    let asked = call("packages.installFile", json!({"path": board})).await.unwrap();
+    assert_eq!(asked["consent"], "required", "{asked}");
+    assert!(!record.exists());
+    // Consent to something else, or `ask: false`, is no consent.
+    let stale = call("packages.installFile", json!({"path": board, "consent": "not-this", "ask": false})).await.unwrap();
+    assert_eq!((stale["consent"].as_str(), stale["changed"].as_bool()), (Some("required"), Some(true)), "{stale}");
+    let no_ask = call("packages.installFile", json!({"path": board, "ask": false})).await.unwrap();
+    assert_eq!(no_ask["consent"], "required", "{no_ask}");
+    assert!(!record.exists());
+    // A store that cannot be reached does not stop it.
+    let digest = asked["digest"].as_str().unwrap();
+    call("packages.installFile", json!({"path": board, "consent": digest})).await.unwrap();
+    assert!(record.exists());
+    kernel.shutdown().await;
+}
+
+/// An unsigned package from a file needs `dev`, consent or not.
+#[tokio::test]
+async fn an_unsigned_file_needs_dev_even_with_consent() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    std::env::set_var("HARNIX_STATE_DIR", dir.path().join("state"));
+    let app = harnix::App::builder()
+        .extensions(harnix::first_party::standard_with(harnix::first_party::packages()));
+    let kernel = harnix::testing::Kernel::start_with(app, dir.path(), Some("[ext.packages]\ndev = false\n"))
+        .await
+        .expect("starts");
+    let device = Subject::device("d");
+    let call = |method: &'static str, params: Value| {
+        let kernel = &kernel;
+        let device = device.clone();
+        async move { kernel.call(device, method, params).await }
+    };
+    let board = package(dir.path(), "acme.board", &[], "");
+    for params in [json!({"path": board}), json!({"path": board, "ask": true}), json!({"path": board, "consent": "any"})] {
+        let e = call("packages.installFile", params).await.unwrap_err();
+        assert_eq!(e.code, codes::REFUSED);
+        assert!(e.message.contains("dev = true"), "{}", e.message);
+    }
+    assert!(!dir.path().join("state/ext/acme.board").exists());
+    kernel.shutdown().await;
+}
+
+/// A version the store has withdrawn is not installed from a file either.
+#[tokio::test]
+async fn a_file_the_store_has_withdrawn_is_not_installed() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    std::env::set_var("HARNIX_STATE_DIR", dir.path().join("state"));
+    let (key, seed) = harnix_pkg::signature::SecretKey::generate().unwrap();
+    let _ = seed;
+    let mut index = json!({
+        "format": harnix_pkg::store::INDEX_FORMAT,
+        "expires": "2099-01-01T00:00:00Z",
+        "packages": [{
+            "id": "acme.board", "publisher": "acme", "min_version": "2.0.0",
+            "versions": [{"version": "1.0.0", "harnix_api": 3, "artifacts": {}}]
+        }]
+    });
+    harnix_pkg::store::sign_catalog(&mut index, &key).unwrap();
+    std::fs::create_dir_all(dir.path().join("store")).unwrap();
+    std::fs::write(dir.path().join("store/index.json"), index.to_string()).unwrap();
+    let app = harnix::App::builder()
+        .extensions(harnix::first_party::standard_with(harnix::first_party::packages().store_keys([key.public().hex()])));
+    let profile = format!("[ext.packages]\ndev = true\nstore = \"file://{}/store/index.json\"\n", dir.path().display());
+    let kernel = harnix::testing::Kernel::start_with(app, dir.path(), Some(&profile)).await.expect("starts");
+    let device = Subject::device("d");
+    let call = |method: &'static str, params: Value| {
+        let kernel = &kernel;
+        let device = device.clone();
+        async move { kernel.call(device, method, params).await }
+    };
+    let board = package(dir.path(), "acme.board", &[], "");
+    for params in [json!({"path": board}), json!({"path": board, "replace": true})] {
+        let e = call("packages.installFile", params).await.unwrap_err();
+        assert_eq!(e.code, codes::REFUSED);
+        assert!(e.message.contains("the store supports `acme.board` from 2.0.0 on"), "{}", e.message);
+    }
+    assert!(!dir.path().join("state/ext/acme.board").exists());
+    kernel.shutdown().await;
 }

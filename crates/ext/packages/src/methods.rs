@@ -15,7 +15,7 @@ pub(crate) const METHODS: &[(&str, &str)] = &[
     ("list", "every installed package, what its carrier says of it, and every extension registered while the process runs"),
     ("enable", "switch a package on and start it"),
     ("disable", "stop a package and switch it off"),
-    ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one; with `ask`, disclosed first and installed on consent to that digest; under dev `replace` puts it over the installed one of its id"),
+    ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one, never a version the store has withdrawn; disclosed first and installed on consent to that digest; under dev `replace` puts it over the installed one of its id, unasked"),
     ("uninstall", "stop a package, take back what it put in place, delete its directory"),
     ("catalog", "what the store offers this Harnix, and what of it is installed"),
     ("install", "install from the store: disclosed first, installed on consent to that digest"),
@@ -43,10 +43,11 @@ pub(crate) async fn answer(name: &'static str, call: Call, params: Value) -> Rpc
     answer
 }
 
-/// `packages.installFile {path, replace?, ask?, consent?}`. With `ask: true` (or a `consent`), the
-/// way `install` goes: the first call answers the disclosure and its digest and installs nothing,
-/// the same call with `consent: <digest>` installs exactly that file, or is disclosed afresh if it
-/// changed since. Without either, it installs at once, as the developer's tools have it.
+/// `packages.installFile {path, replace?, ask?, consent?}`. The way `install` goes: the first call
+/// answers the disclosure and its digest and installs nothing, the same call with
+/// `consent: <digest>` installs exactly that file, or is disclosed afresh if it changed since
+/// (`ask` only says so on the first call). Only `replace`, the developer's reinstall under `dev`,
+/// installs at once. A version the store has withdrawn is not installed from a file either.
 async fn install_file(state: &State, params: Value) -> Rpc<Value> {
     let path = params
         .get("path")
@@ -55,8 +56,9 @@ async fn install_file(state: &State, params: Value) -> Rpc<Value> {
         .ok_or_else(|| RpcError::invalid_params("missing path"))?;
     let replace = params.get("replace").and_then(Value::as_bool) == Some(true);
     let consent = params.get("consent").and_then(Value::as_str);
-    let ask = consent.is_some() || params.get("ask").and_then(Value::as_bool) == Some(true);
-    if replace && ask {
+    // Asked unless it is the developer's reinstall: the server holds the consent, not the page.
+    let ask = !replace;
+    if replace && (consent.is_some() || params.get("ask").and_then(Value::as_bool) == Some(true)) {
         return Err(RpcError::invalid_params("`replace` is not asked: it is the developer's reinstall"));
     }
     if replace && !state.dev {
@@ -109,6 +111,7 @@ async fn install_staged(
              `[ext.packages] dev = true`: that is for developing a package, not for installing one",
         ));
     }
+    refuse_withdrawn(state, &disclosed.id, &disclosed.version).await?;
     if replace {
         if let Ok(record) = read_one(&state.dir, &disclosed.id) {
             // The update's way: the data and the record's consent stay, the version is swapped.
@@ -133,6 +136,38 @@ async fn install_staged(
         }));
     }
     starting::install(state, &path, &disclosed, "file").await
+}
+
+/// How long the store is waited for when a file is installed.
+const STORE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Refuse a version the store has withdrawn (revoked, or older than its `min_version`). A store
+/// that cannot be reached, or one that does not list the package, does not block: it is logged.
+async fn refuse_withdrawn(state: &State, id: &str, version: &str) -> Result<(), RpcError> {
+    let versions = BTreeMap::from([(id.to_string(), version.to_string())]);
+    let fingerprint = state.carrier.fingerprint();
+    let asked = harnix_pkg::acquire::catalog(state.store.as_deref(), &state.admission.keys, &fingerprint, &versions);
+    let catalog = match tokio::time::timeout(STORE_WAIT, asked).await {
+        Ok(Ok(catalog)) => catalog,
+        Ok(Err(e)) => {
+            tracing::warn!(package = %id, error = %e.message, "the store's revocations could not be read: installing from a file goes on");
+            return Ok(());
+        }
+        Err(_) => {
+            tracing::warn!(package = %id, "the store did not answer in time: installing from a file goes on");
+            return Ok(());
+        }
+    };
+    let why = catalog["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["id"].as_str() == Some(id))
+        .and_then(|p| p["installed_revoked"].as_str());
+    match why {
+        Some(why) => Err(RpcError::refused(format!("`{id}` {version} is withdrawn: {why}"))),
+        None => Ok(()),
+    }
 }
 
 /// `packages.catalog`.

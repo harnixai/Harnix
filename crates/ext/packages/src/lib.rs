@@ -20,10 +20,11 @@
 //! - `packages.installFile {path, replace?, ask?, consent?}` — install a local `.hxext`. A signed one (by the store, or by a
 //!   publisher the profile trusts) is verified and installed; an unsigned one only with
 //!   `[ext.packages] dev = true`, the developer's door and nobody else's. All or nothing: a step
-//!   that fails undoes the ones before it. With `ask: true` it is **disclosed** as `install` is —
-//!   what it would be granted and a digest, nothing installed — and `consent: <digest>` installs
-//!   exactly that file (the settings' installer goes this way); without, it installs at once.
-//!   `replace: true` (only under `dev`, never asked) puts the file over the installed package of
+//!   that fails undoes the ones before it. It is **disclosed** as `install` is — what it would be
+//!   granted and a digest, nothing installed — and `consent: <digest>` installs exactly that file
+//!   (the settings' installer goes this way; `ask` is only a way to say so on the first call). A
+//!   version the store has withdrawn (revoked, or below its `min_version`) is refused; a store that
+//!   cannot be reached is logged and does not block. `replace: true` (only under `dev`, never asked) puts the file over the installed package of
 //!   its id, the same version included: the update's way, so its data and the consent in its
 //!   record stay; without `dev` it is refused.
 //! - `packages.catalog` — what the store (`[ext.packages] store`) offers this Harnix, and what of it
