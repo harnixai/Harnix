@@ -25,23 +25,31 @@ const MB = 1024 * 1024;
 const KB = 1024;
 
 /** The table. Changing a number here is the only way to change the gate.
- *  Every limit is double what it was: the budget does not block on the engine's growth. */
+ *  The limits are the measurement of 2026-11-30 (the gate before the 0.5 line) times 1.25, each
+ *  with its number beside it: a rise that crosses one is a decision, written here with its reason.
+ *  Timings (start, round trip, idle CPU) stay loose: a few milliseconds of noise would fail them. */
 const BUDGET = [
   {
     name: "backend binary (default build, both carriers, with wasmtime)",
-    limit: 104 * MB,
+    limit: 92 * MB,
     unit: (n) => `${(n / MB).toFixed(1)} MB`,
     // `harnix-cli`'s default features carry packages on both carriers: in this process (`wasm`) and
     // each in a process of its own (`proc`, this same binary re-executed as `ext-proc`). Either
     // brings the WebAssembly engine, runtime only — no compiler (the build with the runtime
     // measured 41.0 MB against 37.3 MB without, 2026-11-08). The limit is no longer tight enough
     // to notice a compiler; that is not what guards it.
+    // 2026-11-30: 73.4 MB, limit 92 MB (x1.25). Harnix 0.4.7 (2026-11-19) was 41 MB: the rise is
+    // the new code (harnix-flow 21k -> 40k lines, the packages' VM, host and process carrier,
+    // metrics, devtools: about 41k more lines in crates/), Agix 0.3.20 -> 0.4.6 (+32k lines, an
+    // OpenTelemetry/tonic/prost stack behind the default `otel` feature), and two wasmtime
+    // consumers (the in-process VM and the process carrier) in one binary.
     measure: () => statSync(join(root, "target", "release", "harnix")).size,
   },
   {
     name: "interface (gzipped, as embedded)",
-    limit: 600 * KB,
+    limit: 560 * KB,
     unit: (n) => `${(n / KB).toFixed(0)} KB`,
+    // 2026-11-30: 449 KB, limit 560 KB (x1.25).
     // Measured from `ui/dist`, which is what `include_dir!` compiles in — the
     // same bytes, so this is the embedded size and not an estimate of it.
     // It is self-contained (no CDN, nothing fetched at run time), which is
@@ -119,17 +127,19 @@ const live = await measureLive(root).catch((e) => {
 
 if (live) {
   const checks = [
-    { name: "resident memory, idle", value: live.idleRssMb, limit: 160,
+    // 2026-11-30: idle 33.9 MB, per session 0.64 MB, per connection 26.1 KB, 100 connections
+    // 50.0 MB; the limits are those times 1.25.
+    { name: "resident memory, idle", value: live.idleRssMb, limit: 43,
       unit: (n) => `${n.toFixed(1)} MB` },
-    { name: "resident memory per idle session", value: live.perSessionMb, limit: 8,
+    { name: "resident memory per idle session", value: live.perSessionMb, limit: 0.8,
       unit: (n) => `${n.toFixed(2)} MB` },
     { name: "unary round trip p99 (same machine)", value: live.p99Ms, limit: 30,
       unit: (n) => `${n.toFixed(1)} ms` },
-    { name: "resident overhead per idle connection", value: live.perConnectionKb, limit: 128,
+    { name: "resident overhead per idle connection", value: live.perConnectionKb, limit: 33,
       unit: (n) => `${n.toFixed(1)} KB` },
     // The number a small box has to satisfy, and the one the per-connection
     // figure cannot be quietly traded against.
-    { name: `resident memory holding ${live.connections} connections`, value: live.heldRssMb, limit: 240,
+    { name: `resident memory holding ${live.connections} connections`, value: live.heldRssMb, limit: 63,
       unit: (n) => `${n.toFixed(1)} MB` },
     { name: "CPU when fully idle", value: live.idleCpuPercent, limit: 1,
       unit: (n) => `${n.toFixed(2)} %` },
@@ -152,7 +162,8 @@ const perInstance = await measureInstances(root).catch((e) => {
   return null;
 });
 if (perInstance !== null) {
-  const limit = 8;
+  // 2026-11-30: 0.55 MB, limit 0.7 MB (x1.25).
+  const limit = 0.7;
   const within = perInstance <= limit;
   console.log(`${within ? "ok —" : "FAIL:"} resident memory per idle in-process instance: ${perInstance.toFixed(2)} MB (limit ${limit} MB)`);
   if (!within) failures += 1;
@@ -168,7 +179,8 @@ if (perInstance !== null) {
 // switched off and on again until it answers; and an on-demand one let go while idle, woken by a
 // call — which is what a person waits for.
 
-const PROCESS_LIMITS = { idleMb: 80, coldStartMs: 4000 };
+// 2026-11-30: idle 30.0 MB (limit x1.25 = 37.5); switched on and woken in 61 ms, kept loose at 4 s (timing).
+const PROCESS_LIMITS = { idleMb: 38, coldStartMs: 4000 };
 
 const processes = await measureProcesses(root).catch((e) => {
   console.log(`SKIP: extension processes — ${e.message}`);
