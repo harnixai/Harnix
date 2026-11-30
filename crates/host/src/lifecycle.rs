@@ -156,10 +156,13 @@ pub fn register(
 /// instance's — and its routes share one access, since the router decides them as one row.
 fn check_native(d: &ExtensionDescriptor) -> Result<(), String> {
     if let Some(everywhere) = d.engine_everywhere() {
-        if !everywhere.scenes().is_empty() || !everywhere.prompt_gates().is_empty() {
-            return Err("what it gives every engine is tool providers and admitted tool names; scenes and gates \
-                        are the main instance's"
+        if !everywhere.scenes().is_empty() || !everywhere.prompt_gates().is_empty() || !everywhere.agent_packages().is_empty() {
+            return Err("what it gives every engine is tool providers and admitted tool names; scenes, gates and \
+                        agent packages are the main instance's"
                 .to_string());
+        }
+        if everywhere.providers().iter().any(|p| !p.hooks().is_empty()) {
+            return Err("what it gives every engine is tools: a provider's hooks are the main instance's".to_string());
         }
     }
     if let Some(first) = d.routes().first() {
@@ -316,6 +319,67 @@ mod tests {
         assert!(!records[1].is_enabled());
         let device = Subject::Device { id: "d".into() };
         assert_eq!(table.decide(&device, &grants, "probe.echo"), harnix_authz::Decision::Allow);
+    }
+
+    struct Hooked;
+
+    struct Nope;
+
+    #[async_trait::async_trait]
+    impl harnix_engine_api::ToolHook for Nope {
+        async fn before(&self, _: &harnix_engine_api::ToolCallFacts) -> harnix_engine_api::HookDecision {
+            harnix_engine_api::HookDecision::Proceed
+        }
+    }
+
+    impl ToolProvider for Hooked {
+        fn name(&self) -> &str {
+            "hooked"
+        }
+
+        fn tools(&self) -> Vec<Arc<dyn harnix_engine_api::Tool>> {
+            Vec::new()
+        }
+
+        fn hooks(&self) -> Vec<Arc<dyn harnix_engine_api::ToolHook>> {
+            vec![Arc::new(Nope)]
+        }
+    }
+
+    struct Everywhere(u8);
+
+    #[async_trait::async_trait]
+    impl Extension for Everywhere {
+        type Config = ();
+
+        fn manifest(&self) -> Manifest {
+            Manifest::new("everywhere", "1")
+        }
+
+        fn register(&self, r: &mut Registrar<'_, ()>) {
+            match self.0 {
+                0 => {
+                    r.engine_everywhere().provider(Arc::new(Hooked));
+                }
+                1 => {
+                    r.engine_everywhere().agent_package(harnix_engine_api::AgentPackage::new("pkg"));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What every engine gets is tools: a provider's hooks and an agent package are the `main`
+    /// instance's, and said so rather than quietly going to `main` alone.
+    #[test]
+    fn everywhere_refuses_hooks_and_agent_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        for (which, refused) in [(0u8, true), (1, true), (2, false)] {
+            let mut table = RouteTable::new();
+            let records =
+                register(vec![entry(Everywhere(which))], &mut table, &GrantTable::new(), &BTreeMap::new(), &[], dir.path()).unwrap();
+            assert_eq!(!records[0].is_enabled(), refused, "variant {which}");
+        }
     }
 
     #[derive(Default, serde::Deserialize)]

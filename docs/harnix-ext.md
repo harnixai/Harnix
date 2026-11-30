@@ -358,7 +358,7 @@ fn register(&self, r: &mut Registrar<'_, ()>) {
 }
 ```
 
-多个扩展的贡献由 Harnix 按装配顺序组合。`r.engine_everywhere()` 是给**每一台进程内实例**的：只许工具提供者；场景、门、钩子只属于 `main`。**引擎贡献是原生才有的**：扩展包不能给引擎贡献，只能经清单的 `[[tool]]`
+多个扩展的贡献由 Harnix 按装配顺序组合。`r.engine_everywhere()` 是给**每一台进程内实例**的：只许工具提供者（不带钩子）；场景、门、钩子、agent 包只属于 `main`，放进 `engine_everywhere` 会在注册时被拒。**引擎贡献是原生才有的**：扩展包不能给引擎贡献，只能经清单的 `[[tool]]`
 与 `agent/` 装进产品的实例（见 [扩展包](harnix-ext-package.md)）。
 
 没有 Agix 自己类型的逃生口：贡献只用上面这些词，引擎的变化由 Harnix 吸收。
