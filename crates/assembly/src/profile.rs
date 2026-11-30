@@ -2,7 +2,7 @@
 //!
 //! The assembly reads the whole file and hands each section to its owner: `[engine]`,
 //! `[[instances]]` and `[[instance_templates]]` to the instance layer; `[transport]`, `[brand]`,
-//! `[shell]`, `[ui]`, `[extensions]`, `[dev]` and `[recordings]` are read here; `[ext.<id>]` is the extension
+//! `[shell]`, `[ui]`, `[extensions]`, `[dev]`, `[recordings]` and `[diagnostics]` are read here; `[ext.<id>]` is the extension
 //! `<id>`'s, read as its own configuration type. A section nobody owns, and a key its owner does
 //! not read, stop the start, naming it: a profile that quietly does not mean what it says is the
 //! failure this file exists to avoid. Nothing can rewrite it while the process runs.
@@ -26,7 +26,7 @@ enum Owner {
 }
 
 /// The sections the assembly reads itself, on its own and the transport's behalf.
-const ASSEMBLY_SECTIONS: &[&str] = &["transport", "brand", "shell", "ui", "extensions", "dev", "recordings"];
+const ASSEMBLY_SECTIONS: &[&str] = &["transport", "brand", "shell", "ui", "extensions", "dev", "recordings", "diagnostics"];
 
 /// The extensions' sections, `[ext.<id>]`.
 const EXT: &str = "ext";
@@ -55,6 +55,7 @@ pub(crate) struct Profile {
     pub extensions: ExtensionsProfile,
     pub dev: DevProfile,
     pub recordings: RecordingsProfile,
+    pub diagnostics: DiagnosticsProfile,
     /// `[ext.<id>]`, as written: each handed to the extension `<id>`, which reads it as its own
     /// configuration. One no extension here owns stops the start when the extensions are known.
     pub ext: BTreeMap<String, Value>,
@@ -77,6 +78,7 @@ impl Profile {
                     "ui" => profile.ui = read(&section, value)?,
                     "dev" => profile.dev = read(&section, value)?,
                     "recordings" => profile.recordings = read(&section, value)?,
+                    "diagnostics" => profile.diagnostics = read(&section, value)?,
                     _ => profile.extensions = read(&section, value)?,
                 },
                 Some(Owner::Extensions) => {
@@ -162,6 +164,15 @@ pub(crate) struct DevProfile {
     /// Register the developer tools the product linked (`AppBuilder::devtools`). Off, they are not
     /// registered at all: no methods, no space.
     pub devtools: bool,
+}
+
+/// `[diagnostics]`: what the process keeps of its own state beyond memory.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct DiagnosticsProfile {
+    /// A directory the extensions' log is also written to, a file a day, the last seven days
+    /// kept (`harnix-app.md` §12.2). Unwritten, the log stays in memory.
+    pub log_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -441,6 +452,14 @@ mod tests {
         assert_eq!(profile.extensions.off, ["flow"]);
         assert_eq!(profile.extensions.default_space.as_deref(), Some("home"));
         assert!(Profile::parse("[extensions]\nof = []\n").is_err());
+    }
+
+    #[test]
+    fn the_extension_log_is_written_to_a_directory_only_when_asked() {
+        assert!(Profile::parse("").unwrap().diagnostics.log_dir.is_none());
+        let profile = Profile::parse("[diagnostics]\nlog_dir = \"/var/log/harnix\"\n").unwrap();
+        assert_eq!(profile.diagnostics.log_dir.as_deref(), Some(std::path::Path::new("/var/log/harnix")));
+        assert!(Profile::parse("[diagnostics]\nlogdir = \"x\"\n").is_err());
     }
 
     #[test]

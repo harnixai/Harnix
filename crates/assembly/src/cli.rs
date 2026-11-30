@@ -220,6 +220,11 @@ pub(crate) struct Cli {
     #[arg(long)]
     pub launch_link: bool,
 
+    /// For developing the product or a package: the developer tools (`[dev] devtools = true`) and
+    /// the packages' developer mode (`[ext.packages] dev = true`), whatever the profile says.
+    #[arg(long)]
+    pub dev: bool,
+
     /// Stop when stdin closes: how a desktop shell that started this process takes it along
     /// when it goes, even when it is killed outright and cannot say so.
     #[arg(long, hide = true)]
@@ -339,6 +344,14 @@ fn resolve_profile_at(
     if cli.launch_link {
         profile.transport.launch_link = true;
     }
+    if cli.dev {
+        profile.dev.devtools = true;
+        // Over what `[ext.packages]` says, the rest of it kept.
+        let packages = profile.ext.entry("packages".to_string()).or_insert_with(|| serde_json::json!({}));
+        if let Some(table) = packages.as_object_mut() {
+            table.insert("dev".to_string(), serde_json::Value::Bool(true));
+        }
+    }
     Ok(profile)
 }
 
@@ -369,6 +382,7 @@ pub(crate) fn dev_profile(
             "engine" => &[("--scene", cli.scene.is_some()), ("--scenes", !cli.scenes.is_empty()), ("--model", cli.model.is_some())],
             "transport" => &[("--port", cli.port.is_some()), ("--host", cli.host.is_some()), ("--launch-link", cli.launch_link)],
             "ui" => &[("--ui-dir", cli.ui_dir.is_some())],
+            "dev" | "ext" => &[("--dev", cli.dev)],
             _ => &[],
         };
         given.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect()
@@ -386,6 +400,7 @@ pub(crate) fn dev_profile(
         ("ui", to(&profile.ui)),
         ("extensions", to(&profile.extensions)),
         ("dev", to(&profile.dev)),
+        ("diagnostics", to(&profile.diagnostics)),
         ("ext", json!(profile.ext)),
     ];
     let mut out = Map::new();
@@ -494,6 +509,24 @@ mod profile_tests {
         let engine = EngineProfile::new().scenes(["code"]);
         let profile = resolve_profile(&cli(&["harnix", "--profile", path.to_str().unwrap()]), Some(&engine), false).unwrap();
         assert!(profile.instances.engine.scenes.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `--dev` is `[dev] devtools = true` and `[ext.packages] dev = true`, the profile's other lines
+    /// of `[ext.packages]` kept.
+    #[test]
+    fn dev_turns_on_the_devtools_and_the_package_developer_mode() {
+        let bare = resolve_profile(&cli(&["harnix"]), None, false).unwrap();
+        assert!(!bare.dev.devtools && !bare.ext.contains_key("packages"));
+        let on = resolve_profile(&cli(&["harnix", "--dev"]), None, false).unwrap();
+        assert!(on.dev.devtools);
+        assert_eq!(on.ext["packages"], serde_json::json!({"dev": true}));
+        let dir = std::env::temp_dir().join(format!("harnix-dev-flag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.toml");
+        std::fs::write(&path, "[ext.packages]\ndev = false\nsandbox = \"on\"\n").unwrap();
+        let on = resolve_profile(&cli(&["harnix", "--dev", "--profile", path.to_str().unwrap()]), None, false).unwrap();
+        assert_eq!(on.ext["packages"], serde_json::json!({"dev": true, "sandbox": "on"}));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -669,7 +669,7 @@ provider 的 id），别处是状态目录里的 `provider-keys.json`（0600）�
 由人用自己的编辑器或文件管理器打开。设置的方法（`settings.describe`、`set`、`write`、`mcp.*`）收的 `project_root` 只接受 harnix-app 认定的项目（登记过的工作区，或某个会话跑在里面的目录，同 §3.1 的信任），别的目录一律 `REFUSED`。
 
 **隐私**：遥测是引擎对自己做了什么的记录，每个会话一个 JSONL，有项目的会话写在项目的 `.agix/state/telemetry/` 下（随 `state/` 不进仓库），没有项目的写在引擎数据目录的 `state/telemetry/` 下，不含提示词、消息文本和工具的输入输出
-（`agix/docs/telemetry.md`）。字段 `telemetry.enabled` 与 `telemetry.otlp_endpoint`（OTLP 端点，只有带 `otel` feature 编译的应用才用，`harnix.hello` 的 `engine.features` 列出它；没有时设置页把该字段画成禁用并写明原因）只写全局层，项目没有发言权。
+（`agix/docs/telemetry.md`）。字段 `telemetry.enabled` 与 `telemetry.otlp_endpoint`（OTLP 端点，只有带 `otel` feature 编译的应用才用——官方二进制 `harnix` 缺省带，应用自己的构建要自己开；`harnix.hello` 的 `engine.features` 列出它，没有时设置页把该字段画成禁用并写明原因）只写全局层，项目没有发言权。
 Harnix 不读这些文件；它自己的指标账本是另一件事（下）。
 
 **用量记账**（第一方扩展 `metrics`，`standard()` 里有，授予 `sessions.observe`；界面是 `@harnix/observability` 的「用量记账」一节，产品有这个扩展才有）：
@@ -679,6 +679,12 @@ Harnix 不读这些文件；它自己的指标账本是另一件事（下）。
 启动时与跨天时删掉更早的文件）。这一节能关掉它（关了不再记新的，已记的留到过期）、改保留天数（`metrics.configure`，人的选择写在同一目录的
 `settings.json`，压过 profile；恢复缺省就交还 profile），看从哪天开始记、存了多少、在哪，「清除记账」删掉全部（`metrics.clear`，先确认）。
 删会话、删运行不删用量记账，只有清除才删。
+**费用**：账本里不存钱。人在这一节填模型单价（`metrics.configure {prices}`，也可以写 `[ext.metrics.prices]`，人的选择压过 profile；单价写在引擎的 provider 条目里不行，引擎不认多出来的键），
+键是 `<模型>` 或 `<provider>/<模型>`（后者优先），值是 `{input, output, cache_read, cache_write, currency?}`，每百万 token，`currency` 缺省 USD；**不内置任何价格表**。
+`metrics.usage` 查询时按每一步的模型折算，每份数字（总计与每个分组）多一个 `cost`：`{amounts: {<币种>: 数}, unpriced_tokens}`；没有一个模型有单价就没有 `cost`，界面画「—」，
+`unpriced_tokens` 不为 0（侧调用与子 Agent 的用量不在步里，也算）时金额是下限，界面写「≥」。改了单价，窗口里的历史一起重算。
+**下钻**：用量汇总里有「用量最大的会话」表（`by_sets` 里 `["session","project"]` 一张，每组带 `peak_turn`：会话里 token 最多的那一轮），点会话在轨迹视图里打开它，
+并请轨迹定位到那一轮（`takeTurnFocus`，轨迹取一次）。
 引擎自己的缺省是开；**Harnix 的缺省是关**：实例建起来（非 attach 的承载方式，主实例 `main` 也在内）时，`harnix-instance` 在该实例全局层的 `settings.json`
 里缺 `telemetry.enabled` 就写 `false`（`harnix_engine::tiers`），已有值（开或关）不动，其余内容不动。
 人在设置页里「清除」这一项后，下次启动会再写一次 `false`。
@@ -1145,6 +1151,9 @@ kv 加 `/data`）；模式 3 另有扩展进程 stderr 的最后几行（至多 
 
 每行：时间、级别（错误、警告着色）、扩展 id、来源（调用中 / 扩展包 / stderr / 宿主，悬停是 tracing 的 target）、消息（之后跟着事件的其余字段 `name=value`）。
 页面至多留 1000 行。
+
+**写文件（可选）**：profile 写 `[diagnostics] log_dir = "<目录>"`，扩展日志除了留在内存，每一行还以 JSON 追加到 `<目录>/extensions-<UTC 日期>.log`（一天一个文件，内容同 `harnix.extensions.log` 的一行）；
+跨天时开新文件，并删掉早于最近 7 天的 `extensions-*.log`（目录里别的文件不动）。缺省不写。文件里是未过滤到界面之前的同一批行，可能带包作者没打算给别人看的东西，目录的权限由部署的人管。
 
 ### 12.3 诊断包：`harnix.diagnostics.bundle`
 

@@ -155,6 +155,12 @@ pub(crate) async fn run(app: AppBuilder) -> anyhow::Result<()> {
 
     // ── 1. Profile ──────────────────────────────────────────────────────
     let basis = Basis::read(&cli, app.default_engine.as_ref(), app.model_switch)?;
+    if cli.dev {
+        eprintln!("{}: --dev: developer tools and the packages' developer mode are on (not for a release)", app.name);
+    }
+    if let Some(dir) = &basis.profile.diagnostics.log_dir {
+        crate::ext_log::LOG.to_dir(dir);
+    }
     let started = start_process(app, &cli, &basis).await?;
 
     // ── 6. Serve ────────────────────────────────────────────────────────

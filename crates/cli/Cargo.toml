@@ -19,7 +19,7 @@ anyhow      = { workspace = true }
 
 [features]
 # The Harnix app as it ships: its own extensions, flows, schedules, and packages in this process.
-default = ["wasm", "flow", "schedule", "proc", "devtools"]
+default = ["wasm", "flow", "schedule", "proc", "devtools", "otel"]
 # Packages, run in this process's WebAssembly (mode 2).
 wasm = ["harnix/wasm"]
 # Extension processes: the `ext-proc` subcommand this binary is re-executed as (mode 3).
@@ -29,6 +29,10 @@ flow = ["harnix/flow", "harnix/flow-bundles"]
 schedule = ["harnix/schedule"]
 # The developer tools, registered only under a profile that says `[dev] devtools = true`.
 devtools = ["harnix/devtools"]
+
+# The engine's OTLP export, on in the app as it ships: it does nothing until
+# the setting `telemetry.otlp_endpoint` is set, so a person with a platform to send to needs no other build.
+otel = ["harnix/otel"]
 
 [dev-dependencies]
 # `harnix::testing::describe`: the route table this binary serves, pinned by `tests/method_table.rs`.

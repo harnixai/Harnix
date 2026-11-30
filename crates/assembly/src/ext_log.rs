@@ -47,6 +47,88 @@ pub(crate) static LOG: LazyLock<Arc<ExtLog>> = LazyLock::new(|| Arc::new(ExtLog:
 #[derive(Default)]
 pub(crate) struct ExtLog {
     ring: Mutex<Ring>,
+    /// Where the lines are also written, when the profile says (`[diagnostics] log_dir`).
+    sink: Mutex<Option<Sink>>,
+}
+
+/// How many days of files the sink keeps, today's among them.
+pub const KEEP_DAYS: i64 = 7;
+
+/// The extensions' log as files: `extensions-<YYYY-MM-DD>.log` (UTC), a JSON line each, the file
+/// of a new day started as the day turns over and the ones past [`KEEP_DAYS`] deleted then.
+struct Sink {
+    dir: std::path::PathBuf,
+    open: Option<(i64, std::fs::File)>,
+}
+
+impl Sink {
+    fn write(&mut self, day: i64, line: &str) {
+        use std::io::Write as _;
+        if self.open.as_ref().is_none_or(|(d, _)| *d != day) {
+            self.open = None;
+            if std::fs::create_dir_all(&self.dir).is_err() {
+                return;
+            }
+            prune(&self.dir, day);
+            let path = self.dir.join(file_name(day));
+            match std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                Ok(file) => self.open = Some((day, file)),
+                Err(_) => return,
+            }
+        }
+        if let Some((_, file)) = &mut self.open {
+            // A write that fails is no reason to log about logging: the ring still has the line.
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}
+
+/// A day's file name, by the days since the epoch.
+fn file_name(day: i64) -> String {
+    let (y, m, d) = civil(day);
+    format!("extensions-{y:04}-{m:02}-{d:02}.log")
+}
+
+/// The day (days since the epoch) a file name is of, if it is one of the sink's.
+fn day_of_file(name: &str) -> Option<i64> {
+    let date = name.strip_prefix("extensions-")?.strip_suffix(".log")?;
+    let mut parts = date.split('-');
+    let (y, m, d) = (parts.next()?.parse::<i64>().ok()?, parts.next()?.parse::<i64>().ok()?, parts.next()?.parse::<i64>().ok()?);
+    (parts.next().is_none() && (1..=12).contains(&m) && (1..=31).contains(&d)).then(|| days_from_civil(y, m, d))
+}
+
+/// The sink's files older than [`KEEP_DAYS`] days before `today`, deleted; nothing else in the
+/// directory is touched.
+fn prune(dir: &std::path::Path, today: i64) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if day_of_file(&name.to_string_lossy()).is_some_and(|d| d <= today - KEEP_DAYS) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Year, month and day of a count of days since 1970-01-01 (the proleptic Gregorian calendar).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 #[derive(Default)]
@@ -104,6 +186,11 @@ impl ExtLog {
         self.push_keyed(extension, level, origin, target, message, Keys::default())
     }
 
+    /// Also write what is logged from now on to `dir`, a file a day (`[diagnostics] log_dir`).
+    pub(crate) fn to_dir(&self, dir: &std::path::Path) {
+        *self.sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sink { dir: dir.to_path_buf(), open: None });
+    }
+
     /// One line of `extension`'s, keyed by `keys`.
     pub(crate) fn push_keyed(
         &self,
@@ -129,6 +216,7 @@ impl ExtLog {
             turn_id: keys.turn_id,
             tool_use_id: keys.tool_use_id,
         };
+        self.write_out(&line);
         let lines = ring.by.entry(extension.to_string()).or_default();
         lines.push_back(line);
         let over = lines.len() > PER_EXTENSION;
@@ -155,6 +243,13 @@ impl ExtLog {
             }
             ring.total -= 1;
             ring.dropped += 1;
+        }
+    }
+
+    fn write_out(&self, line: &ExtensionLogLine) {
+        let mut sink = self.sink.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some(sink), Ok(text)) = (sink.as_mut(), serde_json::to_string(line)) {
+            sink.write((line.at_ms / 86_400_000) as i64, &text);
         }
     }
 
@@ -574,5 +669,52 @@ mod tests {
             ]
         );
         assert_eq!(lines[3].level, "debug");
+    }
+
+    #[test]
+    fn the_calendar_names_days_as_files() {
+        assert_eq!(file_name(0), "extensions-1970-01-01.log");
+        assert_eq!(file_name(19_782), "extensions-2024-02-29.log");
+        for day in [0, 59, 60, 365, 19_782, 20_421] {
+            assert_eq!(day_of_file(&file_name(day)), Some(day), "{day}");
+        }
+        assert_eq!(day_of_file("extensions-2024-13-01.log"), None);
+        assert_eq!(day_of_file("notes.txt"), None);
+    }
+
+    /// A file a day, and the days past the seventh deleted as the next one starts, other files left alone.
+    #[test]
+    fn the_file_log_rolls_each_day_and_keeps_seven() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sink = Sink { dir: dir.path().join("logs"), open: None };
+        std::fs::create_dir_all(&sink.dir).unwrap();
+        std::fs::write(sink.dir.join("keep.txt"), "x").unwrap();
+        for day in 100..=110 {
+            sink.write(day, &format!("line of {day}"));
+            sink.write(day, &format!("second of {day}"));
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&sink.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        let mut want: Vec<String> = (104..=110).map(file_name).collect();
+        want.push("keep.txt".into());
+        want.sort();
+        assert_eq!(names, want);
+        let today = std::fs::read_to_string(sink.dir.join(file_name(110))).unwrap();
+        assert_eq!(today, "line of 110\nsecond of 110\n");
+    }
+
+    #[test]
+    fn a_log_with_a_directory_writes_its_lines_there_and_one_without_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = ExtLog::default();
+        push(&log, "flow", 1);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        log.to_dir(&dir.path().join("sub"));
+        log.push("flow", Level::WARN, ExtensionLogOrigin::Host, "t", "went wrong".into());
+        let files: Vec<_> = std::fs::read_dir(dir.path().join("sub")).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(files.len(), 1);
+        let text = std::fs::read_to_string(&files[0]).unwrap();
+        let line: Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!((line["extension"].as_str(), line["level"].as_str(), line["message"].as_str()), (Some("flow"), Some("warn"), Some("went wrong")));
     }
 }
