@@ -472,7 +472,7 @@ impl InstanceRegistry {
         // Handed to the hub as any daemon's link is: the hub alone takes its events, and its calls
         // go through the process's recorder, so its sessions record — or, in replay, play back.
         let readers = adoption.link().readers();
-        let link = ReplayLink::daemon(adoption.link(), self.factory.recording.of(&id, Some(spec.data_root.join("recordings"))));
+        let link = ReplayLink::daemon(adoption.link(), self.factory.recording.of_adopted(&id, Some(spec.data_root.join("recordings"))));
         let built = Built { link, control: Arc::new(adopt::AdoptedControl(adoption.clone())), facts, readers: Some(readers) };
         let providers = self.state().providers;
         let record = Record::fixed(Owner::Module(spec.ext.to_string()));

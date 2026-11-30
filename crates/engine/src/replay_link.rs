@@ -92,7 +92,15 @@ impl Recording {
             recording: self.clone(),
             fallback: root.map(|r| std::path::absolute(&r).unwrap_or(r)),
             configured: Arc::default(),
+            trust_settings: true,
         }
+    }
+
+    /// [`Recording::of`] for an extension's own engine: what its settings name as `recorder.root`
+    /// is its to write, not a place this process creates or removes recordings in, so only `root`
+    /// is used.
+    pub fn of_adopted(self: &Arc<Self>, instance: &str, root: Option<PathBuf>) -> Recorder {
+        Recorder { trust_settings: false, ..self.of(instance, root) }
     }
 }
 
@@ -122,6 +130,9 @@ pub struct Recorder {
     fallback: Option<PathBuf>,
     /// What the engine's settings name; the link's, once the recorder is put on one.
     configured: Arc<RootCache>,
+    /// Whether the engine's `recorder.root` is believed (the product's own engine) or not (an
+    /// extension's).
+    trust_settings: bool,
 }
 
 impl Recorder {
@@ -159,7 +170,7 @@ impl Recorder {
     /// delete) takes what was read before, or the instance's directory.
     async fn root(&self, rpc: &dyn Rpc, scene: Option<&str>) -> Option<PathBuf> {
         let fallback = self.fallback.as_ref()?;
-        if self.recording.replay_from.is_some() {
+        if self.recording.replay_from.is_some() || !self.trust_settings {
             return Some(fallback.clone());
         }
         let configured = match (self.configured.get(), scene) {
@@ -226,20 +237,37 @@ impl Recorder {
         let ids = params.get("session_id").and_then(Value::as_str).into_iter().chain(sidechains);
         for id in ids.filter(|id| one_segment(id)) {
             for root in roots {
-                let dir = root.join(id);
-                if dir.is_dir() {
-                    if let Err(e) = std::fs::remove_dir_all(&dir) {
-                        tracing::warn!(dir = %dir.display(), error = %e, "recording not removed");
-                    }
-                }
+                remove_recording(root, id);
             }
         }
     }
 }
 
-/// Whether `id` is one path segment: joined to a root, it cannot leave it.
+/// Whether `id` is one plain path segment: joined to a root, it cannot leave it, and it is not a
+/// hidden name.
 fn one_segment(id: &str) -> bool {
-    !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', '\0'])
+    !id.is_empty() && !id.starts_with('.') && !id.contains(['/', '\\', '\0'])
+}
+
+/// Remove `root/id`, without following a link: a root that is itself a link holds nothing of
+/// ours, a recording that is a link goes alone, and `remove_dir_all` removes a link inside one
+/// rather than what it points at.
+fn remove_recording(root: &Path, id: &str) {
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink());
+    match is_link(root) {
+        Ok(false) => {}
+        Ok(true) => return tracing::warn!(root = %root.display(), "recordings root is a link: nothing removed"),
+        Err(_) => return,
+    }
+    let dir = root.join(id);
+    let result = match is_link(&dir) {
+        Ok(true) => std::fs::remove_file(&dir),
+        Ok(false) => std::fs::remove_dir_all(&dir),
+        Err(_) => return,
+    };
+    if let Err(e) = result {
+        tracing::warn!(dir = %dir.display(), error = %e, "recording not removed");
+    }
 }
 
 /// A link's calls, through its recorder.
@@ -541,5 +569,58 @@ mod tests {
         make();
         recorded(None).call(translate::SESSION_DELETE, json!({"session_id": "s1"})).await.unwrap();
         assert!(root.join("s1").is_dir(), "a daemon that is somebody else's keeps its recordings");
+    }
+
+    /// An id the engine answers with is one name inside the root, never a way out of it; a root
+    /// that has become a link, or a recording that is one, is not followed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_deletion_never_reaches_outside_the_recordings_root() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(outside.join("s1")).unwrap();
+        std::fs::write(outside.join("s1/keep"), "x").unwrap();
+        std::fs::write(outside.join("keep"), "x").unwrap();
+        let deleted = |ids: Value| Arc::new(Engine { settings: json!({}), asked: Mutex::new(Vec::new()), deleted: json!({"sidechain_ids": ids}) });
+
+        // An id that climbs out, or is hidden, is not one.
+        let root = dir.path().join("rec");
+        std::fs::create_dir_all(root.join("s1")).unwrap();
+        std::fs::create_dir_all(root.join(".hidden")).unwrap();
+        let rec = Recorded { rpc: deleted(json!(["../outside", ".hidden", "a/../../outside"])), recorder: Recording::new(None).of("w", Some(root.clone())) };
+        rec.call(translate::SESSION_DELETE, json!({"session_id": "s1"})).await.unwrap();
+        assert!(!root.join("s1").exists());
+        assert!(root.join(".hidden").is_dir(), "a name that starts with a dot is not a recording's");
+        assert!(outside.join("keep").exists() && outside.join("s1/keep").exists());
+
+        // A root swapped for a link to somewhere else holds nothing of ours.
+        let linked = dir.path().join("linked");
+        symlink(&outside, &linked).unwrap();
+        let rec = Recorded { rpc: deleted(json!([])), recorder: Recording::new(None).of("w", Some(linked.clone())) };
+        rec.call(translate::SESSION_DELETE, json!({"session_id": "s1"})).await.unwrap();
+        assert!(outside.join("s1/keep").exists(), "the root is a link: nothing is removed through it");
+
+        // A recording that is a link goes alone; what it points at stays. So does a link inside one.
+        let root = dir.path().join("rec2");
+        std::fs::create_dir_all(root.join("s2")).unwrap();
+        symlink(&outside, root.join("s1")).unwrap();
+        symlink(&outside, root.join("s2/inner")).unwrap();
+        let rec = Recorded { rpc: deleted(json!(["s2"])), recorder: Recording::new(None).of("w", Some(root.clone())) };
+        rec.call(translate::SESSION_DELETE, json!({"session_id": "s1"})).await.unwrap();
+        assert!(root.join("s1").symlink_metadata().is_err(), "the link itself is removed");
+        assert!(!root.join("s2").exists());
+        assert!(outside.join("keep").exists() && outside.join("s1/keep").exists());
+    }
+
+    /// An extension engine's own `recorder.root` is not believed: its recordings stay in the
+    /// directory the product chose, and so does what is removed.
+    #[tokio::test]
+    async fn an_adopted_engines_own_recorder_root_is_not_followed() {
+        let theirs = engine(json!({"recorder": {"root": "/somewhere/else"}}));
+        let rec = Recorded { rpc: theirs.clone(), recorder: Recording::new(None).of_adopted("x", Some(PathBuf::from("/own"))) };
+        let created = rec.call(translate::SESSION_CREATE, json!({"scene": "harnix"})).await.unwrap();
+        assert_eq!(created["options"]["recorder"]["dir"], "/own");
+        assert!(lock(&theirs.asked).iter().all(|m| m != translate::CONFIG_GET), "its settings are not even asked");
     }
 }
