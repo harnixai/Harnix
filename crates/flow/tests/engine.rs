@@ -659,6 +659,24 @@ async fn an_expired_push_task_out_of_retries_fails_instead_of_looping() {
 }
 
 #[tokio::test]
+async fn a_models_retry_does_not_give_the_task_its_retries_back() {
+    let h = h();
+    let (run, o) = start(&h, "retry").await;
+    let mut j = jobs(&o)[0].clone();
+    for why in ["boom", "boom again"] {
+        let o = h.eng.fail(&run, "a", "a", &j.token, why, Actor::flow("dispatch")).await.unwrap();
+        if let Some(n) = jobs(&o).first() {
+            j = n.clone();
+        }
+    }
+    let model = Actor::new("conversation", "s1");
+    let o = h.eng.retry(&run, "a", "a", model).await.unwrap();
+    assert_eq!(jobs(&o)[0].attempt, 3, "the count goes on");
+    let t = task(&h, &run, "a", "a").await;
+    assert_eq!((t.attempt, t.manual_retries), (3, 1));
+}
+
+#[tokio::test]
 async fn failed_task_is_retried_then_fails_the_station() {
     let h = h();
     let (run, o) = start(&h, "retry").await;
@@ -691,7 +709,7 @@ async fn failed_task_is_retried_then_fails_the_station() {
 
     let o = h.eng.retry(&run, "a", "a", me()).await.unwrap();
     let j = jobs(&o)[0].clone();
-    assert_eq!(j.attempt, 3, "the count goes on; a retry does not give the task its retries back");
+    assert_eq!(j.attempt, 1, "a person's retry gives the task its retries again");
     assert_eq!(task(&h, &run, "a", "a").await.manual_retries, 1, "the retry by hand is counted apart");
     assert_eq!(status(&h, &run, "a").await, StationStatus::Working);
     let o = submit(&h, &j, json!({})).await;

@@ -848,9 +848,13 @@ export type TaskRec = { id: string,
  */
 item?: unknown, status: TaskStatus, 
 /**
- * Claims made in the current series (a manual retry starts a new one).
+ * Claims made in the current series (a retry by a person starts a new one; a model's does not).
  */
 attempt: number, 
+/**
+ * How often a person or a conversation retried it after it failed.
+ */
+manual_retries?: number, 
 /**
  * The current claim. Kept after a submit: its token allows a resubmission.
  */

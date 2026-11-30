@@ -1610,7 +1610,10 @@ impl Engine {
             let mut m = t.m(run);
             if let Some(tr) = m.task_mut(station, task) {
                 tr.status = TaskStatus::Ready;
-                // The count goes on: a retry does not give the task its retries back.
+                // A person's retry gives the task its retries again; a model's does not.
+                if by.is_person() {
+                    tr.attempt = 0;
+                }
                 tr.manual_retries += 1;
                 tr.lease = None;
             }

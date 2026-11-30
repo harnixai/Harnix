@@ -166,7 +166,7 @@ model that may call them would pass its own work. `Actor::is_person()` is true f
 (`conversation`), a session handing in its own task (`agent`), the kernel (`flow`), an extension
 or a scheduler, and every other kind are not. Who among the people may decide (a confirmation's
 `who`, `Op::Confirm`, `Op::Force`, `Op::Release`) is still the host's `Authorizer`.
-`Engine::resume` of a run its token budget paused, and `Engine::switch`, are a person's too: any other `by` is refused the same way, so the budget stops a model once and for all. `Engine::retry` no longer clears `TaskRec::attempt` (a task that used its retries gets one more attempt); `TaskRec::manual_retries` counts the retries.
+`Engine::resume` of a run its token budget paused, and `Engine::switch`, are a person's too: any other `by` is refused the same way, so the budget stops a model once and for all. `Engine::retry` clears `TaskRec::attempt` only for a person (a full set of retries again); a model's retry keeps the count, so a task that used its retries gets one more attempt. `TaskRec::manual_retries` counts the retries.
 
 No model-facing tool does these: the authoring tools have none of them (§4), a station's sessions
 are told they cannot, and a host gives its people a way of their own (Harnix: the flow space's

@@ -379,7 +379,7 @@ const TOOLS: &[Row] = &[
     },
     Row {
         name: TOOL_RETRY,
-        description: "Put a failed task of a run back to work (the count of its attempts goes on: a task that used its retries gets one more attempt); without `task`, run the station's gates that did not pass again (one that errored, or one fixed by hand). Only when the user asks.",
+        description: "Put a failed task of a run back to work (the count of its attempts goes on: a task that used its retries gets one more attempt; the user's retry in the flow space gives it its retries again); without `task`, run the station's gates that did not pass again (one that errored, or one fixed by hand). Only when the user asks.",
         schema: || run_input(&["station"], json!({"station": {"type": "string"}, "task": {"type": "string"}})),
         read_only: false,
         does: Does::Act(Act::Retry),

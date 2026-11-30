@@ -207,6 +207,9 @@ pub(crate) async fn run_join(rn: &Arc<Runner>, run: String, station: String, tas
         message: super::worktree::work_message(&c, &layout.commit_word),
         parent_message: format!("{} {run}: before merging {}", layout.commit_word, w.branch),
         merge_message: format!("Merge {} ({} {child})", w.branch, layout.commit_word),
+        rels: super::worktree::deliverable_rels(engine, &c, &w.dir()),
+        parent_dir: if w.prefix.is_empty() { PathBuf::from(&fork.parent_path) } else { PathBuf::from(&fork.parent_path).join(&w.prefix) },
+        dir: w.dir(),
         outs: c.output_dir.as_deref().and_then(|o| Some((PathBuf::from(o), mapped(o, Path::new(&w.path), Path::new(&fork.parent_path))?))),
         delivered,
     };
@@ -231,6 +234,11 @@ struct Join {
     message: String,
     parent_message: String,
     merge_message: String,
+    /// What the child delivered that git ignores: its paths in its directory `dir`, copied to the
+    /// same places in `parent_dir` of the parent's worktree before its worktree goes.
+    rels: Vec<String>,
+    dir: PathBuf,
+    parent_dir: PathBuf,
     /// The child's output directory, and where it is in the parent's worktree.
     outs: Option<(PathBuf, PathBuf)>,
     delivered: bool,
@@ -243,6 +251,10 @@ impl Join {
     /// should be.
     fn carry_out(self) -> Joined {
         let kept = |j: &Join, failed: Option<String>| -> Joined {
+            // A clash keeps the worktree where it is: what it holds is not copied nor lost.
+            if let Err(e) = super::worktree::bring_back_ignored(&j.dir, &j.parent_dir, &j.rels) {
+                return (WorktreeEnd::Kept, None, git::tip(&j.parent, &j.branch).ok(), None, Some(e));
+            }
             if let Err(e) = git::remove_worktree(&j.parent, &j.path, Some(&j.ours)) {
                 tracing::warn!(worktree = %j.path.display(), error = %e, "a child's worktree not removed");
             }
@@ -267,6 +279,9 @@ impl Join {
                     if let Err(e) = carry_outputs(&self.parent, from, to) {
                         tracing::warn!(from = %from.display(), to = %to.display(), error = %e, "a child's deliverables not copied into its parent's output directory");
                     }
+                }
+                if let Err(e) = super::worktree::bring_back_ignored(&self.dir, &self.parent_dir, &self.rels) {
+                    tracing::warn!(error = %e, "a merged child's ignored deliverables not copied into its parent's worktree");
                 }
                 if let Err(e) = git::remove_worktree(&self.parent, &self.path, Some(&self.ours)).and_then(|()| git::delete_branch(&self.parent, &self.branch, false)) {
                     tracing::warn!(branch = self.branch, error = %e, "a merged child's worktree or branch not removed");
@@ -971,5 +986,51 @@ mod tests {
         assert_eq!(std::fs::read_to_string(back.join("report.md")).unwrap(), "done\n");
         assert!(!back.join("stale.md").exists());
         assert_eq!(task_of(&e.record(&run).await.unwrap(), "dual", "dual").0, TaskStatus::Submitted);
+    }
+
+    /// A child ended without delivering has its branch kept and its worktree removed: what git
+    /// ignores of its output directory is copied to its parent's worktree first, a clash stops it.
+    /// Answers the child's worktree path and where its report is in the parent's.
+    async fn kept_child(clash: bool) -> Option<(bool, PathBuf)> {
+        if !have_git() {
+            return None;
+        }
+        let r = repo();
+        let p = r.path();
+        let (e, rn) = setup(p);
+        std::fs::write(p.join(".gitignore"), ".wkts/\nflows/\n").unwrap();
+        commit_all(p, "ignore the runs");
+        let run = started(&rn, "o", p, Some(Workspace::Worktree)).await;
+        let rec = e.record(&run).await.unwrap();
+        let (wt, out) = (PathBuf::from(&rec.worktree.unwrap().path), PathBuf::from(rec.output_dir.unwrap()));
+        assert_eq!(forked(&e, &rn, &run, &wt, &out).await, 1);
+        let child = child_of(&e.record(&run).await.unwrap(), "dual", "dual");
+        let c = e.record(&child).await.unwrap();
+        let cwt = PathBuf::from(c.worktree.clone().unwrap().path);
+        std::fs::write(PathBuf::from(c.output_dir.unwrap()).join("report.md"), "done\n").unwrap();
+        let back = out.join("children/dual/dual");
+        if clash {
+            std::fs::create_dir_all(&back).unwrap();
+            std::fs::write(back.join("report.md"), "another\n").unwrap();
+        }
+        e.cancel(&child, "stop", by()).await.unwrap();
+        run_join(&rn, run, "dual".into(), "dual".into(), child).await;
+        let report = std::fs::read_to_string(back.join("report.md")).unwrap();
+        assert_eq!(report, if clash { "another\n" } else { "done\n" });
+        Some((cwt.exists(), cwt))
+    }
+
+    #[tokio::test]
+    async fn a_kept_child_brings_its_ignored_deliverables_to_the_parents_worktree() {
+        if let Some((left, _)) = kept_child(false).await {
+            assert!(!left, "its worktree is removed once the deliverables are copied");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ignored_deliverable_the_parent_has_with_other_content_keeps_the_kept_childs_worktree() {
+        if let Some((left, _)) = kept_child(true).await {
+            assert!(left, "a clash stops the copy and keeps what the worktree holds");
+        }
     }
 }

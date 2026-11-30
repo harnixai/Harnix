@@ -221,19 +221,7 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
     let prefix = w.prefix.clone();
     // Where the run's deliverables are, in the worktree: git ignores them as often as not.
     let path_dir = w.dir();
-    let rels: Vec<String> = {
-        let mut v: Vec<PathBuf> = rec.output_dir.iter().map(PathBuf::from).collect();
-        v.extend(engine.layout().and_then(|l| l.run_dir(&path_dir, run)));
-        let mut rels: Vec<String> = v
-            .iter()
-            .filter_map(|d| d.strip_prefix(&path_dir).ok())
-            .map(|r| r.to_string_lossy().replace('\\', "/"))
-            .filter(|r| !r.is_empty())
-            .collect();
-        rels.sort();
-        rels.dedup();
-        rels
-    };
+    let rels = deliverable_rels(engine, &rec, &path_dir);
     let done = blocking(move || {
         let wkts = ours.as_deref().and_then(|r| root_in_repo(&project, &prefix, r));
         let places = Places { own: own.as_deref(), ours: ours.as_deref(), wkts: wkts.as_deref() };
@@ -262,10 +250,26 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
     Ok(engine.worktree_ended(run, outcome, by).await?)
 }
 
+/// Where a run's deliverables are, as paths relative to its directory `dir` in a worktree: its
+/// output directory and its run directory.
+pub(crate) fn deliverable_rels(engine: &Engine, rec: &RunRecord, dir: &Path) -> Vec<String> {
+    let mut v: Vec<PathBuf> = rec.output_dir.iter().map(PathBuf::from).collect();
+    v.extend(engine.layout().and_then(|l| l.run_dir(dir, &rec.id)));
+    let mut rels: Vec<String> = v
+        .iter()
+        .filter_map(|d| d.strip_prefix(dir).ok())
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .filter(|r| !r.is_empty())
+        .collect();
+    rels.sort();
+    rels.dedup();
+    rels
+}
+
 /// What git ignores under `rels` of the worktree directory `from`, copied to the same places in
 /// the project `to` before the worktree goes: a commit does not carry it. A file the project has
 /// there already, with other content, stops it all (nothing copied) and is listed.
-fn bring_back_ignored(from: &Path, to: &Path, rels: &[String]) -> Result<(), String> {
+pub(crate) fn bring_back_ignored(from: &Path, to: &Path, rels: &[String]) -> Result<(), String> {
     let mut files = vec![];
     for rel in rels {
         files.extend(git::ignored_files(from, rel)?);
