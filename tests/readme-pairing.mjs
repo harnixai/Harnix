@@ -47,6 +47,9 @@ const HEADER = `# Bilingual-pair consistency record: the git blob hash of each s
 const PAIRS = [
   ["README.md", "docs/README.zh-CN.md"],
   ["user-guide/README.md", "user-guide/README.zh-CN.md"],
+  ["templates/desktop/README.en.md", "templates/desktop/README.md"],
+  ["examples/xforge/README.en.md", "examples/xforge/README.md"],
+  ["docs/app-development.en.md", "docs/app-development.md"],
 ];
 const FILES = PAIRS.flat();
 const current = Object.fromEntries(FILES.map((f) => [f, blob(f)]));
@@ -77,6 +80,12 @@ const links = {
   "docs/README.zh-CN.md": "(../README.md)",
   "user-guide/README.md": "(README.zh-CN.md)",
   "user-guide/README.zh-CN.md": "(README.md)",
+  "templates/desktop/README.en.md": "(README.md)",
+  "templates/desktop/README.md": "(README.en.md)",
+  "examples/xforge/README.en.md": "(README.md)",
+  "examples/xforge/README.md": "(README.en.md)",
+  "docs/app-development.en.md": "(app-development.md)",
+  "docs/app-development.md": "(app-development.en.md)",
 };
 for (const file of FILES) {
   const text = readFileSync(join(root, file), "utf8");

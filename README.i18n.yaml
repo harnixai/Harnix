@@ -6,3 +6,9 @@ README.md: 5a21523d1890253521609986b932391a59365b36
 docs/README.zh-CN.md: b73d2ace84cce0ec82c78a42fd6d746bb642caca
 user-guide/README.md: b804b3b7a7fa9918011ad5462b5b695680fa0a41
 user-guide/README.zh-CN.md: c76721f0c37d8e7aca9b58c8d31d53103f22ba2c
+templates/desktop/README.en.md: 1664ac81e5ab82b9ef704eb3a7e1a7f0aacc6009
+templates/desktop/README.md: a87cebd4345e5d92be7ca4c61d27bdbce9619bc5
+examples/xforge/README.en.md: 4b8a00febf82bf263f403a9bb0a5aaff24dfb885
+examples/xforge/README.md: 234e03da030641c3dfd97b4b802020f2458d7b7e
+docs/app-development.en.md: 7a956767d03b8ec14c30a727efe76a054df3dc43
+docs/app-development.md: 1a066097e40cc6556b7a2037a68cbcc133ae537b
