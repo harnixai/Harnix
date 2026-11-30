@@ -9,7 +9,7 @@
 // test gives back what it wrote — other suites share this backend.
 
 import { INVALID_PARAMS, REFUSED } from "@harnix/core/protocol";
-import { assert, defineSuite, sleep, type TestClient } from "@harnix/testkit";
+import { type Backend, assert, connect, defineSuite, sleep, type TestClient } from "@harnix/testkit";
 
 const COMMAND = "/nonexistent/harnix-live-mcp-server";
 const SECRET = "sk-live-mcp-secret-0123456789";
@@ -43,7 +43,33 @@ async function giveBack(client: TestClient, name: string, tier = "global", extra
   await client.call("settings.mcp.remove", { tier, name, ...extra }).catch(() => undefined);
 }
 
+/**
+ * The suite's project added as a workspace, so the settings take it as a `project_root` (only a
+ * project harnix-app knows is one); taken out again after, unless it was there before.
+ */
+const knownProject = {
+  setup: async ({ backend }: { backend: Backend }) => {
+    const client = await connect(backend);
+    try {
+      const { workspace, existed } = await client.call("harnix-app.workspaces.create", { path: backend.project, title: "settings" });
+      return { addedWorkspace: existed ? null : workspace.id };
+    } finally {
+      client.close();
+    }
+  },
+  teardown: async ({ backend, addedWorkspace }: { backend: Backend; addedWorkspace?: string | null }) => {
+    if (!addedWorkspace) return;
+    const client = await connect(backend);
+    try {
+      await client.call("harnix-app.workspaces.remove", { id: addedWorkspace });
+    } finally {
+      client.close();
+    }
+  },
+};
+
 defineSuite("settings-mcp", { feature: "settings" }, {
+  ...knownProject,
   tests: {
     "a server is added to the global tier, its secret kept out of every answer, and its failure said": async ({ client }) => {
       const name = "live-added";

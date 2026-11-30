@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { CONFLICT, INVALID_PARAMS, METHOD_NOT_FOUND, REFUSED } from "@harnix/core/protocol";
-import { assert, defineSuite } from "@harnix/testkit";
+import { type Backend, assert, connect, defineSuite } from "@harnix/testkit";
 
 /** The engine's refusal of what an untrusted project's own tier may not take (`PROJECT_UNTRUSTED`): nothing written, `data.rejected` naming each key. */
 const PROJECT_UNTRUSTED = -32022;
@@ -24,7 +24,33 @@ function removeProjectSettings(project: string): void {
   rmSync(join(project, ".harnix", "settings.json"), { force: true });
 }
 
+/**
+ * The suite's project added as a workspace, so the settings take it as a `project_root` (only a
+ * project harnix-app knows is one); taken out again after, unless it was there before.
+ */
+const knownProject = {
+  setup: async ({ backend }: { backend: Backend }) => {
+    const client = await connect(backend);
+    try {
+      const { workspace, existed } = await client.call("harnix-app.workspaces.create", { path: backend.project, title: "settings" });
+      return { addedWorkspace: existed ? null : workspace.id };
+    } finally {
+      client.close();
+    }
+  },
+  teardown: async ({ backend, addedWorkspace }: { backend: Backend; addedWorkspace?: string | null }) => {
+    if (!addedWorkspace) return;
+    const client = await connect(backend);
+    try {
+      await client.call("harnix-app.workspaces.remove", { id: addedWorkspace });
+    } finally {
+      client.close();
+    }
+  },
+};
+
 defineSuite("settings", { feature: "settings" }, {
+  ...knownProject,
   tests: {
     "settings describe their tiers": async ({ client }) => {
       const described = await client.call("settings.describe", {});
@@ -130,11 +156,25 @@ defineSuite("settings", { feature: "settings" }, {
     },
 
     "a write into a project whose folder is not there is refused by the engine, and nothing is made": async ({ client }) => {
-      const gone = `${client.project}-not-there`;
-      const e = await client.refused("settings.write", { tier: "project", project_root: gone, changes: { "permissions.mode": "plan" } });
-      assert(e && e.code === -32010, `answered ${JSON.stringify(e)}`);
       const { existsSync } = await import("node:fs");
-      assert(!existsSync(gone), "the project's folder was made");
+      // A path that is no project here is refused before the engine is asked.
+      const stranger = `${client.project}-not-a-project`;
+      const refused = await client.refused("settings.write", { tier: "project", project_root: stranger, changes: { "permissions.mode": "plan" } });
+      assert(refused && refused.code === REFUSED && /not a project here/.test(refused.message), `answered ${JSON.stringify(refused)}`);
+      assert(!existsSync(stranger), "the stranger's folder was made");
+      // A project added here whose folder has since gone: the engine's to refuse.
+      const gone = `${client.project}-gone`;
+      mkdirSync(gone);
+      const { workspace } = await client.call("harnix-app.workspaces.create", { path: gone, title: "gone" });
+      rmSync(gone, { recursive: true });
+      try {
+        const e = await client.refused("settings.write", { tier: "project", project_root: gone, changes: { "permissions.mode": "plan" } });
+        assert(e && e.code === -32010, `answered ${JSON.stringify(e)}`);
+        assert(!existsSync(gone), "the project's folder was made");
+      } finally {
+        await client.call("harnix-app.workspaces.remove", { id: workspace.id });
+        rmSync(gone, { recursive: true, force: true });
+      }
     },
 
     // general & display
