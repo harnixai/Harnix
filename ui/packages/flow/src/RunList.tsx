@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { useHost, useT } from "@harnix/react";
+import { useHost, useT, Button, Input, Select, Textarea } from "@harnix/react";
 
 import { errorText, useMethod, useTopic } from "./hooks";
 import { formatTime, methodName, nestRuns, openOf, runIdOf, runTone, runsOf, runsTopic } from "./model";
@@ -73,9 +73,9 @@ export function RunList({ module = "flow", selected, onSelect, flow, onSelectFlo
         <div className="hx-flow-section-head">
           <span>{t("flowui.list.runs")}</span>
           <span className="hx-flow-grow" />
-          <button type="button" className="btn sm outline" data-testid="flow-start-open" aria-expanded={starting} onClick={() => setStarting(!starting)}>
+          <Button size="sm" data-testid="flow-start-open" aria-expanded={starting} onClick={() => setStarting(!starting)}>
             {t("flowui.start.open")}
-          </button>
+          </Button>
         </div>
         {starting ? (
           <StartForm
@@ -89,24 +89,24 @@ export function RunList({ module = "flow", selected, onSelect, flow, onSelectFlo
           />
         ) : null}
         <div className="hx-flow-filters">
-          <select aria-label={t("flowui.list.filterFlow")} data-testid="flow-filter-flow" value={byFlow} onChange={(e) => setByFlow(e.target.value)}>
+          <Select aria-label={t("flowui.list.filterFlow")} data-testid="flow-filter-flow" value={byFlow} onChange={(e) => setByFlow(e.target.value)}>
             <option value="">{t("flowui.list.allFlows")}</option>
             {[...new Set([...list.map((d) => d.name), ...runs.map((r) => r.flow)])].map((name) => (
               <option key={name} value={name}>
                 {name}
               </option>
             ))}
-          </select>
-          <select aria-label={t("flowui.list.filterStatus")} data-testid="flow-filter-status" value={byStatus} onChange={(e) => setByStatus(e.target.value)}>
+          </Select>
+          <Select aria-label={t("flowui.list.filterStatus")} data-testid="flow-filter-status" value={byStatus} onChange={(e) => setByStatus(e.target.value)}>
             <option value="">{t("flowui.list.allStatuses")}</option>
             {STATUSES.map((s) => (
               <option key={s} value={s}>
                 {t("flowui.runStatus." + s)}
               </option>
             ))}
-          </select>
-          <input
-            className="hx-flow-input"
+          </Select>
+          <Input
+           
             type="search"
             aria-label={t("flowui.list.filterText")}
             placeholder={t("flowui.list.filterText")}
@@ -191,34 +191,34 @@ export function StartForm({ module = "flow", defs, initial, onStarted }: { modul
       <label className="hx-flow-label" htmlFor="hx-flow-start-flow">
         {t("flowui.start.flow")}
       </label>
-      <select id="hx-flow-start-flow" data-testid="flow-start-flow" value={flow} onChange={(e) => setFlow(e.target.value)}>
+      <Select id="hx-flow-start-flow" data-testid="flow-start-flow" value={flow} onChange={(e) => setFlow(e.target.value)}>
         {defs.map((d) => (
           <option key={d.name} value={d.name}>
             {d.title ? `${d.title} (${d.name})` : d.name}
           </option>
         ))}
-      </select>
+      </Select>
       <label className="hx-flow-label" htmlFor="hx-flow-start-subject">
         {t("flowui.start.subject")}
       </label>
-      <input id="hx-flow-start-subject" className="hx-flow-input" data-testid="flow-start-subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
+      <Input id="hx-flow-start-subject" data-testid="flow-start-subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
       <label className="hx-flow-label" htmlFor="hx-flow-start-title">
         {t("flowui.start.title")}
       </label>
-      <input id="hx-flow-start-title" className="hx-flow-input" data-testid="flow-start-title" value={title} onChange={(e) => setTitle(e.target.value)} />
+      <Input id="hx-flow-start-title" data-testid="flow-start-title" value={title} onChange={(e) => setTitle(e.target.value)} />
       <label className="hx-flow-label" htmlFor="hx-flow-start-inputs">
         {t("flowui.start.inputs")}
       </label>
-      <textarea id="hx-flow-start-inputs" className="hx-flow-input hx-flow-mono" data-testid="flow-start-inputs" rows={3} value={inputs} onChange={(e) => setInputs(e.target.value)} />
+      <Textarea id="hx-flow-start-inputs" className="hx-flow-mono" data-testid="flow-start-inputs" rows={3} value={inputs} onChange={(e) => setInputs(e.target.value)} />
       {error ? (
         <div className="hx-flow-error" data-testid="flow-start-error" role="alert">
           {error}
         </div>
       ) : null}
       <div className="hx-flow-actions">
-        <button type="button" className="btn sm primary" data-testid="flow-start-submit" disabled={busy || !flow || !subject.trim()} onClick={() => void start()}>
+        <Button variant="primary" size="sm" data-testid="flow-start-submit" disabled={busy || !flow || !subject.trim()} onClick={() => void start()}>
           {t("flowui.start.submit")}
-        </button>
+        </Button>
       </div>
     </div>
   );

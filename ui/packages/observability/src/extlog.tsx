@@ -7,7 +7,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ExtensionLog, ExtensionLogCount, ExtensionLogLine } from "@harnix/core";
-import { useT, type HostApi } from "@harnix/react";
+import { useT, Button, Select, type HostApi } from "@harnix/react";
 
 import { Failure } from "./shared.tsx";
 
@@ -110,28 +110,28 @@ export function ExtensionLogView({ host }: { host: HostApi }) {
     <div className="obs-extlog" data-testid="extlog">
       <div className="hint">{tr("obs.extlog.about")}</div>
       <div className="tools-row">
-        <select value={extension} onChange={(e) => setExtension(e.target.value)} data-testid="extlog-extension" aria-label={tr("obs.extlog.extension")}>
+        <Select value={extension} onChange={(e) => setExtension(e.target.value)} data-testid="extlog-extension" aria-label={tr("obs.extlog.extension")}>
           <option value="">{tr("obs.extlog.all")}</option>
           {known.map((c) => (
             <option key={c.extension} value={c.extension}>
               {tr("obs.extlog.extensionCount", { extension: c.extension, count: c.lines })}
             </option>
           ))}
-        </select>
-        <select value={level} onChange={(e) => setLevel(e.target.value as Least)} data-testid="extlog-level" aria-label={tr("obs.extlog.level")}>
+        </Select>
+        <Select value={level} onChange={(e) => setLevel(e.target.value as Least)} data-testid="extlog-level" aria-label={tr("obs.extlog.level")}>
           <option value="">{tr("obs.extlog.level.all")}</option>
           {LEVELS.map((l) => (
             <option key={l} value={l}>
               {tr("obs.extlog.level.atLeast", { level: l })}
             </option>
           ))}
-        </select>
+        </Select>
         <button type="button" className={`btn sm outline${live ? " on" : ""}`} aria-pressed={live} data-testid="extlog-live" onClick={() => setLive(!live)}>
           {tr("obs.extlog.live")}
         </button>
-        <button type="button" className="btn sm outline" data-testid="extlog-copy" disabled={!lines.length} onClick={copy}>
+        <Button size="sm" data-testid="extlog-copy" disabled={!lines.length} onClick={copy}>
           {tr("obs.extlog.copy")}
-        </button>
+        </Button>
         {dropped ? <span className="note end" data-testid="extlog-dropped">{tr("obs.extlog.dropped", { count: dropped })}</span> : null}
       </div>
       {failure ? <Failure error={failure} testId="extlog-failed" /> : null}

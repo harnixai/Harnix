@@ -13,7 +13,7 @@
 
 import { useState } from "react";
 import { errorText, type SessionOutline } from "@harnix/core";
-import { DialogBody, DialogFoot, t, useT, type ActionTarget, type HostApi, type Registry } from "@harnix/react";
+import { DialogBody, DialogFoot, t, useT, Button, Textarea, type ActionTarget, type HostApi, type Registry } from "@harnix/react";
 
 type MessageTarget = Extract<ActionTarget, { kind: "message" }>;
 
@@ -109,7 +109,7 @@ function EditMessage({ r, host, target, close }: { r: Registry; host: HostApi; t
     <>
       <DialogBody>
         <div className="field">
-          <textarea
+          <Textarea
             className="obs-message-text"
             data-testid="message-edit-text"
             aria-label={tr("obs.message.editTitle")}
@@ -126,12 +126,12 @@ function EditMessage({ r, host, target, close }: { r: Registry; host: HostApi; t
         </div>
       </DialogBody>
       <DialogFoot>
-        <button type="button" className="btn outline" onClick={() => close(null)}>
+        <Button onClick={() => close(null)}>
           {tr("common.cancel")}
-        </button>
-        <button type="button" className="btn primary" data-testid="message-edit-save" disabled={!changed || saving} onClick={() => void save()}>
+        </Button>
+        <Button variant="primary" data-testid="message-edit-save" disabled={!changed || saving} onClick={() => void save()}>
           {tr("obs.message.save")}
-        </button>
+        </Button>
       </DialogFoot>
     </>
   );

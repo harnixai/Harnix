@@ -26,7 +26,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { t, useHost, useT, type HostSessionRef as SessionRef } from "@harnix/react";
+import { t, useHost, useT, Button, Select, Textarea, type HostSessionRef as SessionRef } from "@harnix/react";
 
 import { FlowGraph } from "./FlowGraph";
 import { archivePath, canDelete, canRerun, defState, deletePlan, deleteTotals, runBundle, switchTargets } from "./actions";
@@ -228,33 +228,33 @@ export function RunHead({ view, module, onRun }: RunHeadProps) {
         <span className="hx-flow-grow" />
         {active && !isDryRun(run.id) ? (
           run.paused ? (
-            <button type="button" className="btn sm outline" data-testid="flow-resume-run" disabled={busy} onClick={() => void call("resume")}>
+            <Button size="sm" data-testid="flow-resume-run" disabled={busy} onClick={() => void call("resume")}>
               {t("flowui.act.resume")}
-            </button>
+            </Button>
           ) : (
-            <button type="button" className="btn sm outline" data-testid="flow-pause-run" disabled={busy} onClick={() => void call("pause")}>
+            <Button size="sm" data-testid="flow-pause-run" disabled={busy} onClick={() => void call("pause")}>
               {t("flowui.act.pause")}
-            </button>
+            </Button>
           )
         ) : null}
         {targets.length ? (
-          <button type="button" className="btn sm outline" data-testid="flow-switch-open" disabled={busy} title={t("flowui.switch.hint")} onClick={() => open("switch")}>
+          <Button size="sm" data-testid="flow-switch-open" disabled={busy} title={t("flowui.switch.hint")} onClick={() => open("switch")}>
             {t("flowui.switch.open")}
-          </button>
+          </Button>
         ) : null}
         {!gone && canRerun(view, isDryRun(run.id)) ? (
-          <button type="button" className="btn sm outline" data-testid="flow-rerun" disabled={busy} title={t("flowui.rerun.hint")} onClick={() => void call("rerun")}>
+          <Button size="sm" data-testid="flow-rerun" disabled={busy} title={t("flowui.rerun.hint")} onClick={() => void call("rerun")}>
             {t("flowui.rerun")}
-          </button>
+          </Button>
         ) : null}
         {!gone && canDelete(view, isDryRun(run.id)) ? (
-          <button type="button" className="btn sm outline" data-testid="flow-delete-run" disabled={busy} title={t("flowui.delete.hint")} onClick={() => void remove()}>
+          <Button size="sm" data-testid="flow-delete-run" disabled={busy} title={t("flowui.delete.hint")} onClick={() => void remove()}>
             {run.deleting || (deleted && !gone) ? t("flowui.delete.again") : t("flowui.delete")}
-          </button>
+          </Button>
         ) : null}
-        <button type="button" className="btn sm outline" data-testid="flow-cancel-run" disabled={!active} onClick={() => open("cancel")}>
+        <Button size="sm" data-testid="flow-cancel-run" disabled={!active} onClick={() => open("cancel")}>
           {t("flowui.act.cancelRun")}
-        </button>
+        </Button>
       </div>
       <div className="hx-flow-meta hx-flow-faint" data-testid="flow-run-meta" data-tokens={tokens}>
         {t("flowui.overview.meta", { flow: run.flow, subject: run.subject, at: formatTime(run.created_at), by: `${run.created_by?.kind ?? ""}:${run.created_by?.id ?? ""}` })}
@@ -277,14 +277,14 @@ export function RunHead({ view, module, onRun }: RunHeadProps) {
       <RunProposals view={view} module={module} />
       {form === "cancel" ? (
         <div className="hx-flow-form" data-testid="flow-cancel-form">
-          <textarea className="hx-flow-input" data-testid="flow-cancel-reason" rows={2} value={reason} placeholder={t("flowui.act.reasonRequired")} onChange={(e) => setReason(e.target.value)} />
+          <Textarea data-testid="flow-cancel-reason" rows={2} value={reason} placeholder={t("flowui.act.reasonRequired")} onChange={(e) => setReason(e.target.value)} />
           <div className="hx-flow-actions">
-            <button type="button" className="btn sm primary" data-testid="flow-cancel-submit" disabled={!reason.trim() || busy} onClick={() => void call("cancel", { reason: reason.trim() })}>
+            <Button variant="primary" size="sm" data-testid="flow-cancel-submit" disabled={!reason.trim() || busy} onClick={() => void call("cancel", { reason: reason.trim() })}>
               {t("flowui.act.submit.cancel")}
-            </button>
-            <button type="button" className="btn sm ghost" onClick={() => setForm(null)}>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setForm(null)}>
               {t("flowui.act.cancel")}
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -293,22 +293,22 @@ export function RunHead({ view, module, onRun }: RunHeadProps) {
           <label className="hx-flow-label" htmlFor="hx-flow-switch-to">
             {t("flowui.switch.to")}
           </label>
-          <select id="hx-flow-switch-to" data-testid="flow-switch-to" value={to} onChange={(e) => setTo(e.target.value)}>
+          <Select id="hx-flow-switch-to" data-testid="flow-switch-to" value={to} onChange={(e) => setTo(e.target.value)}>
             {targets.map((f) => (
               <option key={f.name} value={f.name}>
                 {f.title === f.name ? f.name : `${f.title} (${f.name})`}
               </option>
             ))}
-          </select>
+          </Select>
           <div className="hx-flow-faint">{t("flowui.switch.note")}</div>
-          <textarea className="hx-flow-input" data-testid="flow-switch-reason" rows={2} value={reason} placeholder={t("flowui.act.reasonRequired")} onChange={(e) => setReason(e.target.value)} />
+          <Textarea data-testid="flow-switch-reason" rows={2} value={reason} placeholder={t("flowui.act.reasonRequired")} onChange={(e) => setReason(e.target.value)} />
           <div className="hx-flow-actions">
-            <button type="button" className="btn sm primary" data-testid="flow-switch-submit" disabled={!reason.trim() || !to || busy} onClick={() => void call("switch", { to, reason: reason.trim() })}>
+            <Button variant="primary" size="sm" data-testid="flow-switch-submit" disabled={!reason.trim() || !to || busy} onClick={() => void call("switch", { to, reason: reason.trim() })}>
               {t("flowui.switch.submit")}
-            </button>
-            <button type="button" className="btn sm ghost" onClick={() => setForm(null)}>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setForm(null)}>
               {t("flowui.act.cancel")}
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -488,9 +488,9 @@ export function ArchiveLine({ view, module }: { view: RunView; module: string })
       <code className="hx-flow-id" title={archive.record_sha256}>
         {archive.dir}
       </code>{" "}
-      <button type="button" className="btn sm ghost" data-testid="flow-archive-verify" disabled={busy} onClick={() => void verify()}>
+      <Button variant="ghost" size="sm" data-testid="flow-archive-verify" disabled={busy} onClick={() => void verify()}>
         {t("flowui.archive.verify")}
-      </button>
+      </Button>
       {report ? (
         <div className={report.ok ? "hx-flow-tone-ok" : "hx-flow-tone-error"} data-testid="flow-archive-report" data-ok={report.ok ? "true" : "false"} data-record={report.record ?? undefined}>
           {report.ok ? t("flowui.archive.ok", { n: report.checked ?? 0 }) : t("flowui.archive.bad", { n: problems.length })}
@@ -642,12 +642,12 @@ function ProposalLine({ p, run, module, active }: { p: ProposalRec; run: string;
           {proposalText(t, p)} <span className="hx-flow-faint">{t("flowui.proposals.by", { by: actorLabel(p.by), task: p.task, at: formatTime(p.at) })}</span>
         </span>
         <span className="hx-flow-grow" />
-        <button type="button" className="btn sm outline" data-testid={`flow-run-proposal-accept-${p.id}`} disabled={busy || !active || (p.kind === "rework" && !p.to)} onClick={() => void decide("proposal.accept")}>
+        <Button size="sm" data-testid={`flow-run-proposal-accept-${p.id}`} disabled={busy || !active || (p.kind === "rework" && !p.to)} onClick={() => void decide("proposal.accept")}>
           {t("flowui.proposal.accept")}
-        </button>
-        <button type="button" className="btn sm ghost" data-testid={`flow-run-proposal-dismiss-${p.id}`} disabled={busy} onClick={() => void decide("proposal.dismiss")}>
+        </Button>
+        <Button variant="ghost" size="sm" data-testid={`flow-run-proposal-dismiss-${p.id}`} disabled={busy} onClick={() => void decide("proposal.dismiss")}>
           {t("flowui.proposal.dismiss")}
-        </button>
+        </Button>
       </div>
       {p.reason ? <div className="hx-flow-faint">{p.reason}</div> : null}
       {error ? (
@@ -682,12 +682,12 @@ export function DryControls({ module, run, status }: { module: string; run: stri
       <div className="hx-flow-actions">
         <span className="hx-flow-faint">{t("flowui.dry.note")}</span>
         <span className="hx-flow-grow" />
-        <button type="button" className="btn sm outline" data-testid="flow-dry-step" disabled={busy || status !== "active"} onClick={() => void go("dry_run.step")}>
+        <Button size="sm" data-testid="flow-dry-step" disabled={busy || status !== "active"} onClick={() => void go("dry_run.step")}>
           {t("flowui.dry.step")}
-        </button>
-        <button type="button" className="btn sm primary" data-testid="flow-dry-run" disabled={busy || status !== "active"} onClick={() => void go("dry_run.run")}>
+        </Button>
+        <Button variant="primary" size="sm" data-testid="flow-dry-run" disabled={busy || status !== "active"} onClick={() => void go("dry_run.run")}>
           {t("flowui.dry.run")}
-        </button>
+        </Button>
       </div>
       {error ? (
         <div className="hx-flow-error" role="alert">
@@ -815,13 +815,13 @@ export function OutputDirLine({ view, onOpenFiles }: { view: RunView; onOpenFile
       <code className="hx-flow-id" title={dir}>
         {dir}
       </code>
-      <button type="button" className="btn sm ghost" data-testid="flow-output-dir-copy" onClick={copy}>
+      <Button variant="ghost" size="sm" data-testid="flow-output-dir-copy" onClick={copy}>
         {copied ? t("flowui.task.copied") : t("flowui.task.copyPath")}
-      </button>
+      </Button>
       {onOpenFiles ? (
-        <button type="button" className="btn sm ghost" data-testid="flow-output-dir-files" onClick={() => onOpenFiles()}>
+        <Button variant="ghost" size="sm" data-testid="flow-output-dir-files" onClick={() => onOpenFiles()}>
           {t("flowui.task.openFiles")}
-        </button>
+        </Button>
       ) : null}
     </div>
   );
@@ -895,17 +895,17 @@ export function WorktreeLine({ view, module }: { view: RunView; module: string }
         <div className="hx-flow-actions" data-testid="flow-worktree-actions">
           <span className="hx-flow-faint">{t("flowui.worktree.decide")}</span>
           <span className="hx-flow-grow" />
-          <button type="button" className="btn sm outline" data-testid="flow-worktree-merge" disabled={busy !== null} onClick={() => void act("merge")}>
+          <Button size="sm" data-testid="flow-worktree-merge" disabled={busy !== null} onClick={() => void act("merge")}>
             {into ? t("flowui.worktree.mergeInto", { into }) : t("flowui.worktree.merge")}
-          </button>
+          </Button>
           {outcome?.kind !== "kept" ? (
-            <button type="button" className="btn sm primary" data-testid="flow-worktree-keep" disabled={busy !== null} onClick={() => void act("keep")}>
+            <Button variant="primary" size="sm" data-testid="flow-worktree-keep" disabled={busy !== null} onClick={() => void act("keep")}>
               {t("flowui.worktree.keep")}
-            </button>
+            </Button>
           ) : null}
-          <button type="button" className="btn sm ghost" data-testid="flow-worktree-discard" disabled={busy !== null} onClick={() => void act("discard")}>
+          <Button variant="ghost" size="sm" data-testid="flow-worktree-discard" disabled={busy !== null} onClick={() => void act("discard")}>
             {t("flowui.worktree.discard")}
-          </button>
+          </Button>
         </div>
       ) : null}
       {error ? (

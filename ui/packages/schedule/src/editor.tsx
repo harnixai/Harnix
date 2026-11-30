@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CONFLICT, type Scene } from "@harnix/core";
 import type { Schedule } from "./generated/schedule";
-import { DialogBody, DialogFoot, t, useHello, useT, type HostApi, type Registry } from "@harnix/react";
+import { DialogBody, DialogFoot, t, useHello, useT, Button, Input, Select, Textarea, type HostApi, type Registry } from "@harnix/react";
 
 import { baseName, errorCode, errorText, sessionName } from "./common";
 import { changedFields, changesAnything, createParams, draftProblems, initialDraft, rebase, seedInputs, updateParams, type Draft, type EditorContext, type TargetKind } from "./draft";
@@ -161,7 +161,7 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
   const timeBox = (
     <label className="hx-sched-inline">
       <span>{tt("schedule.editor.time")}</span>
-      <input className="hx-sched-input" type="time" data-testid="schedule-time" value={f.time} onChange={(e) => setFreq({ time: e.target.value })} />
+      <Input type="time" data-testid="schedule-time" value={f.time} onChange={(e) => setFreq({ time: e.target.value })} />
     </label>
   );
   let summary = "";
@@ -177,7 +177,7 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
         <div className="hx-sched-editor" data-testid="schedule-editor" data-kind={draft.kind}>
           <div className="field">
             <label htmlFor="hx-sched-title">{tt("schedule.editor.title")}</label>
-            <input id="hx-sched-title" className="hx-sched-input" data-testid="schedule-title" value={draft.title} maxLength={240} onChange={(e) => set("title", e.target.value)} />
+            <Input id="hx-sched-title" data-testid="schedule-title" value={draft.title} maxLength={240} onChange={(e) => set("title", e.target.value)} />
             {draft.kind === "new_session" ? <div className="hint">{tt("schedule.editor.titleHint")}</div> : null}
             {shown("title")}
           </div>
@@ -213,9 +213,9 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
                 </div>
               ) : (
                 <>
-                  <input
+                  <Input
                     id="hx-sched-project"
-                    className="hx-sched-input hx-sched-mono"
+                    className="hx-sched-mono"
                     data-testid="schedule-project"
                     list="hx-sched-projects"
                     value={draft.project}
@@ -251,7 +251,7 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
               <div className="field hx-sched-pair">
                 <label className="hx-sched-inline">
                   <span>{tt("schedule.editor.scene")}</span>
-                  <select data-testid="schedule-scene" value={draft.scene} onChange={(e) => set("scene", e.target.value)}>
+                  <Select data-testid="schedule-scene" value={draft.scene} onChange={(e) => set("scene", e.target.value)}>
                     <option value="">{tt("schedule.editor.sceneDefault")}</option>
                     {scenes.map((s) => (
                       <option key={s.scene} value={s.scene}>
@@ -259,11 +259,11 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
                       </option>
                     ))}
                     {draft.scene && !scenes.some((s) => s.scene === draft.scene) ? <option value={draft.scene}>{draft.scene}</option> : null}
-                  </select>
+                  </Select>
                 </label>
                 <label className="hx-sched-inline">
                   <span>{tt("schedule.editor.model")}</span>
-                  <input className="hx-sched-input" data-testid="schedule-model" value={draft.model} placeholder={tt("schedule.editor.modelHint")} onChange={(e) => set("model", e.target.value)} />
+                  <Input data-testid="schedule-model" value={draft.model} placeholder={tt("schedule.editor.modelHint")} onChange={(e) => set("model", e.target.value)} />
                 </label>
               </div>
             </>
@@ -272,14 +272,14 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
           {draft.kind !== "task" ? (
             <div className="field">
               <label htmlFor="hx-sched-prompt">{tt("schedule.editor.prompt")}</label>
-              <textarea id="hx-sched-prompt" className="hx-sched-input" data-testid="schedule-prompt" rows={3} value={draft.prompt} onChange={(e) => set("prompt", e.target.value)} />
+              <Textarea id="hx-sched-prompt" data-testid="schedule-prompt" rows={3} value={draft.prompt} onChange={(e) => set("prompt", e.target.value)} />
               {shown("prompt")}
             </div>
           ) : (
             <>
               <div className="field">
                 <label htmlFor="hx-sched-flow">{tt("schedule.editor.flow")}</label>
-                <select id="hx-sched-flow" data-testid="schedule-flow" value={draft.flow} onChange={(e) => set("flow", e.target.value)}>
+                <Select id="hx-sched-flow" data-testid="schedule-flow" value={draft.flow} onChange={(e) => set("flow", e.target.value)}>
                   <option value="">{tt("schedule.editor.flowPick")}</option>
                   {flows.map((d) => (
                     <option key={d.name} value={d.name} disabled={d.valid === false && d.name !== draft.flow}>
@@ -287,7 +287,7 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
                     </option>
                   ))}
                   {draft.flow && !flow ? <option value={draft.flow}>{draft.flow}</option> : null}
-                </select>
+                </Select>
                 {shown("flow")}
               </div>
               {fields.map((field) => (
@@ -303,17 +303,17 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
               ))}
               <div className="field">
                 <label htmlFor="hx-sched-subject">{tt("schedule.editor.subject")} *</label>
-                <textarea id="hx-sched-subject" className="hx-sched-input" data-testid="schedule-subject" rows={2} value={draft.subject} onChange={(e) => set("subject", e.target.value)} />
+                <Textarea id="hx-sched-subject" data-testid="schedule-subject" rows={2} value={draft.subject} onChange={(e) => set("subject", e.target.value)} />
                 {shown("subject")}
               </div>
               <div className="field hx-sched-pair">
                 <label className="hx-sched-inline">
                   <span>{tt("schedule.editor.taskTitle")}</span>
-                  <input className="hx-sched-input" data-testid="schedule-task-title" value={draft.taskTitle} onChange={(e) => set("taskTitle", e.target.value)} />
+                  <Input data-testid="schedule-task-title" value={draft.taskTitle} onChange={(e) => set("taskTitle", e.target.value)} />
                 </label>
                 <label className="hx-sched-inline">
                   <span>{tt("schedule.editor.outputDir")}</span>
-                  <input className="hx-sched-input hx-sched-mono" data-testid="schedule-output-dir" value={draft.outputDir} placeholder="flows/…" onChange={(e) => set("outputDir", e.target.value)} />
+                  <Input className="hx-sched-mono" data-testid="schedule-output-dir" value={draft.outputDir} placeholder="flows/…" onChange={(e) => set("outputDir", e.target.value)} />
                 </label>
               </div>
               <div className="hint">{tt("schedule.editor.outputDirHint")}</div>
@@ -352,7 +352,7 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
                 <>
                   <label className="hx-sched-inline">
                     <span>{tt("schedule.editor.date")}</span>
-                    <input className="hx-sched-input" type="date" data-testid="schedule-date" value={f.date} onChange={(e) => setFreq({ date: e.target.value })} />
+                    <Input type="date" data-testid="schedule-date" value={f.date} onChange={(e) => setFreq({ date: e.target.value })} />
                   </label>
                   {timeBox}
                 </>
@@ -361,8 +361,8 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
                 <>
                   <label className="hx-sched-inline">
                     <span>{tt("schedule.editor.amount")}</span>
-                    <input
-                      className="hx-sched-input hx-sched-number"
+                    <Input
+                      className="hx-sched-number"
                       type="number"
                       min={1}
                       step={1}
@@ -373,7 +373,7 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
                   </label>
                   <label className="hx-sched-inline">
                     <span>{tt("schedule.editor.unit")}</span>
-                    <select
+                    <Select
                       data-testid={`schedule-${f.kind}-unit`}
                       value={f.kind === "after" ? f.afterUnit : f.everyUnit}
                       onChange={(e) => setFreq(f.kind === "after" ? { afterUnit: e.target.value as Frequency["afterUnit"] } : { everyUnit: e.target.value as Frequency["everyUnit"] })}
@@ -383,7 +383,7 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
                           {tt(`schedule.editor.unit.${u}`)}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 </>
               ) : null}
@@ -414,7 +414,7 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
                 <>
                   <label className="hx-sched-inline">
                     <span>{tt("schedule.editor.day")}</span>
-                    <input className="hx-sched-input hx-sched-number" type="number" min={1} max={31} step={1} data-testid="schedule-day" value={Number.isFinite(f.day) ? f.day : ""} onChange={(e) => setFreq({ day: Number(e.target.value) })} />
+                    <Input className="hx-sched-number" type="number" min={1} max={31} step={1} data-testid="schedule-day" value={Number.isFinite(f.day) ? f.day : ""} onChange={(e) => setFreq({ day: Number(e.target.value) })} />
                   </label>
                   {timeBox}
                 </>
@@ -422,7 +422,7 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
               {f.kind === "cron" ? (
                 <label className="hx-sched-inline hx-sched-grow">
                   <span>{tt("schedule.editor.cron")}</span>
-                  <input className="hx-sched-input hx-sched-mono" data-testid="schedule-cron" value={f.expr} onChange={(e) => setFreq({ expr: e.target.value })} />
+                  <Input className="hx-sched-mono" data-testid="schedule-cron" value={f.expr} onChange={(e) => setFreq({ expr: e.target.value })} />
                 </label>
               ) : null}
             </div>
@@ -457,12 +457,12 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
           {conflict ? (
             <div className="hx-sched-note is-warn" data-testid="schedule-conflict" role="alert">
               <span>{tt("schedule.editor.conflict")}</span>
-              <button type="button" className="btn sm primary" data-testid="schedule-conflict-keep" disabled={busy} onClick={() => void review(true)}>
+              <Button variant="primary" size="sm" data-testid="schedule-conflict-keep" disabled={busy} onClick={() => void review(true)}>
                 {tt("schedule.editor.conflictKeep")}
-              </button>
-              <button type="button" className="btn sm ghost" data-testid="schedule-conflict-discard" disabled={busy} onClick={() => void review(false)}>
+              </Button>
+              <Button variant="ghost" size="sm" data-testid="schedule-conflict-discard" disabled={busy} onClick={() => void review(false)}>
                 {tt("schedule.editor.conflictDiscard")}
-              </button>
+              </Button>
             </div>
           ) : null}
           {reviewed ? (
@@ -480,12 +480,12 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
         </div>
       </DialogBody>
       <DialogFoot>
-        <button type="button" className="btn outline" onClick={() => close(null)}>
+        <Button onClick={() => close(null)}>
           {tt("common.cancel")}
-        </button>
-        <button type="button" className="btn primary" data-testid="schedule-save" disabled={busy || conflict || (touched && !ok)} onClick={() => void save()}>
+        </Button>
+        <Button variant="primary" data-testid="schedule-save" disabled={busy || conflict || (touched && !ok)} onClick={() => void save()}>
           {tt(base ? "schedule.editor.save" : "schedule.editor.create")}
-        </button>
+        </Button>
       </DialogFoot>
     </>
   );
@@ -498,20 +498,20 @@ function InputBox({ field, id, value, onChange }: { field: InputField; id: strin
       return <input id={id} type="checkbox" checked={value === "true"} onChange={(e) => onChange(e.target.checked ? "true" : "false")} />;
     case "enum":
       return (
-        <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
           {!field.options?.includes(value) ? <option value="">—</option> : null}
           {(field.options ?? []).map((o) => (
             <option key={o} value={o}>
               {o}
             </option>
           ))}
-        </select>
+        </Select>
       );
     case "number":
-      return <input id={id} className="hx-sched-input" type="number" step="any" value={value} onChange={(e) => onChange(e.target.value)} />;
+      return <Input id={id} type="number" step="any" value={value} onChange={(e) => onChange(e.target.value)} />;
     case "json":
-      return <textarea id={id} className="hx-sched-input hx-sched-mono" rows={2} value={value} placeholder="{}" onChange={(e) => onChange(e.target.value)} />;
+      return <Textarea id={id} className="hx-sched-mono" rows={2} value={value} placeholder="{}" onChange={(e) => onChange(e.target.value)} />;
     default:
-      return <input id={id} className="hx-sched-input" value={value} onChange={(e) => onChange(e.target.value)} />;
+      return <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} />;
   }
 }

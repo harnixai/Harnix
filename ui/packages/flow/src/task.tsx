@@ -26,7 +26,7 @@
  */
 
 import { useEffect, useSyncExternalStore } from "react";
-import { t, useT, type HostApi, type HostSessionRef as SessionRef, type MenuItem, type Registry } from "@harnix/react";
+import { t, useT, Button, type HostApi, type HostSessionRef as SessionRef, type MenuItem, type Registry } from "@harnix/react";
 
 import { errorText, useDefs, useRunView } from "./hooks";
 import { confirmExits, isDryRun, isPersonConfirm, mainSessionOf, methodName, nestRuns, phaseOf, proposalsOf, runLive, runsOf, runTopic, runsTopic, sameRoot } from "./model";
@@ -577,9 +577,9 @@ export function TasksPanel({ tasks, module, root, open, create }: { tasks: Proje
       ) : (
         <div className="hx-flow-tasks-none">{t("flowui.panel.none")}</div>
       )}
-      <button type="button" className="btn sm ghost" data-testid="overview-task-new" onClick={() => void create()}>
+      <Button variant="ghost" size="sm" data-testid="overview-task-new" onClick={() => void create()}>
         {t("flowui.task.new")}
-      </button>
+      </Button>
     </div>
   );
 }

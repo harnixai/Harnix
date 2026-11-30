@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { emptyTotals, errorText, type UsageRow, type UsageTotals } from "@harnix/core";
 import type { LedgerFigures, LedgerGroup, LedgerParts, LedgerStatus, LedgerTool, LedgerUsage } from "./generated/ledger.ts";
-import { FieldForm, SettingsRow, SettingsValue, fileSize, useT, type FieldDoc, type FieldStore, type HostApi } from "@harnix/react";
+import { FieldForm, SettingsRow, SettingsValue, fileSize, useT, Button, type FieldDoc, type FieldStore, type HostApi } from "@harnix/react";
 
 /** The backend extension the ledger is. */
 export const METRICS = "metrics";
@@ -186,9 +186,9 @@ export function LedgerSettings({ host }: { host: HostApi }) {
         </>
       ) : null}
       <div className="row">
-        <button type="button" className="btn sm outline danger" data-testid="ledger-clear" onClick={() => void clear()}>
+        <Button variant="danger" size="sm" data-testid="ledger-clear" onClick={() => void clear()}>
           {tr("ledger.clear")}
-        </button>
+        </Button>
       </div>
       {note ? (
         <div className="note" data-testid="ledger-note">

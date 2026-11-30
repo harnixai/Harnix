@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { summarizeUsage, usageTotals, type SessionUsage, type TurnSummary, type TurnUsageBreakdown } from "@harnix/core";
-import { compact, millis, useT, useTabInfo, type HostSessionRef as SessionKey } from "@harnix/react";
+import { compact, millis, useT, useTabInfo, Button, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, RunNote, TRAJECTORY_VIEW, sessionParams, type Observed } from "./shared.tsx";
 
@@ -109,9 +109,9 @@ export function SessionUsageView({ observed, session }: { observed: Observed; se
           {data.usage?.stale ? <div className="note">{tr("usage.stale")}</div> : null}
         </>
       )}
-      <button type="button" className="btn sm outline wide" data-testid="usage-open-trajectory" onClick={open}>
+      <Button size="sm" className="wide" data-testid="usage-open-trajectory" onClick={open}>
         {tr("usage.openTrajectory")}
-      </button>
+      </Button>
     </div>
   );
 }

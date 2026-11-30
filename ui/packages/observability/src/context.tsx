@@ -14,7 +14,7 @@
 
 import { useEffect, useState } from "react";
 import { errorText, type McpContext, type SessionHooks, type SessionSkills } from "@harnix/core";
-import { ContextReport, Disclosure, useT, useTabInfo, type ContextReportData, type HostSessionRef as SessionKey } from "@harnix/react";
+import { ContextReport, Disclosure, useT, useTabInfo, Button, type ContextReportData, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import type { EngineSession } from "./generated/observability.ts";
 import { Failure, sessionParams, type Observed } from "./shared.tsx";
@@ -200,9 +200,9 @@ export function SessionContext({ observed, session, visible = true }: { observed
               </li>
             ))}
           </ul>
-          <button type="button" className="btn sm outline wide" data-testid="context-trust" disabled={trusting} onClick={() => void trustProject(trust.value as ProjectStatus)}>
+          <Button size="sm" className="wide" data-testid="context-trust" disabled={trusting} onClick={() => void trustProject(trust.value as ProjectStatus)}>
             {tr("context.trust")}
-          </button>
+          </Button>
         </section>
       ) : trust.state === "failed" ? (
         <Failure error={trust.error} className="note" />

@@ -5,7 +5,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { DialogBody, DialogFoot, t, useT, type HostApi, type Registry } from "@harnix/react";
+import { DialogBody, DialogFoot, t, useT, Button, Input, Select, type HostApi, type Registry } from "@harnix/react";
 
 import { useSchedules } from "./badges";
 import { scheduleEditor, type EditorContext } from "./editor";
@@ -42,12 +42,12 @@ function SessionSchedules({ host, r, store, session, close }: { host: HostApi; r
         </div>
       </DialogBody>
       <DialogFoot>
-        <button type="button" className="btn outline" onClick={() => close(null)}>
+        <Button onClick={() => close(null)}>
           {tt("common.close")}
-        </button>
-        <button type="button" className="btn primary" data-testid="schedule-new" onClick={() => void scheduleEditor(host, r, context)}>
+        </Button>
+        <Button variant="primary" data-testid="schedule-new" onClick={() => void scheduleEditor(host, r, context)}>
           {tt("schedule.new")}
-        </button>
+        </Button>
       </DialogFoot>
     </>
   );
@@ -67,14 +67,14 @@ export function ProjectSchedules({ host, r, store, context }: { host: HostApi; r
   return (
     <div className="hx-sched-panel" data-testid="overview-schedules">
       {mine ? <ScheduleRows host={host} r={r} schedules={mine} /> : <div className="hx-sched-empty">{tt("schedule.loading")}</div>}
-      <button
-        type="button"
-        className="btn sm ghost"
+      <Button
+       
+        variant="ghost" size="sm"
         data-testid="schedule-new"
         onClick={() => void scheduleEditor(host, r, { kinds: ["new_session", "task"], project: context.root, space: context.space, shownIn: context.space })}
       >
         {tt("schedule.new")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -103,18 +103,18 @@ export function AllSchedules({ host, r, store }: { host: HostApi; r: Registry; s
   return (
     <div className="hx-sched-all" data-testid="schedules">
       <div className="hx-sched-toolbar">
-        <button type="button" className="btn sm primary" data-testid="schedule-new" onClick={() => void scheduleEditor(host, r, { kinds: ["new_session", "task"] })}>
+        <Button variant="primary" size="sm" data-testid="schedule-new" onClick={() => void scheduleEditor(host, r, { kinds: ["new_session", "task"] })}>
           {tt("schedule.new")}
-        </button>
-        <select aria-label={tt("schedule.filter.state")} data-testid="schedule-filter-state" value={state} onChange={(e) => setState(e.target.value as "" | ScheduleState)}>
+        </Button>
+        <Select aria-label={tt("schedule.filter.state")} data-testid="schedule-filter-state" value={state} onChange={(e) => setState(e.target.value as "" | ScheduleState)}>
           <option value="">{tt("schedule.filter.all")}</option>
           {STATES.map((s) => (
             <option key={s} value={s}>
               {tt(`schedule.state.${s}`)}
             </option>
           ))}
-        </select>
-        <input className="hx-sched-input" type="search" data-testid="schedule-filter-text" aria-label={tt("schedule.filter.text")} placeholder={tt("schedule.filter.text")} value={text} onChange={(e) => setText(e.target.value)} />
+        </Select>
+        <Input type="search" data-testid="schedule-filter-text" aria-label={tt("schedule.filter.text")} placeholder={tt("schedule.filter.text")} value={text} onChange={(e) => setText(e.target.value)} />
       </div>
       <ScheduleRows host={host} r={r} schedules={shown} empty={filtered ? tt("schedule.filter.none") : tt("schedule.none")} />
       {list.model.length ? (
@@ -164,9 +164,9 @@ function SetAside({ path }: { path?: string }) {
   return (
     <div className="hx-sched-note is-warn" data-testid="schedule-set-aside">
       <span>{tt("schedule.setAside", { path })}</span>
-      <button type="button" className="btn sm ghost" data-testid="schedule-set-aside-dismiss" onClick={dismiss}>
+      <Button variant="ghost" size="sm" data-testid="schedule-set-aside-dismiss" onClick={dismiss}>
         {tt("schedule.setAside.dismiss")}
-      </button>
+      </Button>
     </div>
   );
 }

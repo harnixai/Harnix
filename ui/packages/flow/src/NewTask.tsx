@@ -21,7 +21,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { DialogBody, DialogFoot, Glyph, t, useHost, useT, type HostApi, type Registry } from "@harnix/react";
+import { DialogBody, DialogFoot, Glyph, t, useHost, useT, Button, Input, Select, Textarea, type HostApi, type Registry } from "@harnix/react";
 
 import { bundleInputs, commandGates } from "./actions";
 import { errorText, useDefs, useMethod } from "./hooks";
@@ -376,15 +376,15 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
             {t("flowui.start.subject")}
             <span className="hx-flow-task-required"> *</span>
           </label>
-          <textarea id="hx-task-subject" className="hx-flow-input" data-testid="task-subject" rows={3} value={subject} placeholder={t("flowui.task.subjectHint")} onChange={(e) => setSubject(e.target.value)} />
+          <Textarea id="hx-task-subject" data-testid="task-subject" rows={3} value={subject} placeholder={t("flowui.task.subjectHint")} onChange={(e) => setSubject(e.target.value)} />
         </div>
         <div className="field">
           <label htmlFor="hx-task-title">{t("flowui.start.title")}</label>
-          <input id="hx-task-title" className="hx-flow-input" data-testid="task-title" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <Input id="hx-task-title" data-testid="task-title" value={title} onChange={(e) => setTitle(e.target.value)} />
         </div>
         <div className="field">
           <label htmlFor="hx-task-output-dir">{t("flowui.task.outputDir")}</label>
-          <input id="hx-task-output-dir" className="hx-flow-input hx-flow-mono" data-testid="task-output-dir" value={outputDir} placeholder={placeholder} onChange={(e) => setOutputDir(e.target.value)} />
+          <Input id="hx-task-output-dir" className="hx-flow-mono" data-testid="task-output-dir" value={outputDir} placeholder={placeholder} onChange={(e) => setOutputDir(e.target.value)} />
           <div className="hint">{t("flowui.task.outputDirHint", { dir: placeholder })}</div>
         </div>
         <div className="field">
@@ -439,12 +439,12 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
       </DialogBody>
       <DialogFoot>
         {options.registry ? <StartActions registry={options.registry} draft={draft} disabled={!target || (!bundle && def?.valid === false) || problems > 0 || busy} before={() => close(null)} testid="task-action" /> : null}
-        <button type="button" className="btn outline" onClick={() => close(null)}>
+        <Button onClick={() => close(null)}>
           {t("common.cancel")}
-        </button>
-        <button type="button" className="btn primary" data-testid="task-start" disabled={!canStart} onClick={() => void start()}>
+        </Button>
+        <Button variant="primary" data-testid="task-start" disabled={!canStart} onClick={() => void start()}>
           {t("flowui.start.submit")}
-        </button>
+        </Button>
       </DialogFoot>
     </>
   );
@@ -486,9 +486,9 @@ function TriageChoice({ triage, busy, onPick, onAsk }: { triage: Triage; busy: b
         ))}
       </div>
       {onAsk ? (
-        <button type="button" className="btn sm outline" data-testid="task-triage-ask" disabled={busy} onClick={onAsk}>
+        <Button size="sm" data-testid="task-triage-ask" disabled={busy} onClick={onAsk}>
           {t("flowui.triage.ask")}
-        </button>
+        </Button>
       ) : null}
     </div>
   );
@@ -523,23 +523,23 @@ function Field({ field, id, value, onChange }: { field: SchemaField; id: string;
       );
     case "enum":
       return (
-        <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
           {field.required && !field.options?.includes(value) ? <option value="">—</option> : null}
           {(field.options ?? []).map((o) => (
             <option key={o} value={o}>
               {o}
             </option>
           ))}
-        </select>
+        </Select>
       );
     case "number":
     case "integer":
-      return <input id={id} className="hx-flow-input" type="number" step={field.kind === "integer" ? 1 : "any"} value={value} onChange={(e) => onChange(e.target.value)} />;
+      return <Input id={id} type="number" step={field.kind === "integer" ? 1 : "any"} value={value} onChange={(e) => onChange(e.target.value)} />;
     case "strings":
-      return <textarea id={id} className="hx-flow-input" rows={3} value={value} placeholder={t("flowui.task.onePerLine")} onChange={(e) => onChange(e.target.value)} />;
+      return <Textarea id={id} rows={3} value={value} placeholder={t("flowui.task.onePerLine")} onChange={(e) => onChange(e.target.value)} />;
     case "json":
-      return <textarea id={id} className="hx-flow-input hx-flow-mono" rows={3} value={value} placeholder="{}" onChange={(e) => onChange(e.target.value)} />;
+      return <Textarea id={id} className="hx-flow-mono" rows={3} value={value} placeholder="{}" onChange={(e) => onChange(e.target.value)} />;
     default:
-      return <input id={id} className="hx-flow-input" value={value} onChange={(e) => onChange(e.target.value)} />;
+      return <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} />;
   }
 }

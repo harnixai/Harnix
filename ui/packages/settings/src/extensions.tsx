@@ -10,7 +10,7 @@
  */
 
 import { useRef, useState, type ReactNode } from "react";
-import { SettingsRow, SettingsValue, useContributions, useHello, useT, type HostApi, type Registry } from "@harnix/react";
+import { SettingsRow, SettingsValue, useContributions, useHello, useT, Button, type HostApi, type Registry } from "@harnix/react";
 
 /** A group of the list: what a package shows of the extensions it manages. */
 export interface ExtensionGroup {
@@ -69,9 +69,9 @@ export function ExtensionsSection({ host, registry }: { host: HostApi; registry:
               if (file) choose(file);
             }}
           />
-          <button type="button" className="btn sm outline" data-testid="extension-install" onClick={() => pick.current?.click()}>
+          <Button size="sm" data-testid="extension-install" onClick={() => pick.current?.click()}>
             {t("extensions.install")}
-          </button>
+          </Button>
           <div className="hint">{t("extensions.installHint", { accepts: suffixes.join(", ") })}</div>
           {installers.map((i) => (i.hint ? <div key={i.id} className="hint">{i.hint()}</div> : null))}
           {/* Outside the groups: they reload after an install, and the status must outlive that. */}

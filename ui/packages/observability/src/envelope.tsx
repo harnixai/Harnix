@@ -9,7 +9,7 @@
  */
 
 import type { Block, BlockOf } from "@harnix/core";
-import { Disclosure, clip, t, Glyph, type DetailItem, type FollowHandle, type HostApi, type Registry } from "@harnix/react";
+import { Disclosure, clip, t, Glyph, Button, type DetailItem, type FollowHandle, type HostApi, type Registry } from "@harnix/react";
 
 import { sessionParams, type Observed } from "./shared.tsx";
 
@@ -218,14 +218,14 @@ export function RequestRow({ host, block }: { host: HostApi; block: RequestBlock
       <Labelled label={t("request.tools", { count: tools(header).length })}>{toolNames(header)}</Labelled>
       {sources ? <Labelled label={t("request.toolSources")}>{sources}</Labelled> : null}
       <div className="actions">
-        <button
-          type="button"
-          className="btn sm outline"
+        <Button
+         
+          size="sm"
           data-testid="open-in-details"
           onClick={() => host.reveal({ kind: "request", name: t("request.title"), ...block })}
         >
           {t("flow.openInDetails")}
-        </button>
+        </Button>
       </div>
     </Disclosure>
   );

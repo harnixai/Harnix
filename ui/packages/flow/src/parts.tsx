@@ -5,7 +5,7 @@
  */
 
 import { useState } from "react";
-import { useHost, useT } from "@harnix/react";
+import { useHost, useT, Button } from "@harnix/react";
 
 import { CheckList } from "./checks";
 import { errorText, useMethod } from "./hooks";
@@ -137,9 +137,9 @@ export function GateTry({ module, gate, project }: { module: string; gate: strin
       <div className="hx-flow-actions">
         <span className="hx-flow-faint">{t("flowui.gateTry.note")}</span>
         <span className="hx-flow-grow" />
-        <button type="button" className="btn sm outline" data-testid={`flow-gate-try-run-${gate}`} disabled={busy} onClick={() => void go()}>
+        <Button size="sm" data-testid={`flow-gate-try-run-${gate}`} disabled={busy} onClick={() => void go()}>
           {t("flowui.gateTry.run")}
-        </button>
+        </Button>
       </div>
       {error ? (
         <div className="hx-flow-error" role="alert">

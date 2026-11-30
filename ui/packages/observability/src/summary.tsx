@@ -25,7 +25,7 @@ import {
   type UsageRow,
   type UsageSession,
 } from "@harnix/core";
-import { Bars, Contributed, FigureTable, compact, millis, useContributions, useT, type FigureColumn, type HostApi } from "@harnix/react";
+import { Bars, Contributed, FigureTable, compact, millis, useContributions, useT, Button, type FigureColumn, type HostApi } from "@harnix/react";
 
 import { hasLedger, readLedger, slowTools, type LedgerExtras, type LedgerTool } from "./ledger.tsx";
 import { Failure, type Observed } from "./shared.tsx";
@@ -180,9 +180,9 @@ export function UsageSummaryTab({ observed }: { observed: Observed }) {
       <div className="obs-summary-head">
         <span className="label">{tr("usageAll.window", { days: SUMMARY_DAYS })}</span>
         <span className="sp" />
-        <button type="button" className="btn sm outline" data-testid="usage-summary-refresh" disabled={loading} onClick={reload}>
+        <Button size="sm" data-testid="usage-summary-refresh" disabled={loading} onClick={reload}>
           {loading ? tr("usageAll.reading") : tr("usageAll.refresh")}
-        </button>
+        </Button>
       </div>
       {summary?.source === "ledger" ? (
         <div className="note" data-testid="usage-summary-ledger">

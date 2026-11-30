@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from "react";
 import type { History, ModelJob, Receipt, Schedule } from "./generated/schedule";
-import { Glyph, t, useT, type HostApi, type Registry } from "@harnix/react";
+import { Glyph, t, useT, Button, type HostApi, type Registry } from "@harnix/react";
 
 import { errorText, openReceipt, openSessionAt, reasonText, sessionName, targetText } from "./common";
 import { scheduleEditor } from "./editor";
@@ -112,28 +112,28 @@ export function ScheduleRow({ host, r, schedule: s }: { host: HostApi; r: Regist
         </div>
       ) : null}
       <div className="hx-sched-actions">
-        <button type="button" className="btn sm outline" data-testid="schedule-run-now" disabled={busy} onClick={act(() => runNow(host, s))}>
+        <Button size="sm" data-testid="schedule-run-now" disabled={busy} onClick={act(() => runNow(host, s))}>
           {tt("schedule.runNow")}
-        </button>
-        <button
-          type="button"
-          className="btn sm ghost"
+        </Button>
+        <Button
+         
+          variant="ghost" size="sm"
           data-testid="schedule-toggle"
           data-enabled={s.enabled ? "true" : "false"}
           disabled={busy}
           onClick={act(() => attempt(host, () => host.call(s.enabled ? "schedule.disable" : "schedule.enable", { id: s.id })))}
         >
           {tt(s.enabled ? "schedule.pause" : "schedule.resume")}
-        </button>
-        <button type="button" className="btn sm ghost" data-testid="schedule-edit" disabled={busy} onClick={() => void scheduleEditor(host, r, { existing: s, kinds: [s.target.kind] })}>
+        </Button>
+        <Button variant="ghost" size="sm" data-testid="schedule-edit" disabled={busy} onClick={() => void scheduleEditor(host, r, { existing: s, kinds: [s.target.kind] })}>
           {tt("schedule.edit")}
-        </button>
-        <button type="button" className="btn sm ghost" data-testid="schedule-history-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        </Button>
+        <Button variant="ghost" size="sm" data-testid="schedule-history-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           {tt(open ? "schedule.history.hide" : "schedule.history")}
-        </button>
-        <button
-          type="button"
-          className="btn sm ghost danger"
+        </Button>
+        <Button
+         
+          variant="danger" size="sm"
           data-testid="schedule-delete"
           disabled={busy}
           onClick={act(async () => {
@@ -142,7 +142,7 @@ export function ScheduleRow({ host, r, schedule: s }: { host: HostApi; r: Regist
           })}
         >
           {tt("schedule.delete")}
-        </button>
+        </Button>
       </div>
       {open ? <Deliveries host={host} r={r} schedule={s} /> : null}
     </div>
@@ -184,16 +184,16 @@ export function Deliveries({ host, r, schedule: s }: { host: HostApi; r: Registr
           {receipt.target?.created ? <span className="hx-sched-faint">{tt("schedule.receipt.created")}</span> : null}
           {receipt.reason ? <span className="hx-sched-faint hx-sched-reason">{reasonText(receipt.reason)}</span> : null}
           {receipt.target?.run || receipt.target?.session_id ? (
-            <button type="button" className="btn sm ghost" data-testid="schedule-receipt-open" onClick={() => void openReceipt(host, r, s, receipt)}>
+            <Button variant="ghost" size="sm" data-testid="schedule-receipt-open" onClick={() => void openReceipt(host, r, s, receipt)}>
               {tt(receipt.target.run ? "schedule.receipt.openTask" : "schedule.receipt.openSession")}
-            </button>
+            </Button>
           ) : null}
         </div>
       ))}
       {history.total > history.receipts.length ? (
-        <button type="button" className="btn sm ghost" data-testid="schedule-receipts-more" onClick={() => setLimit(limit + PAGE)}>
+        <Button variant="ghost" size="sm" data-testid="schedule-receipts-more" onClick={() => setLimit(limit + PAGE)}>
           {tt("schedule.receipts.more")}
-        </button>
+        </Button>
       ) : null}
       <div className="hx-sched-faint">{tt("schedule.receipts.note")}</div>
     </div>
@@ -222,13 +222,13 @@ export function ModelRow({ host, r, job }: { host: HostApi; r: Registry; job: Mo
       </div>
       <div className="hx-sched-line">{job.next_fire != null ? tt("schedule.next", { when: whenText(job.next_fire) }) : tt("schedule.next.none")}</div>
       <div className="hx-sched-actions">
-        <button type="button" className="btn sm ghost" data-testid="schedule-model-open" onClick={() => void openSessionAt(host, r, { instance: job.instance, session_id: job.session_id }).catch(() => undefined)}>
+        <Button variant="ghost" size="sm" data-testid="schedule-model-open" onClick={() => void openSessionAt(host, r, { instance: job.instance, session_id: job.session_id }).catch(() => undefined)}>
           <Glyph name="chat" className="glyph" />
           {tt("schedule.model.session", { name })}
-        </button>
-        <button
-          type="button"
-          className="btn sm ghost danger"
+        </Button>
+        <Button
+         
+          variant="danger" size="sm"
           data-testid="schedule-model-delete"
           disabled={busy}
           onClick={async () => {
@@ -239,7 +239,7 @@ export function ModelRow({ host, r, job }: { host: HostApi; r: Registry; job: Mo
           }}
         >
           {tt("schedule.delete")}
-        </button>
+        </Button>
       </div>
     </div>
   );

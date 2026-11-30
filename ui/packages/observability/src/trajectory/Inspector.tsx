@@ -1,7 +1,7 @@
 /** The inspector inside the trajectory: one call in full — what went in, what came out, what changed since the call before. */
 
 import { useEffect, useState } from "react";
-import { Disclosure, clip, useT, Glyph, type HostSessionRef as SessionKey } from "@harnix/react";
+import { Disclosure, clip, useT, Glyph, Button, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, locateInConversation, messageText, sessionParams, usageText, type Observed, type TraceCall } from "../shared.tsx";
 import { cacheBreak, failed } from "./model.ts";
@@ -103,17 +103,17 @@ export function CallDetail({
             {tr("obs.compare")}
           </button>
         ) : null}
-        <button type="button" className="btn sm outline" onClick={copy}>
+        <Button size="sm" onClick={copy}>
           {tr("obs.copyJson")}
-        </button>
+        </Button>
         {hasDevtools(observed) ? (
-          <button type="button" className="btn sm outline" data-testid="call-rerun" onClick={rerun}>
+          <Button size="sm" data-testid="call-rerun" onClick={rerun}>
             {tr("obs.rerun")}
-          </button>
+          </Button>
         ) : null}
-        <button type="button" className="btn sm outline" data-testid="call-locate" onClick={() => void locateInConversation(observed.host, session, call.tools.at(0)?.id ?? null)}>
+        <Button size="sm" data-testid="call-locate" onClick={() => void locateInConversation(observed.host, session, call.tools.at(0)?.id ?? null)}>
           {tr("obs.locateInConversation")}
-        </button>
+        </Button>
       </div>
       <div className="cd-stats">
         {usageText(call.usage)} · {call.duration_ms != null ? `${(call.duration_ms / 1000).toFixed(1)}s` : "—"} · {call.stop_reason ?? call.status}

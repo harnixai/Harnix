@@ -17,7 +17,7 @@
  * The shell knows neither: the command is one of `command`'s, the card a `flow.block`.
  */
 
-import { Glyph, t, useT, type CommandCandidate, type CommandContext, type HostApi, type HostSessionRef as SessionRef, type MenuItem, type Registry, type SpaceContribution } from "@harnix/react";
+import { Glyph, t, useT, Button, type CommandCandidate, type CommandContext, type HostApi, type HostSessionRef as SessionRef, type MenuItem, type Registry, type SpaceContribution } from "@harnix/react";
 
 import { triagePrompt } from "./actions";
 import { errorText, useRunView } from "./hooks";
@@ -86,9 +86,9 @@ export function TaskLinkCard({ card, module, open }: { card: TaskCard; module: s
           </div>
         ) : null}
       </div>
-      <button type="button" className="btn sm outline" data-testid="flow-task-card-open" onClick={() => void open()}>
+      <Button size="sm" data-testid="flow-task-card-open" onClick={() => void open()}>
         {t("flowui.slash.open")}
-      </button>
+      </Button>
     </div>
   );
 }

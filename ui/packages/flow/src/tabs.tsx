@@ -24,7 +24,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useLocale, useHost, useT, type HostSessionRef as SessionRef } from "@harnix/react";
+import { useLocale, useHost, useT, Button, Input, Select, type HostSessionRef as SessionRef } from "@harnix/react";
 
 import { bundleGroups, bundleOf, commandGates } from "./actions";
 import { BundleDetail } from "./bundles";
@@ -166,25 +166,25 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
     <div className="hx-flow-panel" data-testid="flow-flows">
       <section className="hx-flow-section" data-testid="flow-defs">
         <div className="hx-flow-toolbar" data-testid="flow-flows-toolbar">
-          <button type="button" className="btn sm primary" data-testid="flow-add" onClick={() => void startInGeneral(state, nest, t("flowui.add.prompt"))}>
+          <Button variant="primary" size="sm" data-testid="flow-add" onClick={() => void startInGeneral(state, nest, t("flowui.add.prompt"))}>
             {t("flowui.add")}
-          </button>
+          </Button>
           <span className="hx-flow-grow" />
-          <select aria-label={t("flowui.filter.origin")} data-testid="flow-filter-origin" value={origin} onChange={(e) => setOrigin(e.target.value)}>
+          <Select aria-label={t("flowui.filter.origin")} data-testid="flow-filter-origin" value={origin} onChange={(e) => setOrigin(e.target.value)}>
             <option value="">{t("flowui.filter.allOrigins")}</option>
             {ORIGINS.map((o) => (
               <option key={o} value={o}>
                 {t("flowui.origin." + o)}
               </option>
             ))}
-          </select>
-          <select aria-label={t("flowui.filter.valid")} data-testid="flow-filter-valid" value={valid} onChange={(e) => setValid(e.target.value)}>
+          </Select>
+          <Select aria-label={t("flowui.filter.valid")} data-testid="flow-filter-valid" value={valid} onChange={(e) => setValid(e.target.value)}>
             <option value="">{t("flowui.filter.anyValid")}</option>
             <option value="valid">{t("flowui.filter.valid")}</option>
             <option value="invalid">{t("flowui.def.invalid")}</option>
-          </select>
-          <input
-            className="hx-flow-input hx-flow-search"
+          </Select>
+          <Input
+            className="hx-flow-search"
             type="search"
             aria-label={t("flowui.filter.name")}
             placeholder={t("flowui.filter.name")}
@@ -192,10 +192,10 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
-          <select aria-label={t("flowui.sort")} data-testid="flow-sort-flows" value={sort} onChange={(e) => setSort(e.target.value as FlowSort)}>
+          <Select aria-label={t("flowui.sort")} data-testid="flow-sort-flows" value={sort} onChange={(e) => setSort(e.target.value as FlowSort)}>
             <option value="name">{t("flowui.sort.name")}</option>
             <option value="title">{t("flowui.sort.title")}</option>
-          </select>
+          </Select>
         </div>
         {defs.error ? <div className="hx-flow-error">{defs.error}</div> : null}
         {defs.loaded && !defs.list.length ? <p className="hx-flow-hint">{t("flowui.list.noFlows")}</p> : null}
@@ -390,12 +390,12 @@ export function FlowDetail({ state, tabs, flow, summary, station }: TabProps & {
           </code>
         ) : null}
         <span className="hx-flow-grow" />
-        <button type="button" className="btn sm outline" data-testid="flow-dry-start" disabled={dry.busy} onClick={() => void dry.run(flow)}>
+        <Button size="sm" data-testid="flow-dry-start" disabled={dry.busy} onClick={() => void dry.run(flow)}>
           {t("flowui.dry.start")}
-        </button>
-        <button type="button" className="btn sm outline" data-testid="flow-start-open" aria-expanded={starting} disabled={summary?.valid === false} onClick={() => setStarting(!starting)}>
+        </Button>
+        <Button size="sm" data-testid="flow-start-open" aria-expanded={starting} disabled={summary?.valid === false} onClick={() => setStarting(!starting)}>
           {t("flowui.start.open")}
-        </button>
+        </Button>
         {/* The other ways to start it (`flow.start.action`): with the flow alone, the rest asked there. */}
         {state.registry ? <StartActions registry={state.registry} draft={() => ({ flow })} disabled={summary?.valid === false} testid="flow-action" /> : null}
       </div>
@@ -593,32 +593,32 @@ export function RunsTab({ state, onPick }: ListProps) {
       <section className="hx-flow-section">
         <div className="hx-flow-toolbar" data-testid="flow-runs-toolbar">
           <span className="hx-flow-grow" />
-          <select aria-label={t("flowui.filter.state")} data-testid="flow-filter-state" value={byState} onChange={(e) => setByState(e.target.value)}>
+          <Select aria-label={t("flowui.filter.state")} data-testid="flow-filter-state" value={byState} onChange={(e) => setByState(e.target.value)}>
             <option value="">{t("flowui.filter.allStates")}</option>
             {PHASE_STATES.map((s) => (
               <option key={s} value={s}>
                 {t("flowui.phase." + s)}
               </option>
             ))}
-          </select>
-          <select aria-label={t("flowui.list.filterFlow")} data-testid="flow-filter-flow" value={byFlow} onChange={(e) => setByFlow(e.target.value)}>
+          </Select>
+          <Select aria-label={t("flowui.list.filterFlow")} data-testid="flow-filter-flow" value={byFlow} onChange={(e) => setByFlow(e.target.value)}>
             <option value="">{t("flowui.list.allFlows")}</option>
             {flows.map((name) => (
               <option key={name} value={name}>
                 {titleOf(defs.list, name)}
               </option>
             ))}
-          </select>
-          <select aria-label={t("flowui.filter.kind")} data-testid="flow-filter-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
+          </Select>
+          <Select aria-label={t("flowui.filter.kind")} data-testid="flow-filter-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="">{t("flowui.filter.allKinds")}</option>
             <option value="real">{t("flowui.filter.real")}</option>
             <option value="dry">{t("flowui.dry.badge")}</option>
-          </select>
-          <select aria-label={t("flowui.sort")} data-testid="flow-sort-runs" value={sort} onChange={(e) => setSort(e.target.value as RunSort)}>
+          </Select>
+          <Select aria-label={t("flowui.sort")} data-testid="flow-sort-runs" value={sort} onChange={(e) => setSort(e.target.value as RunSort)}>
             <option value="start">{t("flowui.sort.start")}</option>
             <option value="duration">{t("flowui.sort.duration")}</option>
             <option value="tokens">{t("flowui.sort.tokens")}</option>
-          </select>
+          </Select>
         </div>
         {rows.length === 0 ? <p className="hx-flow-hint">{t(runs.length || dry.length ? "flowui.list.noMatch" : "flowui.list.noRuns")}</p> : null}
         <ul className="hx-flow-rows" data-testid="flow-run-list">
@@ -735,14 +735,14 @@ export function GuideView({ state, guide, error }: { state: FlowSpaceState; guid
           <pre className="hx-flow-code hx-flow-mono">{b.text}</pre>
           <div className="hx-flow-actions">
             <span className="hx-flow-grow" />
-            <button
-              type="button"
-              className="btn sm outline"
+            <Button
+             
+              size="sm"
               data-testid={`flow-guide-like-${n}`}
               onClick={() => void startInGeneral(state, nest, t("flowui.guide.likePrompt", { yaml: b.text }))}
             >
               {t("flowui.guide.like")}
-            </button>
+            </Button>
           </div>
         </div>
       );

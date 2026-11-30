@@ -16,7 +16,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FEEDBACK_NS, parseFeedback, type Feedback, type OutlineTurn, type SessionEntry, type TurnSummary } from "@harnix/core";
-import { Glyph, clip, compact, rowKeys, useT, type HostSessionRef as SessionKey } from "@harnix/react";
+import { Glyph, clip, compact, rowKeys, useT, Button, Input, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, RunNote, seconds, sessionParams, usageText, type Observed, type Run, type TraceCall } from "../shared.tsx";
 import { CallDetail } from "./Inspector.tsx";
@@ -200,9 +200,9 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
                 </button>
               ))}
               {firstFailure ? (
-                <button type="button" className="btn sm outline" data-testid="jump-to-failure" onClick={() => jump(firstFailure.index)}>
+                <Button size="sm" data-testid="jump-to-failure" onClick={() => jump(firstFailure.index)}>
                   {tr("obs.jumpToFailure")}
-                </button>
+                </Button>
               ) : null}
               <span className="sp" />
               <button type="button" className={`btn sm outline${chart ? " on" : ""}`} data-testid="traj-turn-chart" aria-pressed={chart} title={tr("trajectory.turn.toggleHint")} onClick={() => setChart(!chart)}>
@@ -223,7 +223,7 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
               ))}
             </div>
             <div className="tools-row">
-              <input className="search" type="search" data-testid="calls-search" placeholder={tr("obs.searchCalls")} value={narrowing.query} onChange={(e) => setNarrowing({ ...narrowing, query: e.target.value })} />
+              <Input className="search" type="search" data-testid="calls-search" placeholder={tr("obs.searchCalls")} value={narrowing.query} onChange={(e) => setNarrowing({ ...narrowing, query: e.target.value })} />
               {turns.length ? (
                 <span className="seg" role="group" aria-label={tr("obs.turns.context")}>
                   {(["delta", "total"] as const).map((m) => (
@@ -331,9 +331,9 @@ function Rows({
   return (
     <div className="traj-rows" ref={list} data-testid="traj-rows" data-rows={rows.length} onScroll={onScroll}>
       {earlier > 0 ? (
-        <button type="button" className="btn sm outline wide traj-earlier" data-testid="traj-earlier" onClick={onEarlier}>
+        <Button size="sm" className="wide traj-earlier" data-testid="traj-earlier" onClick={onEarlier}>
           {tr("trajectory.earlier", { count: earlier })}
-        </button>
+        </Button>
       ) : null}
       {!rows.length ? (
         <div className="note" data-testid="calls-none">

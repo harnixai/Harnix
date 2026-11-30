@@ -18,7 +18,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { PROVIDER_VENDORS, errorText, modelConfigured, type Hello } from "@harnix/core";
-import { FieldForm, Glyph, SettingsRow, SettingsSection, SettingsValue, SetupStep, onLocaleChoice, setupStepDismissed, t, useHello, useSetupStep, useSettingsReload, useT, type FieldDoc, type FieldStore, type HostApi, type Registry, type LocaleChoice, type SettingsNeed } from "@harnix/react";
+import { FieldForm, Glyph, SettingsRow, SettingsSection, SettingsValue, SetupStep, onLocaleChoice, setupStepDismissed, t, useHello, useSetupStep, useSettingsReload, useT, Button, Input, Select as NativeSelect, type FieldDoc, type FieldStore, type HostApi, type Registry, type LocaleChoice, type SettingsNeed } from "@harnix/react";
 
 import { writeFailed } from "./errors.ts";
 import { ExtensionsSection, definePoints } from "./extensions.tsx";
@@ -121,9 +121,9 @@ export function ModelStep({ host }: { host: HostApi }) {
       title={t("setup.model.title")}
       actions={
         state === "todo" ? (
-          <button type="button" className="btn sm primary" data-testid="setup-model-open" onClick={() => host.settings.open("models")}>
+          <Button variant="primary" size="sm" data-testid="setup-model-open" onClick={() => host.settings.open("models")}>
             {t("setup.model.action")}
-          </button>
+          </Button>
         ) : null
       }
     >
@@ -136,13 +136,13 @@ export function ModelStep({ host }: { host: HostApi }) {
 
 function Select({ options, value, onChange, testId }: { options: [string, string][]; value: string; onChange: (v: string) => void; testId?: string }) {
   return (
-    <select value={value} data-testid={testId} onChange={(e) => onChange(e.target.value)}>
+    <NativeSelect value={value} data-testid={testId} onChange={(e) => onChange(e.target.value)}>
       {options.map(([key, text]) => (
         <option key={key} value={key}>
           {text}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }
 
@@ -219,9 +219,9 @@ function SettingsFiles({ paths, name }: { paths: Record<string, string | null | 
         .filter((id) => paths[id])
         .map((id) => (
           <SettingsRow key={id} setting={`file-${id}`} label={t("settings.file", { tier: name(id) })} hint={<code data-testid={`settings-file-${id}`}>{paths[id]}</code>}>
-            <button type="button" className="btn sm outline" data-testid={`settings-file-copy-${id}`} onClick={() => copy(id, paths[id]!)}>
+            <Button size="sm" data-testid={`settings-file-copy-${id}`} onClick={() => copy(id, paths[id]!)}>
               {copied === id ? t("settings.fileCopied") : t("settings.fileCopy")}
-            </button>
+            </Button>
           </SettingsRow>
         ))}
     </>
@@ -291,9 +291,9 @@ function Network({ host }: { host: HostApi }) {
     <>
       <EngineSettings host={host} section="network" title="settings.nav.network" />
       <SettingsRow setting="web-routes" label={t("settings.webRoutes")}>
-        <button type="button" className="btn sm outline" data-testid="settings-web-routes" onClick={() => host.settings.open("task-models")}>
+        <Button size="sm" data-testid="settings-web-routes" onClick={() => host.settings.open("task-models")}>
           {t("settings.webRoutesOpen")}
-        </button>
+        </Button>
       </SettingsRow>
     </>
   );
@@ -388,9 +388,9 @@ function Scenes({ host }: { host: HostApi }) {
               {scene.active ? (
                 <SettingsValue tone="ok">{t("settings.sceneActive")}</SettingsValue>
               ) : (
-                <button
-                  type="button"
-                  className="btn sm outline"
+                <Button
+                 
+                  size="sm"
                   onClick={() =>
                     host
                       .call("engine.scene.activate", { scene: scene.scene })
@@ -401,7 +401,7 @@ function Scenes({ host }: { host: HostApi }) {
                   }
                 >
                   {t("settings.sceneActivate")}
-                </button>
+                </Button>
               )}
             </SettingsRow>
           );
@@ -454,10 +454,10 @@ function Models({ host }: { host: HostApi }) {
               {editing === "" ? (
                 <ProviderForm host={host} id="" provider={{ id: "" }} isDefault={!names.length} where={request} onDone={saved} onCancel={() => setEditing(null)} />
               ) : (
-                <button type="button" className="btn sm outline add-provider" data-testid="provider-add" onClick={() => setEditing("")}>
+                <Button size="sm" className="add-provider" data-testid="provider-add" onClick={() => setEditing("")}>
                   <Glyph name="plus" className="glyph" />
                   {t("settings.providerAdd")}
-                </button>
+                </Button>
               )}
               <div className="hint">{t("settings.providerHint")}</div>
             </div>
@@ -544,13 +544,13 @@ function ProviderCard({
       </div>
       <div className="pc-actions">
         {!isDefault ? (
-          <button type="button" className="btn sm ghost" data-testid="provider-default" onClick={() => void change({ default_provider: id })}>
+          <Button variant="ghost" size="sm" data-testid="provider-default" onClick={() => void change({ default_provider: id })}>
             {t("settings.providerMakeDefault")}
-          </button>
+          </Button>
         ) : null}
-        <button type="button" className="btn sm ghost" data-testid="provider-edit" onClick={onEdit}>
+        <Button variant="ghost" size="sm" data-testid="provider-edit" onClick={onEdit}>
           {t("common.edit")}
-        </button>
+        </Button>
         {provider.builtin ? null : (
           <button
             type="button"
@@ -703,7 +703,7 @@ function ProviderForm({
   const text = (key: "provider_id" | "base_url" | "api_key" | "api_key_env" | TierKey, label: string, placeholder?: string, hint?: string) => (
     <div className="field" key={key}>
       <label>{label}</label>
-      <input
+      <Input
         type={key === "api_key" ? "password" : "text"}
         data-testid={`provider-${key}`}
         value={fields[key]}
@@ -816,7 +816,7 @@ function ProviderForm({
             </span>
           ) : null}
         </label>
-        <input
+        <Input
           type="password"
           data-testid="provider-api_key"
           value={fields.api_key}
@@ -826,9 +826,9 @@ function ProviderForm({
           onChange={(e) => set("api_key", e.target.value)}
         />
         {provider.key_saved ? (
-          <button type="button" className="btn sm ghost" data-testid="provider-key-forget" onClick={() => setForgetKey(!forgetKey)}>
+          <Button variant="ghost" size="sm" data-testid="provider-key-forget" onClick={() => setForgetKey(!forgetKey)}>
             {forgetKey ? t("settings.keyKeep") : t("settings.keyForget")}
-          </button>
+          </Button>
         ) : null}
         <div className="hint">{t("settings.apiKeyHint")}</div>
       </div>
@@ -844,9 +844,9 @@ function ProviderForm({
         <label>
           {t("settings.models")}
           {id ? (
-            <button
-              type="button"
-              className="btn sm ghost"
+            <Button
+             
+              variant="ghost" size="sm"
               data-testid="provider-models-fetch"
               data-state={served.failed ? "failed" : "ok"}
               title={served.failed ? t("settings.modelsFetchFailed") : t("settings.modelsRefresh")}
@@ -854,23 +854,23 @@ function ProviderForm({
               onClick={() => ask(true)}
             >
               <Glyph name="refresh" className="glyph" />
-            </button>
+            </Button>
           ) : null}
         </label>
         {rows.map((row, i) => (
           <div className="kv-row" key={i} data-testid="provider-model-row">
-            <input type="text" data-testid="provider-model-id" value={row.id} placeholder={t("settings.modelId")} aria-label={t("settings.modelId")} list={served.names.length ? listId : undefined} autoComplete="off" spellCheck={false} onChange={(e) => setRow(i, { id: e.target.value })} />
-            <input type="number" min={1} data-testid="provider-model-max_output" value={row.max_output} placeholder={t("settings.modelMaxOutput")} aria-label={t("settings.modelMaxOutput")} onChange={(e) => setRow(i, { max_output: e.target.value })} />
-            <input type="number" min={1} data-testid="provider-model-context_window" value={row.context_window} placeholder={t("settings.modelContextWindow")} aria-label={t("settings.modelContextWindow")} onChange={(e) => setRow(i, { context_window: e.target.value })} />
-            <button type="button" className="btn sm ghost" aria-label={t("common.remove")} onClick={() => setRows(rows.filter((_, at) => at !== i))}>
+            <Input type="text" data-testid="provider-model-id" value={row.id} placeholder={t("settings.modelId")} aria-label={t("settings.modelId")} list={served.names.length ? listId : undefined} autoComplete="off" spellCheck={false} onChange={(e) => setRow(i, { id: e.target.value })} />
+            <Input type="number" min={1} data-testid="provider-model-max_output" value={row.max_output} placeholder={t("settings.modelMaxOutput")} aria-label={t("settings.modelMaxOutput")} onChange={(e) => setRow(i, { max_output: e.target.value })} />
+            <Input type="number" min={1} data-testid="provider-model-context_window" value={row.context_window} placeholder={t("settings.modelContextWindow")} aria-label={t("settings.modelContextWindow")} onChange={(e) => setRow(i, { context_window: e.target.value })} />
+            <Button variant="ghost" size="sm" aria-label={t("common.remove")} onClick={() => setRows(rows.filter((_, at) => at !== i))}>
               <Glyph name="close" className="glyph" />
-            </button>
+            </Button>
           </div>
         ))}
-        <button type="button" className="btn sm ghost" data-testid="provider-model-add" onClick={() => setRows([...rows, { id: "", max_output: "", context_window: "", rest: {} }])}>
+        <Button variant="ghost" size="sm" data-testid="provider-model-add" onClick={() => setRows([...rows, { id: "", max_output: "", context_window: "", rest: {} }])}>
           <Glyph name="plus" className="glyph" />
           {t("settings.modelAdd")}
-        </button>
+        </Button>
         <div className="hint">{served.failed ? `${t("settings.modelsTableHint")} · ${t("settings.modelsFetchFailed")}` : t("settings.modelsTableHint")}</div>
       </div>
       <div className="field" data-testid="provider-tiers">
@@ -882,7 +882,7 @@ function ProviderForm({
         <label>{t("settings.quota")}</label>
         <div className="kv-row">
           {PERIODS.map((period) => (
-            <input
+            <Input
               key={period}
               type="number"
               min={0}
@@ -901,12 +901,12 @@ function ProviderForm({
         {t("settings.providerAsDefault")}
       </label>
       <div className="pf-actions">
-        <button type="button" className="btn sm outline" onClick={onCancel}>
+        <Button size="sm" onClick={onCancel}>
           {t("common.cancel")}
-        </button>
-        <button type="submit" className="btn sm primary" data-testid="provider-save" disabled={saving}>
+        </Button>
+        <Button type="submit" variant="primary" size="sm" data-testid="provider-save" disabled={saving}>
           {t("common.save")}
-        </button>
+        </Button>
       </div>
     </form>
   );

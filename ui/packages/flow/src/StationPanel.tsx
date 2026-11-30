@@ -20,7 +20,7 @@
  */
 
 import { useEffect, useState, type ReactNode } from "react";
-import { useHost, useT } from "@harnix/react";
+import { useHost, useT, Button, Select, Textarea } from "@harnix/react";
 
 import { CheckList } from "./checks";
 import { errorText } from "./hooks";
@@ -372,32 +372,32 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
       <div className="hx-flow-actions" data-testid="flow-actions">
         {outsideOnly ? null : (
           <>
-            <button type="button" className="btn sm primary" data-testid="flow-confirm" disabled={busy || !actions.confirm} onClick={() => void act("confirm", { station: s.id, pass: true })}>
+            <Button variant="primary" size="sm" data-testid="flow-confirm" disabled={busy || !actions.confirm} onClick={() => void act("confirm", { station: s.id, pass: true })}>
               {t("flowui.act.confirm")}
-            </button>
-            <button type="button" className="btn sm outline" data-testid="flow-reject" disabled={busy || !actions.confirm} onClick={() => open("reject")}>
+            </Button>
+            <Button size="sm" data-testid="flow-reject" disabled={busy || !actions.confirm} onClick={() => open("reject")}>
               {t("flowui.act.reject")}
-            </button>
+            </Button>
           </>
         )}
-        <button type="button" className="btn sm outline" data-testid="flow-force" disabled={busy || !actions.force} title={run.governed ? t("flowui.act.governed") : undefined} onClick={() => open("force")}>
+        <Button size="sm" data-testid="flow-force" disabled={busy || !actions.force} title={run.governed ? t("flowui.act.governed") : undefined} onClick={() => open("force")}>
           {t("flowui.act.force")}
-        </button>
-        <button type="button" className="btn sm outline" data-testid="flow-rework" disabled={busy || !actions.rework.length} onClick={() => open("rework")}>
+        </Button>
+        <Button size="sm" data-testid="flow-rework" disabled={busy || !actions.rework.length} onClick={() => open("rework")}>
           {t("flowui.act.rework")}
-        </button>
-        <button type="button" className="btn sm outline" data-testid="flow-release" disabled={busy || !actions.release} onClick={() => void act("release", { station: s.id })}>
+        </Button>
+        <Button size="sm" data-testid="flow-release" disabled={busy || !actions.release} onClick={() => void act("release", { station: s.id })}>
           {t("flowui.act.release")}
-        </button>
+        </Button>
         {actions.rerunGates ? (
-          <button type="button" className="btn sm outline" data-testid="flow-rerun-gates" disabled={busy} title={t("flowui.act.rerunGatesHint")} onClick={() => void act("retry", { station: s.id })}>
+          <Button size="sm" data-testid="flow-rerun-gates" disabled={busy} title={t("flowui.act.rerunGatesHint")} onClick={() => void act("retry", { station: s.id })}>
             {t("flowui.act.rerunGates")}
-          </button>
+          </Button>
         ) : null}
         {actions.goto ? (
-          <button type="button" className="btn sm ghost" data-testid="flow-goto" disabled={busy} title={t("flowui.act.gotoHint")} onClick={() => open("goto")}>
+          <Button variant="ghost" size="sm" data-testid="flow-goto" disabled={busy} title={t("flowui.act.gotoHint")} onClick={() => open("goto")}>
             {t("flowui.act.goto")}
-          </button>
+          </Button>
         ) : null}
       </div>
       {went ? (
@@ -428,7 +428,7 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
               <label className="hx-flow-label" htmlFor="hx-flow-rework-target">
                 {t("flowui.act.reworkTo")}
               </label>
-              <select id="hx-flow-rework-target" data-testid="flow-rework-target" value={target} onChange={(e) => {
+              <Select id="hx-flow-rework-target" data-testid="flow-rework-target" value={target} onChange={(e) => {
                   setTarget(e.target.value);
                   setTasks([]);
                 }}>
@@ -437,7 +437,7 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
                     {id}
                   </option>
                 ))}
-              </select>
+              </Select>
               {targetTasks.length > 1 ? (
                 <fieldset className="hx-flow-tasks-pick" data-testid="flow-rework-tasks">
                   <legend className="hx-flow-label">{t("flowui.act.reworkTasks")}</legend>
@@ -456,8 +456,8 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
               ) : null}
             </>
           ) : null}
-          <textarea
-            className="hx-flow-input"
+          <Textarea
+           
             data-testid="flow-reason"
             rows={2}
             value={reason}
@@ -465,12 +465,12 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
             onChange={(e) => setReason(e.target.value)}
           />
           <div className="hx-flow-actions">
-            <button type="button" className="btn sm primary" data-testid="flow-action-submit" disabled={busy || (needsReason && !reason.trim()) || (form.kind === "rework" && !target) || (form.kind === "goto" && preview?.did === "nothing")} onClick={submit}>
+            <Button variant="primary" size="sm" data-testid="flow-action-submit" disabled={busy || (needsReason && !reason.trim()) || (form.kind === "rework" && !target) || (form.kind === "goto" && preview?.did === "nothing")} onClick={submit}>
               {t("flowui.act.submit." + form.kind)}
-            </button>
-            <button type="button" className="btn sm ghost" onClick={() => setForm(null)}>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setForm(null)}>
               {t("flowui.act.cancel")}
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -544,14 +544,14 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
                         <TaskSpent task={task} />
                         <span className="hx-flow-grow" />
                         {session ? (
-                          <button type="button" className="btn sm ghost" data-testid={`flow-open-session-${task.id}`} onClick={() => void nest.session.open(session, { switchSpace: true })}>
+                          <Button variant="ghost" size="sm" data-testid={`flow-open-session-${task.id}`} onClick={() => void nest.session.open(session, { switchSpace: true })}>
                             {t("flowui.run.openSession")}
-                          </button>
+                          </Button>
                         ) : null}
                         {actions.retry.includes(task.id) ? (
-                          <button type="button" className="btn sm outline" data-testid={`flow-retry-${task.id}`} disabled={busy} onClick={() => void act("retry", { station: s.id, task: task.id })}>
+                          <Button size="sm" data-testid={`flow-retry-${task.id}`} disabled={busy} onClick={() => void act("retry", { station: s.id, task: task.id })}>
                             {t("flowui.act.retry")}
-                          </button>
+                          </Button>
                         ) : null}
                       </div>
                       {task.asking ? (
@@ -752,9 +752,9 @@ function HandIn({
   if (!open) {
     return (
       <div className="hx-flow-actions">
-        <button type="button" className="btn sm outline" data-testid={`flow-hand-in-${task}`} onClick={() => setOpen(true)}>
+        <Button size="sm" data-testid={`flow-hand-in-${task}`} onClick={() => setOpen(true)}>
           {t("flowui.act.handIn")}
-        </button>
+        </Button>
       </div>
     );
   }
@@ -763,7 +763,7 @@ function HandIn({
       <label className="hx-flow-label" htmlFor={`hx-flow-hand-in-${task}`}>
         {t("flowui.act.handInOutput")}
       </label>
-      <textarea id={`hx-flow-hand-in-${task}`} className="hx-flow-input hx-flow-mono" data-testid={`flow-hand-in-output-${task}`} rows={3} value={output} onChange={(e) => setOutput(e.target.value)} />
+      <Textarea id={`hx-flow-hand-in-${task}`} className="hx-flow-mono" data-testid={`flow-hand-in-output-${task}`} rows={3} value={output} onChange={(e) => setOutput(e.target.value)} />
       {live ? (
         <div className="hx-flow-faint" data-testid={`flow-hand-in-held-${task}`}>
           {t("flowui.act.handInHeld", { until: formatTime(live.until) })}
@@ -775,17 +775,17 @@ function HandIn({
         </div>
       ) : null}
       <div className="hx-flow-actions">
-        <button type="button" className="btn sm primary" data-testid={`flow-hand-in-submit-${task}`} disabled={busy} onClick={() => void submit()}>
+        <Button variant="primary" size="sm" data-testid={`flow-hand-in-submit-${task}`} disabled={busy} onClick={() => void submit()}>
           {t(live ? "flowui.act.submit.handInAgain" : "flowui.act.submit.handIn")}
-        </button>
+        </Button>
         {live ? (
-          <button type="button" className="btn sm outline" data-testid={`flow-hand-in-give-up-${task}`} disabled={busy} onClick={() => void giveUp()}>
+          <Button size="sm" data-testid={`flow-hand-in-give-up-${task}`} disabled={busy} onClick={() => void giveUp()}>
             {t("flowui.act.handInGiveUp")}
-          </button>
+          </Button>
         ) : (
-          <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>
+          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
             {t("flowui.act.cancel")}
-          </button>
+          </Button>
         )}
       </div>
     </div>
@@ -991,9 +991,9 @@ function DeliveryLine({ task }: { task: TaskRec }) {
       {t("flowui.run.delivered", { by: actorLabel(d.by), executor: d.executor, at: formatTime(d.at) })}
       {agent ? ` · ${t("flowui.run.deliveredAgent", { task: agent.task })}` : ""}
       {session ? (
-        <button type="button" className="btn sm ghost" data-testid={`flow-open-agent-${task.id}`} onClick={() => void nest.session.open(session, { switchSpace: true })}>
+        <Button variant="ghost" size="sm" data-testid={`flow-open-agent-${task.id}`} onClick={() => void nest.session.open(session, { switchSpace: true })}>
           {t("flowui.run.openAgent")}
-        </button>
+        </Button>
       ) : null}
     </div>
   );

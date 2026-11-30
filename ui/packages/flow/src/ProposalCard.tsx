@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useHost, useT } from "@harnix/react";
+import { useHost, useT, Button } from "@harnix/react";
 
 import { errorText, useRunView } from "./hooks";
 import { methodName } from "./model";
@@ -150,12 +150,12 @@ function Card({
         </div>
       ) : (
         <div className="hx-flow-actions">
-          <button type="button" className="btn sm primary" data-testid="flow-proposal-accept" disabled={state === "busy" || !canAccept} onClick={onAccept}>
+          <Button variant="primary" size="sm" data-testid="flow-proposal-accept" disabled={state === "busy" || !canAccept} onClick={onAccept}>
             {t("flowui.proposal.accept")}
-          </button>
-          <button type="button" className="btn sm ghost" data-testid="flow-proposal-dismiss" disabled={state === "busy"} onClick={onDismiss}>
+          </Button>
+          <Button variant="ghost" size="sm" data-testid="flow-proposal-dismiss" disabled={state === "busy"} onClick={onDismiss}>
             {t("flowui.proposal.dismiss")}
-          </button>
+          </Button>
         </div>
       )}
       {error ? (

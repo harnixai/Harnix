@@ -17,7 +17,7 @@
  */
 
 import { useState } from "react";
-import { useHost, useT } from "@harnix/react";
+import { useHost, useT, Button, Input } from "@harnix/react";
 
 import { doctorCounts, projectRoots, readsOnly, splitArgs } from "./actions";
 import { errorText, useMethod, useTopic } from "./hooks";
@@ -161,9 +161,9 @@ export function BundleJobs({ jobs, project }: { jobs: BundleJob[]; project: stri
               {t("flowui.jobs.added")}
             </span>
           ) : scheduler && job.schedule ? (
-            <button type="button" className="btn sm outline" data-testid="flow-bundle-job-add" disabled={busy !== null} title={t("flowui.jobs.addHint")} onClick={() => void add(job)}>
+            <Button size="sm" data-testid="flow-bundle-job-add" disabled={busy !== null} title={t("flowui.jobs.addHint")} onClick={() => void add(job)}>
               {t("flowui.jobs.add")}
-            </button>
+            </Button>
           ) : (
             <span className="hx-flow-faint" data-testid="flow-bundle-job-why">
               {t(!scheduler ? "flowui.jobs.noScheduler" : project ? "flowui.jobs.notAFlow" : "flowui.jobs.pickProject")}
@@ -255,9 +255,9 @@ function CommandRow({ module, bundle, command, run, project }: { module: string;
         ) : null}
         <span className="hx-flow-faint">{command.description ?? ""}</span>
         <span className="hx-flow-grow" />
-        <button type="button" className="btn sm outline" data-testid={`flow-command-open-${command.name}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Button size="sm" data-testid={`flow-command-open-${command.name}`} aria-expanded={open} onClick={() => setOpen(!open)}>
           {t("flowui.commands.run")}
-        </button>
+        </Button>
       </div>
       {open ? (
         <div className="hx-flow-form" data-testid={`flow-command-form-${command.name}`}>
@@ -267,8 +267,8 @@ function CommandRow({ module, bundle, command, run, project }: { module: string;
               <pre className="hx-flow-code hx-flow-mono">{command.help}</pre>
             </details>
           ) : null}
-          <input
-            className="hx-flow-input hx-flow-mono"
+          <Input
+            className="hx-flow-mono"
             data-testid={`flow-command-args-${command.name}`}
             aria-label={t("flowui.commands.args")}
             placeholder={t("flowui.commands.args")}
@@ -283,9 +283,9 @@ function CommandRow({ module, bundle, command, run, project }: { module: string;
               {t(only ? "flowui.commands.onlyReads" : "flowui.commands.mayWrite")}
             </span>
             <span className="hx-flow-grow" />
-            <button type="button" className="btn sm primary" data-testid={`flow-command-run-${command.name}`} disabled={busy} onClick={() => void go()}>
+            <Button variant="primary" size="sm" data-testid={`flow-command-run-${command.name}`} disabled={busy} onClick={() => void go()}>
               {t("flowui.commands.submit")}
-            </button>
+            </Button>
           </div>
           {error ? (
             <div className="hx-flow-error" role="alert" data-testid={`flow-command-error-${command.name}`}>
@@ -347,8 +347,8 @@ export function BundleDoctor({ module, bundle, project }: { module: string; bund
     <div className="hx-flow-form" data-testid="flow-doctor" data-bundle={bundle ?? undefined}>
       <div className="hx-flow-faint">{t("flowui.doctor.note")}</div>
       <div className="hx-flow-actions">
-        <input
-          className="hx-flow-input hx-flow-mono"
+        <Input
+          className="hx-flow-mono"
           list="hx-flow-doctor-roots"
           data-testid="flow-doctor-root"
           aria-label={t("flowui.doctor.project")}
@@ -361,9 +361,9 @@ export function BundleDoctor({ module, bundle, project }: { module: string; bund
             <option key={r} value={r} />
           ))}
         </datalist>
-        <button type="button" className="btn sm outline" data-testid="flow-doctor-run" disabled={busy || !picked.trim()} onClick={() => void check()}>
+        <Button size="sm" data-testid="flow-doctor-run" disabled={busy || !picked.trim()} onClick={() => void check()}>
           {t("flowui.doctor.run")}
-        </button>
+        </Button>
       </div>
       {error ? (
         <div className="hx-flow-error" role="alert">

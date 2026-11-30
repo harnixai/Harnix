@@ -12,7 +12,7 @@
  */
 
 import type { ReactNode } from "react";
-import { Contributed, Glyph, useContributions, type Registry } from "@harnix/react";
+import { Contributed, Glyph, useContributions, Button, type Registry } from "@harnix/react";
 
 import type { RunSummary } from "./types";
 
@@ -84,10 +84,10 @@ export function StartActions({ registry, draft, disabled, before, testid }: { re
           // A label that fails is the id.
         }
         return (
-          <button
-            type="button"
+          <Button
+           
             key={`${action.owner}/${action.id}`}
-            className="btn outline sm"
+            size="sm"
             data-testid={`${testid}-${action.id}`}
             disabled={disabled}
             onClick={() => {
@@ -101,7 +101,7 @@ export function StartActions({ registry, draft, disabled, before, testid }: { re
           >
             {action.icon ? <Glyph name={action.icon} className="glyph" /> : null}
             {label}
-          </button>
+          </Button>
         );
       })}
     </>

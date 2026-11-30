@@ -7,7 +7,7 @@
  */
 
 import { useRef, useState, type WheelEvent } from "react";
-import { useT } from "@harnix/react";
+import { useT, Button } from "@harnix/react";
 
 import { seconds } from "../shared.tsx";
 import { placeOf, zoomed, type Overview } from "./model.ts";
@@ -57,9 +57,9 @@ export function Timeline({
         {shown ? <span className="muted" data-testid="traj-zoomed">{tr("trajectory.zoomed", { seconds: (total / 1000).toFixed(1) })}</span> : null}
         <span className="sp" />
         {shown || range ? (
-          <button
-            type="button"
-            className="btn sm outline"
+          <Button
+           
+            size="sm"
             data-testid="timeline-clear"
             onClick={() => {
               setShown(null);
@@ -67,7 +67,7 @@ export function Timeline({
             }}
           >
             {tr("trajectory.reset")}
-          </button>
+          </Button>
         ) : null}
       </div>
       <div

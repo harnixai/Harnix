@@ -6,7 +6,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { useT } from "@harnix/react";
+import { useT, Input, Select } from "@harnix/react";
 
 import { allZones, localZone, offsetLabel } from "./time";
 
@@ -56,8 +56,8 @@ export function ZonePicker({ value, onChange, invalid }: { value: string; onChan
   const listed = new Set([local, ...recent, ...matches]);
   return (
     <div className="hx-sched-zone">
-      <input
-        className="hx-sched-input"
+      <Input
+       
         type="search"
         data-testid="schedule-zone-search"
         aria-label={t("schedule.editor.zoneSearch")}
@@ -67,7 +67,7 @@ export function ZonePicker({ value, onChange, invalid }: { value: string; onChan
           setQuery(e.target.value);
         }}
       />
-      <select data-testid="schedule-zone" aria-label={t("schedule.editor.zone")} aria-invalid={invalid || undefined} value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select data-testid="schedule-zone" aria-label={t("schedule.editor.zone")} aria-invalid={invalid || undefined} value={value} onChange={(e) => onChange(e.target.value)}>
         {!listed.has(value) ? <option value={value}>{value}</option> : null}
         <optgroup label={t("schedule.editor.zoneRecent")}>
           <option value={local}>{label(local)}</option>
@@ -86,7 +86,7 @@ export function ZonePicker({ value, onChange, invalid }: { value: string; onChan
               </option>
             ))}
         </optgroup>
-      </select>
+      </Select>
       <div className="hint" data-testid="schedule-zone-note">
         {value === local ? t("schedule.editor.zoneLocal", { offset: offsetLabel(value) }) : t("schedule.editor.zoneOther", { offset: offsetLabel(value) })}
       </div>

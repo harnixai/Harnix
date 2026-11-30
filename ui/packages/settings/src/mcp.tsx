@@ -19,7 +19,7 @@
 
 import { useState } from "react";
 import { errorText, type McpAuthDone, type McpAuthStarted, type McpList, type McpServer, type McpValue } from "@harnix/core";
-import { Glyph, SettingsSection, SettingsValue, useSettingsReload, useT, type HostApi } from "@harnix/react";
+import { Glyph, SettingsSection, SettingsValue, useSettingsReload, useT, Button, Input, Select, Textarea, type HostApi } from "@harnix/react";
 
 import { writeFailed } from "./errors.ts";
 
@@ -93,10 +93,10 @@ export function Mcp({ host, request }: { host: HostApi; request: McpRequest }) {
             {editing === "new" ? (
               <McpForm host={host} request={request} tiers={tiers} tierName={tierName} onDone={done} onCancel={() => setEditing(null)} />
             ) : (
-              <button type="button" className="btn sm outline add-provider" data-testid="mcp-add" onClick={() => setEditing("new")}>
+              <Button size="sm" className="add-provider" data-testid="mcp-add" onClick={() => setEditing("new")}>
                 <Glyph name="plus" className="glyph" />
                 {t("settings.mcpAdd")}
-              </button>
+              </Button>
             )}
             <div className="hint">{t("settings.mcpAddHint")}</div>
           </div>
@@ -169,29 +169,29 @@ function McpCard({
       <div className="pc-actions">
         {remote(server) && server.enabled && !server.overridden_by ? (
           auth === "authorized" ? (
-            <button type="button" className="btn sm ghost" data-testid="mcp-signout" onClick={() => void act("settings.mcp.logout")}>
+            <Button variant="ghost" size="sm" data-testid="mcp-signout" onClick={() => void act("settings.mcp.logout")}>
               {t("settings.mcpSignOut")}
-            </button>
+            </Button>
           ) : (
-            <button type="button" className="btn sm ghost" data-testid="mcp-signin" onClick={() => void signIn(host, server.name, request, onChanged)}>
+            <Button variant="ghost" size="sm" data-testid="mcp-signin" onClick={() => void signIn(host, server.name, request, onChanged)}>
               {t("settings.mcpSignIn")}
-            </button>
+            </Button>
           )
         ) : null}
         {server.enabled && live && !server.overridden_by ? (
-          <button type="button" className="btn sm ghost" data-testid="mcp-reconnect" onClick={() => void act("settings.mcp.reconnect")}>
+          <Button variant="ghost" size="sm" data-testid="mcp-reconnect" onClick={() => void act("settings.mcp.reconnect")}>
             {t("settings.mcpReconnect")}
-          </button>
+          </Button>
         ) : null}
-        <button type="button" className="btn sm ghost" data-testid="mcp-toggle" onClick={() => void act("settings.mcp.enable", { enabled: !server.enabled })}>
+        <Button variant="ghost" size="sm" data-testid="mcp-toggle" onClick={() => void act("settings.mcp.enable", { enabled: !server.enabled })}>
           {server.enabled ? t("settings.mcpDisable") : t("settings.mcpEnable")}
-        </button>
-        <button type="button" className="btn sm ghost" data-testid="mcp-edit" onClick={onEdit}>
+        </Button>
+        <Button variant="ghost" size="sm" data-testid="mcp-edit" onClick={onEdit}>
           {t("common.edit")}
-        </button>
-        <button type="button" className="btn sm ghost" data-testid="mcp-remove" onClick={() => void remove()}>
+        </Button>
+        <Button variant="ghost" size="sm" data-testid="mcp-remove" onClick={() => void remove()}>
           {t("common.remove")}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -280,17 +280,17 @@ function McpForm({
         <>
           <div className="field">
             <label>{t("settings.tier")}</label>
-            <select data-testid="mcp-tier" value={tier} onChange={(e) => setTier(e.target.value)}>
+            <Select data-testid="mcp-tier" value={tier} onChange={(e) => setTier(e.target.value)}>
               {tiers.map((id) => (
                 <option key={id} value={id}>
                   {tierName(id)}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="field">
             <label>{t("settings.mcpName")}</label>
-            <input type="text" data-testid="mcp-name" value={name} autoComplete="off" spellCheck={false} onChange={(e) => setName(e.target.value)} />
+            <Input type="text" data-testid="mcp-name" value={name} autoComplete="off" spellCheck={false} onChange={(e) => setName(e.target.value)} />
             <div className="hint">{t("settings.mcpNameHint", { name: name.trim() || "…" })}</div>
           </div>
         </>
@@ -309,11 +309,11 @@ function McpForm({
         <>
           <div className="field">
             <label>{t("settings.mcpCommand")}</label>
-            <input type="text" data-testid="mcp-command" value={command} placeholder="npx" autoComplete="off" spellCheck={false} onChange={(e) => setCommand(e.target.value)} />
+            <Input type="text" data-testid="mcp-command" value={command} placeholder="npx" autoComplete="off" spellCheck={false} onChange={(e) => setCommand(e.target.value)} />
           </div>
           <div className="field">
             <label>{t("settings.mcpArgs")}</label>
-            <textarea data-testid="mcp-args" rows={3} value={args} spellCheck={false} onChange={(e) => setArgs(e.target.value)} />
+            <Textarea data-testid="mcp-args" rows={3} value={args} spellCheck={false} onChange={(e) => setArgs(e.target.value)} />
           </div>
           <Values label={t("settings.mcpEnv")} kind="env" rows={env} onChange={setEnv} project={tier === "project"} />
         </>
@@ -321,19 +321,19 @@ function McpForm({
         <>
           <div className="field">
             <label>{t("settings.mcpUrl")}</label>
-            <input type="text" data-testid="mcp-url" value={url} placeholder="https://…/mcp" autoComplete="off" spellCheck={false} onChange={(e) => setUrl(e.target.value)} />
+            <Input type="text" data-testid="mcp-url" value={url} placeholder="https://…/mcp" autoComplete="off" spellCheck={false} onChange={(e) => setUrl(e.target.value)} />
           </div>
           <Values label={t("settings.mcpHeaders")} kind="headers" rows={headers} onChange={setHeaders} project={tier === "project"} />
         </>
       )}
       <div className="hint">{tier === "project" ? t("settings.mcpProjectEnvHint") : t("settings.mcpSecretHint")}</div>
       <div className="pf-actions">
-        <button type="button" className="btn sm outline" onClick={onCancel}>
+        <Button size="sm" onClick={onCancel}>
           {t("common.cancel")}
-        </button>
-        <button type="submit" className="btn sm primary" data-testid="mcp-save" disabled={saving}>
+        </Button>
+        <Button type="submit" variant="primary" size="sm" data-testid="mcp-save" disabled={saving}>
           {t("common.save")}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -348,14 +348,14 @@ function Values({ label, kind, rows, onChange, project }: { label: string; kind:
       <label>{label}</label>
       {rows.map((row, i) => (
         <div className="kv-row" key={i} data-testid={`mcp-${kind}-row`}>
-          <input type="text" data-testid={`mcp-${kind}-name`} value={row.name} placeholder={t("settings.mcpValueName")} autoComplete="off" spellCheck={false} onChange={(e) => set(i, { name: e.target.value })} />
-          <select data-testid={`mcp-${kind}-mode`} value={row.mode} onChange={(e) => set(i, { mode: e.target.value as Row["mode"], value: "" })}>
+          <Input type="text" data-testid={`mcp-${kind}-name`} value={row.name} placeholder={t("settings.mcpValueName")} autoComplete="off" spellCheck={false} onChange={(e) => set(i, { name: e.target.value })} />
+          <Select data-testid={`mcp-${kind}-mode`} value={row.mode} onChange={(e) => set(i, { mode: e.target.value as Row["mode"], value: "" })}>
             {row.masked !== undefined ? <option value="keep">{t("settings.mcpValueKeep", { masked: row.masked })}</option> : null}
             <option value="secret">{t("settings.mcpValueSecret")}</option>
             {!project ? <option value="var">{t("settings.mcpValueVar")}</option> : null}
-          </select>
+          </Select>
           {row.mode === "keep" ? null : (
-            <input
+            <Input
               type={row.mode === "secret" ? "password" : "text"}
               data-testid={`mcp-${kind}-value`}
               value={row.value}
@@ -365,15 +365,15 @@ function Values({ label, kind, rows, onChange, project }: { label: string; kind:
               onChange={(e) => set(i, { value: e.target.value })}
             />
           )}
-          <button type="button" className="btn sm ghost" aria-label={t("common.remove")} onClick={() => onChange(rows.filter((_, at) => at !== i))}>
+          <Button variant="ghost" size="sm" aria-label={t("common.remove")} onClick={() => onChange(rows.filter((_, at) => at !== i))}>
             <Glyph name="close" className="glyph" />
-          </button>
+          </Button>
         </div>
       ))}
-      <button type="button" className="btn sm ghost" data-testid={`mcp-${kind}-add`} onClick={() => onChange([...rows, { name: "", mode: "secret", value: "" }])}>
+      <Button variant="ghost" size="sm" data-testid={`mcp-${kind}-add`} onClick={() => onChange([...rows, { name: "", mode: "secret", value: "" }])}>
         <Glyph name="plus" className="glyph" />
         {t("settings.mcpValueAdd")}
-      </button>
+      </Button>
     </div>
   );
 }
