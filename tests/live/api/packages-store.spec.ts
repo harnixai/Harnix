@@ -406,8 +406,10 @@ test.describe("the store, on a Harnix with only the store's own key", () => {
     expect((await installFileRefused(api, { path: store.packages["0.1.0"] }))?.message).toContain(
       "a store this Harnix does not trust",
     );
-    // Signed by a publisher this profile does not trust, either.
-    expect((await installFileRefused(api, { path: store.publisherOnly }))?.message).toContain("not one the profile trusts");
+    // Signed by a publisher nobody here trusts, either: the refusal offers trusting him (`trust_publisher`).
+    const untrusted = (await installFileRefused(api, { path: store.publisherOnly }))?.message;
+    expect(untrusted).toContain("whom nobody here trusts");
+    expect(untrusted).toContain("trust_publisher");
     // And unsigned, without dev mode, as before.
     expect((await installFileRefused(api, { path: showcasePackage().path }))?.message).toContain("[ext.packages] dev = true");
     expect((await api.call("packages.list")).packages).toEqual([]);

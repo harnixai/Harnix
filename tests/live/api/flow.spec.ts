@@ -278,7 +278,7 @@ test("a session's write no permission allows is refused; its proposal waits in t
   expect((await api.call("flow.get", { run })).record.proposals.map((p: any) => p.status)).toEqual(["accepted", "dismissed"]);
 });
 
-test("a proposal dismissed is not taken, once; a rework done from a proposal's card is recorded in its session, once", TAGS, async () => {
+test("a proposal dismissed is not taken, once; an older card's proposal entry is only read", TAGS, async () => {
   const run = await start("demo-propose");
   const waiting = await until(run, (v) => v.record.proposals?.length > 0, "the session proposes");
   const [proposal] = waiting.record.proposals;
@@ -294,13 +294,13 @@ test("a proposal dismissed is not taken, once; a rework done from a proposal's c
   }
   expect(station(await until(run, () => true, "the run as it stands"), "propose").round).toBe(1);
 
-  // A card in the session names the proposal by its own entry: acted on once, the session says so.
+  // An older card names its proposal by a session entry: that is only read now (proposals live in
+  // the run's record), so a rework no longer takes it and leaves the session's entry unwritten.
   const ref = { instance, session_id, entry: "card-1" };
   expect((await api.call("flow.proposal", ref)).handled).toBeNull();
-  await api.call("flow.rework", { run, to: "propose", reason: "from the card", proposal: ref });
-  const again = await api.call("flow.rework", { run, to: "propose", reason: "from the card", proposal: ref });
-  expect(again.already).toMatchObject({ entry: "card-1", action: "rework", by: { kind: "device" } });
-  expect((await api.call("flow.proposal", ref)).handled).toMatchObject({ action: "rework" });
+  const reworked = await api.call("flow.rework", { run, to: "propose", reason: "from the card", proposal: ref });
+  expect(reworked.already).toBeUndefined();
+  expect((await api.call("flow.proposal", ref)).handled).toBeNull();
   expect((await api.call("flow.history", { run })).filter((h: any) => h.op === "rework")).toHaveLength(1);
   await api.call("flow.cancel", { run, reason: "done" });
 });
