@@ -168,7 +168,7 @@ fn contract(cfg: &Config) -> Generated {
         // The hub's frames.
         EventFrame, ToolCallOutcome, TurnOutcome, TurnSettled, QueueFrame, SessionResync, TopicFrame, TopicEnded,
         // What a turn and a task came to: an observer of sessions' records.
-        StepRecord, ToolRecord, CompactRecord, ProviderSwitch, TurnErrorRecord, TurnRecord, TaskRecord, SessionRecord,
+        StepRecord, ToolRecord, HostDecisionKind, HostOutcome, HostDecision, CompactRecord, ProviderSwitch, TurnErrorRecord, TurnRecord, TaskRecord, SessionRecord,
         // Feedback on an answer.
         Rating, FeedbackCategory, Feedback, FeedbackFiled, FeedbackNotice,
         // Answering a session's asks.
@@ -197,7 +197,7 @@ fn readers(cfg: &Config) -> Generated {
         text: joined(
             header("import type { Usage } from \"../engine.ts\";\n"),
             declarations![cfg;
-                RecordingRun, Trace, CallSummary, CallInput, BlockSize, CallOutput, ToolUseSummary, Timing,
+                RecordingRun, RunEntry, Runs, Trace, CallSummary, CallInput, BlockSize, CallOutput, ToolUseSummary, Timing,
                 CallDetail, CallDetailInput, CallDetailOutput, ToolResultView, SystemBlock,
                 Turns, TurnSummary, Envelopes, Envelope, SessionUsage, AgentUsage, SessionDays, DayUsage, SearchHit, SearchResult,
             ],
@@ -317,7 +317,8 @@ fn ledger(cfg: &Config) -> Generated {
         text: joined(
             header(""),
             declarations![cfg;
-                harnix_contract::Tokens, Dim, UsageAnswer, GroupSet, Figures, Parts, Group, ToolsAnswer, Tool, Status, Choice, Defaults,
+                harnix_contract::Tokens, Dim, UsageAnswer, GroupSet, Figures, Cost, Parts, Group, ToolsAnswer, Tool, Status, Choice, Defaults,
+                harnix_ext_metrics::price::Price,
             ],
         ),
     }

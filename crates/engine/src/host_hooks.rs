@@ -11,7 +11,10 @@ use std::time::Duration;
 
 use futures::stream::{FuturesUnordered, StreamExt as _};
 use futures::FutureExt as _;
+use harnix_contract::wire::{HostDecision, HostDecisionKind, HostOutcome};
 use harnix_engine_api::{Cancel, HookDecision, PromptDecision, PromptFacts, ToolCallFacts};
+use harnix_engine_link::EngineEvent;
+use tokio::sync::mpsc;
 
 use crate::host::{HostSide, Wired};
 use crate::translate::{self, HookEvent, HookVerdict, HostHookCall, MAX_CONTEXT};
@@ -21,13 +24,16 @@ use crate::translate::{self, HookEvent, HookVerdict, HostHookCall, MAX_CONTEXT};
 /// engine's timeout, which would fail every one of them.
 const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, call: HostHookCall, cancel: Cancel) {
-    let verdict = match call.event {
+pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, call: HostHookCall, cancel: Cancel, events: mpsc::Sender<EngineEvent>) {
+    let (verdict, decisions) = match call.event {
         HookEvent::PreToolUse => before_tool(&host, &call, &cancel, HOOK_TIMEOUT).await,
         HookEvent::UserPromptSubmit => on_message(&host, &call, &cancel, HOOK_TIMEOUT).await,
         // Not registered for: let through.
-        HookEvent::Other(_) => HookVerdict::Proceed { context: None },
+        HookEvent::Other(_) => (HookVerdict::Proceed { context: None }, Vec::new()),
     };
+    for decision in decisions {
+        crate::host::announce(&events, &call.session, call.turn_id.as_deref().unwrap_or(""), decision);
+    }
     // One that does not go fails as the hook says it fails (`on_error`) when the engine times it out.
     let _ = host.answer(&*wire, translate::SESSION_RESPOND_HOOK, translate::hook_answer(&call.session, &call.call_id, verdict)).await;
     host.done(&call.call_id);
@@ -36,8 +42,9 @@ pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, call: HostHoo
 /// Every provider's hooks, asked now — one switched off since has none — all at once, each for at
 /// most `limit`: the first to block decides, and what the others add is joined in the order the
 /// hooks are given. One that times out or panics has failed, which lets the call through
-/// (`on_error: allow`).
-async fn before_tool(host: &HostSide, call: &HostHookCall, cancel: &Cancel, limit: Duration) -> HookVerdict {
+/// (`on_error: allow`). Also what each hook decided that mattered: a block, a note, a failure; one
+/// that let the call through unchanged says nothing.
+async fn before_tool(host: &HostSide, call: &HostHookCall, cancel: &Cancel, limit: Duration) -> (HookVerdict, Vec<HostDecision>) {
     let (tool, input, session, cwd) = translate::pre_tool_use(&call.input);
     // An engine that does not say how deep knows only whether a delegate made the call.
     let depth = call.depth.unwrap_or(call.agent_session.is_some() as u32);
@@ -48,66 +55,93 @@ async fn before_tool(host: &HostSide, call: &HostHookCall, cancel: &Cancel, limi
     for (n, (provider, hook)) in host.providers().iter().flat_map(|p| p.hooks().into_iter().map(move |h| (p, h))).enumerate() {
         let (facts, tool) = (&facts, &tool);
         asked.push(async move {
+            let started = std::time::Instant::now();
+            let mut failed = None;
             let decision = match tokio::time::timeout(limit, AssertUnwindSafe(hook.before(facts)).catch_unwind()).await {
                 Ok(Ok(decision)) => decision,
                 Ok(Err(_)) => {
                     tracing::error!(instance = %host.instance(), extension = provider.name(), %tool, "a tool hook panicked; taken as failed, the call let through");
+                    failed = Some("the hook panicked");
                     HookDecision::Proceed
                 }
                 Err(_) => {
                     tracing::error!(instance = %host.instance(), extension = provider.name(), %tool, "a tool hook did not answer in {}s; taken as failed, the call let through", limit.as_secs_f32());
+                    failed = Some("the hook did not answer in time");
                     HookDecision::Proceed
                 }
             };
-            (n, decision)
+            let ms = started.elapsed().as_millis() as u64;
+            let said = |outcome| {
+                let said = HostDecision::new(HostDecisionKind::Hook, provider.name(), outcome, ms);
+                match call.input.get("tool_use_id").and_then(serde_json::Value::as_str) {
+                    Some(id) => said.for_call(id),
+                    None => said,
+                }
+            };
+            let said = match (&decision, failed) {
+                (_, Some(why)) => Some(said(HostOutcome::Timeout).because(why)),
+                (HookDecision::Block(why), _) => Some(said(HostOutcome::Block).because(why)),
+                (HookDecision::AddContext(note), _) if !note.trim().is_empty() => Some(said(HostOutcome::AddContext)),
+                _ => None,
+            };
+            (n, decision, said)
         });
     }
     let mut notes = Vec::new();
+    let mut decisions = Vec::new();
     loop {
         let next = tokio::select! {
             next = asked.next() => next,
-            _ = cancel.cancelled() => return HookVerdict::Proceed { context: None },
+            _ = cancel.cancelled() => return (HookVerdict::Proceed { context: None }, decisions),
         };
-        match next {
-            None => break,
-            Some((_, HookDecision::Block(why))) => return HookVerdict::Block(why),
-            Some((n, HookDecision::AddContext(note))) if !note.trim().is_empty() => notes.push((n, note.trim().to_string())),
-            Some(_) => {}
+        let Some((n, decision, said)) = next else { break };
+        decisions.extend(said);
+        match decision {
+            HookDecision::Block(why) => return (HookVerdict::Block(why), decisions),
+            HookDecision::AddContext(note) if !note.trim().is_empty() => notes.push((n, note.trim().to_string())),
+            _ => {}
         }
     }
     notes.sort_by_key(|(n, _)| *n);
-    HookVerdict::Proceed { context: joined(notes.into_iter().map(|(_, note)| note).collect()) }
+    (HookVerdict::Proceed { context: joined(notes.into_iter().map(|(_, note)| note).collect()) }, decisions)
 }
 
 /// Every gate, one after the other, each for at most `limit`: the first that blocks decides. A
 /// gate that times out or panics has failed, which blocks the message (`on_error: block`). The
-/// engine giving the call up (`cancel`) ends it: nobody reads the answer.
-async fn on_message(host: &HostSide, call: &HostHookCall, cancel: &Cancel, limit: Duration) -> HookVerdict {
+/// engine giving the call up (`cancel`) ends it: nobody reads the answer. Also what a gate that
+/// blocked or failed decided.
+async fn on_message(host: &HostSide, call: &HostHookCall, cancel: &Cancel, limit: Duration) -> (HookVerdict, Vec<HostDecision>) {
     let (content, delivery, session) = translate::user_prompt(&call.input);
     let facts = PromptFacts::new(session.as_deref().unwrap_or(&call.session), call.turn_id.as_deref().unwrap_or(""), &content, delivery);
     for (n, gate) in host.gates().iter().enumerate() {
+        let started = std::time::Instant::now();
         // A gate has no name of its own: it is told by its place.
         let asked = tokio::time::timeout(limit, AssertUnwindSafe(gate.inspect(&facts)).catch_unwind());
         let decision = tokio::select! {
             decision = asked => decision,
-            _ = cancel.cancelled() => return HookVerdict::Proceed { context: None },
+            _ = cancel.cancelled() => return (HookVerdict::Proceed { context: None }, Vec::new()),
         };
+        let mut failed = None;
         let decision = match decision {
             Ok(Ok(decision)) => decision,
             Ok(Err(_)) => {
                 tracing::error!(instance = %host.instance(), gate = n, session = facts.session_id(), "a prompt gate panicked; taken as failed, the message blocked");
+                failed = Some("the gate panicked");
                 PromptDecision::Block("a check on messages failed; the host's log says where".into())
             }
             Err(_) => {
                 tracing::error!(instance = %host.instance(), gate = n, session = facts.session_id(), "a prompt gate did not answer in {}s; taken as failed, the message blocked", limit.as_secs_f32());
+                failed = Some("the gate did not answer in time");
                 PromptDecision::Block("a check on messages did not answer in time; the host's log says where".into())
             }
         };
         if let PromptDecision::Block(message) = decision {
-            return HookVerdict::Block(message);
+            let outcome = if failed.is_some() { HostOutcome::Timeout } else { HostOutcome::Block };
+            let said = HostDecision::new(HostDecisionKind::Gate, format!("gate#{n}"), outcome, started.elapsed().as_millis() as u64);
+            return (HookVerdict::Block(message.clone()), vec![said.because(failed.unwrap_or(&message))]);
         }
     }
-    HookVerdict::Proceed { context: None }
+    (HookVerdict::Proceed { context: None }, Vec::new())
 }
 
 /// The notes as one, cut at the most one hook may add.
@@ -197,13 +231,13 @@ mod tests {
         let cancel = Cancel::new();
         let started = Instant::now();
         let alone = host(vec![Arc::new(Hangs), Arc::new(Says(HookDecision::AddContext("note".into())))]);
-        let verdict = before_tool(&alone, &call(HookEvent::PreToolUse, tool_input()), &cancel, limit).await;
+        let (verdict, _) = before_tool(&alone, &call(HookEvent::PreToolUse, tool_input()), &cancel, limit).await;
         assert!(matches!(&verdict, HookVerdict::Proceed { context: Some(c) } if c == "note"), "{verdict:?}");
         assert!(started.elapsed() >= limit);
 
         let started = Instant::now();
         let blocked = host(vec![Arc::new(Hangs), Arc::new(Says(HookDecision::Block("no".into())))]);
-        let verdict = before_tool(&blocked, &call(HookEvent::PreToolUse, tool_input()), &cancel, Duration::from_secs(30)).await;
+        let (verdict, _) = before_tool(&blocked, &call(HookEvent::PreToolUse, tool_input()), &cancel, Duration::from_secs(30)).await;
         assert!(matches!(&verdict, HookVerdict::Block(why) if why == "no"));
         assert!(started.elapsed() < Duration::from_secs(5), "the block waited for the hook that hangs");
     }
@@ -217,7 +251,7 @@ mod tests {
         let host = HostSide::new("main", Chains::default(), &contrib).unwrap();
         let said = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "user_prompt": "hi", "delivery": "turn"});
         let cancel = Cancel::new();
-        let verdict = on_message(&host, &call(HookEvent::UserPromptSubmit, said.clone()), &cancel, Duration::from_millis(200)).await;
+        let (verdict, _) = on_message(&host, &call(HookEvent::UserPromptSubmit, said.clone()), &cancel, Duration::from_millis(200)).await;
         assert!(matches!(verdict, HookVerdict::Block(_)));
 
         let gone = Cancel::new();
@@ -226,7 +260,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
             stopper.cancel();
         });
-        let verdict = on_message(&host, &call(HookEvent::UserPromptSubmit, said), &gone, Duration::from_secs(30)).await;
+        let (verdict, _) = on_message(&host, &call(HookEvent::UserPromptSubmit, said), &gone, Duration::from_secs(30)).await;
         assert!(matches!(verdict, HookVerdict::Proceed { .. }));
     }
 

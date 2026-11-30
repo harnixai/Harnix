@@ -129,6 +129,12 @@ impl Answer {
                 self.tool_calls.push(ToolCallOutcome { id: id.clone(), name: name.clone(), is_error: None })
             }
             SessionEventKind::Wrote(wrote) => self.wrote.extend(wrote.iter().cloned()),
+            // A sub-agent's writes are the turn's too.
+            SessionEventKind::Delegate { inner, .. } => {
+                if let SessionEventKind::ToolResult { wrote, .. } = &**inner {
+                    self.wrote.extend(wrote.iter().cloned());
+                }
+            }
             SessionEventKind::ToolResult { id, is_error, wrote } => {
                 self.wrote.extend(wrote.iter().cloned());
                 if let Some(call) = self.tool_calls.iter_mut().find(|c| c.id == *id) {

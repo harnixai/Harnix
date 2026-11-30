@@ -157,11 +157,26 @@ fn the_files_a_tool_result_wrote_are_read_off_it_and_off_a_sub_agents() {
     // A tool that writes nothing says nothing.
     let plain = kind_of(json!({"kind": "tool_result", "id": "v", "content": "x"}));
     assert_eq!(plain, SessionEventKind::ToolResult { id: "v".into(), is_error: false, wrote: Vec::new() });
-    // A sub-agent's: what it wrote, and nothing for the rest of its stream.
+    // A sub-agent's: its session with the call or result, and nothing for the rest of its stream.
     let nested = kind_of(json!({"kind": "subagent_progress", "agent_session_id": "sub", "event": result}));
-    assert!(matches!(nested, SessionEventKind::Wrote(w) if w.len() == 2));
-    assert_eq!(kind_of(json!({"kind": "subagent_progress", "event": {"kind": "text_delta", "text": "x"}})), SessionEventKind::Other);
-    assert_eq!(kind_of(json!({"kind": "subagent_progress", "event": {"kind": "tool_result", "id": "w"}})), SessionEventKind::Other);
+    assert!(matches!(&nested, SessionEventKind::Delegate { agent_session, inner }
+        if agent_session == "sub" && matches!(&**inner, SessionEventKind::ToolResult { wrote, .. } if wrote.len() == 2)));
+    assert_eq!(kind_of(json!({"kind": "subagent_progress", "agent_session_id": "sub", "event": {"kind": "text_delta", "text": "x"}})), SessionEventKind::Other);
+    assert_eq!(kind_of(json!({"kind": "subagent_progress", "event": {"kind": "tool_result", "id": "w"}})), SessionEventKind::Other, "no session to tell it by");
+}
+
+/// A sub-agent's steps and tool calls are told by its session.
+#[test]
+fn a_sub_agents_steps_and_tool_calls_are_told_by_its_session() {
+    let sub = |event: Value| kind_of(json!({"kind": "subagent_progress", "agent_session_id": "sub", "event": event}));
+    let delegate = |inner: SessionEventKind| SessionEventKind::Delegate { agent_session: "sub".into(), inner: Box::new(inner) };
+    assert_eq!(sub(json!({"kind": "step_start", "step": 2})), delegate(SessionEventKind::StepStarted { step: 2 }));
+    assert_eq!(sub(json!({"kind": "tool_use", "id": "t", "name": "Grep"})), delegate(SessionEventKind::ToolCall { id: "t".into(), name: "Grep".into() }));
+    assert_eq!(
+        sub(json!({"kind": "tool_result", "id": "t", "is_error": true})),
+        delegate(SessionEventKind::ToolResult { id: "t".into(), is_error: true, wrote: Vec::new() })
+    );
+    assert!(matches!(sub(json!({"kind": "step_end", "step": 2, "usage": {}})), SessionEventKind::Delegate { .. }));
 }
 
 #[test]

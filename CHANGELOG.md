@@ -20,6 +20,10 @@ Since `Harnix-v0.4.8-2026112501`.
 
 ### Added
 
+- Turn records keep what the link decided by itself (`TurnRecord.decisions`: a host tool's permission answered, a
+  tool hook's block or note, a prompt gate's refusal, a call of a tool the host does not offer, each with who decided,
+  the outcome, the call and how long it took), what a turn's sub-agents did (`delegate_steps`, `delegate_tools`, each
+  with its `agent_session_id`), and a host tool's `structured` output with its call (cut at 64 KiB: past it only its size).
 - Extension packages: the agent part (`plugin.toml`) is read for what it can do (MCP servers, hook points, prompt
   blocks, commands, agent types, skills, page modules, flows); each is a disclosure line, and a new one on an update
   asks for consent again.

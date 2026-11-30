@@ -223,8 +223,15 @@ async fn ready(provider: &Arc<Provider>) -> (Arc<DaemonLink>, HostFake, Taken, E
     (link, fake, taken, events)
 }
 
+/// The next event the link hands the hub, not counting what the link itself says of its
+/// decisions and tool outputs (`decisions`).
 async fn first_event(events: &mut EventReceiver) -> EngineEvent {
-    tokio::time::timeout(WAIT, events.recv()).await.expect("an event in time").expect("an event")
+    loop {
+        let event = tokio::time::timeout(WAIT, events.recv()).await.expect("an event in time").expect("an event");
+        if !matches!(&event, EngineEvent::Session { kind: SessionEventKind::HostDecided(_) | SessionEventKind::ToolStructured { .. }, .. }) {
+            return event;
+        }
+    }
 }
 
 fn tool_call(call_id: &str, input: Value) -> Value {
@@ -837,4 +844,140 @@ fn a_provider_tool_named_like_a_layers_is_refused() {
     contrib.provider(clash);
     let Err(refused) = HostSide::new("main", Chains::default(), &contrib) else { panic!("a clash was let through") };
     assert!(refused.contains("same_name"), "{refused}");
+}
+
+/// What the link decided in `events` so far: the decisions it told the hub, in order.
+async fn decisions(events: &mut EventReceiver) -> Vec<harnix_contract::wire::HostDecision> {
+    let mut found = Vec::new();
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+        if let EngineEvent::Session { kind: SessionEventKind::HostDecided(d), turn_id, event, .. } = event {
+            assert_eq!(turn_id, "t1", "a decision belongs to its turn");
+            assert_eq!(event["kind"], "host_decision");
+            found.push(d);
+        }
+    }
+    found
+}
+
+/// A permission the tool answers is kept, with the tool's extension, its call and its reason.
+#[tokio::test]
+async fn a_permit_the_link_answers_is_told_to_the_hub() {
+    use harnix_contract::wire::{HostDecisionKind as K, HostOutcome as O};
+    let (_link, mut fake, _taken, mut events) = ready(&provider(vec![])).await;
+    fake.push("s1", tool_use("u1", json!({}))).await;
+    fake.push("s1", permission_ask("p1", "u1")).await;
+    fake.expect(translate::SESSION_RESPOND).await;
+    fake.push("s1", tool_use("u2", json!({"perm": "deny"}))).await;
+    fake.push("s1", permission_ask("p2", "u2")).await;
+    fake.expect(translate::SESSION_RESPOND).await;
+    let found = decisions(&mut events).await;
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!((found[0].kind, found[0].by.as_str(), found[0].outcome, found[0].tool_use_id.as_deref()), (K::Permit, "test", O::Allow, Some("u1")));
+    assert_eq!((found[1].kind, found[1].outcome, found[1].tool_use_id.as_deref(), found[1].reason.as_deref()), (K::Permit, O::Deny, Some("u2"), Some("not that")));
+}
+
+/// A tool hook that blocks or adds a note is kept by its extension; one that lets the call
+/// through unchanged is not.
+#[tokio::test]
+async fn a_tool_hooks_decision_is_told_to_the_hub() {
+    use harnix_contract::wire::{HostDecisionKind as K, HostOutcome as O};
+    let (_link, mut fake, _taken, mut events) = ready(&provider(vec![HookDecision::AddContext("look".into()), HookDecision::Proceed])).await;
+    let mut input = bash();
+    input["tool_use_id"] = json!("u9");
+    fake.push("s1", hook_call("h1", "PreToolUse", input.clone())).await;
+    fake.expect(translate::SESSION_RESPOND_HOOK).await;
+    let found = decisions(&mut events).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].kind, found[0].by.as_str(), found[0].outcome, found[0].tool_use_id.as_deref()), (K::Hook, "test", O::AddContext, Some("u9")));
+
+    let (_link, mut fake, _taken, mut events) = ready(&provider(vec![HookDecision::Block("not here".into())])).await;
+    fake.push("s1", hook_call("h2", "PreToolUse", input)).await;
+    fake.expect(translate::SESSION_RESPOND_HOOK).await;
+    let found = decisions(&mut events).await;
+    assert_eq!((found[0].outcome, found[0].reason.as_deref()), (O::Block, Some("not here")));
+}
+
+/// A hook that panics has failed: kept as such, the call let through.
+#[tokio::test]
+async fn a_failed_tool_hook_is_told_to_the_hub() {
+    use harnix_contract::wire::HostOutcome as O;
+    let provider = Arc::new(Provider { tools: StdMutex::new(vec![echo("echo")]), hooks: vec![Arc::new(Panics)], changed: ToolsChanged::new() });
+    let (_link, mut fake, _taken, mut events) = ready(&provider).await;
+    fake.push("s1", hook_call("h1", "PreToolUse", bash())).await;
+    let (_, answer) = fake.expect(translate::SESSION_RESPOND_HOOK).await;
+    assert_eq!(answer["decision"], "proceed");
+    let found = decisions(&mut events).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].outcome, O::Timeout);
+}
+
+/// A gate that blocks a message is kept by its place; a message it lets through is not.
+#[tokio::test]
+async fn a_gates_decision_is_told_to_the_hub() {
+    use harnix_contract::wire::{HostDecisionKind as K, HostOutcome as O};
+    let (_link, mut fake, _taken, mut events) = ready(&provider(vec![])).await;
+    let said = |text: &str| json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "user_prompt": text, "delivery": "turn"});
+    fake.push("s1", hook_call("h1", "UserPromptSubmit", said("a blocked-word"))).await;
+    fake.expect(translate::SESSION_RESPOND_HOOK).await;
+    fake.push("s1", hook_call("h2", "UserPromptSubmit", said("hello"))).await;
+    fake.expect(translate::SESSION_RESPOND_HOOK).await;
+    let found = decisions(&mut events).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].kind, found[0].by.as_str(), found[0].outcome, found[0].reason.as_deref()), (K::Gate, "gate#0", O::Block, Some("not that word")));
+}
+
+/// A call of a tool the link does not offer is kept as refused by the link.
+#[tokio::test]
+async fn a_call_of_a_missing_tool_is_told_to_the_hub() {
+    use harnix_contract::wire::{HostDecisionKind as K, HostOutcome as O};
+    let (_link, mut fake, _taken, mut events) = ready(&provider(vec![])).await;
+    let mut gone = tool_call("c3", json!({}));
+    gone["name"] = json!("not_ours");
+    fake.push("s1", gone).await;
+    fake.expect(translate::SESSION_RESPOND_TOOL_CALL).await;
+    let found = decisions(&mut events).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].kind, found[0].by.as_str(), found[0].outcome, found[0].tool_use_id.as_deref()), (K::NotHere, "link", O::Deny, Some("u1")));
+}
+
+/// A tool's structured output goes to the hub beside its call: whole when it is small, only its
+/// size when it is past the limit.
+#[tokio::test]
+async fn a_tools_structured_output_is_told_to_the_hub_with_a_limit() {
+    struct Big;
+    #[async_trait::async_trait]
+    impl Tool for Big {
+        fn spec(&self) -> &ToolSpec {
+            static SPEC: std::sync::OnceLock<ToolSpec> = std::sync::OnceLock::new();
+            SPEC.get_or_init(|| ToolSpec::new("big", "much", json!({"type": "object"})))
+        }
+        async fn call(&self, _: ToolCx, input: Value) -> Result<ToolOutput, ToolError> {
+            let n = input["n"].as_u64().unwrap_or(0) as usize;
+            Ok(ToolOutput::text("ok").with_structured(Some(json!({"rows": "x".repeat(n)}))))
+        }
+    }
+    let provider = Arc::new(Provider { tools: StdMutex::new(vec![Arc::new(Big)]), hooks: vec![], changed: ToolsChanged::new() });
+    let (_link, mut fake, _taken, mut events) = ready(&provider).await;
+    for (call, n) in [("c1", 10), ("c2", 200_000)] {
+        let mut frame = tool_call(call, json!({"n": n}));
+        frame["name"] = json!("big");
+        frame["tool_use_id"] = json!(format!("u-{call}"));
+        fake.push("s1", frame).await;
+        // The project is asked once per session.
+        if call == "c1" {
+            let (id, _) = fake.expect(translate::SESSION_GET).await;
+            fake.answer(id, json!({"project_root": "/p"})).await;
+        }
+        fake.expect(translate::SESSION_RESPOND_TOOL_CALL).await;
+    }
+    let mut kept = Vec::new();
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+        if let EngineEvent::Session { kind: SessionEventKind::ToolStructured { id, structured, bytes }, .. } = event {
+            kept.push((id, structured, bytes));
+        }
+    }
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!((kept[0].0.as_str(), kept[0].1.is_some(), kept[0].2), ("u-c1", true, 10 + 11));
+    assert_eq!((kept[1].0.as_str(), kept[1].1.is_none()), ("u-c2", true), "past the limit only its size is told");
+    assert!(kept[1].2 > 200_000);
 }

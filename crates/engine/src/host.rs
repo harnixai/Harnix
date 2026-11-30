@@ -20,9 +20,10 @@ use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 
 use harnix_contract::sync::lock;
+use harnix_contract::wire::{HostDecision, HostDecisionKind, HostOutcome};
 use harnix_contract::RpcError;
 use harnix_engine_api::{Cancel, EngineContribution, PromptGate, Tool, ToolError, ToolProvider, ToolsWatch};
-use harnix_engine_link::{ChainSource, NoChains, SceneLayers};
+use harnix_engine_link::{ChainSource, EngineEvent, NoChains, SceneLayers, SessionEventKind};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -98,6 +99,23 @@ pub struct HostSide {
     tasks: StdMutex<Vec<AbortHandle>>,
 }
 
+/// Tell the hub what the link decided in `turn_id` of `session`, which its record of the turn
+/// keeps. Never waits: one that finds the channel full is sent from a task.
+pub(crate) fn announce(events: &mpsc::Sender<EngineEvent>, session: &str, turn_id: &str, decision: HostDecision) {
+    let frame = serde_json::json!({"kind": "host_decision", "decision": decision});
+    emit(events, EngineEvent::Session { session: session.to_string(), turn_id: turn_id.to_string(), kind: SessionEventKind::HostDecided(decision), event: frame });
+}
+
+/// `event` to the hub without waiting: one that finds the channel full is sent from a task.
+pub(crate) fn emit(events: &mpsc::Sender<EngineEvent>, event: EngineEvent) {
+    if let Err(mpsc::error::TrySendError::Full(event)) = events.try_send(event) {
+        let events = events.clone();
+        tokio::spawn(async move {
+            let _ = events.send(event).await;
+        });
+    }
+}
+
 struct InFlight {
     cancel: Cancel,
     task: Option<AbortHandle>,
@@ -163,6 +181,16 @@ impl HostSide {
         let mut tasks = lock(&self.tasks);
         tasks.retain(|t| !t.is_finished());
         tasks.push(task);
+    }
+
+    /// The extension whose provider gives the tool `name`, or `link` for one that is not a
+    /// provider's (a scene layer's).
+    pub(crate) fn provider_of(&self, name: &str) -> String {
+        self.providers
+            .iter()
+            .find(|p| p.tools().iter().any(|t| t.spec().name() == name))
+            .map(|p| p.name().to_string())
+            .unwrap_or_else(|| "link".to_string())
     }
 
     /// The tool a call by `name` reaches: a session's own, from a scene layer, before one the
@@ -306,19 +334,19 @@ impl HostSide {
     /// registered, or one of those taken back, and on a link that hosts its daemon's sessions,
     /// any tool's call. Never waits: the call is answered on a task of its own. `false` hands the
     /// frame on to the hub.
-    pub(crate) fn offer(self: &Arc<Self>, frame: HostFrame, wire: &Arc<dyn Wired>) -> bool {
+    pub(crate) fn offer(self: &Arc<Self>, frame: HostFrame, wire: &Arc<dyn Wired>, events: &mpsc::Sender<EngineEvent>) -> bool {
         match frame {
             HostFrame::ToolCall(call) => {
                 let Some(tool) = self.tool(&call.name) else {
                     if !self.hosts {
                         return false;
                     }
-                    self.not_here(call, wire);
+                    self.not_here(call, wire, events);
                     return true;
                 };
                 let cancel = self.begin(&call.call_id);
                 let call_id = call.call_id.clone();
-                let task = tokio::spawn(crate::host_tools::run(self.clone(), wire.clone(), tool, call, cancel));
+                let task = tokio::spawn(crate::host_tools::run(self.clone(), wire.clone(), tool, call, cancel, events.clone()));
                 self.running(&call_id, task.abort_handle());
                 true
             }
@@ -332,7 +360,7 @@ impl HostSide {
             HostFrame::HookCall(call) => {
                 let cancel = self.begin(&call.call_id);
                 let call_id = call.call_id.clone();
-                let task = tokio::spawn(crate::host_hooks::run(self.clone(), wire.clone(), call, cancel));
+                let task = tokio::spawn(crate::host_hooks::run(self.clone(), wire.clone(), call, cancel, events.clone()));
                 self.running(&call_id, task.abort_handle());
                 true
             }
@@ -348,8 +376,12 @@ impl HostSide {
     /// A call of a tool the link does not have, answered on the spot: one a session was created
     /// with that this build no longer offers (its scene layer renamed or gone, its extension
     /// stopped). Left to the engine, the turn would wait for it until it times out.
-    fn not_here(self: &Arc<Self>, call: translate::HostToolCall, wire: &Arc<dyn Wired>) {
+    fn not_here(self: &Arc<Self>, call: translate::HostToolCall, wire: &Arc<dyn Wired>, events: &mpsc::Sender<EngineEvent>) {
         tracing::warn!(instance = %self.instance, tool = %call.name, session = %call.session, "a call of a tool this host does not offer");
+        let decision = HostDecision::new(HostDecisionKind::NotHere, "link", HostOutcome::Deny, 0)
+            .for_call(&call.tool_use_id)
+            .because(&format!("this host offers no tool `{}`", call.name));
+        announce(events, &call.session, call.turn_id.as_deref().unwrap_or(""), decision);
         let missing = Err(ToolError::NotFound(format!("this host offers no tool `{}`", call.name)));
         let answer = translate::tool_answer(&call.session, &call.call_id, missing);
         let (host, wire) = (self.clone(), wire.clone());

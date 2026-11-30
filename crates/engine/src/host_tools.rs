@@ -12,12 +12,15 @@ use std::sync::{Arc, Mutex as StdMutex};
 use futures::FutureExt as _;
 
 use harnix_contract::sync::lock;
+use harnix_contract::wire::{HostDecision, HostDecisionKind, HostOutcome, STRUCTURED_MAX};
+use harnix_engine_link::EngineEvent;
+use tokio::sync::mpsc;
 use harnix_engine_api::{Cancel, Permission, Progress, SessionRef, Tool, ToolCx, ToolError, ToolOutput};
 
 use crate::host::{HostSide, Wired};
 use crate::translate::{self, HostToolCall};
 
-pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, tool: Arc<dyn Tool>, call: HostToolCall, cancel: Cancel) {
+pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, tool: Arc<dyn Tool>, call: HostToolCall, cancel: Cancel, events: mpsc::Sender<EngineEvent>) {
     // Asked again of the tool itself: a call it refuses does not run, whatever let the engine
     // make it (a permission mode, an allow rule), and nor does one it would have asked about in
     // a session nobody answers.
@@ -27,6 +30,8 @@ pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, tool: Arc<dyn
         _ => None,
     };
     if let Some(why) = refused {
+        let decision = HostDecision::new(HostDecisionKind::Permit, host.provider_of(&call.name), HostOutcome::Deny, 0).for_call(&call.tool_use_id).because(&why);
+        crate::host::announce(&events, &call.session, call.turn_id.as_deref().unwrap_or(""), decision);
         let out = Ok(ToolOutput::error(format!("refused: {why}")));
         let _ = host.answer(&*wire, translate::SESSION_RESPOND_TOOL_CALL, translate::tool_answer(&call.session, &call.call_id, out)).await;
         host.done(&call.call_id);
@@ -61,15 +66,32 @@ pub(crate) async fn run(host: Arc<HostSide>, wire: Arc<dyn Wired>, tool: Arc<dyn
             Err(ToolError::Failed(format!("the tool `{}` failed; the host's log says where", call.name)))
         })
     };
+    // The engine's answer has no place for it, so the turn's record keeps it (cut at a limit).
     if let Ok(out) = &out {
-        if out.structured().is_some() {
-            tracing::debug!(tool = %call.name, "a tool's structured content has nowhere to go in the engine's answer; left out");
+        if let Some(structured) = out.structured() {
+            announce_structured(&events, &call.session, call.turn_id.as_deref().unwrap_or(""), &call.tool_use_id, structured);
         }
     }
     // Answered even once taken back: the engine takes it and does nothing with it. One that does
     // not go is the engine's to end when it times out.
     let _ = host.answer(&*wire, translate::SESSION_RESPOND_TOOL_CALL, translate::tool_answer(&call.session, &call.call_id, out)).await;
     host.done(&call.call_id);
+}
+
+/// A tool's structured output, told to the hub for the call's record: whole when its JSON is at
+/// most [`STRUCTURED_MAX`] bytes, else only its size.
+fn announce_structured(events: &mpsc::Sender<EngineEvent>, session: &str, turn_id: &str, tool_use_id: &str, structured: &serde_json::Value) {
+    use harnix_engine_link::SessionEventKind;
+    let Ok(text) = serde_json::to_string(structured) else { return };
+    let bytes = text.len() as u64;
+    let kept = (text.len() <= STRUCTURED_MAX).then(|| structured.clone());
+    let event = EngineEvent::Session {
+        session: session.to_string(),
+        turn_id: turn_id.to_string(),
+        kind: SessionEventKind::ToolStructured { id: tool_use_id.to_string(), structured: kept, bytes },
+        event: serde_json::json!({"kind": "tool_structured", "id": tool_use_id, "bytes": bytes}),
+    };
+    crate::host::emit(events, event);
 }
 
 /// What `tool` says of a call of `input`. A permission check that panics refuses the call: a tool

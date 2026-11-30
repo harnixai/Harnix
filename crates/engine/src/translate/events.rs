@@ -30,8 +30,14 @@ pub(super) fn session_event(mut params: Value) -> Option<EngineEvent> {
         return Some(EngineEvent::SubscriptionDropped { session });
     }
     let turn_id = params.get("turn_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let kind = session_kind(kind_name, &event);
+    Some(EngineEvent::Session { session, turn_id, kind, event })
+}
+
+/// What of a session event the hub acts on, by the event's own `kind` word.
+fn session_kind(kind_name: &str, event: &Value) -> SessionEventKind {
     let field = |k: &str| event.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let kind = match kind_name {
+    match kind_name {
         TEXT_DELTA => SessionEventKind::Fragment(Fragment::new(Joins::Answer, "text", field("text"))),
         THINKING_DELTA => SessionEventKind::Fragment(Fragment::new(Joins::Thinking, "text", field("text"))),
         TOOL_ARGS_DELTA => {
@@ -41,20 +47,10 @@ pub(super) fn session_event(mut params: Value) -> Option<EngineEvent> {
         TOOL_RESULT => SessionEventKind::ToolResult {
             id: field("id"),
             is_error: event.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-            wrote: file_writes(&event),
+            wrote: file_writes(event),
         },
-        // A sub-agent's writes are the turn's too.
-        SUBAGENT_PROGRESS => match event.get("event") {
-            Some(nested) if nested.get("kind").and_then(Value::as_str) == Some(TOOL_RESULT) => {
-                let wrote = file_writes(nested);
-                if wrote.is_empty() {
-                    SessionEventKind::Other
-                } else {
-                    SessionEventKind::Wrote(wrote)
-                }
-            }
-            _ => SessionEventKind::Other,
-        },
+        // A sub-agent's steps and tool calls are the turn's too, told apart by its session.
+        SUBAGENT_PROGRESS => delegate_kind(event),
         PROMPT => SessionEventKind::Asked(prompt(event.clone())),
         PROMPT_RESOLVED => match event.get("prompt_id").and_then(Value::as_str) {
             Some(id) => SessionEventKind::AskResolved {
@@ -137,10 +133,23 @@ pub(super) fn session_event(mut params: Value) -> Option<EngineEvent> {
         // here, not as a name of its own: `error` is a plain word everywhere else.
         "error" => SessionEventKind::TurnFailed { kind: field("code") },
         REWOUND => SessionEventKind::Rewound { messages: event.get("seq").and_then(Value::as_u64).unwrap_or(0) },
-        TURN_COMPLETE => SessionEventKind::TurnComplete(completion(&event)),
+        TURN_COMPLETE => SessionEventKind::TurnComplete(completion(event)),
         _ => SessionEventKind::Other,
+    }
+}
+
+/// A sub-agent's progress: the nested event when it is a step or a tool call, with the session
+/// that made it; anything else it streams is not kept.
+fn delegate_kind(event: &Value) -> SessionEventKind {
+    let (Some(nested), Some(agent)) = (event.get("event"), event.get("agent_session_id").and_then(Value::as_str)) else {
+        return SessionEventKind::Other;
     };
-    Some(EngineEvent::Session { session, turn_id, kind, event })
+    match nested.get("kind").and_then(Value::as_str) {
+        Some(name @ (TOOL_USE | TOOL_RESULT | STEP_START | STEP_END)) => {
+            SessionEventKind::Delegate { agent_session: agent.to_string(), inner: Box::new(session_kind(name, nested)) }
+        }
+        _ => SessionEventKind::Other,
+    }
 }
 
 /// The files a tool result says its call wrote; none when it says nothing.

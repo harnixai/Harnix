@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use harnix_contract::codes;
+use harnix_contract::wire::{HostDecision, HostDecisionKind, HostOutcome};
 use harnix_contract::sync::lock;
 use harnix_engine_api::{Permission, Tool};
 use harnix_engine_link::EngineEvent;
@@ -147,6 +148,7 @@ impl HostSide {
         wire: &Arc<dyn Wired>,
         events: &mpsc::Sender<EngineEvent>,
     ) -> Judged {
+        let started = std::time::Instant::now();
         let decision = match crate::host_tools::permission(self, tool, input) {
             Permission::Allow => Ok(()),
             Permission::Deny(why) => Err(why),
@@ -157,6 +159,20 @@ impl HostSide {
             _ => return Judged::Asked(ask),
         };
         let Some(prompt) = translate::prompt_id(&ask) else { return Judged::Asked(ask) };
+        let said = HostDecision::new(
+            HostDecisionKind::Permit,
+            self.provider_of(tool.spec().name()),
+            if decision.is_ok() { HostOutcome::Allow } else { HostOutcome::Deny },
+            started.elapsed().as_millis() as u64,
+        );
+        let said = match (&decision, ask.pointer("/params/event/tool_use_id").and_then(Value::as_str)) {
+            (Err(why), Some(id)) => said.for_call(id).because(why),
+            (Err(why), None) => said.because(why),
+            (Ok(()), Some(id)) => said.for_call(id),
+            (Ok(()), None) => said,
+        };
+        let turn = ask.pointer("/params/turn_id").and_then(Value::as_str).unwrap_or("");
+        crate::host::announce(events, session, turn, said);
         {
             let mut answered = lock(&self.permits.answered);
             if answered.len() == KEPT {

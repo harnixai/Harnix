@@ -73,7 +73,7 @@ pub use harnix_contract::s1::{
 };
 /// What [`ExtensionContext::turns`] feeds: the hub's content-free records of turns and tasks.
 pub use harnix_contract::s1::{
-    CompactRecord, ProviderSwitch, SessionRecord, StepRecord, TaskRecord, ToolRecord, TurnErrorRecord, TurnRecord,
+    CompactRecord, HostDecision, HostDecisionKind, HostOutcome, ProviderSwitch, SessionRecord, StepRecord, TaskRecord, ToolRecord, TurnErrorRecord, TurnRecord,
     RECORDS_CAPACITY,
 };
 /// The four counts of tokens a record's `usage` is.

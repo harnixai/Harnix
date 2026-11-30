@@ -86,6 +86,14 @@ pub enum SessionEventKind {
     Rewound { messages: u64 },
     /// The turn ended, as the engine says.
     TurnComplete(Completion),
+    /// The link decided something by itself in the turn: a permission answered for a host tool, a
+    /// hook or gate, a call of a tool it does not offer. Made by the link, not sent by the engine.
+    HostDecided(harnix_contract::wire::HostDecision),
+    /// What a host tool gave besides its text, for the call `id`: the value when it is small
+    /// enough to keep, its size in bytes either way. Made by the link.
+    ToolStructured { id: String, structured: Option<Value>, bytes: u64 },
+    /// An event of a sub-agent's, mirrored in its parent's stream: its own session and what it is.
+    Delegate { agent_session: String, inner: Box<SessionEventKind> },
     Other,
 }
 

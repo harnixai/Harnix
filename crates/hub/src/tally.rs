@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use harnix_contract::wire::{CompactRecord, ProviderSwitch, StepRecord, ToolRecord, TurnErrorRecord, TurnRecord};
+use harnix_contract::wire::{CompactRecord, HostDecision, ProviderSwitch, StepRecord, ToolRecord, TurnErrorRecord, TurnRecord, STRUCTURED_MAX};
 use harnix_contract::RpcError;
 use harnix_engine_api::usage::tokens_of;
 use harnix_engine_link::events::{Completion, SessionEventKind};
@@ -25,6 +25,14 @@ pub(crate) struct Tally {
     tools: Vec<ToolRecord>,
     /// When each tool call without a result yet was made, by its id.
     tools_started: HashMap<String, u64>,
+    /// What the turn's sub-agents did, by the session of each.
+    delegate_steps: Vec<StepRecord>,
+    delegate_open: HashMap<String, (u64, u64, u32)>,
+    delegate_tools: Vec<ToolRecord>,
+    /// What the link decided by itself.
+    decisions: Vec<HostDecision>,
+    /// A host tool's structured output that came before its call was heard: by the call's id.
+    structured: HashMap<String, (Option<Value>, u64)>,
     compactions: Vec<CompactRecord>,
     switches: Vec<ProviderSwitch>,
     /// The kind of error a watcher was told the turn ended in.
@@ -50,34 +58,24 @@ impl Tally {
     /// One of the turn's events, heard at `now` (ms since the epoch).
     pub fn take(&mut self, kind: &SessionEventKind, now: u64) {
         match kind {
-            SessionEventKind::StepStarted { step } => match &mut self.open_step {
-                Some((open, _, attempts)) if open == step => *attempts += 1,
-                open => *open = Some((*step, now, 1)),
-            },
-            SessionEventKind::StepEnded { step, usage, provider, model } => {
-                let mut record = StepRecord::new(*step);
-                if let Some((open, started, attempts)) = self.open_step.take() {
-                    if open == *step {
-                        record.ms = Some(now.saturating_sub(started));
-                        record.attempts = attempts;
+            SessionEventKind::StepStarted { .. }
+            | SessionEventKind::StepEnded { .. }
+            | SessionEventKind::ToolCall { .. }
+            | SessionEventKind::ToolResult { .. } => self.take_work(kind, None, now),
+            SessionEventKind::Delegate { agent_session, inner } => self.take_work(inner, Some(agent_session), now),
+            SessionEventKind::HostDecided(decision) => {
+                if self.decisions.len() < MAX_DECISIONS {
+                    self.decisions.push(decision.clone());
+                }
+            }
+            SessionEventKind::ToolStructured { id, structured, bytes } => {
+                let tool = self.tools.iter_mut().chain(self.delegate_tools.iter_mut()).find(|t| t.id == *id);
+                match tool {
+                    Some(tool) => keep_structured(tool, structured.clone(), *bytes),
+                    None if self.structured.len() < MAX_DECISIONS => {
+                        self.structured.insert(id.clone(), (structured.clone(), *bytes));
                     }
-                }
-                record.usage = tokens_of(usage);
-                record.usage_raw = kept_raw(usage);
-                record.provider = provider.clone();
-                record.model = model.clone();
-                self.steps.push(record);
-            }
-            SessionEventKind::ToolCall { id, name } => {
-                if !self.tools.iter().any(|t| t.id == *id) {
-                    self.tools.push(ToolRecord::new(id.as_str(), name.as_str()));
-                    self.tools_started.insert(id.clone(), now);
-                }
-            }
-            SessionEventKind::ToolResult { id, is_error, .. } => {
-                if let Some(tool) = self.tools.iter_mut().find(|t| t.id == *id) {
-                    tool.is_error = Some(*is_error);
-                    tool.ms = self.tools_started.remove(id).map(|started| now.saturating_sub(started));
+                    None => {}
                 }
             }
             SessionEventKind::Compacted { tokens_before, tokens_after } => {
@@ -87,6 +85,67 @@ impl Tally {
                 self.switches.push(ProviderSwitch::new(from.clone(), to.clone(), task.clone()))
             }
             SessionEventKind::TurnFailed { kind } => self.failed = Some(kind.clone()),
+            _ => {}
+        }
+    }
+
+    /// A model call or a tool call of the turn's own (`agent` is `None`) or of a sub-agent's.
+    fn take_work(&mut self, kind: &SessionEventKind, agent: Option<&String>, now: u64) {
+        match kind {
+            SessionEventKind::StepStarted { step } => {
+                let open = match agent {
+                    Some(a) => self.delegate_open.entry(a.clone()).or_insert((*step, now, 0)),
+                    None => self.open_step.get_or_insert((*step, now, 0)),
+                };
+                if open.0 == *step {
+                    open.2 += 1;
+                } else {
+                    *open = (*step, now, 1);
+                }
+            }
+            SessionEventKind::StepEnded { step, usage, provider, model } => {
+                let mut record = StepRecord::new(*step);
+                let open = match agent {
+                    Some(a) => self.delegate_open.remove(a),
+                    None => self.open_step.take(),
+                };
+                if let Some((open, started, attempts)) = open {
+                    if open == *step {
+                        record.ms = Some(now.saturating_sub(started));
+                        record.attempts = attempts;
+                    }
+                }
+                record.usage = tokens_of(usage);
+                record.usage_raw = kept_raw(usage);
+                record.provider = provider.clone();
+                record.model = model.clone();
+                match agent {
+                    Some(a) => {
+                        record.agent_session_id = Some(a.clone());
+                        self.delegate_steps.push(record);
+                    }
+                    None => self.steps.push(record),
+                }
+            }
+            SessionEventKind::ToolCall { id, name } => {
+                let list = if agent.is_some() { &mut self.delegate_tools } else { &mut self.tools };
+                if !list.iter().any(|t| t.id == *id) {
+                    let mut tool = ToolRecord::new(id.as_str(), name.as_str());
+                    tool.agent_session_id = agent.cloned();
+                    if let Some((structured, bytes)) = self.structured.remove(id) {
+                        keep_structured(&mut tool, structured, bytes);
+                    }
+                    list.push(tool);
+                    self.tools_started.insert(id.clone(), now);
+                }
+            }
+            SessionEventKind::ToolResult { id, is_error, .. } => {
+                let list = if agent.is_some() { &mut self.delegate_tools } else { &mut self.tools };
+                if let Some(tool) = list.iter_mut().find(|t| t.id == *id) {
+                    tool.is_error = Some(*is_error);
+                    tool.ms = self.tools_started.remove(id).map(|started| now.saturating_sub(started));
+                }
+            }
             _ => {}
         }
     }
@@ -143,10 +202,22 @@ impl Tally {
         record.partial = self.partial || said("recovered").and_then(Value::as_bool) == Some(true);
         record.steps = self.steps;
         record.tools = self.tools;
+        record.delegate_steps = self.delegate_steps;
+        record.delegate_tools = self.delegate_tools;
+        record.decisions = self.decisions;
         record.compactions = self.compactions;
         record.provider_switches = self.switches;
         record
     }
+}
+
+/// The most decisions, and structured outputs waiting for their call, one turn keeps.
+const MAX_DECISIONS: usize = 512;
+
+/// A tool's structured output as its record keeps it: whole when it fits, else only its size.
+fn keep_structured(tool: &mut ToolRecord, structured: Option<Value>, bytes: u64) {
+    tool.structured_bytes = Some(bytes);
+    tool.structured = structured.filter(|_| bytes as usize <= STRUCTURED_MAX);
 }
 
 /// An engine usage object kept as it came; nothing when it said none.
@@ -322,5 +393,86 @@ mod tests {
         let record = tally.finish(KEY, Place::default(), None, 40, None, &Ok(Value::Null));
         let steps: Vec<_> = record.steps.iter().map(|s| (s.step, s.ms)).collect();
         assert_eq!(steps, [(0, None), (1, None)]);
+    }
+
+    fn delegate(agent: &str, inner: SessionEventKind) -> SessionEventKind {
+        SessionEventKind::Delegate { agent_session: agent.into(), inner: Box::new(inner) }
+    }
+
+    /// A sub-agent's steps and tools are in the record with the session that made them, apart from
+    /// the turn's own, whose steps are what its usage sums.
+    #[test]
+    fn a_sub_agents_steps_and_tools_are_in_the_record_by_its_session() {
+        let mut tally = Tally::new(None);
+        run(
+            &mut tally,
+            &[
+                (100, SessionEventKind::StepStarted { step: 0 }),
+                (110, delegate("sub", SessionEventKind::StepStarted { step: 0 })),
+                (120, delegate("sub", tool("w", "Grep"))),
+                (150, delegate("sub", result("w", false))),
+                (170, delegate("sub", step_end(0, 7))),
+                (180, delegate("other", SessionEventKind::StepStarted { step: 0 })),
+                (190, delegate("other", step_end(0, 3))),
+                (200, step_end(0, 10)),
+            ],
+        );
+        let record = tally.finish(KEY, place(), None, 210, None, &Ok(json!({})));
+        assert_eq!(record.steps.len(), 1);
+        assert_eq!(record.steps[0].agent_session_id, None);
+        let steps: Vec<_> = record.delegate_steps.iter().map(|s| (s.agent_session_id.as_deref(), s.ms, s.usage.map(|u| u.input))).collect();
+        assert_eq!(steps, [(Some("sub"), Some(60), Some(7)), (Some("other"), Some(10), Some(3))]);
+        assert!(record.tools.is_empty());
+        let tools: Vec<_> = record.delegate_tools.iter().map(|t| (t.agent_session_id.as_deref(), t.name.as_str(), t.is_error, t.ms)).collect();
+        assert_eq!(tools, [(Some("sub"), "Grep", Some(false), Some(30))]);
+        assert_eq!(record.usage.map(|u| u.input), Some(10), "the turn's own steps only: the engine's total has the sub-agents' already");
+    }
+
+    /// A tool's structured output is kept with its call when it is small, and only its size when
+    /// it is past the limit; one told before its call was heard waits for it.
+    #[test]
+    fn a_tools_structured_output_is_kept_with_a_limit() {
+        let mut tally = Tally::new(None);
+        let big = (STRUCTURED_MAX + 1) as u64;
+        run(
+            &mut tally,
+            &[
+                (1, SessionEventKind::ToolStructured { id: "early".into(), structured: Some(json!({"a": 1})), bytes: 7 }),
+                (2, tool("early", "flow_gate_try")),
+                (3, tool("small", "Host")),
+                (4, SessionEventKind::ToolStructured { id: "small".into(), structured: Some(json!([1, 2])), bytes: 5 }),
+                (5, tool("huge", "Host")),
+                (6, SessionEventKind::ToolStructured { id: "huge".into(), structured: Some(json!("x")), bytes: big }),
+                (7, delegate("sub", tool("deep", "Host"))),
+                (8, SessionEventKind::ToolStructured { id: "deep".into(), structured: Some(json!(1)), bytes: 1 }),
+            ],
+        );
+        let record = tally.finish(KEY, place(), None, 9, None, &Ok(json!({})));
+        let got: Vec<_> = record.tools.iter().map(|t| (t.id.as_str(), t.structured.clone(), t.structured_bytes)).collect();
+        assert_eq!(
+            got,
+            [("early", Some(json!({"a": 1})), Some(7)), ("small", Some(json!([1, 2])), Some(5)), ("huge", None, Some(big))]
+        );
+        assert_eq!(record.delegate_tools[0].structured, Some(json!(1)));
+    }
+
+    /// What the link decided in the turn is in its record, in order.
+    #[test]
+    fn the_links_decisions_are_in_the_record() {
+        use harnix_contract::wire::{HostDecisionKind as K, HostOutcome as O};
+        let mut tally = Tally::new(None);
+        let said = [
+            HostDecision::new(K::Permit, "flow", O::Allow, 1).for_call("u1"),
+            HostDecision::new(K::Hook, "guard", O::Block, 12).for_call("u2").because("not here"),
+            HostDecision::new(K::Gate, "gate#0", O::Timeout, 10_000),
+            HostDecision::new(K::NotHere, "link", O::Deny, 0).for_call("u3"),
+        ];
+        for (i, d) in said.iter().enumerate() {
+            tally.take(&SessionEventKind::HostDecided(d.clone()), i as u64);
+        }
+        let record = tally.finish(KEY, place(), None, 9, None, &Ok(json!({})));
+        assert_eq!(record.decisions, said);
+        let reason = HostDecision::new(K::Hook, "g", O::Block, 0).because(&"y".repeat(500));
+        assert_eq!(reason.reason.unwrap().chars().count(), harnix_contract::wire::DECISION_REASON_MAX);
     }
 }

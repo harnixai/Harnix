@@ -37,7 +37,7 @@ pub use trust::{PackageCarrier, Trust};
 /// of each turn and task, declared with the kernel's wire shapes, and how far a reader may fall
 /// behind.
 pub use crate::wire::{
-    CompactRecord, ProviderSwitch, SessionRecord, StepRecord, TaskRecord, ToolRecord, TurnErrorRecord, TurnRecord,
+    CompactRecord, HostDecision, HostDecisionKind, HostOutcome, ProviderSwitch, SessionRecord, StepRecord, TaskRecord, ToolRecord, TurnErrorRecord, TurnRecord,
     RECORDS_CAPACITY,
 };
 /// The four counts of tokens a record's `usage` is.

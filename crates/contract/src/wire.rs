@@ -873,6 +873,10 @@ pub struct StepRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub model: Option<String>,
+    /// The sub-agent's own session when a sub-agent made the call; absent for the turn's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agent_session_id: Option<String>,
 }
 
 impl StepRecord {
@@ -897,7 +901,22 @@ pub struct ToolRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub ms: Option<u64>,
+    /// The sub-agent's own session when a sub-agent made the call; absent for the turn's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agent_session_id: Option<String>,
+    /// The structured output a host tool gave beside its text, when it fits [`STRUCTURED_MAX`] bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
+    pub structured: Option<Value>,
+    /// Its size in bytes when it was kept or, when it was past the limit and left out, only that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub structured_bytes: Option<u64>,
 }
+
+/// The most a tool's structured output a [`ToolRecord`] keeps, in bytes of its JSON.
+pub const STRUCTURED_MAX: usize = 64 * 1024;
 
 impl ToolRecord {
     pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
@@ -945,6 +964,84 @@ impl ProviderSwitch {
         Self { from, to, task }
     }
 }
+
+/// What the link decided by itself in a turn, and which of its four places decided it.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum HostDecisionKind {
+    /// A host tool's permission ask answered by the tool, without asking a person.
+    #[default]
+    Permit,
+    /// A tool hook before a call.
+    Hook,
+    /// A gate on a message.
+    Gate,
+    /// A call of a tool this host does not offer.
+    NotHere,
+}
+
+/// How it came out.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum HostOutcome {
+    #[default]
+    Allow,
+    Deny,
+    Block,
+    AddContext,
+    /// The hook or gate did not answer in time; the engine's rule for a failed one applied.
+    Timeout,
+}
+
+/// One decision the link made in a turn, kept beside the tool call it was about: who, what, how
+/// long. Never the call's input.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct HostDecision {
+    pub kind: HostDecisionKind,
+    /// The extension that decided, the gate's place for a gate,
+    /// or `link` when the link decided by itself.
+    pub by: String,
+    pub outcome: HostOutcome,
+    /// The tool call it was about, when there was one (a gate on a message has none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tool_use_id: Option<String>,
+    /// How long it took to decide.
+    pub ms: u64,
+    /// The reason it gave, cut short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub reason: Option<String>,
+}
+
+impl HostDecision {
+    pub fn new(kind: HostDecisionKind, by: impl Into<String>, outcome: HostOutcome, ms: u64) -> Self {
+        Self { kind, by: by.into(), outcome, ms, ..Self::default() }
+    }
+
+    pub fn for_call(mut self, tool_use_id: impl Into<String>) -> Self {
+        self.tool_use_id = Some(tool_use_id.into());
+        self
+    }
+
+    /// Why, cut at [`DECISION_REASON_MAX`] characters.
+    pub fn because(mut self, reason: &str) -> Self {
+        let reason = reason.trim();
+        if !reason.is_empty() {
+            self.reason = Some(reason.chars().take(DECISION_REASON_MAX).collect());
+        }
+        self
+    }
+}
+
+/// The most characters of a reason a [`HostDecision`] keeps.
+pub const DECISION_REASON_MAX: usize = 200;
 
 /// How a turn that failed failed: the error's code, and the engine's word for its kind when it
 /// gave one. Never its message.
@@ -1026,6 +1123,20 @@ pub struct TurnRecord {
     pub context_tokens: Option<u64>,
     pub steps: Vec<StepRecord>,
     pub tools: Vec<ToolRecord>,
+    /// The model calls the turn's sub-agents made, each with its `agent_session_id`; not in
+    /// `steps`, whose usage is the turn's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<StepRecord>>"))]
+    pub delegate_steps: Vec<StepRecord>,
+    /// The tool calls its sub-agents made, each with its `agent_session_id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<ToolRecord>>"))]
+    pub delegate_tools: Vec<ToolRecord>,
+    /// What the link decided by itself: permission answers, tool hooks, gates, calls of tools it
+    /// does not offer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<HostDecision>>"))]
+    pub decisions: Vec<HostDecision>,
     pub compactions: Vec<CompactRecord>,
     pub provider_switches: Vec<ProviderSwitch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1102,6 +1213,8 @@ pub const RECORDS_CAPACITY: usize = 1024;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "record", rename_all = "snake_case")]
+// One record is made per turn: boxing it would change the type every observer matches on.
+#[allow(clippy::large_enum_variant)]
 pub enum SessionRecord {
     /// A turn settled; made before its `harnix.turn_settled` frame is sent.
     Turn(TurnRecord),
@@ -1982,5 +2095,27 @@ mod tests {
         assert_eq!(value["record"], "task");
         assert_eq!(value["kind"], "agent");
         assert_eq!(serde_json::from_value::<SessionRecord>(value).unwrap(), SessionRecord::Task(task));
+    }
+
+    /// A decision, a sub-agent's tool and a tool's structured output go onto the wire under the
+    /// words the interface reads, and a record without them is the record it was.
+    #[test]
+    fn a_turn_record_carries_decisions_delegate_work_and_structured_output() {
+        let mut turn = TurnRecord::new("main", "s", "t1");
+        turn.decisions.push(HostDecision::new(HostDecisionKind::NotHere, "link", HostOutcome::Deny, 3).for_call("u1").because("no such tool"));
+        let mut tool = ToolRecord::new("u2", "Grep");
+        tool.agent_session_id = Some("sub".into());
+        tool.structured = Some(json!({"hits": 2}));
+        tool.structured_bytes = Some(11);
+        turn.delegate_tools.push(tool);
+        let value = serde_json::to_value(&turn).unwrap();
+        assert_eq!(
+            value["decisions"],
+            json!([{"kind": "not_here", "by": "link", "outcome": "deny", "tool_use_id": "u1", "ms": 3, "reason": "no such tool"}])
+        );
+        assert_eq!(value["delegate_tools"][0]["agent_session_id"], "sub");
+        assert_eq!(serde_json::from_value::<TurnRecord>(value).unwrap(), turn);
+        let plain = serde_json::to_value(TurnRecord::new("main", "s", "t1")).unwrap();
+        assert!(plain.get("decisions").is_none() && plain.get("delegate_steps").is_none() && plain.get("delegate_tools").is_none());
     }
 }

@@ -446,7 +446,7 @@ impl Wire {
                 }
                 _ => {
                     if let Some(host_frame) = translate::host_frame(&frame) {
-                        if self.host.offer(host_frame, &wired) {
+                        if self.host.offer(host_frame, &wired, &self.events_tx) {
                             continue;
                         }
                     }

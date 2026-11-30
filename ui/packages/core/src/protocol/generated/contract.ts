@@ -818,7 +818,11 @@ usage_raw?: unknown,
 /**
  * The provider and model that served it, when the call was routed.
  */
-provider?: string, model?: string, };
+provider?: string, model?: string, 
+/**
+ * The sub-agent's own session when a sub-agent made the call; absent for the turn's own.
+ */
+agent_session_id?: string, };
 
 /**
  * One tool call of a turn: which tool, whether it failed, how long it took.
@@ -835,7 +839,52 @@ is_error?: boolean,
 /**
  * From the call to its result by the hub's clock.
  */
-ms?: number, };
+ms?: number, 
+/**
+ * The sub-agent's own session when a sub-agent made the call; absent for the turn's own.
+ */
+agent_session_id?: string, 
+/**
+ * The structured output a host tool gave beside its text, when it fits [`STRUCTURED_MAX`] bytes.
+ */
+structured?: unknown, 
+/**
+ * Its size in bytes when it was kept or, when it was past the limit and left out, only that.
+ */
+structured_bytes?: number, };
+
+/**
+ * What the link decided by itself in a turn, and which of its four places decided it.
+ */
+export type HostDecisionKind = "permit" | "hook" | "gate" | "not_here";
+
+/**
+ * How it came out.
+ */
+export type HostOutcome = "allow" | "deny" | "block" | "add_context" | "timeout";
+
+/**
+ * One decision the link made in a turn, kept beside the tool call it was about: who, what, how
+ * long. Never the call's input.
+ */
+export type HostDecision = { kind: HostDecisionKind, 
+/**
+ * The extension that decided, the gate's place for a gate,
+ * or `link` when the link decided by itself.
+ */
+by: string, outcome: HostOutcome, 
+/**
+ * The tool call it was about, when there was one (a gate on a message has none).
+ */
+tool_use_id?: string, 
+/**
+ * How long it took to decide.
+ */
+ms: number, 
+/**
+ * The reason it gave, cut short.
+ */
+reason?: string, };
 
 /**
  * One compaction in a turn: the conversation's size before and after, as the engine estimated it.
@@ -899,7 +948,21 @@ usage_raw?: unknown, usage_breakdown?: TurnUsageBreakdown,
 /**
  * The context its last call sent, by the provider's count.
  */
-context_tokens?: number, steps: Array<StepRecord>, tools: Array<ToolRecord>, compactions: Array<CompactRecord>, provider_switches: Array<ProviderSwitch>, error?: TurnErrorRecord, 
+context_tokens?: number, steps: Array<StepRecord>, tools: Array<ToolRecord>, 
+/**
+ * The model calls the turn's sub-agents made, each with its `agent_session_id`; not in
+ * `steps`, whose usage is the turn's own.
+ */
+delegate_steps?: Array<StepRecord>, 
+/**
+ * The tool calls its sub-agents made, each with its `agent_session_id`.
+ */
+delegate_tools?: Array<ToolRecord>, 
+/**
+ * What the link decided by itself: permission answers, tool hooks, gates, calls of tools it
+ * does not offer.
+ */
+decisions?: Array<HostDecision>, compactions: Array<CompactRecord>, provider_switches: Array<ProviderSwitch>, error?: TurnErrorRecord, 
 /**
  * The hub did not hear the whole turn — its link went away, or its frames were dropped and
  * the turn was found over afterwards: the steps and tools may be short, the totals are still
