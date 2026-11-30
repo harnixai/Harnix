@@ -33,7 +33,7 @@ import { join } from "node:path";
 import { EXTENSION_UNAVAILABLE, REFUSED } from "@harnix/core/protocol";
 import { type Backend, type Frame, type TestClient, connect, expect, modelMode, scratchDir, sleep, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_CHATS, SHOWCASE_ID, appsTools, provideModel, readZip, recalledOf, showcasePackage, startApps, variant } from "./packages-host";
+import { appsTools, installFile, installFileRefused, provideModel, readZip, recalledOf, SHOWCASE_CHATS, SHOWCASE_ID, showcasePackage, startApps, variant } from "./packages-host";
 import { appsTestApp } from "./packages-store";
 
 const TAGS = { tag: ["@feature:packages", "@layer:api"] };
@@ -143,7 +143,7 @@ test.describe("packages in processes of their own", () => {
     backend = await startApps({ profile: `carrier = "process"\nproc_program = "${program}"\nsandbox = "off"\n` });
     const client = await connect(backend);
     try {
-      await client.call("packages.installFile", { path: showcasePackage().path });
+      await installFile(client, { path: showcasePackage().path });
     } finally {
       client.close();
     }
@@ -231,14 +231,14 @@ test.describe("packages in processes of their own", () => {
   });
 
   test("a process that is not the extension it was started as is refused", TAGS, async () => {
-    const e = await api.refused("packages.installFile", { path: variants.wrong });
+    const e = await installFileRefused(api, { path: variants.wrong });
     expect(e?.code).toBe(REFUSED);
     expect(e?.message).toContain(`it says it is \`${SHOWCASE_ID}\``);
     expect(await entry(api, WRONG)).toBeUndefined();
   });
 
   test("a process that registers what was not installed is refused and ended", TAGS, async () => {
-    const e = await api.refused("packages.installFile", { path: variants.tampered });
+    const e = await installFileRefused(api, { path: variants.tampered });
     expect(e?.code).toBe(REFUSED);
     expect(e?.message).toMatch(/digest|`more`/);
     expect(await entry(api, TAMPERED)).toBeUndefined();
@@ -281,7 +281,7 @@ test.describe("packages in processes of their own, in their sandbox", () => {
     test.skip(sandbox?.mode === "unavailable", `no sandbox on this machine: ${sandbox?.why}`);
     expect(sandbox).toMatchObject({ mode: "on", mechanism: expect.any(String) });
     sandboxed = true;
-    await api.call("packages.installFile", { path: showcasePackage().path });
+    await installFile(api, { path: showcasePackage().path });
     expect(await until(api, "running", (rt) => rt.state === "running")).toMatchObject({ carrier: "process" });
     expect((await entry(api, SHOWCASE_ID)).sandbox).toBe("on");
     // Its stderr's last lines are kept for the list (none yet is fine: the list says so).
@@ -393,7 +393,7 @@ test.describe("an extension process's own engine", () => {
     });
     const client = await connect(backend);
     try {
-      await client.call("packages.installFile", { path: onDemand });
+      await installFile(client, { path: onDemand });
     } finally {
       client.close();
     }

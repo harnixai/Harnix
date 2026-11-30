@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { INVALID_PARAMS, REFUSED, SPACE_MISMATCH } from "@harnix/core/protocol";
 import { type Backend, type TestClient, carrier, connect, expect, sleep, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_ID, showcasePackage, startApps } from "./packages-host";
+import { installFile, SHOWCASE_ID, showcasePackage, startApps } from "./packages-host";
 
 const TAGS = { tag: ["@feature:packages", "@layer:api"] };
 
@@ -40,7 +40,7 @@ test.describe("what a session sees, and each extension's log", () => {
     backend = await startApps();
     const client = await connect(backend);
     try {
-      await client.call("packages.installFile", { path: showcasePackage().path });
+      await installFile(client, { path: showcasePackage().path });
     } finally {
       client.close();
     }

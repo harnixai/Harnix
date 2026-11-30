@@ -25,6 +25,28 @@ import { type Backend, type LaunchOptions, type ModelMode, type TestClient, ROOT
 
 import { mainProvider, provideModels } from "./models.ts";
 
+/**
+ * `packages.installFile` the way it goes: the first call discloses the file and names its digest,
+ * the same call with `consent: <digest>` installs it. `replace` is the developer's reinstall and
+ * is not asked. Refused already on the first call, it throws there.
+ */
+export async function installFile(api: Pick<TestClient, "call">, params: { path: string; replace?: boolean }): Promise<any> {
+  const asked = await api.call("packages.installFile", params);
+  if (params.replace) return asked;
+  expect(asked.consent, JSON.stringify(asked)).toBe("required");
+  return api.call("packages.installFile", { ...params, consent: asked.digest });
+}
+
+/** An `installFile` that is expected to be refused, at either step: the error, or null if it installed. */
+export async function installFileRefused(api: Pick<TestClient, "call">, params: { path: string; replace?: boolean }): Promise<any> {
+  try {
+    await installFile(api, params);
+    return null;
+  } catch (e) {
+    return e;
+  }
+}
+
 export const TARGET = join(ROOT, "target", "packages");
 export const SHOWCASE = join(ROOT, "examples", "packages", "showcase");
 export const SHOWCASE_ID = "example.showcase";

@@ -262,7 +262,8 @@ async fn an_unsigned_file_needs_dev_even_with_consent() {
     kernel.shutdown().await;
 }
 
-/// A version the store has withdrawn is not installed from a file either.
+/// A version the store has withdrawn, in the catalog seen when it was opened, is not installed from a
+/// file either; before it was opened, nothing is asked.
 #[tokio::test]
 async fn a_file_the_store_has_withdrawn_is_not_installed() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -293,6 +294,13 @@ async fn a_file_the_store_has_withdrawn_is_not_installed() {
         async move { kernel.call(device, method, params).await }
     };
     let board = package(dir.path(), "acme.board", &[], "");
+    // Installing from a file asks the store nothing: with no catalog seen, the one the store has
+    // (which withdraws this version) is not read, and the file goes in.
+    let unchecked = install_file(&call, &board).await.unwrap();
+    assert_eq!(unchecked["id"], "acme.board");
+    call("packages.uninstall", json!({"id": "acme.board"})).await.unwrap();
+    // Once the user has opened the store, what it showed is what a file is held to.
+    call("packages.catalog", json!({})).await.unwrap();
     for params in [json!({"path": board}), json!({"path": board, "replace": true})] {
         let e = call("packages.installFile", params).await.unwrap_err();
         assert_eq!(e.code, codes::REFUSED);

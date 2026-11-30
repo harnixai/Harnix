@@ -22,7 +22,7 @@ import { type Server, createServer } from "node:http";
 import { DEADLINE_EXCEEDED, EXTENSION_UNAVAILABLE, INVALID_PARAMS, METHOD_NOT_FOUND } from "@harnix/core/protocol";
 import { type Backend, type TestClient, connect, expect, runTurn, sleep, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_CHATS, SHOWCASE_ID, recalledOf, showcasePackage, startApps } from "./packages-host";
+import { installFile, recalledOf, SHOWCASE_CHATS, SHOWCASE_ID, showcasePackage, startApps } from "./packages-host";
 
 const TAGS = { tag: ["@feature:packages", "@layer:api"] };
 
@@ -64,7 +64,7 @@ test.describe("an application with a backend", () => {
     });
     const client = await connect(backend);
     try {
-      await client.call("packages.installFile", { path: showcasePackage().path });
+      await installFile(client, { path: showcasePackage().path });
     } finally {
       client.close();
     }
@@ -311,7 +311,7 @@ test.describe("an application with a backend", () => {
   test("uninstalled: its names and its storage go with it", TAGS, async () => {
     await api.call("packages.uninstall", { id: SHOWCASE_ID });
     expect((await api.refused(M("notes.list")))?.code).toBe(METHOD_NOT_FOUND);
-    await api.call("packages.installFile", { path: showcasePackage().path });
+    await installFile(api, { path: showcasePackage().path });
     expect((await api.call(M("notes.list"))).notes, "a fresh install starts with an empty board").toEqual([]);
     await api.call("packages.uninstall", { id: SHOWCASE_ID });
   });

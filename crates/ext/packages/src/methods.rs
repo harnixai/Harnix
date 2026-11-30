@@ -111,7 +111,7 @@ async fn install_staged(
              `[ext.packages] dev = true`: that is for developing a package, not for installing one",
         ));
     }
-    refuse_withdrawn(state, &disclosed.id, &disclosed.version).await?;
+    refuse_withdrawn(state, &disclosed.id, &disclosed.version)?;
     if replace {
         if let Ok(record) = read_one(&state.dir, &disclosed.id) {
             // The update's way: the data and the record's consent stay, the version is swapped.
@@ -138,34 +138,41 @@ async fn install_staged(
     starting::install(state, &path, &disclosed, "file").await
 }
 
-/// How long the store is waited for when a file is installed.
-const STORE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Refuse a version the store has withdrawn (revoked, or older than its `min_version`). A store
-/// that cannot be reached, or one that does not list the package, does not block: it is logged.
-async fn refuse_withdrawn(state: &State, id: &str, version: &str) -> Result<(), RpcError> {
-    let versions = BTreeMap::from([(id.to_string(), version.to_string())]);
-    let fingerprint = state.carrier.fingerprint();
-    let asked = harnix_pkg::acquire::catalog(state.store.as_deref(), &state.admission.keys, &fingerprint, &versions);
-    let catalog = match tokio::time::timeout(STORE_WAIT, asked).await {
-        Ok(Ok(catalog)) => catalog,
-        Ok(Err(e)) => {
-            tracing::warn!(package = %id, error = %e.message, "the store's revocations could not be read: installing from a file goes on");
-            return Ok(());
-        }
-        Err(_) => {
-            tracing::warn!(package = %id, "the store did not answer in time: installing from a file goes on");
-            return Ok(());
-        }
+/// Refuse a version the store has withdrawn (revoked, or older than its `min_version`), as far as
+/// the catalog seen when the store was last opened says. Installing a file sends no request of
+/// its own: the store is the one default address, used when the user opens it.
+fn refuse_withdrawn(state: &State, id: &str, version: &str) -> Result<(), RpcError> {
+    let seen = lock(&state.store_seen).clone();
+    let Some(seen) = seen else {
+        tracing::debug!(package = %id, "no store catalog seen: revocations are not checked for a file");
+        return Ok(());
     };
-    let why = catalog["packages"]
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let live = seen["expires"].as_str().and_then(|e| harnix_pkg::store::parse_utc(e).ok()).is_some_and(|at| at > now);
+    if !live {
+        tracing::debug!(package = %id, "the store catalog seen has expired: revocations are not checked for a file");
+        return Ok(());
+    }
+    let Some(package) = seen["packages"].as_array().into_iter().flatten().find(|p| p["id"].as_str() == Some(id)) else {
+        return Ok(());
+    };
+    let listed = package["versions"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|p| p["id"].as_str() == Some(id))
-        .and_then(|p| p["installed_revoked"].as_str());
-    match why {
+        .find(|v| v["version"].as_str() == Some(version))
+        .and_then(|v| v["revoked"].as_str());
+    let below = package["min_version"].as_str().is_some_and(|min| {
+        harnix_pkg::store::compare_versions(version, min) == std::cmp::Ordering::Less
+    });
+    match listed {
         Some(why) => Err(RpcError::refused(format!("`{id}` {version} is withdrawn: {why}"))),
+        None if below => Err(RpcError::refused(format!(
+            "`{id}` {version} is withdrawn: the store supports `{id}` from {} on",
+            package["min_version"].as_str().unwrap_or_default()
+        ))),
         None => Ok(()),
     }
 }
@@ -181,6 +188,8 @@ async fn catalog(state: &State) -> Rpc<Value> {
         &versions,
     )
     .await?;
+    // Kept for as long as it is believed: what a file is checked against, without asking again.
+    *lock(&state.store_seen) = Some(catalog.clone());
     // What the store says of a version installed here stays with its record: the list shows it
     // without asking the store.
     let _serial = state.serial.lock().await;

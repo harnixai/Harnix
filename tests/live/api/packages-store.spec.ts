@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { INVALID_PARAMS, REFUSED } from "@harnix/core/protocol";
 import { type Backend, type TestClient, connect, expect, runTurn, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_ID, appsTools, showcasePackage } from "./packages-host";
+import { appsTools, installFile, installFileRefused, SHOWCASE_ID, showcasePackage } from "./packages-host";
 import { MOCK_PUBLISHER, STORE_FIXTURE, type MockStore, appsTestApp, mockStore, sha256, startStore, withArtifacts, withVersion } from "./packages-store";
 
 const TAGS = { tag: ["@feature:packages-store", "@layer:api"] };
@@ -398,19 +398,19 @@ test.describe("the store, on a Harnix with only the store's own key", () => {
       expect(error?.message, method).toContain("signed by a key this Harnix does not carry");
     }
     // Nor is its countersignature on a package from a file.
-    expect((await api.refused("packages.installFile", { path: store.packages["0.1.0"] }))?.message).toContain(
+    expect((await installFileRefused(api, { path: store.packages["0.1.0"] }))?.message).toContain(
       "a store this Harnix does not trust",
     );
     // Signed by a publisher this profile does not trust, either.
-    expect((await api.refused("packages.installFile", { path: store.publisherOnly }))?.message).toContain("not one the profile trusts");
+    expect((await installFileRefused(api, { path: store.publisherOnly }))?.message).toContain("not one the profile trusts");
     // And unsigned, without dev mode, as before.
-    expect((await api.refused("packages.installFile", { path: showcasePackage().path }))?.message).toContain("[ext.packages] dev = true");
+    expect((await installFileRefused(api, { path: showcasePackage().path }))?.message).toContain("[ext.packages] dev = true");
     expect((await api.call("packages.list")).packages).toEqual([]);
   });
 
   test("a publisher the profile trusts installs and runs without the store or dev mode", TAGS, async () => {
     api = await connect(trusting, { topology: topology() });
-    const installed = await api.call("packages.installFile", { path: store.publisherOnly });
+    const installed = await installFile(api, { path: store.publisherOnly });
     expect(installed).toMatchObject({ id: SHOWCASE_ID, trust: "trusted", source: "file" });
     expect((await api.call("packages.list")).packages[0]).toMatchObject({ trust: "trusted", runtime: { state: "running" } });
     const echo = await session(api, "app-echo");

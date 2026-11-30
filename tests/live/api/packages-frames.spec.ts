@@ -17,7 +17,7 @@ import { join } from "node:path";
 
 import { type Backend, type TestClient, connect, expect, scratchDir, test } from "@harnix/testkit";
 
-import { SHOWCASE_CHATS, SHOWCASE_ID, appsTools, showcasePackage, startApps, variant } from "./packages-host";
+import { appsTools, installFile, installFileRefused, SHOWCASE_CHATS, SHOWCASE_ID, showcasePackage, startApps, variant } from "./packages-host";
 import { MOCK_PUBLISHER, STORE_FIXTURE } from "./packages-store";
 
 const TAGS = { tag: ["@feature:packages", "@layer:api"] };
@@ -64,7 +64,7 @@ test.describe("unsigned, under [ext.packages] dev", () => {
   });
 
   test("its interface is its surfaces: the page is told frames, and the module that will not run", TAGS, async () => {
-    await api.call("packages.installFile", { path: showcasePackage().path });
+    await installFile(api, { path: showcasePackage().path });
     const hello = await api.call("harnix.ui");
     expect(modules(hello)).toEqual([]);
     const refused = (hello.contributions ?? []).filter((c: any) => c.plugin === SHOWCASE_ID && c.refused);
@@ -132,20 +132,20 @@ test.describe("unsigned, under [ext.packages] dev", () => {
 
   test("a frame is never given what is the shell's own, nor a page its package does not carry", TAGS, async () => {
     const shells = edited("calls", (m) => m.replace('calls = ["harnix.sessions.list", "engine.session.get"]', 'calls = ["harnix.sessions.list", "packages.uninstall"]'));
-    expect((await api.refused("packages.installFile", { path: shells }))?.message).toContain("the shell's own");
+    expect((await installFileRefused(api, { path: shells }))?.message).toContain("the shell's own");
     // Beyond the shell's own, a name is not refused at install: the router narrows the frame's
     // call by its row, to the package's own spaces and their sessions.
     const unlisted = edited("unlisted", (m) => m.replace('calls = ["harnix.sessions.list", "engine.session.get"]', 'calls = ["harnix.sessions.list", "harnix.session.delete"]'));
-    await api.call("packages.installFile", { path: unlisted });
+    await installFile(api, { path: unlisted });
     const elsewhere = await api.call("harnix.session.create", {});
     const narrowed = await api.refused("harnix.session.delete", { session_id: elsewhere.session_id, $ext: SHOWCASE_ID });
     expect(narrowed?.message, "a frame deleted a session outside its package's spaces").toContain("own space");
     await api.call("harnix.session.delete", { session_id: elsewhere.session_id });
     await api.call("packages.uninstall", { id: SHOWCASE_ID });
     const missing = edited("page", (m) => m.replace('point = "home.card"\npage = "frame/index.html"', 'point = "home.card"\npage = "frame/missing.html"'));
-    expect((await api.refused("packages.installFile", { path: missing }))?.message).toContain("frame/missing.html");
+    expect((await installFileRefused(api, { path: missing }))?.message).toContain("frame/missing.html");
     const unknown = edited("point", (m) => m.replace('point = "modal"', 'point = "flow.block"'));
-    expect((await api.refused("packages.installFile", { path: unknown }))?.message).toContain("point");
+    expect((await installFileRefused(api, { path: unknown }))?.message).toContain("point");
     expect((await api.call("packages.list")).packages).toEqual([]);
   });
 });
@@ -167,7 +167,7 @@ test.describe("signed by a publisher this Harnix trusts", () => {
   });
 
   test("its interface runs in the page: the page is told its modules, and no frames", TAGS, async () => {
-    expect((await api.call("packages.installFile", { path: edited("trusted", (m) => m, true) })).trust).toBe("trusted");
+    expect((await installFile(api, { path: edited("trusted", (m) => m, true) })).trust).toBe("trusted");
     const hello = await api.call("harnix.ui");
     expect(modules(hello).map((c: any) => c.module)).toEqual([`/ext/${SHOWCASE_ID}/ui/showcase.js`, `/ext/${SHOWCASE_ID}/ui/showcase.js`]);
     expect(surfaces(hello)).toEqual([]);
@@ -180,7 +180,7 @@ test.describe("signed by a publisher this Harnix trusts", () => {
 
   test("asking for isolation, the same application runs in frames", TAGS, async () => {
     const isolated = edited("isolated", (m) => m.replace("[interface]\n", "[interface]\nisolate = true\n"), true);
-    expect((await api.call("packages.installFile", { path: isolated })).trust).toBe("trusted");
+    expect((await installFile(api, { path: isolated })).trust).toBe("trusted");
     const hello = await api.call("harnix.ui");
     expect(modules(hello)).toEqual([]);
     expect(surfaces(hello).length).toBe(9);

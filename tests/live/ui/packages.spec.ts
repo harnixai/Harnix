@@ -11,7 +11,7 @@
 import type { Page } from "@playwright/test";
 import { type Backend, connect, expect, test } from "@harnix/testkit";
 
-import { SHOWCASE_ID, showcasePackage, startApps } from "../api/packages-host";
+import { installFile, SHOWCASE_ID, showcasePackage, startApps } from "../api/packages-host";
 import { diagnosticsBlock, open, toSessions, watchConsole } from "./page";
 
 const TAGS = { tag: ["@feature:packages", "@layer:ui"] };
@@ -26,7 +26,7 @@ test.beforeAll(async () => {
   backend = await startApps();
   const api = await connect(backend);
   try {
-    await api.call("packages.installFile", { path });
+    await installFile(api, { path });
   } finally {
     api.close();
   }

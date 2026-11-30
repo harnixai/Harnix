@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { INSTANCE_UNAVAILABLE, REFUSED } from "@harnix/core/protocol";
 import { type Backend, type TestClient, carrier, connect, expect, modelMode, runTurn, scratchDir, sleep, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_ID, provideModel, showcasePackage, startApps, variant } from "./packages-host";
+import { installFile, installFileRefused, provideModel, SHOWCASE_ID, showcasePackage, startApps, variant } from "./packages-host";
 
 const TAGS = { tag: ["@feature:packages", "@layer:api"] };
 
@@ -147,12 +147,12 @@ carrier = "spawn"
     }]);
     for (const [name, says, edit] of cases) {
       const path = variant(join(scratch, `${name}.hxext`), edit);
-      const error = await api.refused("packages.installFile", { path });
+      const error = await installFileRefused(api, { path });
       expect(error?.code, name).toBe(REFUSED);
       expect(error?.message, name).toContain(says);
       if (name === "other-engine") expect(error?.message, name).toContain(fingerprint);
     }
-    expect((await api.refused("packages.installFile", { path: join(scratch, "missing.hxext") }))?.code).toBe(REFUSED);
+    expect((await installFileRefused(api, { path: join(scratch, "missing.hxext") }))?.code).toBe(REFUSED);
     expect((await api.refused("packages.installFile", {}))?.message).toContain("missing path");
     const listed = await api.call("packages.list");
     expect(listed.packages).toEqual([]);
@@ -164,7 +164,7 @@ carrier = "spawn"
 
   test("installed: its agent package, its skill, its tools and its interface module, at once", TAGS, async () => {
     const { path, fingerprint } = showcasePackage();
-    const installed = await api.call("packages.installFile", { path });
+    const installed = await installFile(api, { path });
     expect(installed).toMatchObject({ id: SHOWCASE_ID, version: "0.1.0", title: "Showcase", enabled: true });
     expect(installed.installed).toMatchObject({
       fingerprint,
@@ -191,7 +191,7 @@ carrier = "spawn"
       expect(plugin, "the agent package is installed in system").toBeTruthy();
       expect(plugin.enabled).not.toBe(false);
     }
-    expect((await api.refused("packages.installFile", { path }))?.message).toContain("installed already");
+    expect((await installFileRefused(api, { path }))?.message).toContain("installed already");
 
     // The interface module is served beside the page. Unsigned, the application's interface is
     // its isolated frames: those are what a client is told (ui/packages-frames.spec.ts has the rest).
@@ -449,7 +449,7 @@ carrier = "spawn"
     expect((await api.refused("packages.uninstall", { id: SHOWCASE_ID }))?.message).toContain(`no package \`${SHOWCASE_ID}\` is installed`);
 
     // And it installs again, from nothing: the count starts over.
-    await api.call("packages.installFile", { path: showcasePackage().path });
+    await installFile(api, { path: showcasePackage().path });
     const s = await session(api, "app-count");
     await runTurn(api, s, "count");
     expect(results(api, s)).toContain("count = 1");
@@ -466,7 +466,7 @@ test.describe("an application, against the model", () => {
     backend = await startApps({ mode: "live" });
     const client = await connect(backend);
     try {
-      await client.call("packages.installFile", { path: showcasePackage().path });
+      await installFile(client, { path: showcasePackage().path });
     } finally {
       client.close();
     }
@@ -520,7 +520,7 @@ test.describe("an application, with [ext.packages] dev off", () => {
   test.afterEach(() => api?.close());
 
   test("an unsigned package is not installed from a file", TAGS, async () => {
-    const error = await api.refused("packages.installFile", { path: showcasePackage().path });
+    const error = await installFileRefused(api, { path: showcasePackage().path });
     expect(error?.code).toBe(REFUSED);
     expect(error?.message).toContain("[ext.packages] dev = true");
     expect((await api.call("packages.list")).packages).toEqual([]);
@@ -557,7 +557,7 @@ test.describe("its event hook, as far as its manifest's [events]", () => {
   };
 
   test("own, the default: another's tool call is not its to see, and the installer is told nothing of it", TAGS, async () => {
-    await api.call("packages.installFile", { path: showcasePackage().path });
+    await installFile(api, { path: showcasePackage().path });
     const described = (await api.call("packages.list")).packages[0].ext;
     expect(described.lines.map((l: any) => l.capability)).not.toContain("events");
     const out = await bash();
@@ -571,7 +571,7 @@ test.describe("its event hook, as far as its manifest's [events]", () => {
       const manifest = entries.get("harnix-ext.toml")!.toString("utf8");
       entries.set("harnix-ext.toml", Buffer.from(manifest.replace('net = ["api.showcase.test"]', 'net = ["127.0.0.1", "api.showcase.test"]')));
     });
-    await api.call("packages.installFile", { path: local });
+    await installFile(api, { path: local });
     const lines = (await api.call("packages.list")).packages[0].ext.lines;
     expect(lines).toContainEqual({ capability: "net_local", value: "127.0.0.1" });
     expect(lines).toContainEqual({ capability: "net", value: "api.showcase.test" });
@@ -583,7 +583,7 @@ test.describe("its event hook, as far as its manifest's [events]", () => {
       const manifest = entries.get("harnix-ext.toml")!.toString("utf8");
       entries.set("harnix-ext.toml", Buffer.from(manifest.replace('[events]\ntools = "own"', '[events]\ntools = "all"')));
     });
-    await api.call("packages.installFile", { path: all });
+    await installFile(api, { path: all });
     const described = (await api.call("packages.list")).packages[0].ext;
     expect(described.lines).toContainEqual({ capability: "events", value: "all" });
     const out = await bash();

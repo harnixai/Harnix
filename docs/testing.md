@@ -457,7 +457,7 @@ node tests/live/coverage.mjs --check               # scripts/check.sh 跑的就�
 - **收尾**：`await backend.dispose()`（等进程退出再删目录），不要用 `stop()`；起过一轮的用例以 `finish(client, sessionId)` 结束。
 - **组件测试**：`link:` 进来的 `@harnix/react` 会从 `harnix/` 那边解析 `react`，vitest 里写 `resolve: { dedupe: ["react", "react-dom"] }`。
 
-写扩展包的人测法一样：`bin` 指带 `wasm`（或 `proc`）的二进制，profile 写 `[ext.packages]` 的 `dev = true` 与 `carrier`，`packages.installFile` 装自己的 `.hxext`
+写扩展包的人测法一样：`bin` 指带 `wasm`（或 `proc`）的二进制，profile 写 `[ext.packages]` 的 `dev = true` 与 `carrier`，`packages.installFile` 装自己的 `.hxext`（先答披露与 digest，带 `consent: <digest>` 再调一次才装；`tests/live/api/packages-host.ts` 的 `installFile` 把两步合成一个）
 （见 [扩展包](harnix-ext-package.md)）；要真模型的用例先 `provideModel`（§3）。
 
 ## 10. 协议类型

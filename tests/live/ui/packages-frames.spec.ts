@@ -20,7 +20,7 @@ import { join } from "node:path";
 import type { Frame, FrameLocator, Page } from "@playwright/test";
 import { type Backend, connect, expect, scratchDir, test } from "@harnix/testkit";
 
-import { SHOWCASE_CHATS, SHOWCASE_ID, appsTools, showcasePackage, startApps, variant } from "../api/packages-host";
+import { appsTools, installFile, SHOWCASE_CHATS, SHOWCASE_ID, showcasePackage, startApps, variant } from "../api/packages-host";
 import { MOCK_PUBLISHER, STORE_FIXTURE } from "../api/packages-store";
 import { open, watchConsole } from "./page";
 
@@ -61,7 +61,7 @@ test.describe("an application in isolated frames", () => {
     backend = await startApps();
     const api = await connect(backend);
     try {
-      await api.call("packages.installFile", { path });
+      await installFile(api, { path });
     } finally {
       api.close();
     }
@@ -488,7 +488,7 @@ test.describe("who signed it decides where it runs", () => {
   test("a trusted publisher's interface runs in the page, and the same application in frames when it asks", TAGS, async ({ page }) => {
     const api = await connect(backend);
     try {
-      expect((await api.call("packages.installFile", { path: trusted("in-page", (m) => m) })).trust).toBe("trusted");
+      expect((await installFile(api, { path: trusted("in-page", (m) => m) })).trust).toBe("trusted");
       await open(page, backend.url);
       await toSpace(page, SPACE);
       // In the page: the module's board, on the shell's React, and no frame at all.
@@ -497,7 +497,7 @@ test.describe("who signed it decides where it runs", () => {
 
       await api.call("packages.uninstall", { id: SHOWCASE_ID });
       const isolated = trusted("isolated", (m) => m.replace("[interface]\n", "[interface]\nisolate = true\n"));
-      expect((await api.call("packages.installFile", { path: isolated })).trust).toBe("trusted");
+      expect((await installFile(api, { path: isolated })).trust).toBe("trusted");
       await open(page, backend.url);
       await board(page);
       await expect(page.locator('[data-testid="showcase-board"]')).toHaveCount(0);

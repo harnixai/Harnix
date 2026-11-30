@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { INVALID_PARAMS, REFUSED } from "@harnix/core/protocol";
 import { type Backend, type TestClient, connect, expect, scratchDir, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_CHATS, SHOWCASE_ID, showcasePackage, startApps, variant } from "./packages-host";
+import { installFile, installFileRefused, SHOWCASE_CHATS, SHOWCASE_ID, showcasePackage, startApps, variant } from "./packages-host";
 
 const TAGS = { tag: ["@feature:packages-inline", "@layer:api"] };
 
@@ -81,7 +81,7 @@ test.describe("an application's inline points and its data", () => {
     ];
     for (const [name, says, change] of cases) {
       const path = variant(join(scratch, `${name}.hxext`), change);
-      const error = await api.refused("packages.installFile", { path });
+      const error = await installFileRefused(api, { path });
       expect(error?.code, name).toBe(REFUSED);
       expect(error?.message, name).toContain(says);
     }
@@ -89,7 +89,7 @@ test.describe("an application's inline points and its data", () => {
   });
 
   test("installed, they are listed for the shell, and disclosed where they tell it something", TAGS, async () => {
-    await api.call("packages.installFile", { path: showcasePackage().path });
+    await installFile(api, { path: showcasePackage().path });
     const app = await listed(api);
     const inline = app.runtime.inline;
     expect(inline.tool_row.map((r: any) => [r.tool, r.collapsed])).toEqual([

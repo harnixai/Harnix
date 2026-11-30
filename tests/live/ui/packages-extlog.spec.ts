@@ -7,7 +7,7 @@
 
 import { type Backend, connect, expect, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_ID, showcasePackage, startApps } from "../api/packages-host";
+import { installFile, SHOWCASE_ID, showcasePackage, startApps } from "../api/packages-host";
 import { diagnosticsBlock, open, watchConsole } from "./page";
 
 const TAGS = { tag: ["@feature:packages", "@layer:ui"] };
@@ -22,7 +22,7 @@ test.beforeAll(async () => {
   backend = await startApps({ topologies: process.env.HARNIX_TOPOLOGY ? [topology()] : undefined });
   const api = await connect(backend, { topology: topology() });
   try {
-    await api.call("packages.installFile", { path: showcasePackage().path });
+    await installFile(api, { path: showcasePackage().path });
     await api.call(`${SHOWCASE_ID}.state`);
   } finally {
     api.close();

@@ -167,7 +167,7 @@ EOF
 target/packages/release/harnix --profile /tmp/ext.toml
 ```
 
-Then, from any client: `packages.installFile {"path": "/abs/path/showcase.hxext"}`. New
+Then, from any client: `packages.installFile {"path": "/abs/path/showcase.hxext"}` answers what the package would be granted and a digest; the same call with `"consent": "<that digest>"` installs it. New
 sessions have the tools, the prompt block, the agent type and the `showcase-steps` command; the home screen has the card, and
 the left column the showcase's space. `fetch` reaches `api.showcase.test` only (any port), a name
 nothing answers for: point `HTTP_PROXY` at something that does to try it (the LIVE suite does). A

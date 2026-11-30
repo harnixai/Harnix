@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { REFUSED } from "@harnix/core/protocol";
 import { type Backend, type TestClient, connect, expect, scratchDir, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_ID, showcasePackage, startApps, variant } from "./packages-host";
+import { installFile, installFileRefused, SHOWCASE_ID, showcasePackage, startApps, variant } from "./packages-host";
 import { appsTestApp } from "./packages-store";
 
 const TAGS = { tag: ["@feature:packages-idle", "@layer:api"] };
@@ -87,7 +87,7 @@ test.describe("an application whose backend idles", () => {
         const backendSection = extra.startsWith("resident") ? `\n[backend]\n${extra}` : `\n[backend]\nresident = "on-demand"\n${extra}`;
         e.set("harnix-ext.toml", Buffer.from(manifest + backendSection));
       });
-      const error = await api.refused("packages.installFile", { path });
+      const error = await installFileRefused(api, { path });
       expect(error?.code, name).toBe(REFUSED);
       expect(error?.message, name).toContain(says);
     }
@@ -95,7 +95,7 @@ test.describe("an application whose backend idles", () => {
   });
 
   test("idle, it hibernates; a call starts it again, its store kept and its memory not", TAGS, async () => {
-    await api.call("packages.installFile", { path: onDemand(scratch, "idle") });
+    await installFile(api, { path: onDemand(scratch, "idle") });
     await api.call("harnix.topics.subscribe", { topic: "packages.list" });
     expect(await stateOf(api)).toBe("running");
     await api.call(M("notes.add"), { text: "kept in the store" });
@@ -123,7 +123,7 @@ test.describe("an application whose backend idles", () => {
   });
 
   test("two calls at once on a hibernating backend start one instance", TAGS, async () => {
-    await api.call("packages.installFile", { path: onDemand(scratch, "twice") });
+    await installFile(api, { path: onDemand(scratch, "twice") });
     await until("hibernating", async () => (await stateOf(api)) === "hibernating");
     const [a, b] = await Promise.all([api.call(M("state")), api.call(M("state"))]);
     expect(a.started_ms).toBe(b.started_ms);
@@ -132,14 +132,14 @@ test.describe("an application whose backend idles", () => {
 
   test("a subscription keeps it up; a timer keeps it up while it is armed", TAGS, async () => {
     // Subscribed in `init`: never hibernates.
-    await api.call("packages.installFile", { path: onDemand(scratch, "watching", true) });
+    await installFile(api, { path: onDemand(scratch, "watching", true) });
     expect((await listed(api)).runtime.health.subscriptions).toBe(1);
     await new Promise((r) => setTimeout(r, IDLE_MS * 3));
     expect(await stateOf(api)).toBe("running");
     await api.call("packages.uninstall", { id: SHOWCASE_ID });
 
     // A timer firing four times, a second apart: up while it is armed, hibernating after.
-    await api.call("packages.installFile", { path: onDemand(scratch, "timed") });
+    await installFile(api, { path: onDemand(scratch, "timed") });
     await api.call(M("timer.start"), { ms: 1000, times: 4 });
     const started = Date.now();
     await until("the last heartbeat", async () => (await api.call(M("state"))).ticks >= 4, 15_000);
@@ -149,7 +149,7 @@ test.describe("an application whose backend idles", () => {
   });
 
   test("disabled while it hibernates, it is off; enabled, it runs with its store", TAGS, async () => {
-    await api.call("packages.installFile", { path: onDemand(scratch, "switched") });
+    await installFile(api, { path: onDemand(scratch, "switched") });
     await api.call(M("notes.add"), { text: "before it slept" });
     await until("hibernating", async () => (await stateOf(api)) === "hibernating");
     await api.call("packages.disable", { id: SHOWCASE_ID });
@@ -161,7 +161,7 @@ test.describe("an application whose backend idles", () => {
   });
 
   test("resident by default: the showcase as it ships never hibernates", TAGS, async () => {
-    await api.call("packages.installFile", { path: showcasePackage().path });
+    await installFile(api, { path: showcasePackage().path });
     await new Promise((r) => setTimeout(r, IDLE_MS * 3));
     const app = await listed(api);
     expect(app.runtime).toMatchObject({ state: "running", resident: "always" });

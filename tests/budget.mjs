@@ -192,6 +192,12 @@ if (processes) {
   gate("on-demand extension process woken by a call (median of 3)", median(processes.wakeMs), PROCESS_LIMITS.coldStartMs, ms);
 }
 
+/** `packages.installFile` goes in two steps: disclosed with its digest, then installed on consent to it. */
+async function installFile(client, path) {
+  const asked = await client.call("packages.installFile", { path });
+  return client.call("packages.installFile", { path, consent: asked.digest });
+}
+
 async function measureProcesses(root) {
   const { spawn, execFileSync: exec } = await import("node:child_process");
   const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
@@ -264,7 +270,7 @@ async function measureProcesses(root) {
   let measured;
   try {
     const { client } = product;
-    await client.call("packages.installFile", { path: showcase });
+    await installFile(client, showcase);
     const up = await until(product.client, "running", (rt) => rt.state === "running");
     await engineReady(client);
     await sleep(3000);
@@ -307,7 +313,7 @@ async function measureProcesses(root) {
       const manifest = e.get("harnix-ext.toml").toString().replace("watch_sessions = true", "watch_sessions = false");
       e.set("harnix-ext.toml", Buffer.from(`${manifest}\n[backend]\nresident = "on-demand"\nidle_secs = 60\n`));
     });
-    await client.call("packages.installFile", { path: onDemand });
+    await installFile(client, onDemand);
     const wakeMs = [];
     for (let i = 0; i < 3; i += 1) {
       await until(client, "hibernating", (rt) => rt.state === "hibernating");

@@ -17,7 +17,7 @@ import type { SessionRow, TaskRow } from "@harnix/core/protocol";
 import { type Answerer, type Backend, type LaunchOptions, type TestClient, runTurn, sleep } from "@harnix/testkit";
 
 // With its extension: `record-fixture.mjs` loads this under plain `node`.
-import { SHOWCASE_ID, appsTools, showcasePackage } from "./packages-host.ts";
+import { appsTools, installFile, SHOWCASE_ID, showcasePackage } from "./packages-host";
 
 export interface Recorded {
   name: string;
@@ -193,7 +193,7 @@ ${entry.profile ?? ""}`,
  * starts something lasting — that, until it is done. Answers the session and the settlement.
  */
 export async function play(api: TestClient, entry: Recorded, recorder?: string): Promise<{ session_id: string; settled: any }> {
-  if (entry.apps) await api.call("packages.installFile", { path: showcasePackage().path });
+  if (entry.apps) await installFile(api, { path: showcasePackage().path });
   const scene = entry.scene === undefined ? "harnix" : entry.scene;
   const created = await api.call("harnix.session.create", {
     ...(scene ? { scene } : {}),

@@ -37,7 +37,7 @@ printf '[ext.packages]\ndev = true\n' > dev.toml
 ./target/release/harnix --profile dev.toml
 ```
 
-5. 从任何客户端（或测试里的 `connect(backend)`，§11）：`packages.installFile {"path": "/abs/path/acme.notes-0.1.0.hxext"}`。
+5. 从任何客户端（或测试里的 `connect(backend)`，§11）：`packages.installFile {"path": "/abs/path/acme.notes-0.1.0.hxext"}` 先答披露与 digest（`consent: "required"`），带上 `consent: <digest>` 再调一次才装。
    答 `{id, version, trust: "unsigned", …}`；新建的会话里就有工具 `ext__acme_notes__hello`，每次调用先问人。
 6. **开发循环**：别手动卸了再装，让 `harnix-pack dev` 盯着目录：
 
@@ -97,8 +97,11 @@ B 给 Agent 工具与事件钩子，**不碰提示词**（那是 A 的）。方�
 | `install_into` | 装 agent 包，会话直接用它的工具；工具到所有进程内实例 | 工具同样到所有进程内实例（过线）；`install_into` 只在安装时校验，之后没有别的作用 |
 | 披露 | 安装前给人看，`agent/` 的权力逐行列出（§5） | 同（两种载体一样） |
 | `agent/` 的信任闸门（§5） | 对 `store` 与未签名的包：`[[mcp]]`、改写结果的钩子、`[[x-harnix-ui]]` 拒装 | 同；`[[x-harnix-ui]]` 在模式 3 不生效（它是进页面的模块，模式 3 没有页面） |
-| `fs:project` | 有 | **没有**：项目在沙箱外；工具调用里没有 `/project`，披露写明 |
+| `fs:project` | 有 | **没有**：项目在沙箱外；工具调用里没有 `/project`，披露写明。依赖它的工具（如 showcase 的 `read_project`）在模式 3 读不到项目；`harnix-pack build` 对 `fs=${project}` 报警告 |
 | 它自己会话的项目目录 | 产品的项目 | 只能在它的 `run/work/` 下 |
+| `[[x-harnix-ui]]`、`[x-harnix-flows]` | 生效 | **不生效**（前者是进页面的模块，后者的流程目录在产品侧） |
+| `[[script]]` 的作用面 | 实例的全部会话 | 只有它自己的会话 |
+| 工具调用的截止时间 | 组件的 `timeout_ms` | 同（两个载体共用一份实现） |
 | 它的会话内容在外壳里 | 受信内容 | 不受信内容：会话里的链接变文字、HTML 只显示为文本、图片只许 `data:` |
 | 崩溃、资源、文件 | 波及整个产品；虚拟机记账 | 只影响它；进程记账；操作系统沙箱 |
 | `events` 在进程没起着时 | 每次都判（钩子在临时 Store 里跑） | 闲置收回的进程先唤醒、退避中重起的先等它，30 s 内起不来这次调用就拒；包停了就不判 |
@@ -692,9 +695,9 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
   点了带 `allow_downgrade` 去问，披露里那条降级警示同意了才回去。
 - **卸载**：`packages.uninstall {id}`：停下，撤掉安装放进去的一切（Agix 插件、skill、界面），删掉它的目录，连同数据。
 - **清数据**：`packages.clearData {id}`：只删它存的东西（`run/` 下的数据目录与 kv）；在跑的先停、清完再起（`init` 从空开始）。
-- **从文件装**：`packages.installFile {path, replace?, ask?, consent?}`：签了的验签后装；未签名的只在 `[ext.packages] dev = true` 时装。带 `ask: true` 就照商店的 `install` 走：
+- **从文件装**：`packages.installFile {path, replace?, ask?, consent?}`：签了的验签后装；未签名的只在 `[ext.packages] dev = true` 时装。照商店的 `install` 走（`ask` 只是在第一次调用里这么说，带不带都一样）：
   第一次只答披露与 digest（`consent: "required"`），什么都不装；带上 `consent: <digest>` 再调一次才装，文件在这之间变了就重新披露（`changed: true`）。设置里从文件装走的就是这条路；
-  不带 `ask` 与 `consent` 就直接装（开发工具与测试用）。`replace: true` 也只在 `dev` 时认，不和 `ask` 一起用：同 id 已装就走更新的路换上这个文件（版本号相同也行），数据与记录里的同意保留；没开 `dev` 就拒。
+  不会有「直接装」：只有 `replace: true`（开发者的重装）不问。它也只在 `dev` 时认，不和 `ask`、`consent` 一起用：同 id 已装就走更新的路换上这个文件（版本号相同也行），数据与记录里的同意保留；没开 `dev` 就拒。
 - **界面**：设置 → 扩展（`@harnix/packages`：从商店或本机的 `.hxext` 文件装、升、卸、启停、同意、数据大小与清空；披露是一个模态框，两种装法同一个，[Harnix app](harnix-app.md) §7.6），设置 → 诊断里的「扩展包运行状况」（只看，[Harnix app](harnix-app.md) §12.1）。
   模式 3 的行带「无沙箱」标记（沙箱没套上时），`off` 与 `unavailable` 标红并带原因。
 - 产品可以换自己的商店（`[ext.packages] store`）与受信发布者，也可以不开商店，只用 `installFile` 装本地文件（签了名的照样验签，未签名的只在开发模式；设置 → 扩展的「安装…」就是它）。
@@ -706,7 +709,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 | 命令 | 做什么 |
 |---|---|
 | `new <目录> --id <发布者.名字> [--title <t>]` | 起一个包：清单、一个带一个工具 `hello` 的 `tools-ext` 组件（`component/`，WIT 在 `component/wit/ext.wit`）、README；`build` 层每次都把它编一遍 |
-| `build <包目录> [-o <目录>]` | 在 `component/` 里 `cargo build --release --target wasm32-wasip2`，再为这个引擎编译（基线 CPU）到 `build/`；检查组件的工具与清单的 `[[tool]]` 一致；打印 `.wasm`、`.cwasm` 与指纹 |
+| `build <包目录> [-o <目录>]` | 在 `component/` 里 `cargo build --release --target wasm32-wasip2`，再为这个引擎编译（基线 CPU）到 `build/`；检查组件的工具与清单的 `[[tool]]` 一致；对依赖载体差异的写法报警告（`fs=${project}`、`events` 加 `resident=on-demand`、`agent/` 里的 `[[x-harnix-ui]]` 与 `prompt.block`），不拒；打印 `.wasm`、`.cwasm` 与指纹 |
 | `pack <包目录> [--wasm <组件>] [--build] [-o <out.hxext>]` | 打包：清单、`ui/`、`agent/`、组件的两种形式；缺省 `<id>-<version>.hxext` |
 | `keygen <钥文件>` | 生成 ed25519 钥：文件里是私钥（0600，不覆盖），打印公钥 hex |
 | `sign <包> --key <钥文件> [-o <out>]` | 以发布者签每一个文件 |
@@ -725,7 +728,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 |---|---|
 | 界面页面 | `@harnix/ext-sdk/mock` 的 `createMockHost({ ext, point, calls, methods, requests, … })`：页面 `connect({ port: host.port })`，脱离 Harnix 单测；`host.requests`、`host.refused`、`host.publish(…)`、`host.setEnv(…)` |
 | 组件 | 照 Rust 的单测写；`harnix-pack build` 出产物 |
-| 整个包对着真的产品 | LIVE：profile 加 `[ext.packages] dev = true`（要模式 3 再加 `carrier = "process"`），`packages.installFile {path}` 装你的 `.hxext`，再像任何客户端一样调它的方法、订它的主题、建会话让 Agent 用它的工具 |
+| 整个包对着真的产品 | LIVE：profile 加 `[ext.packages] dev = true`（要模式 3 再加 `carrier = "process"`），`packages.installFile {path}` 取披露与 digest、再带 `consent` 调一次装你的 `.hxext`，再像任何客户端一样调它的方法、订它的主题、建会话让 Agent 用它的工具 |
 | Agent 用工具的那一轮 | 手做的录像：模型调 `ext__<id>__<tool>`，见 [测试](testing.md) |
 
 ```ts
@@ -737,7 +740,8 @@ const backend = await startHarnix({
   replay: true,
 });
 const api = await connect(backend);
-await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxext" });
+const asked = await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxext" });
+await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxext", consent: asked.digest });
 await api.call("acme.notes.notes.add", { text: "hi" });
 ```
 
@@ -893,7 +897,7 @@ interface host {
 | 方法 | 参数 | 答 | 要知道的 |
 |---|---|---|---|
 | `list` | — | 快照（下） | |
-| `installFile` | `path`、`replace?` | `{id, version, title, enabled, trust, source: "file", installed}` | 未签名的要 `[ext.packages] dev = true`；同 id 已装就拒（先卸载），除非 `replace: true` 且开着 `dev`（换上，数据与同意保留，答 `{id, version, from, source: "file", updated, …}`）；全有或全无 |
+| `installFile` | `path`、`replace?`、`consent?` | `{id, version, title, enabled, trust, source: "file", installed}` | 未签名的要 `[ext.packages] dev = true`；同 id 已装就拒（先卸载），除非 `replace: true` 且开着 `dev`（换上，数据与同意保留，答 `{id, version, from, source: "file", updated, …}`）；全有或全无 |
 | `catalog` | — | `{name, expires, store, fingerprint, packages: [{id, title, publisher, description, min_version, latest, installable, capabilities, versions: [{version, harnix_api, installable, revoked, engines}], installed?, installed_revoked?}]}` | 目录没签、签名不对、过期都拒；`installed` 是这里装着的版本，`installed_revoked` 是商店撤了它的理由（没撤是 `null`），也记进安装记录 |
 | `install` | `id`，`version?`，`consent?` | 第一次（或同意过期）：`{id, version, consent: "required", digest, disclosure, changed}`；同意对得上：`{id, version, title, enabled: true, trust, source: "store", installed}` | 已装就拒（用 `update`）；全有或全无 |
 | `update` | `id`，`version?`，`consent?`，`allow_downgrade?` | 已是最新：`{id, version, latest, up_to_date: true}`；多要能力或降级：同 `install` 的第一步；否则 `{id, version, from, downgrade, title, enabled, trust, updated}` | 数据保留，失败放回原版本；降级要 `allow_downgrade: true` |

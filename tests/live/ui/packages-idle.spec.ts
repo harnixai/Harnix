@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { type Backend, connect, expect, scratchDir, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_ID, showcasePackage, startApps, variant } from "../api/packages-host";
+import { installFile, SHOWCASE_ID, showcasePackage, startApps, variant } from "../api/packages-host";
 import { appsTestApp } from "../api/packages-store";
 import { diagnosticsBlock, open, watchConsole } from "./page";
 
@@ -37,7 +37,7 @@ test.beforeAll(async () => {
   });
   const api = await connect(backend, { topology: topology() });
   try {
-    await api.call("packages.installFile", { path });
+    await installFile(api, { path });
   } finally {
     api.close();
   }

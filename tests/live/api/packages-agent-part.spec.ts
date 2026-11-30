@@ -19,7 +19,7 @@
 
 import { type Backend, type TestClient, carrier, connect, expect, runTurn, sleep, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_ID, showcasePackage, startApps } from "./packages-host";
+import { installFile, SHOWCASE_ID, showcasePackage, startApps } from "./packages-host";
 
 const TAGS = { tag: ["@feature:packages", "@layer:api"] };
 
@@ -52,7 +52,7 @@ test.describe("a package's Agent part", () => {
     backend = await startApps();
     const client = await connect(backend);
     try {
-      await client.call("packages.installFile", { path: showcasePackage().path });
+      await installFile(client, { path: showcasePackage().path });
     } finally {
       client.close();
     }

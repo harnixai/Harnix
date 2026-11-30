@@ -23,8 +23,9 @@
 //!   that fails undoes the ones before it. It is **disclosed** as `install` is — what it would be
 //!   granted and a digest, nothing installed — and `consent: <digest>` installs exactly that file
 //!   (the settings' installer goes this way; `ask` is only a way to say so on the first call). A
-//!   version the store has withdrawn (revoked, or below its `min_version`) is refused; a store that
-//!   cannot be reached is logged and does not block. `replace: true` (only under `dev`, never asked) puts the file over the installed package of
+//!   version the store has withdrawn (revoked, or below its `min_version`) is refused, as far as the
+//!   catalog seen when the store was last opened (and not yet expired) says; a file asks the store
+//!   nothing, and with none seen it is not checked. `replace: true` (only under `dev`, never asked) puts the file over the installed package of
 //!   its id, the same version included: the update's way, so its data and the consent in its
 //!   record stay; without `dev` it is refused.
 //! - `packages.catalog` — what the store (`[ext.packages] store`) offers this Harnix, and what of it
@@ -207,6 +208,9 @@ pub(crate) struct State {
     serial: tokio::sync::Mutex<()>,
     /// What the last look was made of ([`snapshot`]).
     looked: Mutex<snapshot::Looked>,
+    /// The store's catalog as `packages.catalog` last showed it: what an installed file is checked
+    /// against for revocation, so that installing from a file asks the store nothing.
+    store_seen: Mutex<Option<Value>>,
     /// What `packages.list` was last pushed as.
     pushed: Mutex<Value>,
     /// Why each package's last start failed, until it starts or is switched off: what the list
@@ -296,6 +300,7 @@ impl Extension for Packages {
             sections,
             serial: tokio::sync::Mutex::new(()),
             looked: Mutex::default(),
+            store_seen: Mutex::new(None),
             pushed: Mutex::new(Value::Null),
             failed: Mutex::default(),
             watcher: Mutex::new(None),

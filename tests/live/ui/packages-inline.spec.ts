@@ -13,7 +13,7 @@
 import type { Page } from "@playwright/test";
 import { type Backend, type TestClient, connect, expect, test, topology } from "@harnix/testkit";
 
-import { SHOWCASE_CHATS, SHOWCASE_ID, showcasePackage, startApps } from "../api/packages-host";
+import { installFile, SHOWCASE_CHATS, SHOWCASE_ID, showcasePackage, startApps } from "../api/packages-host";
 import { newSession, open, openSettings, reply, say, settingsSection, watchConsole } from "./page";
 
 const TAGS = { tag: ["@feature:packages-inline", "@layer:ui"] };
@@ -28,7 +28,7 @@ test.beforeAll(async () => {
   test.setTimeout(600_000);
   const { path } = showcasePackage();
   backend = await startApps({ topologies: process.env.HARNIX_TOPOLOGY ? [topology()] : undefined });
-  await withApi((api) => api.call("packages.installFile", { path }));
+  await withApi((api) => installFile(api, { path }));
 });
 test.afterAll(async () => { await backend?.dispose(); });
 
