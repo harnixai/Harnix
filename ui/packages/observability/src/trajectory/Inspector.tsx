@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Disclosure, clip, useT, Glyph, Button, Tabs, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, locateInConversation, messageText, sessionParams, usageText, type Observed, type TraceCall } from "../shared.tsx";
+import { Decisions, useHostDecisions } from "./decisions.tsx";
 import { cacheBreak, failed } from "./model.ts";
 
 interface CallDetailData {
@@ -64,6 +65,7 @@ export function CallDetail({
   const [before, setBefore] = useState<CallDetailData | null>(null);
   const [compare, setCompare] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const decisions = useHostDecisions(observed, session);
   useEffect(() => {
     let alive = true;
     setData(null);
@@ -167,6 +169,7 @@ export function CallDetail({
             <div key={tool.id}>
               <div className="label">tool_use · {tool.name}</div>
               <pre className="hx-pre">{JSON.stringify(tool.input, null, 2)}</pre>
+              <Decisions list={decisions.get(tool.id) ?? []} />
             </div>
           ))}
           {data.output.tool_uses.map((tool) => {
