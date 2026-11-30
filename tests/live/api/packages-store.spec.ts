@@ -222,6 +222,8 @@ test.describe("the store, trusted", () => {
       "inline",
       "inline",
       "inline",
+      // The frames' calls beyond the package's own names: the sessions list, a session read, a new session.
+      "ui_calls",
       "ui_calls",
       "ui_calls",
       "links",
