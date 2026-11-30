@@ -1706,7 +1706,7 @@ mod rules {
     /// The names Agix's methods and events go by, read from the engine's translation table: the
     /// string constants of `translate.rs`.
     fn agix_names() -> Vec<String> {
-        let path = crate_dir(ENGINE).join("src/translate.rs");
+        let path = crate_dir(ENGINE).join("src/translate/names.rs");
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let names: Vec<String> = lex(&text, true)
             .lines()
@@ -1744,7 +1744,7 @@ mod rules {
         assert!(needles.len() > 40, "{} names to look for", needles.len());
         let mut offenders = Vec::new();
         for (path, text) in sources(ENGINE) {
-            if path.ends_with("src/translate.rs") {
+            if path.to_string_lossy().contains("src/translate/") {
                 continue;
             }
             let code = lex(&text, true);

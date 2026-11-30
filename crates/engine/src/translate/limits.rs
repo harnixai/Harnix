@@ -1,0 +1,29 @@
+//! The limits and time limits of Agix's side that a link keeps to.
+
+use super::*;
+
+/// The calls that carry their own time limit (`timeout_ms`), with the engine's default and the
+/// most it takes: a link waits for their reply as long as the call may run, and a little more.
+pub(super) const OWN_TIMEOUTS: &[(&str, u64, u64)] = &[(EXEC_RUN, 60_000, 1_800_000), (PLUGIN_CALL, 120_000, 600_000), (MCP_CALL_TOOL, 120_000, 600_000)];
+
+/// What a call that times itself is given past its own limit: the reply's way back, and a call
+/// that is stopped at its limit finishing.
+pub(super) const OWN_TIMEOUT_MARGIN: u64 = 30_000;
+
+/// How long a reply to `method` with `params` may take when the call carries its own time limit:
+/// its `timeout_ms` (the engine's default when it gives none, at most the engine's most) and a
+/// margin. `None` for a call that does not.
+pub(crate) fn own_deadline(method: &str, params: &Value) -> Option<std::time::Duration> {
+    let (_, default, most) = OWN_TIMEOUTS.iter().find(|(name, ..)| *name == method)?;
+    let asked = params.get("timeout_ms").and_then(Value::as_u64).unwrap_or(*default);
+    Some(std::time::Duration::from_millis(asked.min(*most) + OWN_TIMEOUT_MARGIN))
+}
+
+/// The longest description a declared tool may have, in bytes.
+pub(super) const MAX_DESCRIPTION: usize = 8192;
+/// How long the engine waits for a declared tool that names no time of its own: its longest. A
+/// native tool has no timeout of its own, and a package's has its call's.
+pub(super) const HOST_TOOL_TIMEOUT_MS: u64 = 600_000;
+/// How long the engine waits for a registered hook: its longest. A package's hook is a call to
+/// another process.
+pub(super) const HOST_HOOK_TIMEOUT_MS: u64 = 30_000;

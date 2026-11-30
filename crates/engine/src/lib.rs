@@ -11,7 +11,7 @@
 //! It also carries the link the hub reaches an engine through — [`DaemonLink`], on a stream to a
 //! daemon in another process or to an engine in this — and the [`ReplayLink`] that records or
 //! replays what it creates, and the translation between Agix's protocol and the engine
-//! interface's (`translate.rs`), the one place that names Agix's methods and events. The
+//! interface's (`translate/`), the one place that names Agix's methods and events. The
 //! instance layer builds the links; the hub only ever holds them as `EngineLink`s. What an engine
 //! writes down — a session's recording and transcript — is read back through the same link
 //! ([`DaemonLink::readers`]), by the engine's own protocol.
