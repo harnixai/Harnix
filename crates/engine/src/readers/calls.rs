@@ -11,12 +11,10 @@ use serde_json::json;
 
 use super::wire::{self, CallList, Lineage, Place, Row, RunInfo};
 use super::ProtocolReader;
-use crate::translate::{SESSION_CALLS, SESSION_GET};
+use crate::translate::{PAGE, SESSION_CALLS, SESSION_GET};
 
 /// At most this many roots kept; past it, the one asked about longest ago goes.
 const KEPT_ROOTS: usize = 128;
-/// A page: the protocol's most.
-const PAGE: usize = 500;
 /// How often the engine is asked again about one root, at most, however often it is asked of.
 pub(super) const FRESH: Duration = Duration::from_millis(1000);
 /// How far up from a sub-agent's session its root is looked for.

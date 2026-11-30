@@ -34,3 +34,10 @@ pub(super) const HOST_TOOL_TIMEOUT_MS: u64 = 600_000;
 /// `agix/docs/daemon_rpc_protocol.md`, at most 30000). A package's hook is a call to
 /// another process.
 pub(super) const HOST_HOOK_TIMEOUT_MS: u64 = 30_000;
+
+/// The most a host hook's `additional_context` may add, in characters: the same limit as a hook
+/// of the settings (`agix/docs/daemon_rpc_protocol.md` §6.3, `additional_context`).
+pub(crate) const MAX_CONTEXT: usize = 10_000;
+/// A page of a recording's calls: the protocol's most (`agix/docs/daemon_rpc_protocol.md`, a
+/// list's `limit` is clamped to 500).
+pub(crate) const PAGE: usize = 500;

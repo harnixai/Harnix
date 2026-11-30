@@ -14,10 +14,8 @@ use futures::FutureExt as _;
 use harnix_engine_api::{Cancel, HookDecision, PromptDecision, PromptFacts, ToolCallFacts};
 
 use crate::host::{HostSide, Wired};
-use crate::translate::{self, HookEvent, HookVerdict, HostHookCall};
+use crate::translate::{self, HookEvent, HookVerdict, HostHookCall, MAX_CONTEXT};
 
-/// The most a hook's answer may add, in characters: the engine's, for one hook.
-const MAX_CONTEXT: usize = 10_000;
 /// How long one hook may take here: well inside the engine's 30 s for the call, so a hook that
 /// hangs is taken as failed by the host (and the others' answers still go) rather than by the
 /// engine's timeout, which would fail every one of them.
