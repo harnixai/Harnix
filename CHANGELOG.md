@@ -14,12 +14,16 @@ as `harnix_ext_flow` is not counted in it, and those crates carry their own numb
 `FLOW_API_VERSION`). A package's `harnix_api` and its `[[ui]] api_version` are accepted as a range, from the first
 number after the last breaking change up to the current one (`docs/harnix-ext.md` section 16).
 
-## Unreleased
+## Harnix-v0.4.9-2026113001
+
+Agix: Agix-v0.4.6-2026112802
 
 Since `Harnix-v0.4.8-2026112501`.
 
 ### Added
 
+- Agix 0.4.6 (Agix-v0.4.4-2026112405 → Agix-v0.4.6-2026112802): `exec.run` for embedders (command gates run through it), a host
+  tool's result can end the turn, the per-session memory-extraction switch, and the usage of an interrupted model call.
 - `AppBuilder::dev_flag(id, key)`: a product ties an extension's developer mode to `--dev` (`[ext.<id>] <key> = true`, the
   profile's other lines kept), so the assembly names no first-party extension; the `harnix` binary uses it for `packages`.
 - Turn records keep what the link decided by itself (`TurnRecord.decisions`: a host tool's permission answered, a
