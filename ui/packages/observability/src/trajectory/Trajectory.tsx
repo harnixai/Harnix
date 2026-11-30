@@ -19,6 +19,7 @@ import { FEEDBACK_NS, parseFeedback, type Feedback, type OutlineTurn, type RunEn
 import { Glyph, clip, compact, rowKeys, useT, Button, Input, Select, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, RunNote, seconds, sessionParams, usageText, type Observed, type Run, type TraceCall } from "../shared.tsx";
+import { takeTurnFocus } from "../ledger.tsx";
 import { CallDetail } from "./Inspector.tsx";
 import {
   UNFOLDED,
@@ -82,6 +83,9 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
   };
   // A jump from a tool row names a tool call: the call that asked for it is picked out once the calls are in.
   const [focus, setFocus] = useState(() => tool ?? null);
+  // A turn the usage summary asked to see: taken once, scrolled to and marked when its row is drawn.
+  const [turnFocus] = useState<string | null>(() => takeTurnFocus(session));
+  const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -206,6 +210,15 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
     setFocus(null);
   }, [focus, calls, groups]);
 
+  useEffect(() => {
+    if (!turnFocus || !calls) return;
+    const group = groups.find((g) => g.turnId === turnFocus);
+    if (!group) return;
+    setShown((n) => Math.max(n, groups.length - groups.indexOf(group)));
+    const timer = setTimeout(() => root.current?.querySelector(`[data-turn-id="${CSS.escape(turnFocus)}"]`)?.scrollIntoView?.({ block: "center" }), 0);
+    return () => clearTimeout(timer);
+  }, [turnFocus, calls, groups]);
+
   if (error) return <Failure error={error} testId="system-calls-failed" />;
   if (!calls) return null;
   const opened = selected != null && inspecting ? (all.find((c) => c.index === selected) ?? null) : null;
@@ -230,7 +243,7 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
     if (group) setShown((n) => Math.max(n, groups.length - groups.indexOf(group)));
   };
   return (
-    <div className={`hx-traj${compactMode ? " compact" : ""}`} data-testid="trajectory" data-session={session.sessionId}>
+    <div ref={root} className={`hx-traj${compactMode ? " compact" : ""}`} data-testid="trajectory" data-session={session.sessionId}>
       {compactMode && inspector ? (
         inspector
       ) : (
@@ -312,6 +325,7 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
                 onSelect={pick}
                 narrowedNow={narrowed(narrowing)}
                 located={tool ?? null}
+                turnFocus={turnFocus}
                 follow={!narrowed(narrowing)}
               />
             )}
@@ -339,6 +353,7 @@ function Rows({
   onSelect,
   narrowedNow,
   located,
+  turnFocus,
   follow,
 }: {
   rows: Row[];
@@ -352,6 +367,7 @@ function Rows({
   onSelect: (index: number) => void;
   narrowedNow: boolean;
   located: string | null;
+  turnFocus: string | null;
   follow: boolean;
 }) {
   const tr = useT();
@@ -395,7 +411,7 @@ function Rows({
       ) : null}
       <div style={{ height: win.above }} />
       {rows.slice(win.start, win.end).map((row) => (
-        <TrajectoryRow key={row.key} row={row} sum={row.kind === "turn" && row.group.number != null ? (sums.get(row.group.number) ?? null) : null} contextMode={contextMode} folding={folding} onFold={onFold} selected={selected} onSelect={onSelect} narrowedNow={narrowedNow} located={located} />
+        <TrajectoryRow key={row.key} row={row} sum={row.kind === "turn" && row.group.number != null ? (sums.get(row.group.number) ?? null) : null} contextMode={contextMode} folding={folding} onFold={onFold} selected={selected} onSelect={onSelect} narrowedNow={narrowedNow} located={located} turnFocus={turnFocus} />
       ))}
       <div style={{ height: win.below }} />
     </div>
@@ -412,6 +428,7 @@ function TrajectoryRow({
   onSelect,
   narrowedNow,
   located,
+  turnFocus,
 }: {
   row: Row;
   sum: TurnSummary | null;
@@ -422,6 +439,7 @@ function TrajectoryRow({
   onSelect: (index: number) => void;
   narrowedNow: boolean;
   located: string | null;
+  turnFocus: string | null;
 }) {
   const tr = useT();
   const indent = { "--depth": row.depth } as React.CSSProperties;
@@ -438,7 +456,8 @@ function TrajectoryRow({
       const signed = (n?: number | null) => (n == null ? "—" : n > 0 ? `+${compact(n)}` : n < 0 ? `−${compact(-n)}` : "0");
       return (
         <div
-          className={`traj-row turn${g.between ? " between" : ""}`}
+          className={`traj-row turn${g.between ? " between" : ""}${turnFocus && g.turnId === turnFocus ? " located" : ""}`}
+          data-located={turnFocus && g.turnId === turnFocus ? "true" : undefined}
           data-testid="turn-row"
           data-turn={g.ordinal}
           data-turn-id={g.turnId ?? undefined}

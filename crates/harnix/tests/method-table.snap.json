@@ -3327,6 +3327,20 @@
         "scope": "session"
       },
       "kind": "method",
+      "name": "observability.runs",
+      "owner": "ext:observability"
+    },
+    {
+      "access": {
+        "consequential": true,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "session"
+      },
+      "kind": "method",
       "name": "observability.tasks.output",
       "owner": "ext:observability"
     },

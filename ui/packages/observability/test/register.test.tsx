@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { Registry, RegistryProvider } from "@harnix/react";
 
 import { TRAJECTORY_VIEW, register } from "../src/index";
+import { openAtTurn } from "../src/ledger";
 import { NOT_DECLARED, call, scripted } from "./host";
 
 afterEach(cleanup);
@@ -128,6 +129,18 @@ describe("the trajectory", () => {
     fireEvent.change(select, { target: { value: "" } });
     await act(tick);
     expect(container.querySelectorAll('[data-testid="system-call"]')).toHaveLength(2);
+  });
+
+  it("marks the turn the usage summary asked for, once", async () => {
+    const s = scripted(answering, { current: { instance: "main", sessionId: "s1" } });
+    await openAtTurn(s.host, { instance: "main", sessionId: "s1" }, "t1");
+    const first = drawn(s.host);
+    await act(tick);
+    expect(first.container.querySelector('[data-testid="turn-row"]')?.getAttribute("data-located")).toBe("true");
+    first.unmount();
+    const again = drawn(s.host);
+    await act(tick);
+    expect(again.container.querySelector('[data-testid="turn-row"]')?.getAttribute("data-located")).toBeNull();
   });
 
   it("opens on the newest earlier run when the current one has no recording yet", async () => {
