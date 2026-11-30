@@ -136,6 +136,7 @@ Feature：
 （`Actor::device(id)`，经发起调用的那台设备的一个人）。替人说话的对话（`conversation`）、交自己任务的会话（`agent`）、内核
 （`flow`）、扩展或调度器，以及别的任何种类，都不是。人里面谁能决定（确认的 `who`、`Op::Confirm`、`Op::Force`、`Op::Release`）
 仍由宿主的 `Authorizer` 定。
+预算暂停的运行的 `Engine::resume`，以及 `Engine::switch`，同样只能由人做：别的 `by` 一样被拒绝，预算因此拦得住模型。`Engine::retry` 不再清零 `TaskRec::attempt`（用完重试的任务再得一次尝试）；`TaskRec::manual_retries` 记重试的次数。
 
 没有面向模型的工具做这些：编写工具里一个都没有（§4），站里的会话被告知它们做不了，宿主给自己的人另开一条路（Harnix：流程
 space 里的按钮，算作设备）。`via: mcp` 的 `confirm` 出口只由它的审批系统决定（`approval_decided`）：人投的票对它不算数；
@@ -618,6 +619,7 @@ cargo run -p harnix-flow --features plain-exec --example flowctl -- show <state-
 **新增**（都在 `tests/surface.rs` 的表里）：
 
 - `ToolReply::end_turn`（§4）：它为真时结束发起调用的那一轮。
+- `author::gate_try_runs_code`（一次 `flow_gate_try` 会不会跑命令或脚本：宿主先问用户）、`runner::env_denied`（拒绝表点没点某个变量，不分大小写）、`TaskRec::manual_retries`、`bundle::MIN_ENV_PREFIX`。
 - 一人审批（§2）：`Engine::with_one_approver`、`Engine::one_approver`、`Engine::view`、`RunView::one_approver`。缺省关着：照旧计票。
 - `Actor::person`、`Actor::is_person`、`PERSON_KIND`、`PERSON_KINDS`。
 - `Exec`、`ExecRequest`、`ExecOutcome`、`ExecProfile`、`ExecError`、`Enforcement`、`OutputKeep`；`RunnerConfig.exec`、

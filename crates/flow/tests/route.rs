@@ -127,6 +127,9 @@ async fn a_run_switches_flows_of_its_bundle_while_its_first_station_is_open() {
     assert!(e.contains("the inputs for dev/solid"), "{e}");
     assert!(eng.switch(&run, "solid", " ", None, me()).await.is_err(), "a reason is needed");
 
+    let model = Actor::new("conversation", "s1");
+    let e = eng.switch(&run, "solid", "要设计", Some(json!({"risk": "medium"})), model).await.unwrap_err();
+    assert!(matches!(e, FlowError::Denied(_)) && e.to_string().contains("ask the user"), "{e}");
     let o = eng.switch(&run, "solid", "要设计", Some(json!({"risk": "medium"})), me()).await.unwrap();
     assert!(o.events.iter().any(|e| e.kind == "run.switched"));
     assert!(o.events.iter().any(|e| e.kind == "task.cancelled"), "the open station's task is cancelled");
@@ -311,7 +314,7 @@ impl harnix_flow::author::AuthorHost for NoCurrent {
 }
 
 #[tokio::test]
-async fn flow_start_routes_a_bundle_hands_triage_to_the_model_and_flow_switch_switches() {
+async fn flow_start_routes_a_bundle_hands_triage_to_the_model_and_flow_switch_is_the_users() {
     use harnix_flow::author::{AuthorTools, CONVERSATION_KIND, TOOL_START, TOOL_SWITCH};
     use harnix_flow::dryrun::{Sandbox, SandboxConfig};
     use harnix_flow::runner::{Runner, RunnerConfig, ScriptedHost};
@@ -344,7 +347,10 @@ async fn flow_start_routes_a_bundle_hands_triage_to_the_model_and_flow_switch_sw
     assert_eq!((v["flow"].as_str(), v["routed"]["by"].as_str()), (Some("dev/quick"), Some("triage")));
     let run = v["run"].as_str().unwrap().to_string();
 
-    let v = call(TOOL_SWITCH, json!({"run": run, "to": "solid", "reason": "要设计"})).await;
-    assert_eq!(v["done"]["to"], "dev/solid");
+    // Switching is the user's: the model is refused, and the run stays as it was.
+    let r = tools.call(&"s1".to_string(), TOOL_SWITCH, json!({"run": run, "to": "solid", "reason": "要设计"}), &by).await;
+    assert!(r.is_error && r.text.contains("ask the user"), "{}", r.text);
+    assert_eq!(engine.record(&run).await.unwrap().flow, "dev/quick");
+    engine.switch(&run, "solid", "要设计", None, me()).await.unwrap();
     assert_eq!(engine.record(&run).await.unwrap().flow, "dev/solid");
 }

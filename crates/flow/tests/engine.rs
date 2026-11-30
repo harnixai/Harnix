@@ -691,7 +691,8 @@ async fn failed_task_is_retried_then_fails_the_station() {
 
     let o = h.eng.retry(&run, "a", "a", me()).await.unwrap();
     let j = jobs(&o)[0].clone();
-    assert_eq!(j.attempt, 1);
+    assert_eq!(j.attempt, 3, "the count goes on; a retry does not give the task its retries back");
+    assert_eq!(task(&h, &run, "a", "a").await.manual_retries, 1, "the retry by hand is counted apart");
     assert_eq!(status(&h, &run, "a").await, StationStatus::Working);
     let o = submit(&h, &j, json!({})).await;
     assert!(has(&o, "run.finished"));
@@ -1587,6 +1588,11 @@ async fn a_run_over_its_flows_budget_is_paused_once() {
     assert_eq!(pause.by, Actor::flow("budget"), "the history names the budget as the record does");
     assert_eq!(task(&h, &run, "a", "a").await.status, TaskStatus::Claimed, "what is in hand goes on");
 
+    // Past a budget only a person goes on: a model's resume is refused, the run stays paused.
+    let model = Actor::new("conversation", "s1");
+    let e = h.eng.resume(&run, model).await.unwrap_err();
+    assert!(matches!(e, FlowError::Denied(_)) && e.to_string().contains("ask the user"), "{e}");
+    assert!(h.eng.record(&run).await.unwrap().paused.is_some());
     h.eng.resume(&run, me()).await.unwrap();
     let o = h.eng.account(&run, None, person).await.unwrap();
     assert!(!has(&o, "run.paused"), "paused for it once");

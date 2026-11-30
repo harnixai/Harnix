@@ -876,6 +876,10 @@ impl Engine {
             if !rec.is_paused() {
                 return invalid(format!("run {run} is not paused"));
             }
+            // Past the budget, going on is the person's: a model's resume would pass it for good.
+            if rec.paused.as_ref().is_some_and(|p| p.by == Actor::flow("budget")) {
+                person_only(&by, "resumes a run paused by its budget, in the flow space")?;
+            }
             self.authorize(&Op::Resume, &by, Some(rec))?;
             let mut m = t.m(run);
             m.rec.paused = None;
@@ -1606,7 +1610,8 @@ impl Engine {
             let mut m = t.m(run);
             if let Some(tr) = m.task_mut(station, task) {
                 tr.status = TaskStatus::Ready;
-                tr.attempt = 0;
+                // The count goes on: a retry does not give the task its retries back.
+                tr.manual_retries += 1;
                 tr.lease = None;
             }
             if let Some(s) = m.rec.stations.get_mut(station) {
@@ -2154,6 +2159,7 @@ impl Engine {
     /// cancelled and it is entered again — a new round — under the new flow. What the run wrote in
     /// its directory stays. `value`: `{run, from, to}`.
     pub async fn switch(&self, run: &str, to: &str, reason: &str, inputs: Option<Value>, by: Actor) -> Result<Outcome> {
+        person_only(&by, "switches a run to another flow, in the flow space")?;
         if reason.trim().is_empty() {
             return invalid("switching a run's flow needs a reason");
         }

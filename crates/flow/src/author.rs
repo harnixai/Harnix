@@ -358,7 +358,7 @@ const TOOLS: &[Row] = &[
     },
     Row {
         name: TOOL_RESUME,
-        description: "Resume a paused run. Only when the user asks.",
+        description: "Resume a paused run. Only when the user asks. A run paused by its token budget is the user's to resume, in the flow space: this is refused for it.",
         schema: || run_input(&[], json!({})),
         read_only: false,
         does: Does::Act(Act::Resume),
@@ -379,14 +379,14 @@ const TOOLS: &[Row] = &[
     },
     Row {
         name: TOOL_RETRY,
-        description: "Put a failed task of a run back to work with a fresh retry budget; without `task`, run the station's gates that did not pass again (one that errored, or one fixed by hand). Only when the user asks.",
+        description: "Put a failed task of a run back to work (the count of its attempts goes on: a task that used its retries gets one more attempt); without `task`, run the station's gates that did not pass again (one that errored, or one fixed by hand). Only when the user asks.",
         schema: || run_input(&["station"], json!({"station": {"type": "string"}, "task": {"type": "string"}})),
         read_only: false,
         does: Does::Act(Act::Retry),
     },
     Row {
         name: TOOL_SWITCH,
-        description: "Switch a run to another flow of its bundle (`to`: `xforge/solid`, or `solid`), with a reason — when the flow chosen turns out too short or too long. Only while its first station has not passed; the station starts over under the new flow, and what the run wrote stays. `inputs` changes some of the run's inputs for the new flow. Past the first station, cancel the run and start the other flow instead.",
+        description: "Switch a run to another flow of its bundle (`to`: `xforge/solid`, or `solid`), with a reason — when the flow chosen turns out too short or too long. The user's to do, in the flow space: this is refused here, so ask the user. Only while its first station has not passed; the station starts over under the new flow, and what the run wrote stays. `inputs` changes some of the run's inputs for the new flow. Past the first station, cancel the run and start the other flow instead.",
         schema: || run_input(&["to", "reason"], json!({"to": {"type": "string"}, "reason": {"type": "string"}, "inputs": {"type": "object"}})),
         read_only: false,
         does: Does::Act(Act::Switch),

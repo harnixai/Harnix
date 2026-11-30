@@ -153,9 +153,13 @@ pub struct TaskRec {
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub item: Option<Value>,
     pub status: TaskStatus,
-    /// Claims made in the current series (a manual retry starts a new one).
+    /// Claims made over every series: a retry does not clear it (`manual_retries` counts them).
     #[serde(default)]
     pub attempt: u32,
+    /// How often a person or a conversation retried it after it failed.
+    #[serde(default, skip_serializing_if = "no_retries")]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub manual_retries: u32,
     /// The current claim. Kept after a submit: its token allows a resubmission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease: Option<Lease>,
@@ -261,6 +265,10 @@ pub struct AskRec {
     pub since: u64,
 }
 
+fn no_retries(n: &u32) -> bool {
+    *n == 0
+}
+
 impl TaskRec {
     pub fn new(id: impl Into<String>, item: Option<Value>) -> Self {
         Self {
@@ -268,6 +276,7 @@ impl TaskRec {
             item,
             status: TaskStatus::Ready,
             attempt: 0,
+            manual_retries: 0,
             lease: None,
             output: None,
             error: None,

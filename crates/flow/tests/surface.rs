@@ -715,6 +715,7 @@ const AUTHOR: &[(&str, &str)] = &[
     ("CONVERSATION_KIND", "const:&str"),
     ("NO_CURRENT", "const:&str"),
     ("tool_specs", "fntool_specs()->Vec<ToolSpec>"),
+    ("gate_try_runs_code", "fngate_try_runs_code(input:&Value,packs:&dynPacks)->bool"),
     ("AuthorTools::new", "fnnew(runner:&Arc<Runner>,sandbox:Arc<Sandbox>,host:Arc<dynAuthorHost>)->Self"),
     ("AuthorTools::specs", "fnspecs(&self)->&[ToolSpec]"),
     ("AuthorTools::call", "asyncfncall(&self,session:&SessionId,tool:&str,input:Value,by:&Actor)->ToolReply"),
