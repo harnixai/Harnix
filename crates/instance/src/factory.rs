@@ -123,10 +123,7 @@ impl Factory {
         let program = std::env::current_exe()?;
         // One directory a factory: a factory dropped takes its directory with it, and another in
         // the same process (the tests make many) must not lose its own.
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let socket_dir = std::env::temp_dir().join(format!("harnix-{}-{n}", std::process::id()));
-        create_private_dir(&socket_dir)?;
+        let socket_dir = private_socket_dir(&socket_base())?;
         Ok(Self {
             program,
             socket_dir,
@@ -439,11 +436,33 @@ fn short_name(id: &str) -> String {
     format!("{safe}-{:08x}", h.finish() as u32)
 }
 
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    Ok(())
+/// Where the daemons' sockets go: the user's runtime directory when the system has one, else the
+/// temporary directory (a user's own on macOS).
+fn socket_base() -> PathBuf {
+    match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
+        Some(dir) if dir.is_absolute() && dir.is_dir() => dir,
+        _ => std::env::temp_dir(),
+    }
+}
+
+/// A directory of a name nobody can guess, made by this call alone and private from its first
+/// instant (mode 0700 at creation, never an existing one taken over): another user cannot have
+/// made it first in a shared directory, so it cannot be made to fail or be used by another.
+fn private_socket_dir(base: &Path) -> std::io::Result<PathBuf> {
+    use std::hash::{BuildHasher, Hasher};
+    use std::os::unix::fs::DirBuilderExt;
+    let mut last = None;
+    for _ in 0..16 {
+        // `RandomState` is seeded from the system's randomness, and every one differently.
+        let name = format!("hx-{:012x}", std::collections::hash_map::RandomState::new().build_hasher().finish() & 0xffff_ffff_ffff);
+        let dir = base.join(name);
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no private directory made")))
 }
 
 impl Drop for Factory {
@@ -511,6 +530,21 @@ mod tests {
         factory.socket_dir = socket_dir.to_path_buf();
         factory.providers.push(Arc::new(Packages));
         factory
+    }
+
+    /// The sockets' directory is private from the start, named by chance, and one a factory made
+    /// by itself: another that already exists is not taken.
+    #[test]
+    fn the_socket_directory_is_private_and_not_guessable() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let a = private_socket_dir(base.path()).unwrap();
+        let b = private_socket_dir(base.path()).unwrap();
+        assert_ne!(a, b);
+        for dir in [&a, &b] {
+            assert_eq!(std::fs::metadata(dir).unwrap().permissions().mode() & 0o777, 0o700);
+            assert!(!dir.to_string_lossy().contains(&std::process::id().to_string()), "not a name from the pid");
+        }
     }
 
     async fn ready(built: &Built) {
