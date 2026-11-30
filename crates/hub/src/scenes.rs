@@ -8,7 +8,8 @@
 //!
 //! A client lists, describes and activates a layer as it would one of the engine's scenes: a
 //! layer is described as its base is, with what it says over it, and activating one activates its
-//! base.
+//! base. Any other engine call that names a layer (an MCP tool called in the scene a layer's
+//! sessions run in, a scene's settings) reaches the engine naming its base.
 
 use harnix_contract::RpcError;
 use harnix_engine_link::ops::codes;
@@ -33,7 +34,7 @@ pub(crate) fn layer_for(layers: &SceneLayers, params: &Value) -> Result<Option<E
     Ok(Some(layer.clone()))
 }
 
-/// A call about one scene, as the engine is to read it: a layer named by its base.
+/// A call that names a scene, as the engine is to read it: a layer named by its base.
 pub(crate) fn about_one(layers: &SceneLayers, mut params: Value) -> (Value, Option<ExpandedScene>) {
     let layer = params.get("scene").and_then(Value::as_str).and_then(|id| layers.get(id)).cloned();
     if let Some(layer) = &layer {

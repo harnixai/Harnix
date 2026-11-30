@@ -402,6 +402,20 @@ async fn a_layer_is_listed_described_and_activated_as_its_base() {
     assert_eq!(described["capabilities"]["requires_project"], true);
 }
 
+/// The engine knows no layer: a call that names one for anything else (an MCP tool called for the
+/// host, in the scene a layer's sessions run in) reaches the engine naming its base.
+#[tokio::test]
+async fn any_engine_call_that_names_a_layer_names_its_base() {
+    let rig = Rig::new().await;
+    let call = json!({"server": "approvals", "tool": "approval_get", "arguments": {}, "scene": "probe"});
+    rig.call("engine.mcp.callTool", call).await.unwrap();
+    let sent = rig.link.passed.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(sent, ("engine.mcp.callTool".into(), json!({"server": "approvals", "tool": "approval_get", "arguments": {}, "scene": "harnix"})));
+    // One of the engine's own scenes goes as it is.
+    rig.call("engine.config.get", json!({"scene": "mini"})).await.unwrap();
+    assert_eq!(rig.link.passed.lock().unwrap().last().unwrap().1, json!({"scene": "mini"}));
+}
+
 #[tokio::test]
 async fn an_imported_bundle_lands_in_the_claimed_space() {
     let rig = Rig::new().await;

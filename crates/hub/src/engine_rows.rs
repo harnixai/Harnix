@@ -158,11 +158,9 @@ impl Hub {
         // A caller that claimed a space is told of that space's sessions only: the engine lists
         // every one, whoever's it is.
         let held = (through.after == After::Sessions).then(|| self.held_space(&params)).flatten();
+        // The engine knows no layer: whatever the call is, a scene it names is the base's.
         let layers = linked.link.scene_layers();
-        let (params, layer) = match through.after {
-            After::OneScene => crate::scenes::about_one(&layers, params),
-            _ => (params, None),
-        };
+        let (params, layer) = crate::scenes::about_one(&layers, params);
         let one = match &session {
             Some(sid) if through.context_request => Some(self.context_request(&(instance.clone(), sid.clone())).await),
             _ => None,

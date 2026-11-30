@@ -29,6 +29,7 @@ pub const TABLE: &[PassthroughRow] = &[
     PassthroughRow::new("engine.plugin.install", RowAccess::Capability(caps::ENGINE_PLUGINS, RowScope::Open)).settings(),
     PassthroughRow::new("engine.project.status", RowAccess::Capability(caps::ENGINE_CONTROL, RowScope::Open)).settings(),
     PassthroughRow::new("engine.project.trust", RowAccess::Capability(caps::ENGINE_CONTROL, RowScope::Open)).settings(),
+    PassthroughRow::new("engine.mcp.callTool", RowAccess::Capability(caps::ENGINE_MCP_CALL, RowScope::Open)).audited(),
     PassthroughRow::new("engine.schedule.list", RowAccess::Capability(caps::ENGINE_INSPECT, RowScope::Open)),
     PassthroughRow::new("engine.schedule.delete", RowAccess::Capability(caps::ENGINE_CONTROL, RowScope::Open)),
     PassthroughRow::new(
