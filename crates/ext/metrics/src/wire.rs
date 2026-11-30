@@ -57,10 +57,25 @@ pub struct Figures {
     pub usage: Tokens,
     pub total_tokens: u64,
     pub model_ms: u64,
+    /// What the tokens cost by currency, at the prices a person gave; absent when no model of
+    /// them has a price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub cost: Option<Cost>,
     /// Absent when the figures are split by model or provider.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub breakdown: Option<Parts>,
+}
+
+/// What tokens cost: by currency, and how many tokens no price covered (so the amount is a
+/// floor when it is not 0).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "LedgerCost"))]
+pub struct Cost {
+    pub amounts: BTreeMap<String, f64>,
+    pub unpriced_tokens: u64,
 }
 
 /// One part of a turn's usage, and the others the ledger adds.
@@ -85,6 +100,10 @@ pub struct Group {
     pub key: BTreeMap<String, Option<String>>,
     #[serde(flatten)]
     pub figures: Figures,
+    /// Of a table by session: the turn with the most tokens in the session, where its rows lead to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub peak_turn: Option<String>,
 }
 
 /// `metrics.tools`'s answer.
@@ -129,6 +148,8 @@ pub struct Status {
     pub bytes: u64,
     pub dir: String,
     pub dropped: u64,
+    /// What the models cost, as it is in force.
+    pub prices: BTreeMap<String, crate::price::Price>,
 }
 
 /// `set`: whether each choice is a person's.
@@ -138,6 +159,7 @@ pub struct Status {
 pub struct Choice {
     pub enabled: bool,
     pub retention_days: bool,
+    pub prices: bool,
 }
 
 /// The profile's values.

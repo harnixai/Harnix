@@ -16,13 +16,16 @@
 //! - `metrics.tools {days, tz_offset_min, filter?}` — each tool's calls, failures and times.
 //! - `metrics.status` — whether it records, how long it keeps, since when it has a record, its
 //!   files, and the records the feed lost since the process started.
-//! - `metrics.configure {enabled?, retention_days?}`, `metrics.clear {before?}`.
+//! - `metrics.configure {enabled?, retention_days?, prices?}`, `metrics.clear {before?}`. `prices`
+//!   (`price.rs`) is what the models cost per million tokens; the figures then carry `cost`, worked
+//!   out as they are read, and none is built in.
 //!
 //! Each is a device's, for no session in particular. Deleting a session does not delete what the
 //! ledger has of it; clearing does.
 
 pub mod day;
 pub mod ledger;
+pub mod price;
 pub mod query;
 pub mod wire;
 
@@ -35,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ledger::{Ledger, Places, Row};
+use crate::price::Prices;
 use crate::query::{ToolsParams, UsageParams};
 
 /// The extension's id: its methods are `metrics.*`.
@@ -51,11 +55,14 @@ pub struct Config {
     pub enabled: bool,
     /// How many days of the ledger are kept, today among them.
     pub retention_days: u32,
+    /// What the models cost, per million tokens, by `<model>` or `<provider>/<model>`; a person's
+    /// choice in the settings is kept over it. None are built in.
+    pub prices: Prices,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: true, retention_days: 90 }
+        Self { enabled: true, retention_days: 90, prices: Prices::default() }
     }
 }
 
@@ -67,6 +74,8 @@ struct Choices {
     enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retention_days: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prices: Option<Prices>,
 }
 
 /// `metrics.configure`: `null` gives a choice up, back to the profile's.
@@ -77,6 +86,8 @@ struct ConfigureParams {
     enabled: Option<Option<bool>>,
     #[serde(default, deserialize_with = "maybe")]
     retention_days: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "maybe")]
+    prices: Option<Option<Prices>>,
 }
 
 /// A field given as `null` (`Some(None)`) apart from one not given (`None`).
@@ -114,6 +125,11 @@ impl State {
         self.choices().retention_days.unwrap_or(self.profile.retention_days).clamp(1, MAX_RETENTION_DAYS)
     }
 
+    /// What the models cost: a person's, else the profile's.
+    fn prices(&self) -> Prices {
+        self.choices().prices.unwrap_or_else(|| self.profile.prices.clone())
+    }
+
     fn expire(&self) {
         let removed = self.ledger.expire(day::day_of(now_ms(), 0), self.retention_days());
         if removed > 0 {
@@ -127,7 +143,12 @@ impl State {
         let status = wire::Status {
             enabled: self.enabled(),
             retention_days: self.retention_days(),
-            set: wire::Choice { enabled: choices.enabled.is_some(), retention_days: choices.retention_days.is_some() },
+            set: wire::Choice {
+                enabled: choices.enabled.is_some(),
+                retention_days: choices.retention_days.is_some(),
+                prices: choices.prices.is_some(),
+            },
+            prices: self.prices().0,
             defaults: wire::Defaults { enabled: self.profile.enabled, retention_days: self.profile.retention_days },
             recorded_since_ms: self.ledger.since(),
             files: files as u64,
@@ -207,7 +228,7 @@ impl Extension for Metrics {
                 p.checked().map_err(RpcError::invalid_params)?;
                 let (since, dates) = day::window(days, offset, now_ms());
                 let rows = read_window(&state, since).await?;
-                let mut answer = query::usage(&rows, &p, since, &dates);
+                let mut answer = query::usage_priced(&rows, &p, &state.prices(), since, &dates);
                 answer["enabled"] = json!(state.enabled());
                 answer["recorded_since_ms"] = json!(state.ledger.since());
                 Ok(answer)
@@ -230,13 +251,16 @@ impl Extension for Metrics {
         r.method("configure")
             .access(device())
             .consequential()
-            .describe("turn recording on or off, or keep another number of days (1 to 3650): {enabled?, retention_days?}; null goes back to the profile's")
+            .describe("turn recording on or off, keep another number of days (1 to 3650), or give what the models cost per million tokens ({\"<model>\" or \"<provider>/<model>\": {input, output, cache_read, cache_write, currency?}}): {enabled?, retention_days?, prices?}; null goes back to the profile's")
             .handler(|call, p: ConfigureParams| async move {
                 let state = call.state::<State>()?;
                 if let Some(Some(days)) = p.retention_days {
                     if !(1..=MAX_RETENTION_DAYS).contains(&days) {
                         return Err(RpcError::invalid_params(format!("`retention_days` is 1 to {MAX_RETENTION_DAYS}")));
                     }
+                }
+                if let Some(Some(prices)) = &p.prices {
+                    prices.checked().map_err(RpcError::invalid_params)?;
                 }
                 let choices = {
                     let mut choices = state.choices.lock().unwrap_or_else(|e| e.into_inner());
@@ -245,6 +269,9 @@ impl Extension for Metrics {
                     }
                     if let Some(days) = p.retention_days {
                         choices.retention_days = days;
+                    }
+                    if let Some(prices) = p.prices {
+                        choices.prices = prices;
                     }
                     choices.clone()
                 };
@@ -336,6 +363,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prices_are_the_persons_over_the_profiles_and_none_are_built_in() {
+        assert!(State::for_test(Config::default()).prices().0.is_empty());
+        let config: Config = serde_json::from_value(json!({"prices": {"m": {"input": 3.0, "output": 15.0}}})).unwrap();
+        let state = State::for_test(config);
+        assert_eq!(state.prices().0["m"].output, 15.0);
+        let own: Prices = serde_json::from_value(json!({"m": {"input": 1.0, "currency": "CNY"}})).unwrap();
+        state.choices.lock().unwrap().prices = Some(own);
+        assert_eq!(state.prices().0["m"].currency(), "CNY");
+        assert_eq!(state.status()["set"]["prices"], json!(true));
+        assert_eq!(state.status()["prices"]["m"]["input"], json!(1.0));
+        let p: ConfigureParams = serde_json::from_value(json!({"prices": null})).unwrap();
+        assert!(matches!(p.prices, Some(None)));
+        assert!(serde_json::from_value::<ConfigureParams>(json!({"prices": {"m": {"cost": 1}}})).is_err());
+    }
+
+    impl State {
+        fn for_test(profile: Config) -> State {
+            let dir = tempfile::tempdir().unwrap().keep();
+            State {
+                ledger: Arc::new(Ledger::new(&dir)),
+                profile,
+                choices: Mutex::new(Choices::default()),
+                choices_path: dir.join("settings.json"),
+                dropped: AtomicU64::new(0),
+            }
+        }
+    }
+
+    #[test]
     fn it_is_on_and_keeps_ninety_days_unless_told() {
         let config: Config = serde_json::from_value(json!({})).unwrap();
         assert!(config.enabled);
@@ -356,7 +412,7 @@ mod tests {
         let state = State {
             ledger: Arc::new(Ledger::new(dir.path())),
             profile: Config::default(),
-            choices: Mutex::new(Choices { enabled: Some(false), retention_days: Some(0) }),
+            choices: Mutex::new(Choices { enabled: Some(false), retention_days: Some(0), prices: None }),
             choices_path: dir.path().join("settings.json"),
             dropped: AtomicU64::new(0),
         };
@@ -377,10 +433,10 @@ mod tests {
             choices_path: dir.path().join("sub").join("settings.json"),
             dropped: AtomicU64::new(0),
         };
-        state.save_choices(&Choices { enabled: Some(false), retention_days: None }).unwrap();
-        state.save_choices(&Choices { enabled: None, retention_days: Some(7) }).unwrap();
+        state.save_choices(&Choices { enabled: Some(false), retention_days: None, prices: None }).unwrap();
+        state.save_choices(&Choices { enabled: None, retention_days: Some(7), prices: None }).unwrap();
         let back: Choices = serde_json::from_slice(&std::fs::read(&state.choices_path).unwrap()).unwrap();
-        assert_eq!(back, Choices { enabled: None, retention_days: Some(7) });
+        assert_eq!(back, Choices { enabled: None, retention_days: Some(7), prices: None });
         assert!(!state.choices_path.with_extension("json.tmp").exists(), "no temporary file is left");
     }
 }

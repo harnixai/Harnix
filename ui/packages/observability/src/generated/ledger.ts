@@ -56,9 +56,20 @@ export type LedgerGroupSet = { by: Array<LedgerDim>, groups: Array<LedgerGroup>,
  */
 export type LedgerFigures = { turns: number, sessions: number, tasks: number, api_calls: number, tool_calls: number, errors: number, partial: number, usage: UsageTokens, total_tokens: number, model_ms: number, 
 /**
+ * What the tokens cost by currency, at the prices a person gave; absent when no model of
+ * them has a price.
+ */
+cost?: LedgerCost, 
+/**
  * Absent when the figures are split by model or provider.
  */
 breakdown?: LedgerParts, };
+
+/**
+ * What tokens cost: by currency, and how many tokens no price covered (so the amount is a
+ * floor when it is not 0).
+ */
+export type LedgerCost = { amounts: { [key in string]: number }, unpriced_tokens: number, };
 
 /**
  * One part of a turn's usage, and the others the ledger adds.
@@ -76,7 +87,16 @@ tasks: UsageTokens, };
 /**
  * A group: the values it is for, by dimension (`null` for none), and its figures.
  */
-export type LedgerGroup = { key: { [key in string]: string | null }, turns: number, sessions: number, tasks: number, api_calls: number, tool_calls: number, errors: number, partial: number, usage: UsageTokens, total_tokens: number, model_ms: number, 
+export type LedgerGroup = { key: { [key in string]: string | null }, 
+/**
+ * Of a table by session: the turn with the most tokens in the session, where its rows lead to.
+ */
+peak_turn?: string, turns: number, sessions: number, tasks: number, api_calls: number, tool_calls: number, errors: number, partial: number, usage: UsageTokens, total_tokens: number, model_ms: number, 
+/**
+ * What the tokens cost by currency, at the prices a person gave; absent when no model of
+ * them has a price.
+ */
+cost?: LedgerCost, 
 /**
  * Absent when the figures are split by model or provider.
  */
@@ -103,14 +123,27 @@ export type LedgerStatus = { enabled: boolean, retention_days: number,
 /**
  * Which choices a person made, over the profile's.
  */
-set: LedgerStatusSet, defaults: LedgerStatusDefaults, recorded_since_ms: number | null, files: number, bytes: number, dir: string, dropped: number, };
+set: LedgerStatusSet, defaults: LedgerStatusDefaults, recorded_since_ms: number | null, files: number, bytes: number, dir: string, dropped: number, 
+/**
+ * What the models cost, as it is in force.
+ */
+prices: { [key in string]: LedgerPrice }, };
 
 /**
  * `set`: whether each choice is a person's.
  */
-export type LedgerStatusSet = { enabled: boolean, retention_days: boolean, };
+export type LedgerStatusSet = { enabled: boolean, retention_days: boolean, prices: boolean, };
 
 /**
  * The profile's values.
  */
 export type LedgerStatusDefaults = { enabled: boolean, retention_days: number, };
+
+/**
+ * A model's price per million tokens, in `currency`.
+ */
+export type LedgerPrice = { input: number, output: number, cache_read: number, cache_write: number, 
+/**
+ * `USD` when absent.
+ */
+currency?: string, };

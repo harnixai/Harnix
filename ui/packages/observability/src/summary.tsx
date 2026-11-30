@@ -27,7 +27,7 @@ import {
 } from "@harnix/core";
 import { Bars, Contributed, FigureTable, compact, millis, useContributions, useT, Button, type FigureColumn, type HostApi } from "@harnix/react";
 
-import { hasLedger, readLedger, slowTools, type LedgerExtras, type LedgerTool } from "./ledger.tsx";
+import { costText, costValue, hasLedger, openAtTurn, readLedger, slowTools, type CostDim, type LedgerExtras, type LedgerTool, type SessionSpend } from "./ledger.tsx";
 import { Failure, type Observed } from "./shared.tsx";
 
 /** The point this package defines: a section of the 用量 tab. */
@@ -192,7 +192,7 @@ export function UsageSummaryTab({ observed }: { observed: Observed }) {
         </div>
       ) : null}
       {error ? <Failure error={error} testId="usage-summary-failed" /> : null}
-      {summary ? <Figures summary={summary} /> : null}
+      {summary ? <Figures summary={summary} host={host} /> : null}
       {context
         ? sections.map((section) => (
             <Contributed key={`${section.owner}/${section.id}`} registry={observed.registry} point={USAGE_SECTION} contribution={section}>
@@ -245,7 +245,23 @@ function figureColumns<R extends UsageRow>(tr: ReturnType<typeof useT>, sessions
   ];
 }
 
-function Figures({ summary }: { summary: Summary }) {
+/** A column of what each row cost, where the ledger has prices: looked up by the row's key. */
+function costColumn(tr: ReturnType<typeof useT>, extras: LedgerExtras | undefined, dim: CostDim): FigureColumn<UsageRow>[] {
+  if (!extras?.cost) return [];
+  const of = (r: UsageRow) => extras.costs[dim].get(r.key);
+  return [
+    {
+      id: "cost",
+      label: tr("usageAll.col.cost"),
+      numeric: true,
+      value: (r) => costValue(of(r)),
+      render: (r) => costText(of(r)),
+      title: (r) => (of(r)?.unpriced_tokens ? tr("usageAll.cost.partial", { tokens: compact(of(r)!.unpriced_tokens) }) : undefined),
+    },
+  ];
+}
+
+function Figures({ summary, host }: { summary: Summary; host: HostApi }) {
   const tr = useT();
   const { totals, byProject, byDay, byModel } = summary.breakdown;
   const extras = summary.extras;
@@ -258,6 +274,7 @@ function Figures({ summary }: { summary: Summary }) {
     ["cacheRead", tr("usageAll.col.cacheRead"), compact(totals.cacheRead)],
     ["cacheWrite", tr("usageAll.col.cacheWrite"), compact(totals.cacheWrite)],
     ["model", tr("usageAll.col.modelMs"), millis(totals.modelMs)],
+    ...(extras?.cost ? [["cost", tr("usageAll.col.cost"), costText(extras.cost)] as [string, string, string]] : []),
   ];
   const rest = figureColumns<UsageRow>(tr);
   const named = (label: string, name: (r: UsageRow) => string, title?: (r: UsageRow) => string | undefined): FigureColumn<UsageRow> => ({
@@ -283,6 +300,16 @@ function Figures({ summary }: { summary: Summary }) {
         </div>
       ) : null}
       {summary.stale ? <div className="note">{tr("usageAll.stale", { count: summary.stale })}</div> : null}
+      {extras?.cost?.unpriced_tokens ? (
+        <div className="note" data-testid="usage-summary-unpriced">
+          {tr("usageAll.cost.partial", { tokens: compact(extras.cost.unpriced_tokens) })}
+        </div>
+      ) : null}
+      {extras && extras.enabled && !extras.cost ? (
+        <div className="note" data-testid="usage-summary-noprices">
+          {tr("usageAll.noPrices")}
+        </div>
+      ) : null}
       {extras ? <LedgerNotes extras={extras} /> : null}
       <div className="label">{tr("usageAll.perDay")}</div>
       <Bars
@@ -302,7 +329,7 @@ function Figures({ summary }: { summary: Summary }) {
             rows={byProject}
             rowKey={(r) => r.key}
             dataKey={(r) => r.key}
-            columns={[named(tr("usageAll.col.project"), (r) => (r.key ? basename(r.key) : tr("usageAll.noProject")), (r) => r.key || undefined), ...rest]}
+            columns={[named(tr("usageAll.col.project"), (r) => (r.key ? basename(r.key) : tr("usageAll.noProject")), (r) => r.key || undefined), ...rest, ...costColumn(tr, extras, "project")]}
             sort={{ column: "total", descending: true }}
           />
           <div className="label">{tr("usageAll.byModel")}</div>
@@ -311,7 +338,7 @@ function Figures({ summary }: { summary: Summary }) {
             rows={byModel}
             rowKey={(r) => r.key}
             dataKey={(r) => r.key}
-            columns={[named(tr("usageAll.col.model"), (r) => r.key || tr("usageAll.noModel")), ...rest]}
+            columns={[named(tr("usageAll.col.model"), (r) => r.key || tr("usageAll.noModel")), ...rest, ...costColumn(tr, extras, "model")]}
             sort={{ column: "total", descending: true }}
           />
           {extras ? (
@@ -322,7 +349,7 @@ function Figures({ summary }: { summary: Summary }) {
                 rows={extras.byProvider}
                 rowKey={(r) => r.key}
                 dataKey={(r) => r.key}
-                columns={[named(tr("usageAll.col.provider"), (r) => r.key || tr("usageAll.noModel")), ...rest]}
+                columns={[named(tr("usageAll.col.provider"), (r) => r.key || tr("usageAll.noModel")), ...rest, ...costColumn(tr, extras, "provider")]}
                 sort={{ column: "total", descending: true }}
               />
               <div className="label">{tr("usageAll.byScene")}</div>
@@ -331,7 +358,7 @@ function Figures({ summary }: { summary: Summary }) {
                 rows={extras.byScene}
                 rowKey={(r) => r.key}
                 dataKey={(r) => r.key}
-                columns={[named(tr("usageAll.col.scene"), (r) => r.key || tr("usageAll.noScene")), ...rest]}
+                columns={[named(tr("usageAll.col.scene"), (r) => r.key || tr("usageAll.noScene")), ...rest, ...costColumn(tr, extras, "scene")]}
                 sort={{ column: "total", descending: true }}
               />
             </>
@@ -342,12 +369,43 @@ function Figures({ summary }: { summary: Summary }) {
             rows={byDay.filter((r) => r.calls + r.auxiliary > 0)}
             rowKey={(r) => r.key}
             dataKey={(r) => r.key}
-            columns={[named(tr("usageAll.col.day"), (r) => r.key), ...rest]}
+            columns={[named(tr("usageAll.col.day"), (r) => r.key), ...rest, ...costColumn(tr, extras, "day")]}
             sort={{ column: "key", descending: true }}
           />
+          {extras && extras.topSessions.length ? <TopSessions sessions={extras.topSessions} host={host} /> : null}
           {extras && extras.tools.length ? <SlowTools tools={extras.tools} /> : null}
         </>
       )}
+    </>
+  );
+}
+
+/** The sessions that used the most; a row opens the session's trajectory at its heaviest turn. */
+function TopSessions({ sessions, host }: { sessions: readonly SessionSpend[]; host: HostApi }) {
+  const tr = useT();
+  const columns: FigureColumn<SessionSpend>[] = [
+    {
+      id: "session",
+      label: tr("usageAll.col.session"),
+      value: (r) => r.key,
+      render: (r) => (
+        <button type="button" className="obs-open-session" data-testid="usage-open-session" title={tr("usageAll.openSession")} onClick={() => void openAtTurn(host, { instance: r.instance, sessionId: r.sessionId }, r.peakTurn).catch(() => undefined)}>
+          {r.project ? `${basename(r.project)} · ` : ""}
+          {r.sessionId.slice(0, 8)}
+        </button>
+      ),
+      title: (r) => r.key,
+    },
+    { id: "calls", label: tr("usageAll.col.calls"), numeric: true, value: (r) => r.calls, render: (r) => String(r.calls) },
+    { id: "total", label: tr("usageAll.col.total"), numeric: true, value: (r) => r.total, render: (r) => compact(r.total) },
+    ...(sessions.some((r) => r.cost)
+      ? [{ id: "cost", label: tr("usageAll.col.cost"), numeric: true, value: (r: SessionSpend) => costValue(r.cost), render: (r: SessionSpend) => costText(r.cost) }]
+      : []),
+  ];
+  return (
+    <>
+      <div className="label">{tr("usageAll.bySession")}</div>
+      <FigureTable testId="usage-by-session" rows={sessions} rowKey={(r) => r.key} dataKey={(r) => r.key} columns={columns} sort={{ column: "total", descending: true }} />
     </>
   );
 }

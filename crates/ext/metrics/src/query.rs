@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::day;
 use crate::ledger::{Parts, Place, Row, TurnRow};
+use crate::price::{Prices, Spend};
 use harnix_ext::Tokens;
 use crate::wire;
 
@@ -200,6 +201,8 @@ struct Atom<'a> {
     parts: Option<Parts>,
     /// Used by a task no turn started.
     task: bool,
+    /// What its tokens cost, by what priced them.
+    spend: Spend,
 }
 
 /// What a set of atoms came to.
@@ -221,6 +224,9 @@ struct Figures {
     unsplit: Tokens,
     of_tasks: Tokens,
     split: bool,
+    spend: Spend,
+    /// The turn with the most tokens in it: its total and id.
+    peak: Option<(u64, String)>,
 }
 
 impl Figures {
@@ -236,6 +242,13 @@ impl Figures {
         self.model_ms += atom.model_ms;
         self.errors += atom.errors;
         self.partial += atom.partial;
+        self.spend.add(&atom.spend);
+        if let Some(turn) = atom.turn {
+            let size = atom.tokens.total();
+            if self.peak.as_ref().is_none_or(|(most, _)| size > *most) {
+                self.peak = Some((size, turn.to_string()));
+            }
+        }
         if atom.task {
             self.tasks += 1;
             self.of_tasks.add(&atom.tokens);
@@ -260,6 +273,8 @@ impl Figures {
             usage: self.tokens,
             total_tokens: self.tokens.total(),
             model_ms: self.model_ms,
+            cost: (!self.spend.amounts.is_empty())
+                .then(|| wire::Cost { amounts: self.spend.amounts.clone(), unpriced_tokens: self.spend.unpriced }),
             breakdown: (!self.split).then_some(wire::Parts {
                 own: self.own,
                 side: self.side,
@@ -283,14 +298,14 @@ fn step_index(rows: &[Row]) -> HashMap<(&str, &str, &str), Vec<&crate::ledger::S
 
 /// The atoms of the rows: a turn whole, or — `split` — its steps and what it used past them; each
 /// task no turn started.
-fn atoms<'a>(rows: &'a [Row], offset: i32, split: bool) -> Vec<Atom<'a>> {
+fn atoms<'a>(rows: &'a [Row], offset: i32, split: bool, prices: &Prices) -> Vec<Atom<'a>> {
     let steps = step_index(rows);
     let mut atoms = Vec::new();
     for row in rows {
         match row {
             Row::Turn(turn) => {
                 let own = steps.get(&(turn.at.instance.as_str(), turn.at.session_id.as_str(), turn.turn_id.as_str()));
-                turn_atoms(turn, own.map(Vec::as_slice).unwrap_or(&[]), offset, split, &mut atoms);
+                turn_atoms(turn, own.map(Vec::as_slice).unwrap_or(&[]), offset, split, prices, &mut atoms);
             }
             Row::Task(task) if !task.in_turn => atoms.push(Atom {
                 at: &task.at,
@@ -306,6 +321,7 @@ fn atoms<'a>(rows: &'a [Row], offset: i32, split: bool) -> Vec<Atom<'a>> {
                 partial: 0,
                 parts: None,
                 task: true,
+                spend: Spend::of(prices, task.provider.as_deref(), task.model.as_deref(), &task.usage),
             }),
             _ => {}
         }
@@ -313,7 +329,7 @@ fn atoms<'a>(rows: &'a [Row], offset: i32, split: bool) -> Vec<Atom<'a>> {
     atoms
 }
 
-fn turn_atoms<'a>(turn: &'a TurnRow, steps: &[&'a crate::ledger::StepRow], offset: i32, split: bool, atoms: &mut Vec<Atom<'a>>) {
+fn turn_atoms<'a>(turn: &'a TurnRow, steps: &[&'a crate::ledger::StepRow], offset: i32, split: bool, prices: &Prices, atoms: &mut Vec<Atom<'a>>) {
     let day = day::day_of(turn.ts, offset);
     let base = |tokens: Tokens| Atom {
         at: &turn.at,
@@ -329,12 +345,23 @@ fn turn_atoms<'a>(turn: &'a TurnRow, steps: &[&'a crate::ledger::StepRow], offse
         partial: 0,
         parts: None,
         task: false,
+        spend: Spend::default(),
     };
+    let step_spend = |step: &crate::ledger::StepRow| Spend::of(prices, step.provider.as_deref(), step.model.as_deref(), &step.usage);
     let model_ms: u64 = steps.iter().filter_map(|s| s.ms).sum();
     let api_calls = turn.api_calls.unwrap_or(steps.len() as u64);
     let (errors, partial) = (u64::from(turn.error.is_some()), u64::from(turn.partial));
     if !split {
+        // What the steps cost, and the rest of the turn's usage (side calls, sub-agents) unpriced.
+        let mut spend = Spend::default();
+        let mut heard = Tokens::default();
+        for step in steps {
+            spend.add(&step_spend(step));
+            heard.add(&step.usage);
+        }
+        spend.unpriced += turn.usage.less(&heard).total();
         atoms.push(Atom {
+            spend,
             api_calls,
             tool_calls: turn.tool_calls.unwrap_or(0),
             model_ms,
@@ -352,6 +379,7 @@ fn turn_atoms<'a>(turn: &'a TurnRow, steps: &[&'a crate::ledger::StepRow], offse
         atoms.push(Atom {
             provider: step.provider.as_deref(),
             model: step.model.as_deref(),
+            spend: step_spend(step),
             api_calls: 1,
             model_ms: step.ms.unwrap_or(0),
             ..base(step.usage)
@@ -360,7 +388,8 @@ fn turn_atoms<'a>(turn: &'a TurnRow, steps: &[&'a crate::ledger::StepRow], offse
     let rest = turn.usage.less(&heard);
     let rest_calls = api_calls.saturating_sub(steps.len() as u64);
     if !rest.is_zero() || rest_calls > 0 || atoms.len() == first {
-        atoms.push(Atom { api_calls: rest_calls, ..base(rest) });
+        let spend = Spend { unpriced: rest.total(), ..Spend::default() };
+        atoms.push(Atom { api_calls: rest_calls, spend, ..base(rest) });
     }
     // The turn's own counts go with its last share.
     let last = atoms.last_mut().expect("a turn has a share");
@@ -404,12 +433,24 @@ fn grouped(atoms: &[Atom<'_>], by: &[Dim], split: bool, pass: &dyn Fn(&Atom<'_>)
             key.values().map(|v| v.as_ref().map_or("null".to_string(), |v| Value::from(v.as_str()).to_string())).collect();
         groups.entry(sort).or_insert_with(|| (key, Figures { split, ..Figures::default() })).1.add(atom);
     }
-    groups.into_values().map(|(key, figures)| wire::Group { key, figures: figures.wire() }).collect()
+    let by_session = by.contains(&Dim::Session);
+    groups
+        .into_values()
+        .map(|(key, figures)| {
+            let peak_turn = if by_session { figures.peak.as_ref().map(|(_, turn)| turn.clone()) } else { None };
+            wire::Group { key, figures: figures.wire(), peak_turn }
+        })
+        .collect()
 }
 
 /// `metrics.usage` over `rows`, the ledger's rows from the window's start on. Every table asked
 /// for (`by` and each of `by_sets`) comes from the same atoms.
 pub fn usage(rows: &[Row], params: &UsageParams, since_ms: u64, days: &[String]) -> Value {
+    usage_priced(rows, params, &Prices::default(), since_ms, days)
+}
+
+/// [`usage`] with what the models cost: each figure then says what its tokens came to.
+pub fn usage_priced(rows: &[Row], params: &UsageParams, prices: &Prices, since_ms: u64, days: &[String]) -> Value {
     let offset = params.tz_offset_min;
     let mut by: Vec<Dim> = params.by.clone();
     by.dedup();
@@ -417,7 +458,7 @@ pub fn usage(rows: &[Row], params: &UsageParams, since_ms: u64, days: &[String])
 
     let totals_split = params.filter.splits();
     let mut totals = Figures { split: totals_split, ..Figures::default() };
-    let whole = atoms(rows, offset, totals_split);
+    let whole = atoms(rows, offset, totals_split, prices);
     for atom in whole.iter().filter(|a| in_window(a)) {
         totals.add(atom);
     }
@@ -427,7 +468,7 @@ pub fn usage(rows: &[Row], params: &UsageParams, since_ms: u64, days: &[String])
     by_split.insert(totals_split, whole);
     let mut table = |by: &[Dim]| -> Vec<wire::Group> {
         let split = totals_split || by.iter().any(|d| d.splits());
-        let atoms = by_split.entry(split).or_insert_with(|| atoms(rows, offset, split));
+        let atoms = by_split.entry(split).or_insert_with(|| atoms(rows, offset, split, prices));
         grouped(atoms, by, split, &in_window)
     };
     let groups = table(&by);
@@ -771,6 +812,48 @@ mod tests {
         let mut tool: Vec<&str> = answer["tools"][0].as_object().unwrap().keys().map(String::as_str).collect();
         tool.sort_unstable();
         assert_eq!(tool, ["calls", "error_rate", "errors", "max_ms", "name", "p50_ms", "p95_ms", "total_ms", "unanswered"]);
+    }
+
+    fn priced() -> Prices {
+        serde_json::from_value(json!({
+            "m1": {"input": 10.0},
+            "deepseek/m2": {"input": 20.0, "currency": "CNY"}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_model_with_a_price_has_a_cost_and_one_without_has_none() {
+        let rows = ledger();
+        let plain = usage(&rows, &params(&[Dim::Model], Filter::default()), 0, &[]);
+        assert!(plain["totals"].get("cost").is_none(), "no prices, no cost");
+        let answer = usage_priced(&rows, &params(&[Dim::Model], Filter::default()), &priced(), 0, &[]);
+        let cost = &answer["totals"]["cost"];
+        assert!((cost["amounts"]["USD"].as_f64().unwrap() - 0.0009).abs() < 1e-12, "{cost}");
+        assert!((cost["amounts"]["CNY"].as_f64().unwrap() - 0.0006).abs() < 1e-12, "{cost}");
+        // Turn a's 40 tokens past its steps, and the host task's 7 on m3: no price covers them.
+        assert_eq!(cost["unpriced_tokens"], json!(47));
+        let m1 = group(&answer, json!({"model": "m1"}));
+        assert!((m1["cost"]["amounts"]["USD"].as_f64().unwrap() - 0.0009).abs() < 1e-12);
+        assert!(group(&answer, json!({"model": "m3"})).get("cost").is_none(), "unpriced shows no figure");
+    }
+
+    #[test]
+    fn the_cost_is_the_same_whatever_the_table_is_by() {
+        let rows = ledger();
+        let by_day = usage_priced(&rows, &params(&[Dim::Day], Filter::default()), &priced(), 0, &[]);
+        let sum = |key: &str| -> f64 { by_day["groups"].as_array().unwrap().iter().filter_map(|g| g["cost"]["amounts"][key].as_f64()).sum() };
+        assert!((sum("USD") - 0.0009).abs() < 1e-12 && (sum("CNY") - 0.0006).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_table_by_session_says_which_turn_was_the_heaviest() {
+        let rows = ledger();
+        let answer = usage(&rows, &params(&[Dim::Session], Filter::default()), 0, &[]);
+        assert_eq!(group(&answer, json!({"session": "main/s1"}))["peak_turn"], json!("t1"));
+        assert_eq!(group(&answer, json!({"session": "main/s2"}))["peak_turn"], json!("t2"));
+        let by_day = usage(&rows, &params(&[Dim::Day], Filter::default()), 0, &[]);
+        assert!(by_day["groups"][0].get("peak_turn").is_none());
     }
 
     #[test]
