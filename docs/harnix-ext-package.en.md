@@ -532,6 +532,7 @@ What follows is how mode 2 looks: the Agix plugin is installed into the product'
   The name is the same in-process and in a spawned daemon.
 - **Registered per session**: the carrier's `ToolProvider` registers the tools of the packages running at that moment whenever an in-process session is built (sub-agents, team members and background tasks included). A newly installed package is there at once for new sessions; existing sessions get it
   only at their next rebuild. Mode 3 tools also reach all in-process instances, and each call goes over the extension wire (`ctl.call_tool`) to its process.
+  The same holds for the sessions in a mode 3 package's own engine: the tools are declared to that engine before the package reports `running`, and every session the product builds on it from then on has them.
 - **Permissions**: every call to a package's tool asks the person first ("extension package X wants to run its tool Y"), and the engine's permission handling is as usual.
 - **`events`**: the package's event hooks see a call before the session's tool call (`tool.before`), **before the permission check**, and may let it through, refuse it, or add an attributable sentence; if the hook itself fails the call is let through.
   Which calls it sees is set by the manifest's `[events]`: by default only its own tools; `tools = "all"` is every one (with its input), disclosed at install.

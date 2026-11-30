@@ -14,7 +14,7 @@ examples/xforge/README.en.md: 4b8a00febf82bf263f403a9bb0a5aaff24dfb885
 examples/xforge/README.md: 234e03da030641c3dfd97b4b802020f2458d7b7e
 docs/app-development.en.md: 7a956767d03b8ec14c30a727efe76a054df3dc43
 docs/app-development.md: 1a066097e40cc6556b7a2037a68cbcc133ae537b
-docs/harnix-ext-package.en.md: 069fc039e05f8798e2de78bec6368fa126925c10
-docs/harnix-ext-package.md: a237a3c27e1dabc7d54a3fd0a86b009b022e2ef6
+docs/harnix-ext-package.en.md: bc8cbce1a4fe783a06fbe997af773fbfddf6c517
+docs/harnix-ext-package.md: 022d57e8dff08abffa039c04d53443de050e3564
 docs/store-api.en.md: dd124df1b2a0f7a672473baa6858d77ca7478bc5
 docs/store-api.md: 9d36ededcf679445ed4acf5fb3959ee56b01bca4
