@@ -28,6 +28,7 @@
 //! whichever one happens to be noticed next.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
@@ -103,6 +104,9 @@ pub struct Devices {
     paired: Mutex<HashMap<String, Device>>,
     pending: Mutex<HashMap<String, Pending>>,
     persist: Option<Persist>,
+    /// Which change the list was last written for: a write for an older one is skipped.
+    changes: AtomicU64,
+    written: Mutex<u64>,
 }
 
 impl Devices {
@@ -115,6 +119,8 @@ impl Devices {
             paired: Mutex::new(paired.into_iter().map(|d| (d.id.clone(), d)).collect()),
             pending: Mutex::new(HashMap::new()),
             persist: None,
+            changes: AtomicU64::new(0),
+            written: Mutex::new(0),
         }
     }
 
@@ -125,11 +131,21 @@ impl Devices {
         self
     }
 
-    /// Hand the list to `persist`, under the lock that changed it, so two
-    /// changes cannot be written out of order.
-    fn changed(&self, paired: &HashMap<String, Device>) {
-        if let Some(persist) = &self.persist {
-            persist(&sorted(paired));
+    /// What to write for the change just made, taken while the list is locked: only memory is
+    /// touched under that lock, the write itself happens in [`Devices::flush`].
+    fn changed(&self, paired: &HashMap<String, Device>) -> Option<(u64, Vec<Device>)> {
+        self.persist.as_ref()?;
+        Some((self.changes.fetch_add(1, Ordering::SeqCst) + 1, sorted(paired)))
+    }
+
+    /// Write the list out, outside the list's lock. Writes take turns, and one for a change older
+    /// than what was last written is dropped, so two changes cannot land out of order.
+    fn flush(&self, change: Option<(u64, Vec<Device>)>) {
+        let (Some((n, devices)), Some(persist)) = (change, &self.persist) else { return };
+        let mut written = lock(&self.written);
+        if n > *written {
+            persist(&devices);
+            *written = n;
         }
     }
 
@@ -223,9 +239,12 @@ impl Devices {
             paired_at: stamp.to_string(),
             last_seen: None,
         };
-        let mut paired = lock(&self.paired);
-        paired.insert(device.id.clone(), device.clone());
-        self.changed(&paired);
+        let change = {
+            let mut paired = lock(&self.paired);
+            paired.insert(device.id.clone(), device.clone());
+            self.changed(&paired)
+        };
+        self.flush(change);
         Ok(device)
     }
 
@@ -235,10 +254,13 @@ impl Devices {
 
     /// A device proved itself at `now`: what the list shows as last seen.
     pub fn seen(&self, id: &str, now: SystemTime) {
-        let mut paired = lock(&self.paired);
-        let Some(device) = paired.get_mut(id) else { return };
-        device.last_seen = Some(stamp(now));
-        self.changed(&paired);
+        let change = {
+            let mut paired = lock(&self.paired);
+            let Some(device) = paired.get_mut(id) else { return };
+            device.last_seen = Some(stamp(now));
+            self.changed(&paired)
+        };
+        self.flush(change);
     }
 
     pub fn get(&self, id: &str) -> Option<Device> {
@@ -248,11 +270,12 @@ impl Devices {
     /// Forget a device. Its channels are ended by the caller, which is the
     /// only layer that knows there are channels.
     pub fn revoke(&self, id: &str) -> bool {
-        let mut paired = lock(&self.paired);
-        let removed = paired.remove(id).is_some();
-        if removed {
-            self.changed(&paired);
-        }
+        let (removed, change) = {
+            let mut paired = lock(&self.paired);
+            let removed = paired.remove(id).is_some();
+            (removed, if removed { self.changed(&paired) } else { None })
+        };
+        self.flush(change);
         removed
     }
 
@@ -326,6 +349,40 @@ mod tests {
 
     fn now() -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
+    }
+
+    /// The write happens with the list unlocked: a write that reads the list (as a slow disk
+    /// behind a request for it would) neither deadlocks nor holds up `list`.
+    #[test]
+    fn the_list_is_written_outside_its_lock() {
+        use std::sync::{mpsc, Arc, OnceLock};
+        let cell: Arc<OnceLock<Arc<Devices>>> = Arc::new(OnceLock::new());
+        let seen_in_write = Arc::clone(&cell);
+        let (tx, rx) = mpsc::channel();
+        let devices = Arc::new(
+            Devices::new(vec![Device {
+                id: "dev-a".into(),
+                label: "laptop".into(),
+                public_key: "pk".into(),
+                paired_at: "1".into(),
+                last_seen: None,
+            }])
+            .persist_with(Box::new(move |written| {
+                let again = seen_in_write.get().expect("set before the first change");
+                let _ = tx.send((written.len(), again.list().len()));
+            })),
+        );
+        let _ = cell.set(devices.clone());
+        let worker = std::thread::spawn(move || {
+            devices.seen("dev-a", now());
+            devices.revoke("dev-a");
+        });
+        for expect in [(1, 1), (0, 0)] {
+            let got = rx.recv_timeout(Duration::from_secs(5)).expect("the write ran without the lock held");
+            assert_eq!(got.0, expect.0);
+            assert!(got.1 <= 1);
+        }
+        worker.join().unwrap();
     }
 
     #[test]

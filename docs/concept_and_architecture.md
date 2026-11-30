@@ -295,17 +295,23 @@ Harnix 进程
 
 依赖是单向的，每一层不认识它上面那层的概念，由 `crates/harnix/tests/layering.rs` 断言：
 
-| 层 | 不许知道 |
-|---|---|
-| 协议类型（`harnix-contract`） | 任何一层；不链异步运行时 |
-| 内部接口（`harnix-kernel`） | Agix、HTTP |
-| 传输 | 路由表、中枢、实例、引擎是什么 |
-| 路由与准入 | 帧长什么样、走的哪条通道、实例在哪 |
-| 中枢 | 实例层、HTTP、TLS、连接、拓扑、**实例载体与数据根**、**Agix 的任何方法名与事件种类** |
-| 实例层 | 客户端面协议、space、扩展 |
-| 引擎词汇（`harnix-engine-api`） | Agix（连可选依赖也没有） |
-| 扩展接口（`harnix-ext`） | 中枢、引擎链接、路由表、授予表、Agix |
-| 第一方扩展 | 除 `harnix-ext` 以外的任何 Harnix crate；宿主组件另可用 `harnix-host-api` |
+| 层 | 不许知道 | 规则 |
+|---|---|---|
+| 协议类型（`harnix-contract`） | 任何一层；不链异步运行时（`tokio`）；`async-trait` 只为 `FrameSink`、`BulkStore` 两个 trait | l01 |
+| 内部接口（`harnix-kernel`） | Agix、HTTP | l02 |
+| 授权（`harnix-authz`） | 帧长什么样、走的哪条通道、HTTP | l03 |
+| 路由（`harnix-router`） | 帧长什么样、走的哪条通道、实例在哪；只有装配认它（l25） | l04 |
+| 传输 | 路由表、中枢、实例、引擎是什么 | l05 |
+| 中枢 | 实例层、HTTP、TLS、连接、拓扑、**实例载体与数据根**、**Agix 的方法名与事件种类**（c04） | l06 |
+| 实例层 | 客户端面协议、HTTP、授权、传输、中枢；space 与扩展 id 只是实例带的标签（`ensure_for_space`、收养时记的 `ExtId`），不据此做决定 | l07 |
+| 引擎词汇（`harnix-engine-api`） | Agix（连可选依赖也没有）、引擎链接 | l08 |
+| 引擎链接（`harnix-engine-link`） | Agix、HTTP | l08 |
+| 引擎（`harnix-engine`） | Agix 以外的任何 Agix crate（它是唯一链 Agix 的 crate，l25） | l09 |
+| 扩展接口（`harnix-ext`） | 中枢、引擎链接、路由表、Agix；内核与授予表只出现在 `src/internal/`，在那里经内核的 trait 碰到（§3 下文） | l12、c13 |
+| 宿主接口（`harnix-host-api`） | 内核、引擎、引擎链接 | l13 |
+| 第一方扩展 | 除 `harnix-ext` 以外的任何 Harnix crate；两处例外：settings 另可用 `harnix-host-api`（引擎设置层的位置），flow 另可用 `harnix-flow`（它宿主的流程库） | l14 |
+
+每个箭头与每一行的依赖集合：根 `Cargo.toml` 里 `layering:begin … layering:end` 那一段画的骨架依赖图，由 c20 对着 `cargo metadata` 逐条核对。
 
 第一方扩展只用公开的扩展接口，同一套规则盯着：`harnix-ext-observability` 只依赖 `harnix-ext`，不链它，内核一行不改，路由表只差它的行。
 如果 Harnix 自己带的东西不能用公开契约写出来，这份契约就不值得相信。
@@ -314,7 +320,7 @@ Harnix 进程
 
 | 层级 | 包含 | 承诺 |
 |---|---|---|
-| **S1 扩展接口** | Rust：`harnix-ext`、`harnix-engine-api`、`harnix_contract::s1` 的全部公开项（经 `harnix` 门面重导出；门面只依赖前两者）；包：清单、WIT `harnix:ext@3`（现在 `3.1.0`）、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`；界面：`@harnix/react` 的公开导出 | 两次升号之间只做加法（Rust 的 `EXT_API_VERSION`、包的 `HARNIX_API`、界面的 `CONTRIB_API_VERSION`，各自什么时候升见 [原生扩展](harnix-ext.md) §16） |
+| **S1 扩展接口** | Rust：`harnix-ext`、`harnix-engine-api`、`harnix_contract::s1` 的全部公开项，以及 `harnix` 门面根部来自装配的项（`AppBuilder`、`ExtensionSlot`、`ExtensionStatus`、`MethodStatus`、`HARNIX_VERSION`、`SHUTDOWN_GRACE`）；都经 `harnix` 门面重导出（门面只依赖 assembly 与 `harnix-ext`，引擎词汇经 `harnix::engine`）；包：清单、WIT `harnix:ext@3`（现在 `3.1.0`）、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`；界面：`@harnix/react` 的公开导出 | 两次升号之间只做加法（Rust 的 `EXT_API_VERSION`、包的 `HARNIX_API`、界面的 `CONTRIB_API_VERSION`，各自什么时候升见 [原生扩展](harnix-ext.md) §16） |
 | **S2 线上协议** | 方法、主题、通知、错误码、握手，**除了**随 Agix 变的两块（§9） | 只做加法；改形状升 `PROTOCOL_VERSION` |
 | **S3 内核内部接口** | `harnix-kernel`、`harnix-engine-link`（引擎链接、操作、事件）、`harnix-host-api`、端口与扩展线 | 骨架与宿主组件之间的契约；本仓库内可改；普通扩展不许依赖 |
 | **U 不稳定** | `harnix::testing`、`harnix_ext::http::axum`、事件负载与 `engine.*` 的答 | 不在任何承诺里，文档首句写明 |

@@ -326,12 +326,6 @@ fn sweep_idle(channels: &Channels) {
     });
 }
 
-/// One call through the route table, answered whatever happens behind it.
-///
-/// A panic behind the gate used to take the request with it: on the socket the
-/// task that would have replied was simply gone, on HTTP the connection was cut,
-/// and either way the client held a promise that never settled. It is answered
-/// as an internal error instead, and logged.
 /// The params' reserved `"$ext"`, taken out: the extension whose page in a frame made this call,
 /// as the shell's bridge says. It goes in the call's context, where the router narrows the call to
 /// what that extension's interface may do; the handler never sees it.
@@ -352,6 +346,12 @@ fn on_behalf_of(
     Ok((cx, params))
 }
 
+/// One call through the route table, answered whatever happens behind it.
+///
+/// A panic behind the gate used to take the request with it: on the socket the
+/// task that would have replied was simply gone, on HTTP the connection was cut,
+/// and either way the client held a promise that never settled. It is answered
+/// as an internal error instead, and logged.
 pub(crate) async fn call_settled(
     gate: &dyn Dispatch,
     cx: CallContext,

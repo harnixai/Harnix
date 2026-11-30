@@ -1910,6 +1910,35 @@ mod rules {
         }
     }
 
+    /// The dependency picture in the root `Cargo.toml` is read here: every edge it draws is a
+    /// dependency, and every dependency of a crate it draws is on its line, so it cannot go
+    /// stale the way a diagram does.
+    #[test]
+    fn c20_the_layering_picture_in_the_root_manifest_is_the_dependencies() {
+        let manifest = std::fs::read_to_string(workspace_root().join("Cargo.toml")).unwrap();
+        let block = manifest
+            .split("# layering:begin")
+            .nth(1)
+            .and_then(|rest| rest.split("# layering:end").next())
+            .expect("the root Cargo.toml has a `# layering:begin` … `# layering:end` block");
+        let members = member_names();
+        let mut drawn = 0;
+        for line in block.lines().map(|l| l.trim_start_matches('#').trim()).filter(|l| !l.is_empty()) {
+            let (from, rest) = line.split_once("->").unwrap_or_else(|| panic!("`{line}` is not `a -> b c`"));
+            let rest = rest.split('(').next().unwrap_or_default();
+            let from = format!("harnix-{}", from.trim());
+            let wanted: BTreeSet<String> = rest.split_whitespace().map(|n| format!("harnix-{n}")).collect();
+            for name in wanted.iter().chain([&from]) {
+                assert!(members.contains(name), "the picture names `{name}`, which is not a workspace crate");
+            }
+            let actual: BTreeSet<String> =
+                normal(&from).into_iter().map(|(dep, _)| dep).filter(|d| members.contains(d)).collect();
+            assert_eq!(actual, wanted, "the picture's line for `{from}` and its dependencies differ");
+            drawn += 1;
+        }
+        assert!(drawn >= 10, "the picture draws {drawn} crates");
+    }
+
     #[test]
     fn c13_the_kernel_is_named_only_inside_the_extension_interfaces_internal_module() {
         let dir = crate_dir(EXT).join("src");
@@ -2064,6 +2093,29 @@ mod rules {
     fn c14_the_extension_interface_and_the_host_api_are_non_exhaustive() {
         assert_non_exhaustive(sources(EXT));
         assert_non_exhaustive(sources(HOST_API));
+    }
+
+    /// What the facade's root takes from the assembly (`AppBuilder`, `ExtensionSlot`, …) is part of
+    /// what an application writes against, so a field or a variant added to it is an addition.
+    /// The assembly's other public items (its `testing` module, its path helpers) are not.
+    #[test]
+    fn c14_what_the_facade_re_exports_from_the_assembly_is_non_exhaustive() {
+        let facade = std::fs::read_to_string(crate_dir(FACADE).join("src/lib.rs")).unwrap();
+        let line = facade
+            .lines()
+            .find(|l| l.starts_with("pub use harnix_assembly::{"))
+            .expect("the facade's root re-exports from the assembly in one `pub use harnix_assembly::{…}`");
+        let names: Vec<&str> = line.split(['{', '}', ',']).map(str::trim).skip(1).filter(|n| !n.is_empty()).collect();
+        assert!(names.contains(&"AppBuilder"), "{names:?}");
+        let mut offenders = Vec::new();
+        for (path, text) in sources(ASSEMBLY) {
+            for item in lacking_non_exhaustive(&text) {
+                if names.iter().any(|n| item.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == *n)) {
+                    offenders.push(format!("{}: {item} lacks `#[non_exhaustive]`", rel(&path)));
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "\n{}", offenders.join("\n"));
     }
 
     #[test]

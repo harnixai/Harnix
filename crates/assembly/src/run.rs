@@ -171,9 +171,11 @@ pub(crate) async fn run(app: AppBuilder) -> anyhow::Result<()> {
     // go. It takes the same way out as Ctrl-C (ipdrun-02): under the default disposition it ended
     // the process on the spot, and no module's `stop` ran.
     let mut signals = Signals::install()?;
-    until_stopped(&cli, &mut serving.server, &mut signals).await?;
+    // A listener that failed (the port is taken) is still a stop: the extensions have started and
+    // the instances are up, so the way out is the shutdown, then the error.
+    let stopped = until_stopped(&cli, &mut serving.server, &mut signals).await;
     shut_down(serving, &started.records, (&started.hub, &started.instances), &mut signals, &basis.roots).await;
-    Ok(())
+    stopped
 }
 
 /// Serve until asked to stop: a signal, or the parent gone. A listener that fails is the error.
@@ -321,6 +323,8 @@ impl Basis {
         // Before anything in the state directory is read: a second process on it is refused here,
         // with who has it, rather than starting and overwriting the first one's token and ledger.
         let state_lock = Arc::new(StateLock::acquire(&roots.state)?);
+        // What a crashed process left in uploads/ goes now: the lock says nobody else is using this state.
+        state_files::purge_stale_uploads(&roots.state);
         Ok(Self {
             profile,
             host,

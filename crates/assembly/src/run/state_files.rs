@@ -44,6 +44,37 @@ fn write_devices(path: &std::path::Path, devices: &[harnix_authz::Device]) -> st
     std::fs::rename(&temp, path)
 }
 
+/// Remove the `uploads/<pid>` directories a process that no longer exists left behind: a clean
+/// shutdown deletes its own, a crash or a kill did not. Names that are not a pid are left alone.
+pub(super) fn purge_stale_uploads(state: &std::path::Path) {
+    let root = state.join("uploads");
+    for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if pid == std::process::id() || process_exists(pid) {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_dir_all(entry.path()) {
+            tracing::warn!(error = %e, dir = %entry.path().display(), "could not remove a dead process's uploads");
+        }
+    }
+}
+
+/// Is there a process with this pid? One that is not ours to signal still exists.
+fn process_exists(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+        // SAFETY: signal 0 only checks that the process exists.
+        let found = unsafe { libc::kill(pid, 0) } == 0;
+        found || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
 /// Write the token readable by its owner only.
 ///
 /// The token admits a client to everything a person at this machine can do;
@@ -82,6 +113,30 @@ mod tests {
             paired_at: "1".into(),
             last_seen: None,
         }
+    }
+
+    /// A dead process's uploads directory goes at the next start; a live one's, this one's, and
+    /// anything not named for a pid stay.
+    #[cfg(unix)]
+    #[test]
+    fn uploads_of_dead_processes_are_purged() {
+        let state = tempfile::tempdir().unwrap();
+        let uploads = state.path().join("uploads");
+        // No child process to get a pid from: a fork here would hold other tests' lock files open.
+        let dead = (90_000..99_000u32).rev().find(|p| !process_exists(*p)).expect("a pid nobody has");
+        let ours = std::process::id();
+        let parent = std::os::unix::process::parent_id();
+        for name in [dead.to_string(), ours.to_string(), parent.to_string(), "notes".into()] {
+            std::fs::create_dir_all(uploads.join(&name)).unwrap();
+            std::fs::write(uploads.join(&name).join("f"), "x").unwrap();
+        }
+        purge_stale_uploads(state.path());
+        assert!(!uploads.join(dead.to_string()).exists(), "a dead process's directory stays");
+        for kept in [ours.to_string(), parent.to_string(), "notes".into()] {
+            assert!(uploads.join(&kept).exists(), "{kept} was removed");
+        }
+        // No uploads directory at all is nothing to do.
+        purge_stale_uploads(&state.path().join("absent"));
     }
 
     /// Paired devices survive a restart, in a file only the owner can read; a broken one is set

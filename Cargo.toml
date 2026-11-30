@@ -54,13 +54,36 @@ members = [
 # Harnix's own crates
 #
 # The dependency direction is one-way and each layer is ignorant of the one
-# above it; `tests/layering.rs` asserts it rather than leaving it to review.
+# above it; `crates/harnix/tests/layering.rs` asserts it rather than leaving it to review.
 #
-#   assembly ─→ host ─→ router ─→ authz ─→ kernel ─→ contract (pure types, no deps)
-#     ├───→ transport ─→ authz, kernel                 (no hub, no router: it calls a `Dispatch`)
-#     └───→ hub ─→ kernel
-#            └────→ instance → Agix
-#   client ─→ contract                               (a process's own clients: CLI, tests, desktop shell)
+# The skeleton's edges below are read by `crates/harnix/tests/layering.rs` (c20) against
+# `cargo metadata`: `a -> b c` is every Harnix crate `a` depends on (normal dependencies, the
+# optional ones too), with the `harnix-` prefix left off. Change a dependency and this block
+# in the same commit. The rules about who may know whom are that file's; the table in
+# `docs/concept_and_architecture.md` §3 gives each its number.
+#
+# layering:begin
+#   assembly   -> authz contract engine engine-link ext host host-api hub instance kernel router transport
+#   host       -> authz contract engine engine-api ext host-api hub instance kernel router supervise transport
+#   router     -> authz contract kernel
+#   transport  -> authz contract kernel
+#   authz      -> contract kernel
+#   hub        -> contract engine-api engine-link kernel
+#   instance   -> contract engine engine-api engine-link kernel supervise
+#   engine     -> contract engine-api engine-link             (the one crate that links Agix)
+#   engine-link -> contract engine-api
+#   engine-api -> contract
+#   supervise  ->
+#   kernel     -> contract
+#   contract   ->                                              (wire types and the traits a frame crosses by)
+#   host-api   -> contract engine-api ext
+#   ext        -> contract engine-api kernel
+#   client     -> contract                                     (a process's own clients: CLI, tests, desktop shell)
+# layering:end
+#
+# The facade `harnix` depends on assembly and ext, and on each first-party extension, carrier and
+# `pkg-proc` its features turn on.
+#
 #   pkg-vm                                           (packages' WebAssembly; a leaf: the host
 #                                                     implements its traits, and only it names wasmtime)
 #   pkg ─→ contract                          (an extension package as it is distributed:
