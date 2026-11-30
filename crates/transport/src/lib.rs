@@ -527,6 +527,7 @@ pub async fn serve_with(
                 let addr = *addr;
                 servers.spawn(async move {
                     axum_server::from_tcp_rustls(listener, config)
+                        .map_err(|e| anyhow::anyhow!("{addr}: {e}"))?
                         .handle(handle)
                         .serve(router.into_make_service_with_connect_info::<SocketAddr>())
                         .await
