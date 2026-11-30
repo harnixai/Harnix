@@ -77,6 +77,10 @@ pub struct PassthroughRow {
     /// An allow of it is worth an entry in the session's timeline: it changes what this process is
     /// or what it may reach.
     pub audited: bool,
+    /// The call carries a `run_id` the engine keeps in one table for the whole connection
+    /// (`exec`, `plugin` and `mcp` share it): the hub writes the calling extension's id in front
+    /// of it, so one extension cannot name, and cancel, another's run.
+    pub namespaced_run_id: bool,
     /// What it does to a session is looking: a session exposed to another space may be reached by
     /// it for a call with a space's own eyes.
     pub reads_session: bool,
@@ -87,7 +91,7 @@ pub struct PassthroughRow {
 impl PassthroughRow {
     /// A row with nothing around it: no after-effect, no flag set.
     pub const fn new(name: &'static str, access: RowAccess) -> Self {
-        Self { name, access, after: After::Nothing, settings: false, context_request: false, audited: false, reads_session: false, known: None }
+        Self { name, access, after: After::Nothing, settings: false, context_request: false, audited: false, namespaced_run_id: false, reads_session: false, known: None }
     }
 
     pub const fn after(mut self, after: After) -> Self {
@@ -107,6 +111,11 @@ impl PassthroughRow {
 
     pub const fn audited(mut self) -> Self {
         self.audited = true;
+        self
+    }
+
+    pub const fn namespaced_run_id(mut self) -> Self {
+        self.namespaced_run_id = true;
         self
     }
 

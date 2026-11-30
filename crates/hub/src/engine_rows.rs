@@ -32,6 +32,8 @@ struct Through {
     settings: bool,
     /// The engine takes one such request at a time for a session.
     context_request: bool,
+    /// The call's `run_id` is one table for the connection: the caller's id goes in front of it.
+    namespaced_run_id: bool,
 }
 
 fn engine(hub: &HubCell, name: &'static str, access: Access, through: Through) -> HubRow {
@@ -97,6 +99,7 @@ pub(crate) fn rows(hub: &HubCell, table: &'static [PassthroughRow]) -> Vec<HubRo
             checked: matches!(row.access, RowAccess::Device(RowScope::Session)),
             settings: row.settings,
             context_request: row.context_request,
+            namespaced_run_id: row.namespaced_run_id,
         };
         // What the table says is worth keeping in the session's timeline when it is let through.
         let kept = |access: Access| if row.audited { access.consequential() } else { access };
@@ -127,6 +130,10 @@ impl Hub {
     /// instance and space names taken off: the engine has no notion of either.
     async fn pass_through(self: &Arc<Self>, cx: &CallContext, method: &str, params: Value, through: Through) -> Rpc<Value> {
         crate::refuse_hub_owned_options(&params)?;
+        let mut params = params;
+        if through.namespaced_run_id {
+            qualify_run_id(&cx.subject, &mut params);
+        }
         let instance = self.instance_of(&params)?;
         let linked = self.engine(&instance)?;
         let extension = linked.is_extension();
@@ -343,6 +350,18 @@ impl Hub {
     }
 }
 
+/// `run_id` as an extension's call gives it, with the extension's id in front: the engine keeps
+/// the ids of every extension's runs in one table, so what one extension names is never what
+/// another cancels. A caller that is not an extension (the kernel) keeps its own.
+fn qualify_run_id(subject: &Subject, params: &mut Value) {
+    let Subject::Extension { id } = subject else { return };
+    if let Some(run) = params.get_mut("run_id") {
+        if let Some(own) = run.as_str() {
+            *run = Value::String(format!("{id}.{own}"));
+        }
+    }
+}
+
 /// What an extension's engine said of a session, or of several, held to what a session can say.
 fn harden(answer: &mut Value, after: After) {
     let one = |value: &mut Value| {
@@ -358,6 +377,30 @@ fn harden(answer: &mut Value, after: After) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod run_id_tests {
+    use super::*;
+
+    /// An extension's `run_id` leaves with its id in front, so two extensions' same name are two
+    /// runs; the kernel's, and a call with none, are left alone.
+    #[test]
+    fn an_extensions_run_id_is_its_own() {
+        let ask = |subject: Subject| {
+            let mut params = json!({"run_id": "r1", "argv": ["true"]});
+            qualify_run_id(&subject, &mut params);
+            params
+        };
+        let a = ask(Subject::Extension { id: harnix_contract::s1::ExtId::native("flow").unwrap() });
+        let b = ask(Subject::Extension { id: harnix_contract::s1::ExtId::native("other").unwrap() });
+        assert_eq!(a["run_id"], "flow.r1");
+        assert_eq!(b["run_id"], "other.r1");
+        assert_eq!(ask(Subject::Kernel)["run_id"], "r1");
+        let mut none = json!({"argv": []});
+        qualify_run_id(&Subject::Extension { id: harnix_contract::s1::ExtId::native("flow").unwrap() }, &mut none);
+        assert!(none.get("run_id").is_none());
     }
 }
 

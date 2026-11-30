@@ -98,15 +98,15 @@ pub const PASSTHROUGH: &[PassthroughRow] = &[
     // a session's environment through its tool pipeline as the host's own call — a session's asks
     // count as answered, so it takes the capability, and every call is kept in the timeline.
     PassthroughRow::new("engine.plugin.functions", Device(RowScope::Open)),
-    PassthroughRow::new("engine.plugin.call", Cap(caps::ENGINE_FUNCTIONS, RowScope::Open)).audited(),
-    PassthroughRow::new("engine.plugin.cancel", Cap(caps::ENGINE_FUNCTIONS, RowScope::Open)),
+    PassthroughRow::new("engine.plugin.call", Cap(caps::ENGINE_FUNCTIONS, RowScope::Open)).audited().namespaced_run_id(),
+    PassthroughRow::new("engine.plugin.cancel", Cap(caps::ENGINE_FUNCTIONS, RowScope::Open)).namespaced_run_id(),
     // The host's own command run in the engine's sandbox — a gate's tests, a report's `git log` —
     // with no model, no permission asked and no session: what runs is the caller's to decide, so
     // it takes the capability, and every run is kept in the timeline. Only an engine in this
     // process serving its embedder has it (its identity says `host_exec`); another answers that
     // there is no such method.
-    PassthroughRow::new("engine.exec.run", Cap(caps::ENGINE_EXEC, RowScope::Open)).audited(),
-    PassthroughRow::new("engine.exec.cancel", Cap(caps::ENGINE_EXEC, RowScope::Open)),
+    PassthroughRow::new("engine.exec.run", Cap(caps::ENGINE_EXEC, RowScope::Open)).audited().namespaced_run_id(),
+    PassthroughRow::new("engine.exec.cancel", Cap(caps::ENGINE_EXEC, RowScope::Open)).namespaced_run_id(),
     // An MCP server's tool called by the host, outside any turn, through the tool pipeline of a
     // session or of a pair (project, scene) — an approval raised with a service, say. A
     // session's asks count as answered, deny rules and plan mode still refuse, so it takes the
@@ -114,8 +114,8 @@ pub const PASSTHROUGH: &[PassthroughRow] = &[
     // pair's servers the way its first session would. `mcp.cancel` and `plugin.cancel` stop the
     // same calls: a call's `run_id` is the connection's, one name space for both.
     PassthroughRow::new("engine.mcp.tools", Cap(caps::ENGINE_MCP_CALL, RowScope::Open)),
-    PassthroughRow::new("engine.mcp.callTool", Cap(caps::ENGINE_MCP_CALL, RowScope::Open)).audited(),
-    PassthroughRow::new("engine.mcp.cancel", Cap(caps::ENGINE_MCP_CALL, RowScope::Open)),
+    PassthroughRow::new("engine.mcp.callTool", Cap(caps::ENGINE_MCP_CALL, RowScope::Open)).audited().namespaced_run_id(),
+    PassthroughRow::new("engine.mcp.cancel", Cap(caps::ENGINE_MCP_CALL, RowScope::Open)).namespaced_run_id(),
     // A project's trust: whether its own hooks, MCP servers, looser settings, agent types and
     // skills are in force (`docs/harnix-app.md` §3). Read and written by an extension holding
     // `engine.control` — a device decides through the projects space's own methods, which say what
