@@ -158,7 +158,8 @@ pub(crate) struct TransportProfile {
     pub host: String,
     pub port: u16,
     /// Keep the token out of the page: a browser is admitted by a one-time
-    /// launch link exchanged for a session cookie (`--launch-link`).
+    /// launch link exchanged for a session cookie (`--launch-link`). A listener that is not
+    /// loopback does so whatever this says ([`Self::launch_link_on`]).
     pub launch_link: bool,
     /// Origins a browser may connect from besides loopback, exactly as a
     /// browser serializes them (`https://192.168.1.20:4317`).
@@ -274,6 +275,15 @@ impl Default for UiProfile {
     }
 }
 
+impl TransportProfile {
+    /// Whether a browser is admitted by a launch link on a listener bound to `host`: when asked
+    /// to, and always off loopback, where a token in the page would be one anybody who reaches
+    /// the port is given (concept §6.3).
+    pub(crate) fn launch_link_on(&self, host: std::net::IpAddr) -> bool {
+        self.launch_link || !host.is_loopback()
+    }
+}
+
 impl Default for TransportProfile {
     fn default() -> Self {
         Self {
@@ -293,6 +303,20 @@ impl Default for TransportProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page carries the token only on loopback, unless it was asked not to.
+    #[test]
+    fn a_reachable_listener_admits_browsers_by_launch_link_whatever_the_profile_says() {
+        let mut transport = TransportProfile::default();
+        assert!(!transport.launch_link, "loopback keeps the default");
+        assert!(!transport.launch_link_on("127.0.0.1".parse().unwrap()));
+        assert!(!transport.launch_link_on("::1".parse().unwrap()));
+        assert!(transport.launch_link_on("0.0.0.0".parse().unwrap()));
+        assert!(transport.launch_link_on("192.168.1.20".parse().unwrap()));
+        assert!(transport.launch_link_on("::".parse().unwrap()));
+        transport.launch_link = true;
+        assert!(transport.launch_link_on("127.0.0.1".parse().unwrap()));
+    }
 
     /// A misspelled key is an error, not a silently ignored line, whoever owns the section.
     #[test]

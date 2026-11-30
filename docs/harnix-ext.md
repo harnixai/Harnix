@@ -1244,7 +1244,7 @@ model = "claude-sonnet-4-6"
 topologies = ["single_duplex"]  # 缺省；还有 "split_streams"（在代理后面时加上）、"request_only"
 host = "127.0.0.1"             # IP 字面量（不是主机名），启动时解析，不是地址就起不来；非回环要 TLS 和配对过的设备
 port = 4080
-launch_link = false            # true：令牌不进页面，浏览器凭一次性启动链接换 cookie
+launch_link = false            # true：令牌不进页面，浏览器凭一次性启动链接换 cookie；监听非回环时不看这一项，一律如此
 extra_origins = []             # 回环之外允许的浏览器 Origin，例如 "https://192.168.1.20:4317"
 
 [brand]

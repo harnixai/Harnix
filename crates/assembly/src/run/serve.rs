@@ -50,7 +50,7 @@ pub(super) async fn serve(
 
     let face = face(cli.headless, profile.ui.dir.clone());
     let links = Arc::new(harnix_transport::LaunchLinks::default());
-    let browser = if profile.transport.launch_link {
+    let browser = if profile.transport.launch_link_on(host) {
         harnix_transport::BrowserAdmission::LaunchLink
     } else {
         harnix_transport::BrowserAdmission::PageToken
