@@ -19,6 +19,12 @@
 //! `runs_commands` — a gate that runs the tests —, a step writing (`writes: true`: through the
 //! file tools only what the function declares). Two minutes by default, at most ten.
 //!
+//! A command gate's sandbox is stricter than this: it reads only, has no network, and writes only
+//! git-ignored directories, with the run's own state unreadable. `plugin.call` takes none of that
+//! (no network switch, no read denial), so a plugin's function is held to what its own
+//! declaration and the engine's permission rules say; `runs_commands` is the plugin's explicit
+//! asking for it, and a plugin is installed on trust.
+//!
 //! The application's own come first: a name its catalog lists is its `Gates` or `Programs`; one
 //! only a plugin lists is the plugin's (the first by plugin name when two do, the other noted);
 //! the rest goes to the application's when it gave one. The catalog definitions are validated
@@ -82,7 +88,7 @@ impl Target {
 fn duration_ms(text: &str) -> Option<u64> {
     let t = text.trim();
     if let Ok(minutes) = t.parse::<u64>() {
-        return Some(minutes * 60_000);
+        return minutes.checked_mul(60_000);
     }
     let (mut total, mut digits) = (0u64, String::new());
     for c in t.chars() {
@@ -96,7 +102,7 @@ fn duration_ms(text: &str) -> Option<u64> {
             's' => 1_000,
             _ => return None,
         };
-        total += digits.parse::<u64>().ok()? * unit;
+        total = total.checked_add(digits.parse::<u64>().ok()?.checked_mul(unit)?)?;
         digits.clear();
     }
     (digits.is_empty() && total > 0).then_some(total)
@@ -483,6 +489,10 @@ mod tests {
         assert_eq!(t("8m"), 480_000);
         assert_eq!(t("2h"), MAX_CALL_TIMEOUT_MS, "at most the engine's limit");
         assert_eq!(t("whenever"), CALL_TIMEOUT_MS);
+        assert_eq!(duration_ms("99999999999999999999"), None, "too large for a number");
+        assert_eq!(duration_ms("18446744073709551615"), None, "minutes that overflow milliseconds");
+        assert_eq!(duration_ms("18446744073709551615h"), None, "hours that overflow");
+        assert_eq!(t("18446744073709551615"), CALL_TIMEOUT_MS);
     }
 
     #[test]
