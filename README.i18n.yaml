@@ -7,7 +7,7 @@ docs/README.zh-CN.md: b73d2ace84cce0ec82c78a42fd6d746bb642caca
 user-guide/README.md: b804b3b7a7fa9918011ad5462b5b695680fa0a41
 user-guide/README.zh-CN.md: c76721f0c37d8e7aca9b58c8d31d53103f22ba2c
 docs/harnix-ext.en.md: 00ad5321029a588ec58f17801307b2a738446df0
-docs/harnix-ext.md: 030aa660633de770dc41aa3174603e717f8c9494
+docs/harnix-ext.md: 04cba5cab3487b635799e55c13d6b1a7205ba485
 templates/desktop/README.en.md: 1664ac81e5ab82b9ef704eb3a7e1a7f0aacc6009
 templates/desktop/README.md: a87cebd4345e5d92be7ca4c61d27bdbce9619bc5
 examples/xforge/README.en.md: 4b8a00febf82bf263f403a9bb0a5aaff24dfb885
