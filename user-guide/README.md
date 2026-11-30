@@ -21,7 +21,9 @@ Contents: 1 Install and first run · 2 Models and credentials · 3 Projects and 
 | Linux, x86-64 | `x86_64-unknown-linux-gnu.tar.gz` |
 | Linux, ARM | `aarch64-unknown-linux-gnu.tar.gz` |
 
-The file is named `harnix-<release>-<target>.tar.gz`, where `<release>` is the release's tag (`Harnix-v<x.y.z>-<YYYYMMDD><NN>`). Beside it is the same name with `.sha256` added: compare it with the checksum of what you downloaded (`shasum -a 256 <file>` on a Mac, `sha256sum <file>` on Linux). Unpack it. The folder inside holds the program `harnix`, with `LICENSE` and `README.md`; the interface is built into the program. There is no Windows build and no desktop installer in this version.
+The file is named `harnix-<release>-<target>.tar.gz`, where `<release>` is the release's tag (`Harnix-v<x.y.z>-<YYYYMMDD><NN>`). Beside it is the same name with `.sha256` added: compare it with the checksum of what you downloaded (`shasum -a 256 <file>` on a Mac, `sha256sum <file>` on Linux). Unpack it. The folder inside holds the program `harnix`, with `LICENSE`, `NOTICE` and `README.md`; the interface is built into the program. There is no Windows build and no desktop installer in this version.
+
+**If macOS blocks it.** A binary downloaded in a browser carries a quarantine mark, and Gatekeeper may refuse to open it ("cannot be opened because the developer cannot be verified"). It is not notarized in this version. After checking the checksum, remove the mark and run it again: `xattr -d com.apple.quarantine harnix`.
 
 **Start.** Run `harnix` in a terminal. Open <http://127.0.0.1:4080/> in your browser. That is all: no environment variable is needed. To use another port, start it with `harnix --port <port>`. With no model set up, Harnix still starts and tells you so.
 

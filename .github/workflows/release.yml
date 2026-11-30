@@ -28,6 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macos-14 is GitHub's standard Apple-silicon (arm64) runner.
           - { runner: macos-14,        target: aarch64-apple-darwin }
           - { runner: macos-15-intel,  target: x86_64-apple-darwin }
           - { runner: ubuntu-latest,   target: x86_64-unknown-linux-gnu }
@@ -36,7 +37,7 @@ jobs:
       # The tag on a release; a dry run is named after the commit.
       NAME: ${{ github.ref_type == 'tag' && github.ref_name || format('dry-run-{0}', github.sha) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Agix is a submodule and the whole product is assembled from it.
           submodules: recursive
@@ -47,11 +48,11 @@ jobs:
         with:
           key: release-${{ matrix.target }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
       # The binary embeds the built interface and will not build without it.
       - name: Build the interface
@@ -69,13 +70,13 @@ jobs:
           set -euo pipefail
           base="harnix-${NAME}-${{ matrix.target }}"
           mkdir -p "dist/$base"
-          cp target/release/harnix LICENSE README.md "dist/$base/"
+          cp target/release/harnix LICENSE NOTICE README.md "dist/$base/"
           tar -C dist -czf "dist/$base.tar.gz" "$base"
           (cd dist && if command -v sha256sum >/dev/null; then sha256sum "$base.tar.gz"; else shasum -a 256 "$base.tar.gz"; fi > "$base.tar.gz.sha256")
           rm -rf "dist/$base"
           ls -l dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: harnix-${{ matrix.target }}
           path: dist/*
@@ -90,9 +91,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           pattern: harnix-*

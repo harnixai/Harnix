@@ -18,7 +18,7 @@ Web 服务、应用自己的原生扩展和界面编译在一起。这类产品�
 git clone --recurse-submodules https://github.com/harnixai/Harnix.git
 cd Harnix
 pnpm install && pnpm --filter @harnix/shell build   # 界面；二进制把它嵌进去
-cargo build --release
+cargo build --release -p harnix-cli                  # 出 `harnix` 二进制；不带 -p 会编整个工作区
 ./target/release/harnix                              # → http://127.0.0.1:4080/
 ```
 

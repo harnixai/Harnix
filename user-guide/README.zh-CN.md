@@ -21,7 +21,9 @@
 | Linux，x86-64 | `x86_64-unknown-linux-gnu.tar.gz` |
 | Linux，ARM | `aarch64-unknown-linux-gnu.tar.gz` |
 
-文件名是 `harnix-<发布>-<平台>.tar.gz`，`<发布>` 是这次发布的标签（`Harnix-v<x.y.z>-<YYYYMMDD><NN>`）。旁边是同名再加 `.sha256` 的文件：用它核对你下载的文件（Mac 上 `shasum -a 256 <文件>`，Linux 上 `sha256sum <文件>`）。解压后里面是一个文件夹，放着程序 `harnix`，以及 `LICENSE` 和 `README.md`；界面已经打包在程序里。这一版没有 Windows 版，也没有桌面安装包。
+文件名是 `harnix-<发布>-<平台>.tar.gz`，`<发布>` 是这次发布的标签（`Harnix-v<x.y.z>-<YYYYMMDD><NN>`）。旁边是同名再加 `.sha256` 的文件：用它核对你下载的文件（Mac 上 `shasum -a 256 <文件>`，Linux 上 `sha256sum <文件>`）。解压后里面是一个文件夹，放着程序 `harnix`，以及 `LICENSE`、`NOTICE` 和 `README.md`；界面已经打包在程序里。这一版没有 Windows 版，也没有桌面安装包。
+
+**macOS 拦住时。** 浏览器下载的程序带着隔离标记，Gatekeeper 可能拒绝打开（「无法打开，因为无法验证开发者」）。这一版没有做公证。核对过校验和后，去掉标记再运行：`xattr -d com.apple.quarantine harnix`。
 
 **启动。** 在终端里运行 `harnix`，用浏览器打开 <http://127.0.0.1:4080/>。不需要设置任何环境变量。想换端口，用 `harnix --port <端口>` 启动。没配模型也能启动，页面会告诉你还没有模型。
 

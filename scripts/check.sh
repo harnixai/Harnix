@@ -162,12 +162,16 @@ run_build() {
   local scaffold="$scratch/scaffold"
   "$PACKAGES_TARGET/release/harnix-pack" new "$scaffold" --id example.scaffold || return 1
   mkdir -p "$root/target/scaffold" && ln -s "$root/target/scaffold" "$scaffold/component/target" || return 1
+  # Fetched with the network first: the offline build then needs a warm registry cache, which a
+  # clean machine (CI) does not have.
+  cargo fetch --manifest-path "$scaffold/component/Cargo.toml" || return 1
   CARGO_NET_OFFLINE=true "$PACKAGES_TARGET/release/harnix-pack" build "$scaffold" || return 1
   # The test application running packages too, on either carrier: the one binary that trusts the
   # mock store the store suites make (tests/live/api/packages-store.ts).
   cargo build --release -p harnix-testapp --features wasm,proc --target-dir "$PACKAGES_TARGET" || return 1
   # The example application, built as an application is — its own workspace,
   # its spaces' interface compiled in. The spaces suites run it.
+  cargo fetch --manifest-path examples/hello-app/Cargo.toml || return 1
   examples/hello-app/scripts/build.sh --offline
 }
 # `harnix-pkg-vm` runs twice: as the product builds it (no compiler; its test there loads what
@@ -183,6 +187,8 @@ run_rust()    {
   cargo test -p harnix-pkg-vm --features compile || return 1
   cargo test -p harnix-pkg-host --features compile || return 1
   cargo test -p harnix-testapp --features proc --test ext_proc || return 1
+  # The runner-only feature set of the flow library builds on its own.
+  cargo check -p harnix-flow --no-default-features --features runner || return 1
   # The flow library copied into a workspace of its own, as another host takes it in.
   scripts/check-flow-copy.sh
 }

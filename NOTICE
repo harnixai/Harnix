@@ -1,0 +1,13 @@
+Harnix
+Copyright 2026 harnix.app
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software developed by the Agix project (the `agix/`
+submodule, built into the `harnix` binary). Its NOTICE, reproduced as
+Apache-2.0 section 4(d) requires:
+
+    Agix
+    Copyright 2026 harnix.app
+
+    This product is licensed under the Apache License, Version 2.0 (see LICENSE).

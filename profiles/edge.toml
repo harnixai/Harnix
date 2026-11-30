@@ -7,7 +7,7 @@
 
 [engine]
 scene = "harnix"
-model = "claude-sonnet-4-6"
+model = "claude-sonnet-5-5"
 session_cap = 16
 session_idle_timeout_secs = 3600
 
@@ -20,4 +20,6 @@ host = "127.0.0.1"
 port = 4080
 
 [ui]
+# Relative to the directory `harnix` is started in: set an absolute path to a built interface
+# (`pnpm --filter @harnix/shell build`) when starting from elsewhere.
 dir = "./ui"

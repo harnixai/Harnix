@@ -25,7 +25,7 @@ version numbers the extension interface and the protocol only grow; pin a tag
 git clone --recurse-submodules https://github.com/harnixai/Harnix.git
 cd Harnix
 pnpm install && pnpm --filter @harnix/shell build   # the interface; the binary embeds it
-cargo build --release
+cargo build --release -p harnix-cli                  # the `harnix` binary; a bare `cargo build` builds the whole workspace
 ./target/release/harnix                              # → http://127.0.0.1:4080/
 ```
 
