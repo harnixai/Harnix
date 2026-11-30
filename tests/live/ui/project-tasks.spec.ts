@@ -143,8 +143,9 @@ test("a task's row opens it in the projects space too, where a person can talk t
   // The composer is open to the session: a person can talk to the task from here.
   await expect(page.getByTestId("conv-input")).toBeVisible();
 
-  // The station panel is on the station at work: its hands are there (force, for a session station).
+  // The station panel is on the station at work: its hands are there (force, for a session station, under 更多).
   await expect(page.getByTestId("flow-run-panel")).toHaveAttribute("data-station", "review", { timeout: 30_000 });
+  await page.getByTestId("flow-station-panel").getByTestId("flow-more").locator("summary").click();
   await expect(page.getByTestId("flow-station-panel").getByTestId("flow-force")).toBeVisible();
 
   // Reloaded: the tab is still there, on the same run (the module says whose main session this is; no params after a reload).
