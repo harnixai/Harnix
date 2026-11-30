@@ -41,7 +41,7 @@ pub(crate) fn register(r: &mut Registrar<'_, ()>) {
     r.method("mcp.list")
         .access(device())
         .describe("every MCP server of the tiers there are for this (project, scene), with what the engine says of it there")
-        .raw(|call, params| async move { answer(list(&call, &At::of(&call, &params)?, Vec::new()).await?) });
+        .raw(|call, params| async move { answer(list(&call, &At::of(&call, &params).await?, Vec::new()).await?) });
     r.method("mcp.add")
         .access(device())
         .describe("add an MCP server to one tier {tier, name, config}, through the engine, which refuses an untrusted project's")
@@ -107,11 +107,10 @@ struct At {
 }
 
 impl At {
-    fn of(call: &Call, params: &Value) -> Rpc<Self> {
-        Ok(Self {
-            scene: crate::scene_of(call, params)?,
-            project_root: params.get("project_root").and_then(Value::as_str).map(str::to_string),
-        })
+    async fn of(call: &Call, params: &Value) -> Rpc<Self> {
+        let project_root = params.get("project_root").and_then(Value::as_str).map(str::to_string);
+        crate::known_project(call, project_root.as_deref()).await?;
+        Ok(Self { scene: crate::scene_of(call, params)?, project_root })
     }
 
     fn locate(&self) -> Value {
@@ -260,7 +259,7 @@ async fn changed(call: &Call, at: &At, done: Value) -> Rpc<Value> {
 
 /// `mcp.add` / `mcp.update`.
 async fn put(call: &Call, params: Value, must_exist: bool) -> Rpc<Value> {
-    let at = At::of(call, &params)?;
+    let at = At::of(call, &params).await?;
     let tier = at.tier(&params)?;
     let name = require_str(&params, "name")?;
     if !must_exist {
@@ -283,7 +282,7 @@ async fn put(call: &Call, params: Value, must_exist: bool) -> Rpc<Value> {
 
 /// `mcp.remove`: out of the tier's two files, with its switch.
 async fn remove(call: &Call, params: Value) -> Rpc<Value> {
-    let at = At::of(call, &params)?;
+    let at = At::of(call, &params).await?;
     let tier = at.tier(&params)?;
     let name = require_str(&params, "name")?;
     let done = call.call("engine.mcp.removeServer", at.request(&name, Some(&tier))).await?;
@@ -292,7 +291,7 @@ async fn remove(call: &Call, params: Value) -> Rpc<Value> {
 
 /// `mcp.enable {enabled}`: the server's switch in the tier, `mcp.servers.<name>.enabled`.
 async fn enable(call: &Call, params: Value) -> Rpc<Value> {
-    let at = At::of(call, &params)?;
+    let at = At::of(call, &params).await?;
     let tier = at.tier(&params)?;
     let name = require_str(&params, "name")?;
     let enabled = params.get("enabled").and_then(Value::as_bool).ok_or_else(|| invalid("missing enabled: true or false"))?;
@@ -305,7 +304,7 @@ async fn enable(call: &Call, params: Value) -> Rpc<Value> {
 /// `mcp.reconnect`: the engine connects this one server of this (project, scene) again, by its
 /// settings as they are now; the others are left as they are.
 async fn reconnect(call: &Call, params: Value) -> Rpc<Value> {
-    let at = At::of(call, &params)?;
+    let at = At::of(call, &params).await?;
     let name = require_str(&params, "name")?;
     let done = call.call("engine.mcp.reconnect", at.request(&name, None)).await?;
     let servers: Vec<Value> = done.get("server").cloned().into_iter().collect();
@@ -314,7 +313,7 @@ async fn reconnect(call: &Call, params: Value) -> Rpc<Value> {
 
 /// `mcp.authorize {name, origin?, scopes?}`.
 async fn authorize(call: &Call, params: Value) -> Rpc<Value> {
-    let at = At::of(call, &params)?;
+    let at = At::of(call, &params).await?;
     let name = require_str(&params, "name")?;
     let redirect = auth::redirect_for(params.get("origin").and_then(Value::as_str), call.ext().id().as_str())?;
     let started = call.call("engine.mcp.auth.start", auth::start_params(&name, &redirect, &at.locate(), params.get("scopes"))).await?;
@@ -340,7 +339,7 @@ async fn authorize(call: &Call, params: Value) -> Rpc<Value> {
 
 /// `mcp.logout {name}`.
 async fn logout(call: &Call, params: Value) -> Rpc<Value> {
-    let at = At::of(call, &params)?;
+    let at = At::of(call, &params).await?;
     let name = require_str(&params, "name")?;
     let mut request = at.locate();
     request["server"] = json!(name);

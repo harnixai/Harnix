@@ -136,10 +136,21 @@ fn tier_paths(call: &Call, scene: Option<&str>, project_root: Option<&str>) -> R
     TIERS.iter().map(|tier| tier_path(call, tier, scene, project_root)).collect()
 }
 
+/// A `project_root` is a project of this device: the one `harnix-app.projects.status` knows (added
+/// here, or where a listed session runs). Anything else would have the engine write into any
+/// directory that exists.
+pub(crate) async fn known_project(engine: &dyn providers::Engine, project_root: Option<&str>) -> Rpc<()> {
+    match project_root {
+        Some(root) => engine.call("harnix-app.projects.status", json!({"project_root": root})).await.map(|_| ()),
+        None => Ok(()),
+    }
+}
+
 /// Every editable field, its effective value, and where each tier stands.
 async fn describe(call: &Call, params: Value) -> Rpc<Value> {
     let scene = scene_of(call, &params)?;
     let project_root = params.get("project_root").and_then(Value::as_str).map(str::to_string);
+    known_project(call, project_root.as_deref()).await?;
     let paths = tier_paths(call, scene.as_deref(), project_root.as_deref())?;
 
     let mut raw = Map::new();
@@ -338,6 +349,7 @@ async fn apply(call: &Call, params: Value, changes: Map<String, Value>, revision
     let tier = require_str(&params, "tier")?;
     let scene = scene_of(call, &params)?;
     let project_root = params.get("project_root").and_then(Value::as_str);
+    known_project(call, project_root).await?;
 
     if !TIERS.contains(&tier.as_str()) {
         return Err(RpcError::invalid_params(format!("`{tier}` is not a tier: global, scene or project")));
@@ -481,7 +493,9 @@ async fn set_provider(call: &Call, params: Value) -> Rpc<Value> {
 /// named, the default one's — or the only one's.
 async fn list_models(call: &Call, params: Value) -> Rpc<Value> {
     let scene = scene_of(call, &params)?;
-    let at = locate(scene.as_deref(), params.get("project_root").and_then(Value::as_str));
+    let project_root = params.get("project_root").and_then(Value::as_str);
+    known_project(call, project_root).await?;
+    let at = locate(scene.as_deref(), project_root);
     let provider = match params.get("provider").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
         Some(provider) => provider.to_string(),
         None => {
@@ -670,16 +684,26 @@ mod tests {
         assert!(e.message.contains("wildcard"), "{}", e.message);
     }
 
-    #[test]
-    fn a_secret_field_shows_only_that_it_is_set() {
-        let field = fields::Field::new("web.api_key", Type::Secret, "web");
-        let mut tiers = Map::new();
-        tiers.insert("global".into(), json!("sk-0123456789abcd"));
-        tiers.insert("scene".into(), Value::Null);
-        tiers.insert("project".into(), Value::Null);
-        let view = field_view(&field, tiers, Some(&json!("sk-0123456789abcd")));
-        assert!(!view.to_string().contains("0123456789"), "{view}");
-        assert_eq!(view["effective"], json!("***abcd"));
-        assert_eq!(view["source"], json!("global"));
+    struct Apps(Option<&'static str>);
+
+    #[async_trait::async_trait]
+    impl providers::Engine for Apps {
+        async fn call(&self, method: &str, params: Value) -> Rpc<Value> {
+            assert_eq!(method, "harnix-app.projects.status");
+            assert_eq!(params, json!({"project_root": "/p"}));
+            match self.0 {
+                Some(why) => Err(RpcError::refused(why)),
+                None => Ok(json!({})),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_project_root_must_be_a_project_of_this_device() {
+        assert!(known_project(&Apps(None), Some("/p")).await.is_ok());
+        let e = known_project(&Apps(Some("`/p` is not a project here")), Some("/p")).await.unwrap_err();
+        assert!(e.message.contains("not a project"));
+        // No project asked for: nothing to ask (the engine call would panic here).
+        assert!(known_project(&Apps(Some("x")), None).await.is_ok());
     }
 }

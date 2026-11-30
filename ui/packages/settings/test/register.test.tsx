@@ -323,6 +323,20 @@ describe("@harnix/settings", () => {
     for (const gone of ["api_type", "default_model", "thinking_toggle", "reasoning_passback"]) expect(gone in (params.config as Record<string, unknown>)).toBe(false);
   });
 
+  it("moving a provider with a saved key to another address says so and keeps the key on purpose", async () => {
+    const calls: [string, Record<string, unknown>][] = [];
+    const { container } = models([{ id: "a", api: "openai_chat", base_url: "https://a.example/v1", key_saved: true }], calls);
+    await screen.findByTestId("providers");
+    fireEvent.click(container.querySelector('[data-provider="a"] [data-testid="provider-edit"]')!);
+    const form = await screen.findByTestId("provider-form");
+    expect(form.querySelector('[data-testid="provider-base-url-moved"]')).toBeNull();
+    fireEvent.change(form.querySelector('[data-testid="provider-base_url"]')!, { target: { value: "https://b.example/v1" } });
+    expect(form.querySelector('[data-testid="provider-base-url-moved"]')).not.toBeNull();
+    fireEvent.click(form.querySelector('[data-testid="provider-save"]')!);
+    await waitFor(() => expect(calls.some(([m]) => m === "settings.setProvider")).toBe(true));
+    expect(calls.find(([m]) => m === "settings.setProvider")![1].keep_key).toBe(true);
+  });
+
   it("a key typed is sent, and the saved one is given up only when asked", async () => {
     const calls: [string, Record<string, unknown>][] = [];
     const { container } = models([{ id: "a", api: "anthropic", key_saved: true }], calls);

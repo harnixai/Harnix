@@ -718,6 +718,7 @@ function ProviderForm({
     </div>
   );
   const setRow = (i: number, row: Partial<ModelRow>) => setRows(rows.map((r, at) => (at === i ? { ...r, ...row } : r)));
+  const keyMoves = provider.key_saved === true && fields.base_url.trim() !== (provider.base_url ?? "").trim();
   const save = async () => {
     const providerId = id || fields.provider_id.trim();
     if (!providerId) {
@@ -750,11 +751,14 @@ function ProviderForm({
     // Left out, the saved key stays; null gives it up.
     if (fields.api_key) config.api_key = fields.api_key;
     else if (forgetKey) config.api_key = null;
+    // The page said the saved key goes to the new address; saving is the user's yes.
+    const keepKey = keyMoves && !fields.api_key && !forgetKey;
     setSaving(true);
     try {
       await host.call("settings.setProvider", {
         provider_id: providerId,
         config,
+        ...(keepKey ? { keep_key: true } : {}),
         ...(fields.make_default ? { default_provider: providerId } : {}),
       });
       onDone();
@@ -799,6 +803,11 @@ function ProviderForm({
         <div className="hint">{t("settings.vendorHint")}</div>
       </div>
       {text("base_url", t("settings.baseUrl"), type.url)}
+      {keyMoves && !fields.api_key && !forgetKey ? (
+        <div className="hint" data-testid="provider-base-url-moved">
+          {t("settings.baseUrlKeyMoves")}
+        </div>
+      ) : null}
       <div className="field" key="api_key">
         <label>
           {t("settings.apiKey")}

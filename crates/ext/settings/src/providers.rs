@@ -280,6 +280,18 @@ pub(crate) fn order_after(
     Ok((kept.len() != current.len()).then_some(kept))
 }
 
+/// The authority of an endpoint's URL (`host:port`, lowercase, no credentials): what a key is
+/// sent to. A blank or missing URL is the vendor's own endpoint, which is `None`.
+fn endpoint_host(url: Option<&str>) -> Option<String> {
+    let url = url?.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    Some(authority.rsplit('@').next().unwrap_or("").to_ascii_lowercase())
+}
+
 /// Add, edit or remove a provider in the global tier; `scene` is the one the global tier is read
 /// through (`engine.config.get` asks for one).
 pub(crate) async fn set_provider(engine: &dyn Engine, keys: &dyn ProviderKeyring, scene: Option<&str>, params: &Value) -> Rpc<Value> {
@@ -320,6 +332,23 @@ pub(crate) async fn set_provider(engine: &dyn Engine, keys: &dyn ProviderKeyring
         .map(|o| o.iter().filter_map(|id| id.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
     let new_provider = !configured.contains(provider_id);
+    // A saved key goes wherever `base_url` points: sending it somewhere else is a decision.
+    if let (Some(config), None, false) = (config.as_ref().filter(|_| !delete), &key, new_provider) {
+        let keep_key = params.get("keep_key").and_then(Value::as_bool).unwrap_or(false);
+        if config.get("base_url").is_some() && !keep_key && keys.present(provider_id) {
+            let before = settings
+                .get("providers")
+                .and_then(Value::as_array)
+                .and_then(|p| p.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(provider_id)))
+                .and_then(|e| e.get("base_url"))
+                .and_then(Value::as_str);
+            if endpoint_host(before) != endpoint_host(config.get("base_url").and_then(Value::as_str)) {
+                return Err(RpcError::invalid_params(
+                    "base_url: the saved key would be sent to a different host; enter the key again, or pass keep_key: true to keep it",
+                ));
+            }
+        }
+    }
     let order = order_after(
         &configured,
         &current,
@@ -337,9 +366,12 @@ pub(crate) async fn set_provider(engine: &dyn Engine, keys: &dyn ProviderKeyring
     };
     let keep = |e: String| RpcError::new(harnix_ext::codes::INTERNAL_ERROR, format!("the provider's key was not saved: {e}"));
 
-    // The key first: the engine asks the product for it when it builds the provider's client, and
-    // the dry run builds it.
-    if let Some(KeyChange::Save(text)) = &key {
+    // The engine asks the product for the key when it builds the provider's client, and the dry
+    // run builds it. A provider that has a key keeps it until the dry run passes (the store cannot
+    // give a key back); one that has none gets the new key first and loses it again if refused.
+    let had_key = keys.present(provider_id);
+    let early_key = !had_key || !has_patch;
+    if let (Some(KeyChange::Save(text)), true) = (&key, early_key && !delete) {
         keys.set(provider_id, Some(text)).map_err(keep)?;
     }
     let mut written = Value::Null;
@@ -363,11 +395,14 @@ pub(crate) async fn set_provider(engine: &dyn Engine, keys: &dyn ProviderKeyring
             let mut dry = request.clone();
             dry["dry_run"] = json!(true);
             if let Err(refused) = engine.call("engine.config.setProvider", dry).await {
-                // A key saved for a provider that was not added would be left behind.
-                if new_provider && matches!(key, Some(KeyChange::Save(_))) {
+                // A key saved for a provider that had none would be left behind.
+                if !had_key && matches!(key, Some(KeyChange::Save(_))) {
                     let _ = keys.set(provider_id, None);
                 }
                 return Err(refused);
+            }
+            if let (Some(KeyChange::Save(text)), false) = (&key, early_key) {
+                keys.set(provider_id, Some(text)).map_err(keep)?;
             }
             request["dry_run"] = json!(false);
             written = engine.call("engine.config.setProvider", request).await?;
@@ -535,6 +570,55 @@ mod tests {
         assert!(e.message.contains("base_url"));
         assert!(!keys.present("b"));
         assert!(engine.asked("engine.config.set").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_dry_run_leaves_the_key_the_provider_had() {
+        let mut engine = Fake::new(global(&["a"], &["a"]));
+        engine.refuse_dry_run = Some("provider 'a': openai_chat needs base_url");
+        let keys = Keys::default();
+        keys.set("a", Some("old")).unwrap();
+        let params = json!({"provider_id": "a", "config": {"api": "openai_chat", "api_key": "new"}});
+        assert!(set_provider(&engine, &keys, None, &params).await.is_err());
+        assert_eq!(keys.0.lock().unwrap()["a"], "old");
+        // Passing, the new key is saved, and before the engine writes.
+        let engine = Fake::new(global(&["a"], &["a"]));
+        set_provider(&engine, &keys, None, &params).await.unwrap();
+        assert_eq!(keys.0.lock().unwrap()["a"], "new");
+    }
+
+    fn with_endpoint(url: &str) -> Value {
+        json!({"providers": [{"id": "a", "base_url": url}], "model": {"order": ["a"]}})
+    }
+
+    #[tokio::test]
+    async fn a_saved_key_is_not_sent_to_a_new_host_unless_asked() {
+        let keys = Keys::default();
+        keys.set("a", Some("k")).unwrap();
+        let moved = |extra: Value| {
+            let mut p = json!({"provider_id": "a", "config": {"base_url": "https://other.example/v1"}});
+            if let Some(m) = extra.as_object() {
+                for (k, v) in m {
+                    if k == "api_key" { p["config"][k] = v.clone() } else { p[k] = v.clone() }
+                }
+            }
+            p
+        };
+        let engine = Fake::new(with_endpoint("https://api.a.com/v1"));
+        let e = set_provider(&engine, &keys, None, &moved(json!({}))).await.unwrap_err();
+        assert!(e.message.contains("keep_key"), "{}", e.message);
+        assert!(engine.writes().is_empty());
+        for extra in [json!({"keep_key": true}), json!({"api_key": "fresh"})] {
+            let engine = Fake::new(with_endpoint("https://api.a.com/v1"));
+            set_provider(&engine, &keys, None, &moved(extra)).await.unwrap();
+            assert_eq!(engine.writes().len(), 2);
+        }
+        // The same host under another path, or a provider with no saved key, is not a move.
+        let engine = Fake::new(with_endpoint("https://API.a.com/v1"));
+        let same = json!({"provider_id": "a", "config": {"base_url": "https://api.a.com/v2"}});
+        set_provider(&engine, &keys, None, &same).await.unwrap();
+        let engine = Fake::new(with_endpoint("https://api.a.com/v1"));
+        set_provider(&engine, &Keys::default(), None, &moved(json!({}))).await.unwrap();
     }
 
     #[tokio::test]

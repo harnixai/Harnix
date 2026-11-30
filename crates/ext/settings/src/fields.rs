@@ -22,9 +22,6 @@ pub(crate) enum Type {
     Number { min: u64, max: u64 },
     /// Text that is not blank.
     Text,
-    /// Text that is not blank and is never read back: `describe` says only whether it is set.
-    #[allow(dead_code)] // no field is one; the page draws it all the same
-    Secret,
     /// Strings, each not blank.
     List,
     /// Strings, each not blank and of the shape the cell names: a permission list's rules.
@@ -50,9 +47,6 @@ pub(crate) enum Cell {
 pub(crate) enum Default {
     None,
     Bool(bool),
-    /// A number's; none of the fields so far has one the page is told.
-    #[allow(dead_code)]
-    Int(u64),
     Str(&'static str),
 }
 
@@ -239,8 +233,8 @@ pub(crate) fn check(ty: Type, value: &Value) -> Result<(), String> {
         Type::Select(options) => Err(format!("one of {}", options.join(", "))),
         Type::Number { min, max } if value.as_u64().is_some_and(|n| n >= min && n <= max) => Ok(()),
         Type::Number { min, max } => Err(format!("a whole number from {min} to {max}")),
-        Type::Text | Type::Secret if not_blank(value) => Ok(()),
-        Type::Text | Type::Secret => Err("text that is not blank".into()),
+        Type::Text if not_blank(value) => Ok(()),
+        Type::Text => Err("text that is not blank".into()),
         Type::List => match value.as_array() {
             Some(items) if items.iter().all(not_blank) => Ok(()),
             _ => Err("a list of text, none of it blank".into()),
@@ -293,16 +287,14 @@ fn type_name(ty: Type) -> &'static str {
         Type::Select(_) => "select",
         Type::Number { .. } => "number",
         Type::Text => "text",
-        Type::Secret => "secret",
         Type::List | Type::Checked(_) => "list",
         Type::Json | Type::Counts => "json",
     }
 }
 
-/// A value as the page may see it: a secret redacted, hooks counted, anything else as it is.
+/// A value as the page may see it: hooks counted, anything else as it is.
 pub(crate) fn shown(ty: Type, value: &Value) -> Value {
     match ty {
-        Type::Secret => redact(value),
         Type::Counts => match value {
             Value::Object(events) => Value::Object(
                 events
@@ -330,7 +322,6 @@ fn default_value(default: Default) -> Value {
     match default {
         Default::None => Value::Null,
         Default::Bool(b) => json!(b),
-        Default::Int(n) => json!(n),
         Default::Str(s) => json!(s),
     }
 }
@@ -410,7 +401,6 @@ mod tests {
         assert!(check(count, &json!(4.5)).is_err());
         assert!(check(Type::Text, &json!("   ")).is_err());
         assert!(check(Type::Text, &json!("deepseek")).is_ok());
-        assert!(check(Type::Secret, &json!("")).is_err());
         assert!(check(Type::List, &json!(["a", "b"])).is_ok());
         assert!(check(Type::List, &json!(["a", " "])).is_err());
         assert!(check(Type::List, &json!("a")).is_err());
