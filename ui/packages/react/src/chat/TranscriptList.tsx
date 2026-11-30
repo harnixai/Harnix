@@ -158,7 +158,7 @@ function Row({ block, renderers }: { block: Block; renderers?: ChatRenderers }) 
     case "note":
       return <SystemLine block={block} transcript />;
     case "context":
-      return <ContextRow block={block} />;
+      return renderers?.hideInjected && !block.compact ? null : <ContextRow block={block} />;
     case "image":
       return <ImageBlock block={block} />;
     case "agent":

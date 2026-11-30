@@ -118,3 +118,12 @@ export async function locateInConversation(host: HostApi, session: SessionKey, t
   }
 }
 
+
+/** Developer mode: the devtools extension is on (`[dev] devtools = true`); the request envelope's row in the flow shows only then. */
+export function developerMode(host: HostApi): boolean {
+  try {
+    return Boolean(host.extensions?.list().some((e) => e.id === "devtools" && e.enabled));
+  } catch {
+    return false;
+  }
+}

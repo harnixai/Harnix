@@ -969,7 +969,7 @@ function FlowItem({
     case "note":
       return <SystemLine block={block} transcript={transcript} />;
     case "context":
-      return <ContextRow block={block} />;
+      return renderers?.hideInjected && !block.compact ? null : <ContextRow block={block} />;
     case "image":
       return <ImageBlock block={block} />;
     case "agent":

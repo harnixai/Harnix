@@ -141,8 +141,9 @@
   color: var(--label-primary);
 }
 
+/* The one the page is on is a step darker than a hover, so a hover left behind never reads as "current". */
 #side .nav.on {
-  background: var(--interactive-hover);
+  background: var(--interactive-active);
   color: var(--label-primary);
   font-weight: 500;
 }

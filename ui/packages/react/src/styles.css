@@ -153,6 +153,8 @@
 
 /* 消息流（原型 .msgs / .cli） */
 .hx-msgs { flex: 1; overflow: auto; padding: 20px 18px 10px; display: flex; flex-direction: column; gap: 20px; min-height: 0; }
+/* A row never shrinks below its content: an unfolded block would otherwise be squeezed into the next row. */
+.hx-msgs > *, .hx-cli > * { flex-shrink: 0; }
 .hx-cli { flex: 1; overflow: auto; padding: 18px 18px 10px; display: flex; flex-direction: column; gap: 12px; min-height: 0; background: var(--hx-bg); font-size: 13.5px; }
 
 /* The flow and the turn rail on its right edge (TurnRail.tsx). The rail is not drawn where the flow is

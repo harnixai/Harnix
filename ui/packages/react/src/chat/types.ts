@@ -133,6 +133,8 @@ export interface ChatRenderers {
   userExtras?: (block: BlockOf<"user">) => ReactNode;
   /** 工具行"⎿"后面那一句（领域工具的结果怎么说最明白）；返回空就用内建的摘要 */
   toolSummary?: (block: BlockOf<"tool">) => string | null | undefined;
+  /** Leave out the "injected context" rows (what the host added to a prompt): developer information. */
+  hideInjected?: boolean;
 }
 
 /** 正文里的编号：匹配到的变成 chip；给了 onOpen 就可以点 */

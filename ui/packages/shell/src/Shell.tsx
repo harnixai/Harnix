@@ -728,6 +728,11 @@ function HomeCards({ app }: { app: App }) {
   );
 }
 
+/** Developer mode: the devtools extension is on (`[dev] devtools = true`); rows that are the engine's own business show only then. */
+export function developerMode(s: Pick<ShellState, "extensions">): boolean {
+  return s.extensions.some((e) => e.id === "devtools" && e.enabled);
+}
+
 /** The `@` menu's answer in a session with no project: why there are no files to reference, and the way to a project. */
 function NoProjectNote({ app }: { app: App }) {
   const t = useT();
@@ -1140,7 +1145,7 @@ function Conversation({ app, s, onController, hidden = false }: { app: App; s: S
         onPermissionMode={modeMethod && !readOnly ? onPermissionMode : undefined}
         permissionNote={clamped ? strings.permissionClamped(clamped.mode, clamped.requested) : undefined}
         features={{ voice: false, contextRing: true, options: false }}
-        renderers={{ flowBlocks, toolRows, userExtras }}
+        renderers={{ flowBlocks, toolRows, userExtras, hideInjected: !developerMode(s) }}
       />
       <AskAnnouncer state={sessionState} toolRows={toolRows} />
     </>

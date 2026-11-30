@@ -74,3 +74,19 @@ describe("TranscriptList", () => {
     expect(screen.getByTestId("nothing").textContent).toBe("还没有转录。");
   });
 });
+
+describe("TranscriptList: the injected context", () => {
+  const blocks: Block[] = [
+    { key: 1, kind: "context", text: "<system-reminder>x</system-reminder>" },
+    { key: 2, kind: "context", text: "summary", compact: { before: 10, after: 2 } as never },
+  ];
+
+  it("shows the injected rows, and with hideInjected only the compactions", () => {
+    mount(<TranscriptList blocks={blocks} />);
+    expect(screen.getAllByTestId("conv-context")).toHaveLength(1);
+    cleanup();
+    mount(<TranscriptList blocks={blocks} renderers={{ hideInjected: true }} />);
+    expect(screen.queryByTestId("conv-context")).toBeNull();
+    expect(screen.getAllByTestId("conv-compact")).toHaveLength(1);
+  });
+});

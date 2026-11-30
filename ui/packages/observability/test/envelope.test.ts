@@ -66,3 +66,19 @@ describe("the envelope follower", () => {
     expect(inserted).toHaveLength(2);
   });
 });
+
+describe("the envelope row in the flow", () => {
+  const block = { key: 1, kind: "custom", type: "request", data: {} } as never;
+  const claims = (extensions: { id: string; enabled: boolean }[]) => {
+    const r = new Registry();
+    const s = scripted(() => ({}));
+    (s.host as { extensions?: unknown }).extensions = { list: () => extensions, onChange: () => () => undefined };
+    register(r, s.host);
+    return r.at("flow.block").find((f) => f.id === "observability.request")!.match(block);
+  };
+  it("is claimed only in developer mode", () => {
+    expect(claims([])).toBe(false);
+    expect(claims([{ id: "devtools", enabled: false }])).toBe(false);
+    expect(claims([{ id: "devtools", enabled: true }])).toBe(true);
+  });
+});
