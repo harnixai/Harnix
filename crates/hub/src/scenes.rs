@@ -80,7 +80,8 @@ pub(crate) fn listed(layers: &SceneLayers, mut answer: Value) -> Value {
 
 /// `obj`, a description of the layer's base, as one of the layer: its id, its name and
 /// description (`{base}` filled from the base's), whether it needs a project (a layer can make a
-/// base need one, not stop it needing one), which base it is on.
+/// base need one, not stop it needing one), which base it is on. The base's `descriptions` stay
+/// only with its description.
 fn over_base(layer: &ExpandedScene, obj: &mut Map<String, Value>, (name, description): (Option<Value>, Option<Value>)) {
     let fill = |own: &Option<String>, theirs: Option<Value>| -> Option<Value> {
         let theirs = theirs.and_then(|v| v.as_str().map(str::to_string));
@@ -94,6 +95,10 @@ fn over_base(layer: &ExpandedScene, obj: &mut Map<String, Value>, (name, descrip
         if let Some(value) = fill(own, theirs) {
             obj.insert(key.into(), value);
         }
+    }
+    // The engine's text in both languages is the base's: a layer that says its own has only that.
+    if layer.description.is_some() {
+        obj.remove("descriptions");
     }
     if layer.requires_project == Some(true) && obj.contains_key("requires_project") {
         obj.insert("requires_project".into(), json!(true));
@@ -131,6 +136,22 @@ mod tests {
             "a layer does not stop its base needing a project"
         );
         assert_eq!((&rows[3]["scene"], &rows[3]["requires_project"], &rows[3]["description"]), (&json!("strict"), &json!(true), &Value::Null));
+    }
+
+    #[test]
+    fn a_layer_with_its_own_description_drops_the_bases_two_languages() {
+        let layers = SceneLayers::new(&[
+            SceneLayer::new("flow-{base}", SceneBase::builtin("code")),
+            SceneLayer::new("mine", SceneBase::builtin("code")).description("mine, on {base}"),
+        ])
+        .unwrap();
+        let answer = json!({"scenes": [
+            {"scene": "code", "description": "codes", "descriptions": {"en": "codes", "zh-CN": "编程"}},
+        ]});
+        let rows = listed(&layers, answer)["scenes"].as_array().cloned().unwrap();
+        let by = |id: &str| rows.iter().find(|r| r["scene"] == id).cloned().unwrap();
+        assert_eq!(by("flow-code")["descriptions"], json!({"en": "codes", "zh-CN": "编程"}));
+        assert_eq!((&by("mine")["description"], &by("mine")["descriptions"]), (&json!("mine, on codes"), &Value::Null));
     }
 
     #[test]
