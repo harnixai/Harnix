@@ -2188,7 +2188,9 @@
       "access": {
         "consequential": false,
         "device": true,
-        "extensions": [],
+        "extensions": [
+          "settings"
+        ],
         "hub_owned": false,
         "refused": null,
         "requires": [],

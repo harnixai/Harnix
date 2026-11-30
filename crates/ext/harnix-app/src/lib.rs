@@ -32,7 +32,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use harnix_ext::{
-    catalog, caps, Access, Call, Extension, ExtensionContext, Manifest, Registrar, RowScope, Rpc, RpcError, SpaceDecl,
+    catalog, caps, Access, Call, ExtId, Extension, ExtensionContext, Manifest, Registrar, RowScope, Rpc, RpcError,
+    SpaceDecl,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -45,6 +46,9 @@ pub const ID: &str = "harnix-app";
 
 /// The session space: the conversations, and the projects they run in.
 pub const SESSIONS_SPACE: &str = "sessions";
+
+/// The settings extension: it reads `projects.status` before it reads or writes a project's tier.
+const SETTINGS: &str = "settings";
 
 /// The home space: where the interface lands, an overview with no conversation of its own.
 pub const HOME_SPACE: &str = "home";
@@ -131,7 +135,8 @@ impl Extension for HarnixApp {
         r.method("recentProjects").access(open()).describe("the project roots recent sessions ran in").raw(|c, _| with(c, |a, c| async move { a.recent_projects(&c).await }));
         r.method("projects.create").access(open()).describe("create a project directory under the projects root and add it as a workspace {name}").raw(|c, p| with(c, |a, _| async move { a.projects_create(p).await }));
         r.method("projects.status")
-            .access(open())
+            // The settings ask it whether a `project_root` they are given is a project here.
+            .access(open().with_extension(ExtId::native(SETTINGS).expect("a native extension's id")))
             .describe("a project's trust: what waits on it, what is withheld now; only a project added here or a listed session's")
             .raw(|c, p| with(c, |a, c| async move { a.project_status(&c, p).await }));
         r.method("projects.trust")

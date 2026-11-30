@@ -71,6 +71,9 @@ test("a branded product keeps its own directory in each project: the engine's pr
     const api = await connect(backend);
     expect((await api.call("harnix.hello")).shell.brand.project_dir).toBe(".acme");
 
+    // Added as a project first: the settings take only a `project_root` harnix-app knows.
+    const { workspace } = await api.call("harnix-app.workspaces.create", { path: project, title: "acme" });
+
     // The engine's project tier: a file put in `.acme/` is read, one in `.harnix/` is not, and the
     // engine writes the tier there.
     const at = { project_root: project };
@@ -90,7 +93,6 @@ test("a branded product keeps its own directory in each project: the engine's pr
 
     // A task's process directory, and the one line the flow adds to the directory's `.gitignore`.
     // The project trusted first: the task's command gate runs only then.
-    const { workspace } = await api.call("harnix-app.workspaces.create", { path: project, title: "acme" });
     expect((await api.call("harnix-app.projects.trust", { project_root: project, trusted: true })).trust).toBe("trusted");
     const { run } = await api.call("flow.start", { flow: "demo-task", subject: "repo", project_root: project });
     const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
