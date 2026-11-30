@@ -1,5 +1,7 @@
 # Harnix 扩展包：WASM 扩展怎么写（模式 2 / 3）
 
+[English](harnix-ext-package.en.md)
+
 > 读者：给 Harnix 产品写 WASM 扩展的人（第三方也可以）；在自己的产品里选载体、要知道扩展包能做什么的产品方。
 >
 > 一个**扩展**有三种载体：原生（Rust，编进二进制，见 [原生扩展](harnix-ext.md)）、WASM 同进程（模式 2，**缺省**）、WASM 进程（模式 3，选用）。

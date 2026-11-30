@@ -51,6 +51,7 @@ const PAIRS = [
   ["templates/desktop/README.en.md", "templates/desktop/README.md"],
   ["examples/xforge/README.en.md", "examples/xforge/README.md"],
   ["docs/app-development.en.md", "docs/app-development.md"],
+  ["docs/harnix-ext-package.en.md", "docs/harnix-ext-package.md"],
 ];
 const FILES = PAIRS.flat();
 const current = Object.fromEntries(FILES.map((f) => [f, blob(f)]));
@@ -89,6 +90,8 @@ const links = {
   "examples/xforge/README.md": "(README.en.md)",
   "docs/app-development.en.md": "(app-development.md)",
   "docs/app-development.md": "(app-development.en.md)",
+  "docs/harnix-ext-package.en.md": "(harnix-ext-package.md)",
+  "docs/harnix-ext-package.md": "(harnix-ext-package.en.md)",
 };
 for (const file of FILES) {
   const text = readFileSync(join(root, file), "utf8");

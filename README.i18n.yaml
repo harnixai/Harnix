@@ -14,3 +14,5 @@ docs/app-development.en.md: 7a956767d03b8ec14c30a727efe76a054df3dc43
 docs/app-development.md: 1a066097e40cc6556b7a2037a68cbcc133ae537b
 docs/harnix-ext.en.md: 00ad5321029a588ec58f17801307b2a738446df0
 docs/harnix-ext.md: 030aa660633de770dc41aa3174603e717f8c9494
+docs/harnix-ext-package.en.md: 99bca6a3d9aa5feabaa943ebcad8512c78acf8db
+docs/harnix-ext-package.md: 8ab50a5170f7ab5ebacf24f169975cd03734b679
