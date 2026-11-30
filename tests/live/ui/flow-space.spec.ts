@@ -93,10 +93,20 @@ test("a flow picked on the left: its conversation in the middle, its details bes
   await expect(page.getByTestId("flow-focus-notice")).toHaveAttribute("data-flow", "example-review");
   await expect(page.locator("#secondary")).toHaveAttribute("data-key", "flow:example-review");
   await expect(page.locator('#secondary [data-testid="flow-diagram"]')).toBeVisible();
-  // The header, narrowed by the details, names the space alone, and the flow's buttons keep their words on one line.
-  expect((await page.locator("#head").boundingBox())!.width).toBeLessThan(720);
-  await expect(page.getByTestId("space-pill")).toBeVisible();
-  await expect(page.locator('[data-testid="space-pill"] .sub')).toBeHidden();
+  // The header, narrowed by the details, names the space alone; below 560px its pills go into the title's
+  // menu (Shell.tsx NARROW_HEAD). The flow's buttons keep their words on one line.
+  const head = (await page.locator("#head").boundingBox())!.width;
+  expect(head).toBeLessThan(720);
+  if (head > 560) {
+    await expect(page.getByTestId("space-pill")).toBeVisible();
+    await expect(page.locator('[data-testid="space-pill"] .sub')).toBeHidden();
+  } else {
+    await expect(page.getByTestId("space-pill")).toBeHidden();
+    await page.getByTestId("head-title").click();
+    await expect(page.getByTestId("session-menu").locator(".hx-menu-facts")).toContainText(await page.getByTestId("space-pill").innerText());
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("session-menu")).toHaveCount(0);
+  }
   for (const button of ["flow-dry-start", "flow-start-open"]) {
     expect((await page.locator(`#secondary [data-testid="${button}"]`).boundingBox())!.height, `${button} on one line`).toBeLessThan(34);
   }
