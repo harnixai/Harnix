@@ -856,7 +856,7 @@ mod tests {
                 .with_lease_ms(60_000),
         );
         let o = engine.create(CreateIn { flow: "f".into(), subject: "s".into(), ..Default::default() }, Actor::device("d")).await.unwrap();
-        let mut t = module(engine, ScriptedHost::new(), &o.work[0]).await;
+        let t = module(engine, ScriptedHost::new(), &o.work[0]).await;
         let (c, started) = (clock.clone(), tokio::time::Instant::now());
         let mut frames = Box::pin(futures::stream::unfold(0u32, move |n| {
             let c = c.clone();

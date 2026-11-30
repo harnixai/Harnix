@@ -12,12 +12,11 @@
 //! only make such calls: what a command writes there outlives every run and nothing records who
 //! asked, so it is a person's (or a run's, where the run's record shows it).
 //!
-//! Writes to one bundle's data directory are serialized across runs ([`data_lock`]): two runs'
+//! Writes to one bundle's data directory are serialized across runs ([`super::data_lock`]): two runs'
 //! commands, or a command and an archive, never interleave in it.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -114,16 +113,6 @@ impl CommandReply {
     }
 }
 
-/// The lock of a bundle's data directory: held while a command that may write runs, and while the
-/// directory is archived into. Per process, which is the instance's: one host owns a project's
-/// runs. The registry only grows, one entry per data directory ever written.
-pub(crate) fn data_lock(dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
-    let key = dir.components().collect::<PathBuf>();
-    let mut g = super::lock(LOCKS.get_or_init(Default::default));
-    g.entry(key).or_default().clone()
-}
-
 fn meta_of(packs: &Arc<dyn crate::kernel::host::Packs>, bundle: &str) -> Option<bundle::BundleMeta> {
     serde_yaml::from_str(&packs.bundle_file(bundle, bundle::BUNDLE_FILE)?).ok()
 }
@@ -191,7 +180,7 @@ impl Runner {
         // Held for the whole run of a command that may write: what it reads of the data it then
         // changes must not move under it.
         let _held = match (&place.data_dir, read_only) {
-            (Some(d), false) => Some(data_lock(d).lock_owned().await),
+            (Some(d), false) => Some(super::data_lock(d).lock_owned().await),
             _ => None,
         };
         let out = super::script::command(place.source, input, Arc::new(reader), Arc::new(writer), place.env, COMMAND_TIMEOUT).await;

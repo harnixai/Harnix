@@ -183,6 +183,7 @@ pub(crate) fn head(dir: &Path) -> Option<String> {
 /// `git diff <commit>` already folds the committed, staged and unstaged changes into one answer
 /// against the working tree, so the three need no merging; the untracked files are the one thing it
 /// does not know. `-z` because a name may hold any byte but NUL.
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 pub(crate) fn changed_since(dir: &Path, since: &str, exclude: &[String]) -> Result<Vec<String>, String> {
     let list = |args: &[&str]| -> Result<Vec<String>, String> {
         let mut c = git(dir);

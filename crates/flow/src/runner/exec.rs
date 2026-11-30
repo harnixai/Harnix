@@ -40,6 +40,7 @@ impl Audit {
     }
 
     /// The same place, for something else.
+    #[cfg_attr(not(feature = "script"), allow(dead_code))]
     pub fn for_(&self, what: impl Into<String>) -> Self {
         Self { what: what.into(), ..self.clone() }
     }
@@ -149,11 +150,13 @@ pub(crate) const BASE_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG"
 
 /// `dir` as a directory a profile names: canonical where it exists, so a backend compares like
 /// with like.
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 pub(crate) fn writable_dir(dir: &Path) -> PathBuf {
     std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
 /// The profile of a call that may write: these directories, those that are given.
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 pub(crate) fn workspace_profile(dirs: impl IntoIterator<Item = PathBuf>) -> ExecProfile {
     let mut writable: Vec<PathBuf> = dirs.into_iter().map(|d| writable_dir(&d)).collect();
     writable.sort();
@@ -165,6 +168,7 @@ pub(crate) fn workspace_profile(dirs: impl IntoIterator<Item = PathBuf>) -> Exec
 /// bundle's data directory, and — for a station's task — the directories its `writes` name (the
 /// part of each glob before its first wildcard: a backend grants directories, the glob itself is
 /// the writer's and the session's to hold to).
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 pub(crate) fn command_profile(rec: &RunRecord, ws: &Path, station: Option<&str>, task: Option<&str>) -> ExecProfile {
     let mut dirs: Vec<PathBuf> = [&rec.output_dir, &rec.data_dir].into_iter().flatten().map(PathBuf::from).collect();
     if let Some(st) = station.and_then(|s| rec.def.station(s)).filter(|st| !st.writes.is_empty()) {

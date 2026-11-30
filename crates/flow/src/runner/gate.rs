@@ -463,6 +463,7 @@ async fn script_gate(
 
 /// What a gate's script is given as `input` (guide `gates`): a `script`
 /// gate's script, a `command` gate's plan.
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 pub(crate) fn script_input(rec: &RunRecord, station: &str, round: u32, g: &crate::GateDef, ctx: &Value) -> Value {
     let outputs: serde_json::Map<String, Value> = rec
         .def

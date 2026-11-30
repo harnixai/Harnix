@@ -42,6 +42,7 @@ mod agent;
 mod approvals;
 mod archive;
 mod checks;
+#[cfg(feature = "script")]
 pub(crate) mod commands;
 mod delete;
 mod dispatch;
@@ -96,6 +97,7 @@ pub use hooks::{HookTransport, QUEUE_KEPT, TIMEOUT as HOOK_TIMEOUT};
 pub use state::{Binding, TaskKey};
 pub use testing::{AgentScript, ScriptedHost, Turn};
 pub use hooks::redact_url;
+#[cfg(feature = "script")]
 pub use commands::{split_command, ByKind, CommandBy, CommandCall, CommandReply};
 pub use exec::{env_denied, exec_record};
 #[cfg(feature = "script")]
@@ -123,6 +125,16 @@ pub type MainRecordingFn = Arc<dyn Fn(&RunRecord) -> Option<String> + Send + Syn
 /// whole or not at all.
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The lock of a bundle's data directory: held while a command that may write runs, and while the
+/// directory is archived into. Per process, which is the instance's: one host owns a project's
+/// runs. The registry only grows, one entry per data directory ever written.
+pub(crate) fn data_lock(dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<std::collections::HashMap<std::path::PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let key = dir.components().collect::<std::path::PathBuf>();
+    let mut g = lock(LOCKS.get_or_init(Default::default));
+    g.entry(key).or_default().clone()
 }
 
 /// How a runner is set up: what the host offers sessions, and what it hands in.
@@ -402,6 +414,7 @@ impl Runner {
     /// Why a project's (or a bundle's) process may not start for a run in `project` (`None`: no
     /// project), or `None` when it may: command gates turned on, the project trusted. One rule
     /// for every process a project or a bundle asks for.
+    #[cfg_attr(not(feature = "script"), allow(dead_code))]
     pub(crate) fn exec_refused(&self, project: Option<&str>) -> Option<String> {
         if self.exec.is_none() {
             return Some(NO_EXEC.into());
@@ -469,9 +482,9 @@ impl Runner {
                 // A run being deleted has its process directory taken away, not written again.
                 if substantive && rec.deleting.is_none() {
                     // Archiving writes into the bundle's data directory, as its commands do: one
-                    // at a time (`commands::data_lock`).
+                    // at a time (`data_lock`).
                     let _held = match rec.data_dir.as_deref() {
-                        Some(d) if rec.def.bundle.is_some() => Some(commands::data_lock(std::path::Path::new(d)).lock_owned().await),
+                        Some(d) if rec.def.bundle.is_some() => Some(data_lock(std::path::Path::new(d)).lock_owned().await),
                         _ => None,
                     };
                     // Marked while the lock was waited for: a deletion takes it away, not this.

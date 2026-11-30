@@ -199,6 +199,12 @@ fn pretty(v: &Value) -> String {
 /// Run a bundle's command for a session: a station's (its run's pinned commands, the run's bundle
 /// the default), or the main conversation's (`bundle:command`, or the run its main session is of).
 /// `b` is the task the session serves, if any.
+#[cfg(not(feature = "script"))]
+async fn command(_: &Runner, _: &SessionId, _: Option<&Binding>, _: Option<&std::path::Path>, _: Value) -> ToolReply {
+    ToolReply::error("a bundle's commands are JS: this build of the library has no `script` feature")
+}
+
+#[cfg(feature = "script")]
 async fn command(rn: &Runner, session: &SessionId, b: Option<&Binding>, project: Option<&std::path::Path>, input: Value) -> ToolReply {
     let engine = rn.engine();
     let Some(name) = input.get("command").and_then(Value::as_str).map(str::trim) else {

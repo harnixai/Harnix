@@ -1131,7 +1131,7 @@ impl Engine {
                 t.load(&run).await?;
                 let mut n = 0;
                 if t.get(&run).is_active() {
-                    let mut m = t.m(&run);
+                    let m = t.m(&run);
                     for st in m.rec.stations.values_mut() {
                         for task in &mut st.tasks {
                             if task.status != TaskStatus::Claimed || task.checking() {

@@ -16,12 +16,15 @@ use crate::kernel::run::{RunRecord, TaskStatus};
 use crate::kernel::FlowError;
 
 /// How long a command step may run: as long as a command a session runs.
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a `foreach` script may run.
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 const ITEMS_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What a command step is given: what `flow_command` gives a session's command, the task's own
 /// besides (its item, the stations' outputs), and `by` the station.
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 fn step_input(rec: &RunRecord, ws: &std::path::Path, station: &str, task: &str, command: &str, args: &[String], item: Option<&Value>) -> Value {
     let rel = |p: &Option<String>| -> Value {
         p.as_deref().map_or(Value::Null, |p| {
@@ -58,7 +61,7 @@ async fn run_step(rn: &Runner, rec: &RunRecord, station: &str, task: &str, comma
     let env = super::scriptenv::Env::for_run(engine, rec, ws.clone(), Some(format!("commands/{command}.js")), source).await.with_exec(scope);
     // Another run's command may be writing the same bundle data: wait for it, as a session's call does.
     let _held = match (&rec.data_dir, read_only) {
-        (Some(d), false) => Some(super::commands::data_lock(std::path::Path::new(d)).lock_owned().await),
+        (Some(d), false) => Some(super::data_lock(std::path::Path::new(d)).lock_owned().await),
         _ => None,
     };
     let out = super::script::command(source.clone(), input, Arc::new(reader), Arc::new(writer), env, STEP_TIMEOUT).await;

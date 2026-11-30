@@ -13,7 +13,7 @@
 //! Output directories are the run's deliverables and are never taken away — but a run's own
 //! directory once the run is archived: the archive holds what it delivered then. Archives, in the
 //! bundle's data directory, are never touched; nor is a run deleted while that directory is being
-//! written (a command, an archive: `commands::data_lock`).
+//! written (a command, an archive: `data_lock`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -117,7 +117,7 @@ async fn delete_one(rn: &Arc<Runner>, engine: &Arc<Engine>, id: &str) -> Deleted
     // The bundle's data directory is written one at a time (its commands, its archive): what the
     // run left is not taken away while it is, nor is anything archived meanwhile.
     let _data = match rec.data_dir.as_deref().filter(|_| rec.def.bundle.is_some()) {
-        Some(dir) => match super::commands::data_lock(Path::new(dir)).try_lock_owned() {
+        Some(dir) => match super::data_lock(Path::new(dir)).try_lock_owned() {
             Ok(held) => Some(held),
             Err(_) => {
                 d.failed.push(
@@ -313,7 +313,7 @@ mod tests {
         std::fs::create_dir_all(&own).unwrap();
         std::fs::write(own.join("report.md"), "r\n").unwrap();
 
-        let held = super::super::commands::data_lock(&data_dir).lock_owned().await;
+        let held = super::super::data_lock(&data_dir).lock_owned().await;
         let d = rn.delete_run(&run, by()).await.unwrap().runs.remove(0);
         assert!(!d.deleted && d.removed.is_empty(), "{d:?}");
         assert_eq!(whats(&d.failed), ["data_dir"]);
