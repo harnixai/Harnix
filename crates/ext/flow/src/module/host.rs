@@ -226,17 +226,14 @@ pub(crate) fn start_params(spec: &AgentSpec, parent: &harnix_ext::SessionRef, re
     if let Some(schema) = &spec.output_schema {
         o.insert("output_schema".into(), schema.clone());
     }
-    // `writes` that name nowhere is a sub-agent that writes nothing: the engine takes no list of
-    // the places it may write, so what it can hold is the tools. With somewhere to write, the
-    // runner judges each call it is asked about.
-    let mut disallowed = spec.disallowed_tools.clone();
-    if spec.writes.as_ref().is_some_and(|w| w.globs.is_empty() && w.run_dir.is_none()) {
-        for t in WRITE_TOOLS {
-            if !disallowed.iter().any(|d| d == t) {
-                disallowed.push(t.to_string());
-            }
-        }
+    // The engine holds the file tools to `writes` (`[]`: none): the globs, and the run's own
+    // directory, which the runner still narrows by its `_run/` exception when asked.
+    if let Some(w) = &spec.writes {
+        let mut globs = w.globs.clone();
+        globs.extend(w.run_dir.clone());
+        o.insert("writes".into(), json!(globs));
     }
+    let disallowed = spec.disallowed_tools.clone();
     if !disallowed.is_empty() {
         o.insert("disallowed_tools".into(), json!(disallowed));
     }
@@ -1073,21 +1070,21 @@ mod tests {
         assert!(rules.contains(&json!({"source": "session", "behavior": "deny", "tool_name": "Edit", "rule_content": "/state/ext/flow/data/runs/**"})));
     }
 
-    /// A sub-agent held to `writes` that name nowhere has no tool that writes a file; one with
-    /// somewhere to write keeps them, and the runner judges each call it is asked about.
+    /// `writes` goes to the engine as the list it holds the file tools to: empty is `[]`, not the
+    /// write tools taken away; none given sends none.
     #[test]
-    fn a_sub_agent_with_nowhere_to_write_has_no_write_tools() {
+    fn a_sub_agent_s_writes_go_to_the_engine() {
         let mut none = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
         none.disallowed_tools = vec!["flow_submit".into()];
         none.writes = Some(crate::WriteScope::default());
         let p = start_params(&none, &session_ref("main/p"), &[]);
-        assert_eq!(p["disallowed_tools"], json!(["flow_submit", "Write", "Edit", "MultiEdit", "NotebookEdit"]));
+        assert_eq!(p["writes"], json!([]));
+        assert_eq!(p["disallowed_tools"], json!(["flow_submit"]));
         let mut some = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
-        some.writes = Some(crate::WriteScope { globs: vec!["src/**".into()], ..Default::default() });
-        assert!(start_params(&some, &session_ref("main/p"), &[]).get("disallowed_tools").is_none());
-        let mut run_only = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
-        run_only.writes = Some(crate::WriteScope { run_dir: Some("/w/harnix/runs/r".into()), ..Default::default() });
-        assert!(start_params(&run_only, &session_ref("main/p"), &[]).get("disallowed_tools").is_none());
+        some.writes = Some(crate::WriteScope { globs: vec!["src/**".into()], run_dir: Some("/w/harnix/runs/r".into()), ..Default::default() });
+        assert_eq!(start_params(&some, &session_ref("main/p"), &[])["writes"], json!(["src/**", "/w/harnix/runs/r"]));
+        let unset = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
+        assert!(start_params(&unset, &session_ref("main/p"), &[]).get("writes").is_none());
     }
 
     /// The engine's tasks, as the runner knows a sub-agent: those under a tag, oldest first, and

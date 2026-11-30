@@ -19,11 +19,11 @@
 //! `runs_commands` — a gate that runs the tests —, a step writing (`writes: true`: through the
 //! file tools only what the function declares). Two minutes by default, at most ten.
 //!
-//! A command gate's sandbox is stricter than this: it reads only, has no network, and writes only
-//! git-ignored directories, with the run's own state unreadable. `plugin.call` takes none of that
-//! (no network switch, no read denial), so a plugin's function is held to what its own
-//! declaration and the engine's permission rules say; `runs_commands` is the plugin's explicit
-//! asking for it, and a plugin is installed on trust.
+//! A gate is called as a command gate runs: off the network (`network: false`; the manifest has no
+//! way to ask for it) and unable to read what the run's siblings and parent work in (`deny_read`,
+//! the same list). What it may write is its own declaration's and the engine's permission rules;
+//! `runs_commands` is the plugin's explicit asking for writes, and a plugin is installed on trust.
+//! A step is not confined so: it is the plugin's own work (a publish needs the network).
 //!
 //! The application's own come first: a name its catalog lists is its `Gates` or `Programs`; one
 //! only a plugin lists is the plugin's (the first by plugin name when two do, the other noted);
@@ -121,6 +121,8 @@ pub(crate) struct Call {
     pub plugin: String,
     pub function: String,
     pub writes: bool,
+    /// A gate: called off the network, as a command gate runs.
+    pub gate: bool,
     pub timeout_ms: u64,
 }
 
@@ -150,6 +152,7 @@ impl PluginMap {
                         plugin: plugin.clone(),
                         function: t.function().to_string(),
                         writes: writes || t.runs_commands(),
+                        gate: kind == "gate",
                         timeout_ms: t.timeout_ms(),
                     };
                     into.insert(name.clone(), call);
@@ -333,15 +336,24 @@ impl PluginCalls {
     }
 
     /// One call of `call`'s function: its value, or why there is none.
-    async fn call(&self, call: &Call, input: Value, cwd: Option<String>) -> Result<Value, String> {
+    async fn call(&self, call: &Call, input: Value, cwd: Option<String>, run: &RunRecord) -> Result<Value, String> {
         let Some(cwd) = cwd else {
             return Err(format!("{}: the run works in no directory to call it in", call.function));
         };
         let run_id = call_id("plugin");
-        let params = json!({
+        let mut params = json!({
             "instance": FLOW_INSTANCE, "function": call.function, "input": input, "cwd": cwd,
             "writes": call.writes, "timeout_ms": call.timeout_ms, "run_id": run_id,
         });
+        if call.gate {
+            params["network"] = json!(false);
+        }
+        if let Some(e) = (self.kernel)() {
+            let deny = crate::runner::run_deny_read(&e, run).await;
+            if !deny.is_empty() {
+                params["deny_read"] = json!(deny);
+            }
+        }
         let mut armed = CancelOnDrop::new(self.engine.clone(), "engine.plugin.cancel", run_id);
         let got = self.engine.call("engine.plugin.call", params).await;
         armed.disarm();
@@ -396,7 +408,7 @@ impl HarnixGates {
     async fn by_plugin(&self, call: Call, run: &RunRecord, input: Value) -> GateResult {
         // A gate that did not get to judge (no plugin, the call failed or ran out of time) is an
         // error: nothing the station could fix, so it is not reworked by itself.
-        match self.plugins.call(&call, input, self.plugins.cwd(run)).await {
+        match self.plugins.call(&call, input, self.plugins.cwd(run), run).await {
             Ok(v) => serde_json::from_value::<GateResult>(v.clone()).unwrap_or_else(|_| {
                 GateResult::errored(format!(
                     "{} answered {v}, not a gate's result ({{verdict, summary, findings}} or {{pass, detail}})",
@@ -467,7 +479,7 @@ impl Programs for HarnixPrograms {
         let mut input = self.plugins.input(run, &station);
         input["step"] = json!(step);
         input["item"] = item.cloned().unwrap_or(Value::Null);
-        self.plugins.call(&call, input, self.plugins.cwd(run)).await
+        self.plugins.call(&call, input, self.plugins.cwd(run), run).await
     }
 }
 
@@ -581,6 +593,7 @@ mod tests {
             let (method, p) = &calls[0];
             assert_eq!(method, "engine.plugin.call");
             assert_eq!((p["function"].as_str(), p["writes"].as_bool(), p["timeout_ms"].as_u64()), (Some("acme.lint"), Some(false), Some(CALL_TIMEOUT_MS)));
+            assert_eq!(p["network"].as_bool(), Some(false), "a gate is off the network, as a command gate is");
             assert_eq!(p["cwd"].as_str(), Some(dir.path().to_str().unwrap()));
             assert_eq!((p["input"]["gate"].as_str(), p["input"]["station"].as_str(), p["input"]["run"].as_str()), (Some("lint"), Some("a"), Some("f-1")));
             assert!(p["run_id"].as_str().unwrap().starts_with("flow.plugin-"));
@@ -610,6 +623,7 @@ mod tests {
         assert_eq!(steps.run("ship", &rec, Some(&json!({"n": 1}))).await.unwrap(), json!({"shipped": true}));
         let p = fake.calls.lock().unwrap()[0].1.clone();
         assert_eq!((p["writes"].as_bool(), p["input"]["step"].as_str(), &p["input"]["item"]), (Some(true), Some("ship"), &json!({"n": 1})));
+        assert!(p.get("network").is_none(), "a step is the plugin's own work: its network is not cut");
         assert!(steps.run("nowhere", &rec, None).await.unwrap_err().contains("no enabled plugin"));
     }
 }

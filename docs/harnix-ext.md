@@ -1991,8 +1991,8 @@ publish = { function = "acme.publish", timeout = "5m" }
 `gates`、`steps` 可以不带 `dir`（只给检查、不给流程）。每次判一道门、做一步都是引擎的 `plugin.call`（`engine.plugin.call`，能力 `engine.functions`），
 不带会话，在运行干活的目录里，算宿主的调用：会话要问的视同允许，deny 规则照拦，会去问人的调用直接失败并说为什么。门禁只读地调（`writes: false`：
 经文件工具的写与改动东西的命令都失败），写了 `runs_commands = true` 的（要跑测试的）除外；步骤可写（只写函数声明的）。`timeout` 写 `90s`、`5m`、`1h`，
-光写数是分钟，缺省 2 分钟、至多 10 分钟（引擎给宿主调用的上限）。命令门禁的沙箱更严（只读、断网、只写被 git 忽略的目录、运行自己的状态不可读），
-`plugin.call` 没有断网与禁读的开关，所以插件函数只受它自己声明的与引擎的权限规则约束；`runs_commands` 是插件明说要写，装插件本身就是信任它。名字先找应用的：应用的目录（`Catalog`）列了它就是应用的 `Gates` / `Programs`；
+光写数是分钟，缺省 2 分钟、至多 10 分钟（引擎给宿主调用的上限）。门禁像命令门禁那样被限制：调用带 `network: false`（清单里没有要网络的写法）与 `deny_read`（子运行读不到父与兄弟运行的 worktree，同命令门禁的那一份），
+写则只受函数自己声明的与引擎的权限规则约束；`runs_commands` 是插件明说要写，装插件本身就是信任它。步骤是插件自己的活（发布要联网），不断网。名字先找应用的：应用的目录（`Catalog`）列了它就是应用的 `Gates` / `Programs`；
 只有插件列了的是插件的（两个插件都列了，取插件名排在前的，另一个记一行日志）；都没有的交给应用给的那个。流程按两边合起来的目录校验。
 
 流程扩展启动时问引擎 `engine.plugin.list`（不需要另外的授权），对每个启用的插件从它的 `root` 读这一段，用
@@ -2014,8 +2014,8 @@ publish = { function = "acme.publish", timeout = "5m" }
 流程的会话（主会话、任务自己的）开时带 `SessionSpec::without_memory_extraction()`：用完就关，不为提取记忆多调模型；按固定键接回的会话开法变了（`options_differ`）就另开。
 被收下的 `flow_submit` 以 `ToolOutput::ending_turn` 结束这一轮（`ended_by_tool`），拒收的不结束。运行的 `deny_read`（子运行读不到兄弟运行的 worktree）
 成为会话与子 Agent 的读 deny 规则。运行记录目录（扩展数据目录的 `runs/`）对会话与子 Agent 的写工具（`Write`、`Edit`、`MultiEdit`、`NotebookEdit`）同样是 deny：
-模型不能经写工具改一条记录里「人确认过」的痕迹；引擎沙箱里的 Bash 不按路径判写入，这一层由引擎的沙箱管，扩展管不到。子 Agent 站的 `writes` 引擎不收白名单：
-`writes` 解出来没有任何可写处的子 Agent，宿主起它时去掉全部写工具；有可写处的，每次写由运行器在引擎来问时按白名单判。
+模型不能经写工具改一条记录里「人确认过」的痕迹；引擎沙箱里的 Bash 不按路径判写入，这一层由引擎的沙箱管，扩展管不到。子 Agent 站的 `writes` 解出的 glob（连同运行目录）作为 `session.startAgent` 的 `writes` 交给引擎，由引擎拦文件工具的写（`[]` 是一律拒，不再去掉写工具）；
+运行器在引擎来问时仍按白名单判，因为它另管运行目录里 `_run/` 的例外，也管会话站。
 
 **谁来决定。** 确认、驳回、强制放行、放行搁置的站只能由人做：库拒绝不是人的 actor，缺省的 `HarnixAuthorizer` 用 Harnix 的话说清（对话被告知请用户在流程 space 里做），
 `via: mcp` 的站只由审批系统定。人经设备调方法做的决定一律记成 `Actor::person("user")`（`harnix_ext_flow::person()`、`USER`）：一个进程服务一个人

@@ -2,7 +2,7 @@
 name = "harnix-ext-flow"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "Flows in Harnix: the extension that runs the flow library's runs in sessions, with its methods and topics"

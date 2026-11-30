@@ -51,6 +51,12 @@ mod doctor;
 pub(crate) mod exec;
 mod files;
 mod fork;
+
+/// What the sessions and commands of `rec` must not read: its parent's worktree and its siblings'.
+pub async fn run_deny_read(engine: &crate::kernel::engine::Engine, rec: &crate::kernel::run::RunRecord) -> Vec<std::path::PathBuf> {
+    fork::deny_read(engine, rec).await
+}
+
 pub(crate) mod gate;
 mod git;
 mod hooks;
