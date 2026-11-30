@@ -129,7 +129,7 @@ The sample is signed with the sample key of §4.3 and its `expires` is 2026-12-1
   ],
   "signature": {
     "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-    "signature": "c282e22e2133119792fb33e811dbe72c3c064e27fea537f69f2a2545c80e4a072a3e9ba020afd08b0ace047b542eb9c1c150e55678d6a11726a8fd40607cbd04"
+    "signature": "22d3c327167f574f98636914e37362aabb7221bc7536a0b63f5bc3d89b2278ef3880feac0522880ebec6efcc5d12d0d519addbcd2eb9271064103aff53b31705"
   }
 }
 ```
@@ -197,7 +197,7 @@ Implemented: `Index::verify`, `sign_catalog`.
 ```json signature-block
 {
   "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-  "signature": "c282e22e2133119792fb33e811dbe72c3c064e27fea537f69f2a2545c80e4a072a3e9ba020afd08b0ace047b542eb9c1c150e55678d6a11726a8fd40607cbd04"
+  "signature": "22d3c327167f574f98636914e37362aabb7221bc7536a0b63f5bc3d89b2278ef3880feac0522880ebec6efcc5d12d0d519addbcd2eb9271064103aff53b31705"
 }
 ```
 
