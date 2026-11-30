@@ -254,7 +254,10 @@ impl AuthorTool {
         if self.read_only {
             return None;
         }
-        let rn = self.sh.runner.get()?;
+        // Fail closed: what cannot be looked up is not taken for "nothing there".
+        let Some(rn) = self.sh.runner.get() else {
+            return Some("not allowed: the flow module has not started, so it is not known whether this session works in a run".into());
+        };
         let run = match rn.binding(session) {
             Some(b) => Some(b.run),
             None => rn.run_of_session(session).await,
@@ -281,7 +284,17 @@ impl AuthorTool {
             project: self.sh.conversation_project(&s.instance, &s.session_id),
             ..Default::default()
         };
-        let active = self.sh.engine.get()?.list(q).await.ok()?;
+        let Some(engine) = self.sh.engine.get() else {
+            return Some("not allowed: the flow module has not started, so the runs of the flow are not known".into());
+        };
+        let active = match engine.list(q).await {
+            Ok(runs) => runs,
+            Err(e) => {
+                return Some(format!(
+                    "refused: the runs of flow {flow} cannot be looked up ({e}), so it is not known whether any is not over: it is not changed or deleted until they can be"
+                ))
+            }
+        };
         if active.is_empty() {
             return None;
         }
@@ -474,6 +487,10 @@ mod tests {
     /// A module with an engine over `MemPacks` and its project packs, a runner and the authoring
     /// tools, before start (no context: a project's trust is what the test sets).
     fn started() -> Arc<Shared> {
+        started_over(Arc::new(crate::MemStore::new()))
+    }
+
+    fn started_over(store: Arc<dyn crate::RunStore>) -> Arc<Shared> {
         let sh = Arc::new(Shared::for_tests());
         let cfg = crate::runner::RunnerConfig {
             profiles: vec!["flow-harnix".into()],
@@ -487,7 +504,7 @@ mod tests {
             Arc::new(crate::MemPacks::new().skill("look", "Look.").writable()),
         ));
         packs.set_layout(super::super::layout(std::path::Path::new("/state/ext/flow/data")));
-        let engine = Arc::new(crate::Engine::new(Arc::new(crate::MemStore::new()), packs.clone()));
+        let engine = Arc::new(crate::Engine::new(store, packs.clone()));
         let _ = sh.engine.set(engine.clone());
         let runner = crate::runner::Runner::new(engine, super::super::host::HarnixSessionHost::new(sh.clone()), cfg);
         let sandbox = Arc::new(crate::Sandbox::new(packs, Default::default()));
@@ -500,6 +517,55 @@ mod tests {
         let spec = crate::author::tool_specs().into_iter().find(|t| t.name == tool).unwrap();
         let cx = ToolCx::new(session, "t1").with_instance("main");
         AuthorTool::new(spec, sh.clone()).call(cx, input).await.unwrap()
+    }
+
+    /// A store whose list of runs fails.
+    struct NoList(crate::MemStore);
+
+    #[async_trait::async_trait]
+    impl crate::RunStore for NoList {
+        async fn alloc_id(&self, flow: &str) -> Result<String, crate::StoreError> {
+            self.0.alloc_id(flow).await
+        }
+        async fn load(&self, run: &str) -> Result<Option<crate::RunRecord>, crate::StoreError> {
+            self.0.load(run).await
+        }
+        async fn list(&self, _: &crate::RunQuery) -> Result<Vec<crate::RunSummary>, crate::StoreError> {
+            Err(crate::StoreError::Other("disk gone".into()))
+        }
+        async fn commit(&self, cs: &crate::ChangeSet) -> Result<(), crate::StoreError> {
+            self.0.commit(cs).await
+        }
+        async fn history(&self, run: &str) -> Result<Vec<crate::History>, crate::StoreError> {
+            self.0.history(run).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_flow_is_not_changed_or_deleted_when_its_runs_cannot_be_looked_up() {
+        let sh = started_over(Arc::new(NoList(crate::MemStore::new())));
+        let yaml = "name: fresh\nstations: [{id: a, exit: [{kind: confirm}]}]";
+        let out = call(&sh, TOOL_CREATE, "s1", json!({"yaml": yaml})).await;
+        assert!(!out.is_error(), "{}", out.content());
+        for tool in [TOOL_UPDATE, TOOL_DELETE] {
+            let out = call(&sh, tool, "s1", json!({"flow": "fresh", "yaml": yaml})).await;
+            assert!(out.is_error() && out.content().contains("cannot be looked up"), "{tool}: {}", out.content());
+        }
+        assert!(sh.engine().unwrap().packs().flow("fresh").is_some(), "still there");
+    }
+
+    #[tokio::test]
+    async fn before_the_runner_is_there_a_tool_that_changes_something_is_refused() {
+        let sh = Arc::new(Shared::for_tests());
+        let tool = |name: &str| {
+            let spec = crate::author::tool_specs().into_iter().find(|t| t.name == name).unwrap();
+            AuthorTool::new(spec, sh.clone())
+        };
+        let why = tool(TOOL_UPDATE).refused(&"main/s1".to_string(), &json!({"flow": "f"})).await;
+        assert!(why.is_some_and(|w| w.contains("has not started")));
+        let why = tool(TOOL_CREATE).refused(&"main/s1".to_string(), &json!({})).await;
+        assert!(why.is_some());
+        assert_eq!(tool(TOOL_LIST).refused(&"main/s1".to_string(), &json!({})).await, None, "a read is not held");
     }
 
     #[tokio::test]

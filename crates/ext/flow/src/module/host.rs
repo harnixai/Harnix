@@ -30,6 +30,7 @@ use serde_json::{json, Value};
 use super::lock;
 use super::state::{session_name, session_ref, Shared};
 use crate::kernel::host::Placement;
+use crate::kernel::parts::WRITE_TOOLS;
 use crate::kernel::protocol::rule_tool;
 use crate::kernel::run::{Tokens, Usage};
 use crate::runner::{
@@ -84,6 +85,21 @@ pub(crate) fn deny_read_rules(dirs: &[std::path::PathBuf]) -> Vec<String> {
         .collect()
 }
 
+/// The session's `deny` rules for the directories its write tools must not touch (the run records),
+/// as [`deny_read_rules`] names a directory: itself and what is under it.
+pub(crate) fn deny_write_rules(dirs: &[std::path::PathBuf]) -> Vec<String> {
+    deny_write_pairs(dirs).into_iter().map(|(tool, content)| format!("{tool}({content})")).collect()
+}
+
+fn deny_write_pairs(dirs: &[std::path::PathBuf]) -> Vec<(&'static str, String)> {
+    dirs.iter()
+        .flat_map(|d| {
+            let d = d.display().to_string();
+            WRITE_TOOLS.iter().flat_map(move |t| [(*t, d.clone()), (*t, format!("{d}/**"))])
+        })
+        .collect()
+}
+
 /// The same, as `startAgent`'s `permission_rules` (only a deny has effect there).
 fn deny_read_permission_rules(dirs: &[std::path::PathBuf]) -> Vec<Value> {
     dirs.iter()
@@ -92,6 +108,13 @@ fn deny_read_permission_rules(dirs: &[std::path::PathBuf]) -> Vec<Value> {
             [d.to_string(), format!("{d}/**")]
         })
         .map(|content| json!({"source": "session", "behavior": "deny", "tool_name": "Read", "rule_content": content}))
+        .collect()
+}
+
+fn deny_write_permission_rules(dirs: &[std::path::PathBuf]) -> Vec<Value> {
+    deny_write_pairs(dirs)
+        .into_iter()
+        .map(|(tool, content)| json!({"source": "session", "behavior": "deny", "tool_name": tool, "rule_content": content}))
         .collect()
 }
 
@@ -186,7 +209,7 @@ fn start_error(e: RpcError) -> AgentError {
 
 /// `engine.session.startAgent`'s params for `spec`, under its parent `parent`: the parent hears of
 /// its end by its frames, not by a notification in its next turn.
-pub(crate) fn start_params(spec: &AgentSpec, parent: &harnix_ext::SessionRef) -> Value {
+pub(crate) fn start_params(spec: &AgentSpec, parent: &harnix_ext::SessionRef, records: &[std::path::PathBuf]) -> Value {
     let mut p = json!({
         "instance": parent.instance, "session_id": parent.session_id, "prompt": spec.prompt,
         "notify_parent": false, "tag": spec.tag,
@@ -203,17 +226,29 @@ pub(crate) fn start_params(spec: &AgentSpec, parent: &harnix_ext::SessionRef) ->
     if let Some(schema) = &spec.output_schema {
         o.insert("output_schema".into(), schema.clone());
     }
-    if !spec.disallowed_tools.is_empty() {
-        o.insert("disallowed_tools".into(), json!(spec.disallowed_tools));
+    // `writes` that name nowhere is a sub-agent that writes nothing: the engine takes no list of
+    // the places it may write, so what it can hold is the tools. With somewhere to write, the
+    // runner judges each call it is asked about.
+    let mut disallowed = spec.disallowed_tools.clone();
+    if spec.writes.as_ref().is_some_and(|w| w.globs.is_empty() && w.run_dir.is_none()) {
+        for t in WRITE_TOOLS {
+            if !disallowed.iter().any(|d| d == t) {
+                disallowed.push(t.to_string());
+            }
+        }
+    }
+    if !disallowed.is_empty() {
+        o.insert("disallowed_tools".into(), json!(disallowed));
     }
     if let Some(tokens) = spec.token_budget {
         o.insert("token_budget".into(), json!(tokens));
     }
-    // What it must not read, as its parent's session: the engine's sandbox holds a deny. Its
-    // writes (`spec.writes`) are the runner's to judge as it asks about them: the engine takes no
-    // list of the only places a sub-agent may write.
-    if !spec.deny_read.is_empty() {
-        o.insert("permission_rules".into(), json!(deny_read_permission_rules(&spec.deny_read)));
+    // What it must not read, as its parent's session: the engine's sandbox holds a deny. The run
+    // records it must not write either, by its write tools.
+    let mut rules = deny_read_permission_rules(&spec.deny_read);
+    rules.extend(deny_write_permission_rules(records));
+    if !rules.is_empty() {
+        o.insert("permission_rules".into(), json!(rules));
     }
     p
 }
@@ -346,7 +381,7 @@ impl SessionHost for HarnixSessionHost {
             .scene(&spec.profile)
             .permission_mode(TASK_PERMISSION_MODE)
             .ask(ask_strings(&spec.asks))
-            .deny(deny_read_rules(&spec.deny_read))
+            .deny(deny_read_rules(&spec.deny_read).into_iter().chain(deny_write_rules(&self.sh.record_dirs())).collect::<Vec<_>>())
             .without_memory_extraction()
             .session_id(&session_id);
         if let Some(i) = &instance {
@@ -535,7 +570,7 @@ impl SessionHost for HarnixSessionHost {
     async fn start_agent(&self, spec: AgentSpec) -> Result<AgentStarted, AgentError> {
         let cx = self.cx()?;
         let parent = session_ref(&spec.parent);
-        let v = cx.call("engine.session.startAgent", start_params(&spec, &parent)).await.map_err(start_error)?;
+        let v = cx.call("engine.session.startAgent", start_params(&spec, &parent, &self.sh.record_dirs())).await.map_err(start_error)?;
         let (Some(task), Some(side)) =
             (v.get("task_id").and_then(Value::as_str), v.get("agent_session_id").and_then(Value::as_str))
         else {
@@ -992,7 +1027,7 @@ mod tests {
         spec.output_schema = Some(json!({"type": "object"}));
         spec.disallowed_tools = vec![crate::runner::TOOL_SUBMIT.into()];
         spec.token_budget = Some(1000);
-        let p = start_params(&spec, &session_ref(&spec.parent));
+        let p = start_params(&spec, &session_ref(&spec.parent), &[]);
         assert_eq!(
             p,
             json!({
@@ -1001,13 +1036,13 @@ mod tests {
                 "disallowed_tools": ["flow_submit"], "token_budget": 1000, "notify_parent": false, "tag": "flow:r-1/check/a@tok",
             })
         );
-        let bare = start_params(&AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go"), &session_ref("main/p"));
+        let bare = start_params(&AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go"), &session_ref("main/p"), &[]);
         assert_eq!(bare, json!({"instance": "main", "session_id": "p", "prompt": "go", "notify_parent": false, "tag": "flow:r/s/t@x"}));
         // What the run's sessions must not read, it must not either.
         let mut kept = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
         kept.deny_read = vec!["/w/parent".into()];
         assert_eq!(
-            start_params(&kept, &session_ref("main/p"))["permission_rules"],
+            start_params(&kept, &session_ref("main/p"), &[])["permission_rules"],
             json!([
                 {"source": "session", "behavior": "deny", "tool_name": "Read", "rule_content": "/w/parent"},
                 {"source": "session", "behavior": "deny", "tool_name": "Read", "rule_content": "/w/parent/**"},
@@ -1016,6 +1051,43 @@ mod tests {
         // The engine at its limit is busy, not a failure.
         assert_eq!(start_error(RpcError::new(-32019, "6 running")), AgentError::Busy("6 running".into()));
         assert_eq!(start_error(RpcError::new(-32000, "no parent")), AgentError::Host(HostError::Gone("no parent".into())));
+    }
+
+    /// What a session of a run, or a sub-agent, must not write: the run records. The engine's
+    /// permission layer holds the write tools to it by path.
+    #[test]
+    fn a_session_and_a_sub_agent_may_not_write_the_run_records() {
+        let records = [std::path::PathBuf::from("/state/ext/flow/data/runs")];
+        let rules = deny_write_rules(&records);
+        assert_eq!(rules.len(), 8, "{rules:?}");
+        for tool in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
+            assert!(rules.contains(&format!("{tool}(/state/ext/flow/data/runs)")), "{tool}: {rules:?}");
+            assert!(rules.contains(&format!("{tool}(/state/ext/flow/data/runs/**)")), "{tool}: {rules:?}");
+        }
+        assert!(deny_write_rules(&[]).is_empty());
+        let spec = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
+        let rules = start_params(&spec, &session_ref("main/p"), &records)["permission_rules"].clone();
+        let rules = rules.as_array().unwrap();
+        assert_eq!(rules.len(), 8, "{rules:?}");
+        assert!(rules.iter().all(|r| r["behavior"] == "deny" && r["source"] == "session"), "{rules:?}");
+        assert!(rules.contains(&json!({"source": "session", "behavior": "deny", "tool_name": "Edit", "rule_content": "/state/ext/flow/data/runs/**"})));
+    }
+
+    /// A sub-agent held to `writes` that name nowhere has no tool that writes a file; one with
+    /// somewhere to write keeps them, and the runner judges each call it is asked about.
+    #[test]
+    fn a_sub_agent_with_nowhere_to_write_has_no_write_tools() {
+        let mut none = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
+        none.disallowed_tools = vec!["flow_submit".into()];
+        none.writes = Some(crate::WriteScope::default());
+        let p = start_params(&none, &session_ref("main/p"), &[]);
+        assert_eq!(p["disallowed_tools"], json!(["flow_submit", "Write", "Edit", "MultiEdit", "NotebookEdit"]));
+        let mut some = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
+        some.writes = Some(crate::WriteScope { globs: vec!["src/**".into()], ..Default::default() });
+        assert!(start_params(&some, &session_ref("main/p"), &[]).get("disallowed_tools").is_none());
+        let mut run_only = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
+        run_only.writes = Some(crate::WriteScope { run_dir: Some("/w/harnix/runs/r".into()), ..Default::default() });
+        assert!(start_params(&run_only, &session_ref("main/p"), &[]).get("disallowed_tools").is_none());
     }
 
     /// The engine's tasks, as the runner knows a sub-agent: those under a tag, oldest first, and

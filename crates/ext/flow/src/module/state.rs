@@ -87,6 +87,12 @@ pub const FOCUS_KEPT: usize = 1024;
 const METHOD_CALL: &str = "device-call:";
 
 impl Shared {
+    /// The directories of the run records, which no session of a run writes: a station's session
+    /// could otherwise write a decision of a person's into a record. Empty before start.
+    pub fn record_dirs(&self) -> Vec<PathBuf> {
+        self.cx.get().map(|cx| vec![cx.data_dir().join("runs")]).unwrap_or_default()
+    }
+
     pub fn new(cfg: Config) -> Self {
         Self {
             cfg,
