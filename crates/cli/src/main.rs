@@ -88,6 +88,9 @@ fn main() -> anyhow::Result<()> {
     // Registered only under a profile that says `[dev] devtools = true`.
     #[cfg(feature = "devtools")]
     let app = app.devtools(harnix::first_party::devtools());
+    // `--dev` is also the packages' developer mode.
+    #[cfg(any(feature = "wasm", feature = "proc"))]
+    let app = app.dev_flag("packages", "dev");
     app.run()
 }
 

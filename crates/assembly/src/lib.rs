@@ -62,6 +62,7 @@ impl App {
             child_entries: Vec::new(),
             default_engine: None,
             model_switch: false,
+            dev_sections: Default::default(),
         }
     }
 }
@@ -182,7 +183,7 @@ pub mod testing {
                 args.extend(["--profile".into(), path.into()]);
             }
             let cli = crate::cli::parse(&app.name, &app.version, Some(args));
-            let basis = crate::run::Basis::read(&cli, app.default_engine.as_ref(), app.model_switch)?;
+            let basis = crate::run::Basis::read(&cli, app.default_engine.as_ref(), app.model_switch, &app.dev_sections)?;
             let started = crate::run::start_process(app, &cli, &basis).await?;
             Ok(Self { started, _basis: basis })
         }
@@ -235,6 +236,8 @@ pub struct AppBuilder {
     pub(crate) default_engine: Option<harnix_engine_api::EngineProfile>,
     /// `[shell] model_switch` where the profile does not write it.
     pub(crate) model_switch: bool,
+    /// `[ext.<id>]` lines turned on by `--dev`.
+    pub(crate) dev_sections: crate::cli::DevSections,
 }
 
 impl AppBuilder {
@@ -266,6 +269,17 @@ impl AppBuilder {
     /// on here. A profile's own line wins, either way — `model_switch = false` closes it again.
     pub fn model_switch(mut self, on: bool) -> Self {
         self.model_switch = on;
+        self
+    }
+
+    /// `--dev` sets `[ext.<id>] <key> = true`, over what the profile writes there (the rest of the
+    /// section kept): how a product ties an extension's developer mode to the flag, so the assembly
+    /// names no extension.
+    pub fn dev_flag(mut self, id: impl Into<String>, key: impl Into<String>) -> Self {
+        let section = self.dev_sections.entry(id.into()).or_insert_with(|| serde_json::json!({}));
+        if let Some(table) = section.as_object_mut() {
+            table.insert(key.into(), serde_json::Value::Bool(true));
+        }
         self
     }
 

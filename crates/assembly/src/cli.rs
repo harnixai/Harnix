@@ -221,7 +221,7 @@ pub(crate) struct Cli {
     pub launch_link: bool,
 
     /// For developing the product or a package: the developer tools (`[dev] devtools = true`) and
-    /// the packages' developer mode (`[ext.packages] dev = true`), whatever the profile says.
+    /// the extension lines the product ties to it (`AppBuilder::dev_flag`), whatever the profile says.
     #[arg(long)]
     pub dev: bool,
 
@@ -297,12 +297,20 @@ pub(crate) fn parse(app: &str, app_version: &str, args: Option<Vec<OsString>>) -
 /// composer switches models is the profile's `[shell] model_switch` when written, the product's
 /// `model_switch` (`AppBuilder::model_switch`) when not — a profile named or not.
 ///
+/// `[ext.<id>]` lines a product turns on under `--dev`, by extension id (`AppBuilder::dev_flag`).
+pub(crate) type DevSections = std::collections::BTreeMap<String, serde_json::Value>;
+
 /// A flag overriding a profile line is the ordinary case — try a different
 /// scene without editing a file. A flag is only applied when it was actually
 /// given, so an unmentioned flag does not quietly reset a profile line to its
 /// own default.
-pub(crate) fn resolve_profile(cli: &Cli, default_engine: Option<&EngineProfile>, model_switch: bool) -> anyhow::Result<Profile> {
-    resolve_profile_at(cli, cli.profile.as_deref(), default_engine, model_switch)
+pub(crate) fn resolve_profile(
+    cli: &Cli,
+    default_engine: Option<&EngineProfile>,
+    model_switch: bool,
+    dev_sections: &DevSections,
+) -> anyhow::Result<Profile> {
+    resolve_profile_at(cli, cli.profile.as_deref(), default_engine, model_switch, dev_sections)
 }
 
 /// [`resolve_profile`] with the profile file given: `dev profile --profile`.
@@ -311,6 +319,7 @@ fn resolve_profile_at(
     path: Option<&std::path::Path>,
     default_engine: Option<&EngineProfile>,
     model_switch: bool,
+    dev_sections: &DevSections,
 ) -> anyhow::Result<Profile> {
     let mut profile = match path {
         Some(path) => Profile::load(path)?,
@@ -346,10 +355,12 @@ fn resolve_profile_at(
     }
     if cli.dev {
         profile.dev.devtools = true;
-        // Over what `[ext.packages]` says, the rest of it kept.
-        let packages = profile.ext.entry("packages".to_string()).or_insert_with(|| serde_json::json!({}));
-        if let Some(table) = packages.as_object_mut() {
-            table.insert("dev".to_string(), serde_json::Value::Bool(true));
+        // The product's lines over what each section says, the rest of the section kept.
+        for (id, lines) in dev_sections {
+            let section = profile.ext.entry(id.clone()).or_insert_with(|| serde_json::json!({}));
+            if let (Some(table), Some(lines)) = (section.as_object_mut(), lines.as_object()) {
+                table.extend(lines.clone());
+            }
         }
     }
     Ok(profile)
@@ -362,11 +373,12 @@ pub(crate) fn dev_profile(
     file: Option<&std::path::Path>,
     default_engine: Option<&EngineProfile>,
     model_switch: bool,
+    dev_sections: &DevSections,
 ) -> anyhow::Result<String> {
     use serde_json::{json, Map, Value};
 
     let path = file.or(cli.profile.as_deref());
-    let profile = resolve_profile_at(cli, path, default_engine, model_switch)?;
+    let profile = resolve_profile_at(cli, path, default_engine, model_switch, dev_sections)?;
     // Which sections the file writes: read again as plain TOML, as the parser read it.
     let written: Vec<String> = match path {
         Some(path) => {
@@ -482,7 +494,7 @@ mod profile_tests {
 
     use harnix_instance::EngineProfile;
 
-    use super::{parse, resolve_profile, Cli};
+    use super::{parse, resolve_profile, Cli, DevSections};
 
     fn cli(argv: &[&str]) -> Cli {
         parse("harnix", "0", Some(argv.iter().map(OsString::from).collect()))
@@ -491,13 +503,13 @@ mod profile_tests {
     #[test]
     fn with_no_profile_named_the_products_engine_is_the_default_and_flags_go_on_top() {
         let engine = EngineProfile::new().scenes(["code"]);
-        let profile = resolve_profile(&cli(&["harnix"]), Some(&engine), false).unwrap();
+        let profile = resolve_profile(&cli(&["harnix"]), Some(&engine), false, &DevSections::new()).unwrap();
         assert_eq!(profile.instances.engine.scene, "harnix");
         assert_eq!(profile.instances.engine.scenes, ["code"]);
-        let profile = resolve_profile(&cli(&["harnix", "--scenes", "mini"]), Some(&engine), false).unwrap();
+        let profile = resolve_profile(&cli(&["harnix", "--scenes", "mini"]), Some(&engine), false, &DevSections::new()).unwrap();
         assert_eq!(profile.instances.engine.scenes, ["mini"]);
         // A product that gives none runs on the library's.
-        assert!(resolve_profile(&cli(&["harnix"]), None, false).unwrap().instances.engine.scenes.is_empty());
+        assert!(resolve_profile(&cli(&["harnix"]), None, false, &DevSections::new()).unwrap().instances.engine.scenes.is_empty());
     }
 
     #[test]
@@ -507,26 +519,29 @@ mod profile_tests {
         let path = dir.join("p.toml");
         std::fs::write(&path, "[engine]\nscene = \"harnix\"\n").unwrap();
         let engine = EngineProfile::new().scenes(["code"]);
-        let profile = resolve_profile(&cli(&["harnix", "--profile", path.to_str().unwrap()]), Some(&engine), false).unwrap();
+        let profile = resolve_profile(&cli(&["harnix", "--profile", path.to_str().unwrap()]), Some(&engine), false, &DevSections::new()).unwrap();
         assert!(profile.instances.engine.scenes.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `--dev` is `[dev] devtools = true` and `[ext.packages] dev = true`, the profile's other lines
-    /// of `[ext.packages]` kept.
+    /// `--dev` is `[dev] devtools = true` and the lines the product tied to it, the profile's other
+    /// lines of that section kept; a product that ties none touches no section.
     #[test]
-    fn dev_turns_on_the_devtools_and_the_package_developer_mode() {
-        let bare = resolve_profile(&cli(&["harnix"]), None, false).unwrap();
-        assert!(!bare.dev.devtools && !bare.ext.contains_key("packages"));
-        let on = resolve_profile(&cli(&["harnix", "--dev"]), None, false).unwrap();
+    fn dev_turns_on_the_devtools_and_the_products_lines() {
+        let sections: DevSections = [("probe".to_string(), serde_json::json!({"dev": true}))].into();
+        let bare = resolve_profile(&cli(&["harnix"]), None, false, &sections).unwrap();
+        assert!(!bare.dev.devtools && bare.ext.is_empty());
+        let on = resolve_profile(&cli(&["harnix", "--dev"]), None, false, &sections).unwrap();
         assert!(on.dev.devtools);
-        assert_eq!(on.ext["packages"], serde_json::json!({"dev": true}));
+        assert_eq!(on.ext["probe"], serde_json::json!({"dev": true}));
+        let none = resolve_profile(&cli(&["harnix", "--dev"]), None, false, &DevSections::new()).unwrap();
+        assert!(none.dev.devtools && none.ext.is_empty());
         let dir = std::env::temp_dir().join(format!("harnix-dev-flag-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("p.toml");
-        std::fs::write(&path, "[ext.packages]\ndev = false\nsandbox = \"on\"\n").unwrap();
-        let on = resolve_profile(&cli(&["harnix", "--dev", "--profile", path.to_str().unwrap()]), None, false).unwrap();
-        assert_eq!(on.ext["packages"], serde_json::json!({"dev": true, "sandbox": "on"}));
+        std::fs::write(&path, "[ext.probe]\ndev = false\nsandbox = \"on\"\n").unwrap();
+        let on = resolve_profile(&cli(&["harnix", "--dev", "--profile", path.to_str().unwrap()]), None, false, &sections).unwrap();
+        assert_eq!(on.ext["probe"], serde_json::json!({"dev": true, "sandbox": "on"}));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -534,8 +549,8 @@ mod profile_tests {
     /// written wins over it either way.
     #[test]
     fn the_model_switch_is_the_products_unless_written() {
-        assert!(resolve_profile(&cli(&["harnix"]), None, true).unwrap().shell.switches_model());
-        assert!(!resolve_profile(&cli(&["harnix"]), None, false).unwrap().shell.switches_model());
+        assert!(resolve_profile(&cli(&["harnix"]), None, true, &DevSections::new()).unwrap().shell.switches_model());
+        assert!(!resolve_profile(&cli(&["harnix"]), None, false, &DevSections::new()).unwrap().shell.switches_model());
         let dir = std::env::temp_dir().join(format!("harnix-switch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let unwritten = dir.join("unwritten.toml");
@@ -545,7 +560,7 @@ mod profile_tests {
         let on = dir.join("on.toml");
         std::fs::write(&on, "[shell]\nmodel_switch = true\n").unwrap();
         let named = |path: &std::path::Path, product: bool| {
-            resolve_profile(&cli(&["harnix", "--profile", path.to_str().unwrap()]), None, product).unwrap().shell.switches_model()
+            resolve_profile(&cli(&["harnix", "--profile", path.to_str().unwrap()]), None, product, &DevSections::new()).unwrap().shell.switches_model()
         };
         assert!(named(&unwritten, true));
         assert!(!named(&unwritten, false));
@@ -580,7 +595,7 @@ mod dev_tests {
         std::fs::write(&path, "[transport]\nport = 4000\n\n[ext.acme]\napi_key = \"sk-1\"\nkey_env = \"ACME_KEY\"\n").unwrap();
         let engine = EngineProfile::new().scenes(["code"]);
         let c = cli(&["harnix", "--port", "4100", "--model", "m1"]);
-        let shown = dev_profile(&c, Some(&path), Some(&engine), false).unwrap();
+        let shown = dev_profile(&c, Some(&path), Some(&engine), false, &DevSections::new()).unwrap();
         let v: serde_json::Value = serde_json::from_str(&shown).unwrap();
         let s = &v["sections"];
         // The file wrote [transport], and the flag went on top of it.
@@ -591,7 +606,7 @@ mod dev_tests {
         assert_eq!(s["engine"]["flags"], serde_json::json!(["--model"]));
         assert_eq!(s["engine"]["value"]["model"], "m1");
         // No profile named: the product's engine.
-        let bare = dev_profile(&cli(&["harnix"]), None, Some(&engine), false).unwrap();
+        let bare = dev_profile(&cli(&["harnix"]), None, Some(&engine), false, &DevSections::new()).unwrap();
         let bare: serde_json::Value = serde_json::from_str(&bare).unwrap();
         assert_eq!(bare["sections"]["engine"]["from"], "product default");
         assert_eq!(bare["sections"]["engine"]["value"]["scenes"], serde_json::json!(["code"]));

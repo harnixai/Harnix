@@ -20,6 +20,8 @@ Since `Harnix-v0.4.8-2026112501`.
 
 ### Added
 
+- `AppBuilder::dev_flag(id, key)`: a product ties an extension's developer mode to `--dev` (`[ext.<id>] <key> = true`, the
+  profile's other lines kept), so the assembly names no first-party extension; the `harnix` binary uses it for `packages`.
 - Turn records keep what the link decided by itself (`TurnRecord.decisions`: a host tool's permission answered, a
   tool hook's block or note, a prompt gate's refusal, a call of a tool the host does not offer, each with who decided,
   the outcome, the call and how long it took), what a turn's sub-agents did (`delegate_steps`, `delegate_tools`, each

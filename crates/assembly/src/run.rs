@@ -149,14 +149,14 @@ pub(crate) async fn run(app: AppBuilder) -> anyhow::Result<()> {
         .try_init();
 
     let cli = cli::parse(&app.name, &app.version, app.args.clone());
-    if let Some(done) = subcommand(&cli, app.default_engine.as_ref(), app.model_switch).await {
+    if let Some(done) = subcommand(&cli, app.default_engine.as_ref(), app.model_switch, &app.dev_sections).await {
         return done;
     }
 
     // ── 1. Profile ──────────────────────────────────────────────────────
-    let basis = Basis::read(&cli, app.default_engine.as_ref(), app.model_switch)?;
+    let basis = Basis::read(&cli, app.default_engine.as_ref(), app.model_switch, &app.dev_sections)?;
     if cli.dev {
-        eprintln!("{}: --dev: developer tools and the packages' developer mode are on (not for a release)", app.name);
+        eprintln!("{}: --dev: developer tools and the developer mode of the extensions that have one are on (not for a release)", app.name);
     }
     if let Some(dir) = &basis.profile.diagnostics.log_dir {
         crate::ext_log::LOG.to_dir(dir);
@@ -271,7 +271,12 @@ async fn shut_down(
 
 /// What a subcommand does instead of serving: `ui export`, `dev profile`, and `daemon` (a spawned instance's
 /// process). `None` is no subcommand.
-async fn subcommand(cli: &Cli, default_engine: Option<&EngineProfile>, model_switch: bool) -> Option<anyhow::Result<()>> {
+async fn subcommand(
+    cli: &Cli,
+    default_engine: Option<&EngineProfile>,
+    model_switch: bool,
+    dev_sections: &cli::DevSections,
+) -> Option<anyhow::Result<()>> {
     match &cli.command {
         Some(Command::Ui(UiCommand::Export { dir })) => Some(
             harnix_transport::StaticFace::export(dir)
@@ -279,7 +284,7 @@ async fn subcommand(cli: &Cli, default_engine: Option<&EngineProfile>, model_swi
                 .map_err(Into::into),
         ),
         Some(Command::Dev(DevCommand::Profile { profile })) => Some(
-            cli::dev_profile(cli, profile.as_deref(), default_engine, model_switch).map(|shown| println!("{shown}")),
+            cli::dev_profile(cli, profile.as_deref(), default_engine, model_switch, dev_sections).map(|shown| println!("{shown}")),
         ),
         Some(Command::Daemon(daemon)) => Some(match daemon.args() {
             Ok(args) => harnix_instance::serve_daemon(args).await,
@@ -305,8 +310,13 @@ pub(crate) struct Basis {
 }
 
 impl Basis {
-    pub(crate) fn read(cli: &Cli, default_engine: Option<&EngineProfile>, model_switch: bool) -> anyhow::Result<Self> {
-        let profile = cli::resolve_profile(cli, default_engine, model_switch)?;
+    pub(crate) fn read(
+        cli: &Cli,
+        default_engine: Option<&EngineProfile>,
+        model_switch: bool,
+        dev_sections: &cli::DevSections,
+    ) -> anyhow::Result<Self> {
+        let profile = cli::resolve_profile(cli, default_engine, model_switch, dev_sections)?;
         let host: IpAddr = profile.transport.host.parse().map_err(|e| {
             anyhow::anyhow!("[transport] host = {:?} is not an IP address: {e}", profile.transport.host)
         })?;
