@@ -173,6 +173,8 @@ test("solid's lines with the review line on the build line's model passes with a
   await openRun(page, run);
   await expect(node(page, "lines")).toHaveAttribute("data-status", "held");
   await station(page, "lines");
+  // Release is under the panel's 更多.
+  await panel(page).getByTestId("flow-more").locator("summary").click();
   await panel(page).getByTestId("flow-release").click();
   await expect(node(page, "lines")).toHaveAttribute("data-status", "passed", { timeout: 15_000 });
   await station(page, "lines");
@@ -189,6 +191,8 @@ test("a bundle command typed on a run: what it only reads is marked, and its ans
   const path = await project(page, "xforge-command");
   const { run } = await call(page, "flow.start", { flow: "xforge", subject: "a change", inputs: { title: "truncate", risk: "low" }, project_root: path, pace: "step" });
   await openRun(page, run);
+  // The bundle's commands are folded under the run's details.
+  await page.locator('#secondary [data-testid="flow-run-details"] > summary').click();
   const commands = page.locator('#secondary [data-testid="flow-bundle-commands"]');
   await expect(commands).toHaveAttribute("data-run", run);
   await commands.getByTestId("flow-command-open-xspec").click();
