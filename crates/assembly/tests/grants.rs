@@ -551,8 +551,9 @@ mod privileged {
         }
     }
 
-    /// A package's routes are a directory of its files and its carrier's interface files; a tool
-    /// endpoint is not one of them any more: a spawned daemon reaches its tools over its socket.
+    /// A package's routes are a directory of its files, its carrier's interface files and its inbound
+    /// requests; a tool endpoint is not one of them any more: a spawned daemon reaches its tools
+    /// over its socket.
     #[test]
     fn a_packages_carrier_serves_its_interface_and_nothing_else() {
         let r = registered(first_party("")).unwrap();
@@ -563,8 +564,10 @@ mod privileged {
             d.build()
         };
         r.check_package(&with("ui"), &[]).unwrap();
+        // And its inbound requests, `[[route]]`.
+        r.check_package(&with("route"), &[]).unwrap();
         let e = r.check_package(&with("mcp"), &[]).unwrap_err();
         assert_eq!(e.code, codes::REFUSED);
-        assert!(e.message.contains("(`ui`)"), "{}", e.message);
+        assert!(e.message.contains("(`ui`, `route`)"), "{}", e.message);
     }
 }
