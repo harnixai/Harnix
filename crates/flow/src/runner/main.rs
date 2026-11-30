@@ -325,7 +325,8 @@ async fn run_active(rn: &Runner, run: &str) -> bool {
 
 async fn count(rn: &Arc<Runner>, run: &str, task: Option<(String, String)>, u: Usage, turn: &str) {
     let task = task.as_ref().map(|(st, t)| (st.as_str(), t.as_str()));
-    let r = rn.engine().account_from(run, task, u, &Correlation::turn(turn)).await;
+    let from = Correlation::turn(turn);
+    let r = super::dispatch::retried(|| rn.engine().account_from(run, task, u.clone(), &from)).await;
     settle_quiet(rn, run, r).await;
 }
 

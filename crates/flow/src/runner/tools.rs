@@ -331,6 +331,10 @@ async fn submit(rn: &std::sync::Arc<Runner>, b: &Binding, session: &SessionId, t
         }
         Err(FlowError::Contract(m)) => ToolReply::error(format!("Not accepted: {m}. Fix the output and call {TOOL_SUBMIT} again.")),
         Err(e @ FlowError::Invalid(_)) => ToolReply::error(format!("Not accepted: {e}. The station is not taking submissions now.")),
+        // Nothing was written: the claim is as it was, and handing in again is what to do.
+        Err(e @ (FlowError::Conflict(_) | FlowError::Store(_))) => {
+            ToolReply::error(format!("Not accepted: {e}. Nothing was recorded and your claim is as it was: call {TOOL_SUBMIT} again."))
+        }
         Err(e) => ToolReply::error(format!("Not accepted: {e}. Your claim on this task is no longer current; stop working on it.")),
     }
 }

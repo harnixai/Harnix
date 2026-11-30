@@ -71,6 +71,30 @@ pub(crate) async fn apply(rn: &Arc<Runner>, hint: Option<&str>, o: Outcome) {
     }
 }
 
+/// A call to the engine made again when it loses to concurrent commits (nothing was written then):
+/// for what must not be lost — the usage a turn spent, an outside approval's decision.
+pub(crate) async fn retried<F, Fut>(mut call: F) -> crate::Result<Outcome>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = crate::Result<Outcome>>,
+{
+    let mut wait = RETRY_AFTER;
+    for _ in 0..RETRIES {
+        match call().await {
+            Err(FlowError::Conflict(_)) => {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            r => return r,
+        }
+    }
+    call().await
+}
+
+/// How often and how soon a call that lost to concurrent commits is made again.
+const RETRIES: u32 = 5;
+const RETRY_AFTER: Duration = Duration::from_millis(50);
+
 /// [`settle`] for bookkeeping: what it changed is told, a refusal only logged. Boxed: it is
 /// reached from work [`apply`] starts, and the future must not contain itself.
 pub(crate) fn settle_quiet<'a>(
@@ -416,5 +440,43 @@ mod tests {
         };
         assert_eq!(run_of(&w), Some("r-1"));
         assert_eq!(run_of(&WorkItem::CloseSession { session: "s".into() }), None);
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_loses_to_concurrent_commits_is_made_again() {
+        let n = AtomicU32::new(0);
+        let r = retried(|| async {
+            if n.fetch_add(1, Ordering::SeqCst) < 3 {
+                Err(FlowError::Conflict("busy".into()))
+            } else {
+                Ok(Outcome::default())
+            }
+        })
+        .await;
+        assert!(r.is_ok());
+        assert_eq!(n.load(Ordering::SeqCst), 4);
+        // One that keeps losing is given up on, and any other refusal is not made again.
+        let n = AtomicU32::new(0);
+        let r = retried(|| async {
+            n.fetch_add(1, Ordering::SeqCst);
+            Err(FlowError::Conflict("busy".into()))
+        })
+        .await;
+        assert!(matches!(r, Err(FlowError::Conflict(_))));
+        assert_eq!(n.load(Ordering::SeqCst), RETRIES + 1);
+        let n = AtomicU32::new(0);
+        let r = retried(|| async {
+            n.fetch_add(1, Ordering::SeqCst);
+            Err(FlowError::Invalid("no".into()))
+        })
+        .await;
+        assert!(r.is_err());
+        assert_eq!(n.load(Ordering::SeqCst), 1);
     }
 }

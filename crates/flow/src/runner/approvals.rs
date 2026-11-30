@@ -101,9 +101,11 @@ pub(crate) async fn run_approval(rn: &Arc<Runner>, run: String, station: String,
                     .or_else(|| text_at(&request, "id"));
                 let state = select(&got, &mcp.decision.path).map(plain);
                 let reason = state.map(|s| format!("{} in {}", s, mcp.server));
-                let r = engine
-                    .approval_decided(&run, &station, round, cond, pass, Actor::new("mcp", who), reason, reference)
-                    .await;
+                let by = Actor::new("mcp", who);
+                let r = super::dispatch::retried(|| {
+                    engine.approval_decided(&run, &station, round, cond, pass, by.clone(), reason.clone(), reference.clone())
+                })
+                .await;
                 settle(rn, &run, "approval_decided", r).await;
                 return;
             }

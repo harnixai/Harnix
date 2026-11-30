@@ -1202,10 +1202,11 @@ impl Engine {
                 }
                 Ok(json!({"run": run}))
             });
-            if let Ok(o) = o {
-                if !o.events.is_empty() {
-                    out.push(o);
-                }
+            match o {
+                Ok(o) if !o.events.is_empty() => out.push(o),
+                Ok(_) => {}
+                // One run's error does not stop the others' ticks; it is said once, not at each.
+                Err(e) => note_tick_error(&run, &e),
             }
         }
         Ok(out)
@@ -2634,6 +2635,17 @@ fn view_counted(mut record: RunRecord, one_approver: bool) -> RunView {
         votes,
         proposals,
         one_approver,
+    }
+}
+
+/// A run whose tick failed is logged when the error is new for it, not at every tick.
+fn note_tick_error(run: &str, e: &FlowError) {
+    static LAST: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+    let said = e.to_string();
+    let mut last = LAST.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    if last.get(run) != Some(&said) {
+        tracing::warn!(run, error = %said, "a run's tick failed");
+        last.insert(run.to_string(), said);
     }
 }
 

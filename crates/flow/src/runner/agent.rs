@@ -208,7 +208,7 @@ impl Agent<'_> {
             let from = self.from(&over);
             // What the sub-agent's own calls spent, on the task.
             if let Some(u) = over.usage {
-                let r = engine.account_from(&key.run, Some((&key.station, &key.task)), u, &from).await;
+                let r = super::dispatch::retried(|| engine.account_from(&key.run, Some((&key.station, &key.task)), u.clone(), &from)).await;
                 settle_quiet(rn, &key.run, r).await;
             }
             let output = match over.status {

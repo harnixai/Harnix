@@ -168,7 +168,7 @@ where
                     // A main session's turns are counted by its watch; a turn that failed spent
                     // what it spent too (one stopped at its budget, say).
                     if let (false, Some(u)) = (turns.main, s.usage) {
-                        let r = engine.account_from(&key.run, Some((&key.station, &key.task)), u, &from).await;
+                        let r = super::dispatch::retried(|| engine.account_from(&key.run, Some((&key.station, &key.task)), u.clone(), &from)).await;
                         settle_quiet(rn, &key.run, r).await;
                     }
                     // A turn that failed and would fail again: the attempt is over now, not
