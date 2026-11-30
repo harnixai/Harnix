@@ -48,14 +48,26 @@ async function patrol(page: Page, info: TestInfo, name: string): Promise<void> {
     const out: string[] = [];
     const doc = document.documentElement;
     if (doc.scrollWidth > window.innerWidth + 1) out.push(`the page scrolls sideways (${doc.scrollWidth} > ${window.innerWidth})`);
-    // A button or pill whose words run over more than one line, or are cut by its own box.
+    // A button or pill whose words run over more than one line. Its words' own lines, not its box's
+    // height (a control may be taller than its one line); and one whose pieces of text are laid out
+    // on rows of their own — a card's or a menu row's name over its description — is drawn so.
     for (const el of document.querySelectorAll<HTMLElement>("button, .pill, .btn, .tpill")) {
-      if (!el.checkVisibility() || !el.textContent?.trim()) continue;
+      if (!el.checkVisibility() || !el.textContent?.trim() || getComputedStyle(el).whiteSpace === "pre-wrap") continue;
       const box = el.getBoundingClientRect();
       if (!box.width || !box.height) continue;
-      const line = parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.4;
-      const padding = parseFloat(getComputedStyle(el).paddingTop) + parseFloat(getComputedStyle(el).paddingBottom);
-      if (box.height - padding > line * 1.6 && getComputedStyle(el).whiteSpace !== "pre-wrap")
+      const size = parseFloat(getComputedStyle(el).fontSize) || 13;
+      const pieces: number[][] = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim()) continue;
+        range.selectNodeContents(node);
+        const middles = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).map((r) => (r.top + r.bottom) / 2);
+        if (middles.length) pieces.push(middles);
+      }
+      const firsts = pieces.map((m) => m[0]!);
+      if (Math.max(...firsts) - Math.min(...firsts) > size) continue;
+      if (pieces.some((m) => Math.max(...m) - Math.min(...m) > size))
         out.push(`"${el.textContent.trim().slice(0, 40)}" runs over several lines (${el.className || el.tagName})`);
     }
     // A visible element that sticks out of the window on the left or the right.
@@ -111,6 +123,11 @@ for (const condition of CONDITIONS) {
       await page.keyboard.press("Escape");
       await page.getByTestId("details-toggle").click();
       await patrol(page, info, "session-right-column");
+      // Narrow, the column lies over the page under a veil: put away before going on.
+      if (await page.getByTestId("drawer-veil").count()) {
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("drawer-veil")).toHaveCount(0);
+      }
 
       // Projects, the flows, and the settings.
       await toSpace(page, "projects");
@@ -119,7 +136,9 @@ for (const condition of CONDITIONS) {
         await toSpace(page, "flow");
         await patrol(page, info, "flow");
       }
-      await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
+      // ⌘, or Ctrl+, as the page reads its platform (the browser's, not this machine's).
+      const mac = await page.evaluate(() => /mac/i.test((navigator as any).userAgentData?.platform || navigator.platform));
+      await page.keyboard.press(mac ? "Meta+," : "Control+,");
       await expect(page.getByTestId("settings-nav")).toBeVisible();
       await patrol(page, info, "settings");
       await page.getByTestId("settings-search").fill("mod");
