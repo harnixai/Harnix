@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use harnix_contract::Tokens;
 use harnix_engine_api::readers::{
     BlockSize, CallDetail, CallDetailInput, CallDetailOutput, CallInput, CallOutput, CallSummary, ReadError, RecordingRun, SystemBlock, Timing,
     ToolResultView, ToolUseSummary, Trace, TurnSummary, Turns,
@@ -80,18 +81,8 @@ pub(super) fn turns(kept: &Kept, session: &str) -> Turns {
 }
 
 /// Tokens that went in: uncached, read from the cache, written to it — the three do not overlap.
-fn tokens_in(usage: Option<&Value>) -> u64 {
-    let Some(usage) = usage else {
-        return 0;
-    };
-    ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
-        .iter()
-        .filter_map(|k| usage[*k].as_u64())
-        .sum()
-}
-
-fn usage_of(call: &CallSummary, key: &str) -> Option<u64> {
-    call.usage.as_ref().and_then(|u| u[key].as_u64())
+fn tokens_in(usage: Option<&Tokens>) -> u64 {
+    usage.map_or(0, |u| u.input + u.cache_read + u.cache_write)
 }
 
 /// The trace's turn calls summed per turn, in the order the turns ran. Auxiliary calls
@@ -127,8 +118,8 @@ fn turns_of(calls: &[CallSummary]) -> Vec<TurnSummary> {
             })
             .sum();
         let input: u64 = steps.iter().map(|c| tokens_in(c.usage.as_ref())).sum();
-        let cache_read: u64 = steps.iter().filter_map(|c| usage_of(c, "cache_read_input_tokens")).sum();
-        let output: u64 = steps.iter().filter_map(|c| usage_of(c, "output_tokens")).sum();
+        let cache_read: u64 = steps.iter().filter_map(|c| c.usage.as_ref()).map(|u| u.cache_read).sum();
+        let output: u64 = steps.iter().filter_map(|c| c.usage.as_ref()).map(|u| u.output).sum();
         let generate_ms: u64 = steps.iter().filter_map(|c| c.timing.as_ref().and_then(|t| t.generate_ms)).sum();
         let context = steps.last().map(|c| tokens_in(c.usage.as_ref())).filter(|n| *n > 0);
         let started = steps.first().and_then(|c| sent(c));
@@ -237,7 +228,7 @@ impl ProtocolReader {
         let Some(run) = kept.run.clone() else {
             return Err(ReadError::Missing("this session has no recording: it has not called the model".into()));
         };
-        if !kept.rows.get(index).is_some_and(|r| r.session_id == session) {
+        if !kept.at(index).is_some_and(|r| r.session_id == session) {
             return Err(ReadError::Missing(format!("this run has no call {index} of this session")));
         }
         let answer = self.send(SESSION_CALL, json!({"session_id": root, "index": index, "generation": run.generation})).await;
@@ -299,7 +290,7 @@ impl ProtocolReader {
         if ids.is_empty() {
             return Vec::new();
         }
-        let answering = kept.rows.iter().skip(index + 1).find(|r| r.session_id == session && r.purpose.is_none());
+        let answering = kept.rows.iter().filter(|r| r.index > index).find(|r| r.session_id == session && r.purpose.is_none());
         let Some(answering) = answering else { return Vec::new() };
         let params = json!({"session_id": root, "index": answering.index, "generation": generation});
         let next: Detail = match self.ask(SESSION_CALL, params).await {

@@ -15,62 +15,20 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use harnix_ext::{SessionRecord, TaskRecord, TurnRecord};
+use harnix_ext::{SessionRecord, TaskRecord, Tokens, TurnRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::day;
 
-/// Four counts of tokens, as the engine reports a call's usage.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(rename = "LedgerTokens"))]
-pub struct Tokens {
-    #[serde(default, rename = "input_tokens")]
-    pub input: u64,
-    #[serde(default, rename = "output_tokens")]
-    pub output: u64,
-    #[serde(default, rename = "cache_read_input_tokens")]
-    pub cache_read: u64,
-    #[serde(default, rename = "cache_creation_input_tokens")]
-    pub cache_write: u64,
-}
-
-impl Tokens {
-    /// An engine usage value; anything it does not say is 0.
-    pub fn of(usage: &Value) -> Self {
-        let n = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
-        Self {
-            input: n("input_tokens"),
-            output: n("output_tokens"),
-            cache_read: n("cache_read_input_tokens"),
-            cache_write: n("cache_creation_input_tokens"),
-        }
-    }
-
-    pub fn total(&self) -> u64 {
-        self.input + self.output + self.cache_read + self.cache_write
-    }
-
-    pub fn add(&mut self, other: &Tokens) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_write += other.cache_write;
-    }
-
-    /// What is left of `self` once `other` is taken out, never below 0.
-    pub fn less(&self, other: &Tokens) -> Tokens {
-        Tokens {
-            input: self.input.saturating_sub(other.input),
-            output: self.output.saturating_sub(other.output),
-            cache_read: self.cache_read.saturating_sub(other.cache_read),
-            cache_write: self.cache_write.saturating_sub(other.cache_write),
-        }
-    }
-
-    pub fn is_zero(&self) -> bool {
-        self.total() == 0
+/// What the engine's breakdown object says of one part: a count it does not say is 0.
+fn parts_of(usage: &Value) -> Tokens {
+    let n = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
+    Tokens {
+        input: n("input_tokens"),
+        output: n("output_tokens"),
+        cache_read: n("cache_read_input_tokens"),
+        cache_write: n("cache_creation_input_tokens"),
     }
 }
 
@@ -259,7 +217,7 @@ pub fn rows_of(record: &SessionRecord, places: &mut Places) -> Vec<Row> {
             in_turn: task.tool_use_id.is_some(),
             provider: task.provider.clone(),
             model: task.model.clone(),
-            usage: Tokens::of(&task.usage),
+            usage: task.usage.unwrap_or_default(),
             ms: task.ms,
         })],
         _ => Vec::new(),
@@ -270,9 +228,9 @@ fn turn_rows(turn: &TurnRecord, places: &mut Places) -> Vec<Row> {
     let at = places.of_turn(turn);
     let ts = turn.ended_ms;
     let breakdown = turn.usage_breakdown.as_ref().filter(|b| b.is_object()).map(|b| Parts {
-        own: Tokens::of(&b["own"]),
-        side: Tokens::of(&b["side"]),
-        delegates: Tokens::of(&b["delegates"]),
+        own: parts_of(&b["own"]),
+        side: parts_of(&b["side"]),
+        delegates: parts_of(&b["delegates"]),
     });
     let error = turn.error.as_ref().map(|e| match (&e.kind, e.code) {
         (Some(kind), _) => kind.clone(),
@@ -288,7 +246,7 @@ fn turn_rows(turn: &TurnRecord, places: &mut Places) -> Vec<Row> {
         stop_reason: turn.stop_reason.clone(),
         api_calls: turn.api_calls,
         tool_calls: turn.tool_calls,
-        usage: Tokens::of(&turn.usage),
+        usage: turn.usage.unwrap_or_default(),
         breakdown,
         context_tokens: turn.context_tokens,
         compactions: turn.compactions.len() as u32,
@@ -304,7 +262,7 @@ fn turn_rows(turn: &TurnRecord, places: &mut Places) -> Vec<Row> {
             step: step.step,
             ms: step.ms,
             attempts: step.attempts,
-            usage: Tokens::of(&step.usage),
+            usage: step.usage.unwrap_or_default(),
             provider: step.provider.clone(),
             model: step.model.clone(),
         })
@@ -562,11 +520,11 @@ pub(crate) mod tests {
         let mut record = turn("s1", "t1", 5 * DAY + 10);
         record.project_root = Some("/home/me/repo".into());
         record.origin = Some("device".into());
-        record.usage = json!({"input_tokens": 10, "output_tokens": 4, "cache_read_input_tokens": 100});
+        record.usage = Some(Tokens { input: 10, output: 4, cache_read: 100, cache_write: 0 });
         record.usage_breakdown = Some(json!({"own": {"input_tokens": 8}, "side": {"input_tokens": 2}, "delegates": {}}));
         record.api_calls = Some(2);
         let mut step = StepRecord::new(0);
-        step.usage = json!({"input_tokens": 8, "output_tokens": 4});
+        step.usage = Some(Tokens { input: 8, output: 4, ..Tokens::default() });
         step.model = Some("m1".into());
         step.ms = Some(700);
         record.steps.push(step);
@@ -587,7 +545,7 @@ pub(crate) mod tests {
         // A task of the session is put where its turns ran.
         let mut task = TaskRecord::new("main", "s1", "k1");
         task.space = "sessions".into();
-        task.usage = json!({"output_tokens": 5});
+        task.usage = Some(Tokens { output: 5, ..Tokens::default() });
         task.ended_ms = 5 * DAY + 20;
         let rows = rows_of(&SessionRecord::Task(task), &mut places);
         let Row::Task(k) = &rows[0] else { panic!() };

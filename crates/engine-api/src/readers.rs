@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use harnix_contract::Tokens;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -148,9 +149,12 @@ pub struct CallSummary {
     #[cfg_attr(feature = "ts", ts(type = "{ kind?: string; message?: string; http_status?: number | null; retry_after_ms?: number | null } | null"))]
     pub error: Option<Value>,
     pub stop_reason: Option<String>,
-    /// The engine's.
     #[cfg_attr(feature = "ts", ts(type = "Usage | null"))]
-    pub usage: Option<Value>,
+    pub usage: Option<Tokens>,
+    /// The engine's usage object as it came, whatever it holds beyond the four counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
+    pub usage_raw: Option<Value>,
     pub duration_ms: Option<u64>,
     pub timing: Option<Timing>,
 }
@@ -192,6 +196,7 @@ impl CallSummary {
             error: None,
             stop_reason: None,
             usage: None,
+            usage_raw: None,
             duration_ms: None,
             timing: None,
         }
@@ -208,7 +213,8 @@ impl CallSummary {
         self.status = status;
         self.error = error;
         self.stop_reason = stop_reason;
-        self.usage = usage;
+        self.usage = usage.as_ref().and_then(crate::usage::tokens_of);
+        self.usage_raw = usage;
         self.duration_ms = duration_ms;
         self
     }

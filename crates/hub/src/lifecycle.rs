@@ -442,7 +442,8 @@ fn task_record(key: &SessionKey, task_id: &str, session: Option<String>, end: &T
     record.tool_use_id = end.tool_use_id.clone();
     record.provider = end.provider.clone();
     record.model = end.model.clone();
-    record.usage = end.usage.clone();
+    record.usage = harnix_engine_api::usage::tokens_of(&end.usage);
+    record.usage_raw = (!end.usage.is_null()).then(|| end.usage.clone());
     record.ms = end.ms;
     record.ended_ms = crate::now_ms();
     record

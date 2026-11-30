@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::ledger::Tokens;
+use harnix_ext::Tokens;
 use crate::query::Dim;
 
 /// `metrics.usage`'s answer.

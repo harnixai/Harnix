@@ -76,6 +76,8 @@ pub use harnix_contract::s1::{
     CompactRecord, ProviderSwitch, SessionRecord, StepRecord, TaskRecord, ToolRecord, TurnErrorRecord, TurnRecord,
     RECORDS_CAPACITY,
 };
+/// The four counts of tokens a record's `usage` is.
+pub use harnix_contract::s1::Tokens;
 /// The largest frame a connection carries: what an answer has to fit in.
 pub use harnix_contract::s1::MAX_FRAME_BYTES;
 

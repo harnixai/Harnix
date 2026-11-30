@@ -40,6 +40,8 @@ pub use crate::wire::{
     CompactRecord, ProviderSwitch, SessionRecord, StepRecord, TaskRecord, ToolRecord, TurnErrorRecord, TurnRecord,
     RECORDS_CAPACITY,
 };
+/// The four counts of tokens a record's `usage` is.
+pub use crate::usage::Tokens;
 
 /// The constants an extension is written against: the default instance's name, the largest frame
 /// a connection carries, the contribution point API's number.

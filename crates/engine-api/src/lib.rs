@@ -6,6 +6,12 @@
 //! of Agix's: `harnix-engine` is the one crate that does, and it offers these to the engine over
 //! its protocol (`crates/harnix/tests/layering.rs` says so of the dependency graph).
 //!
+//! That holds for Rust types, not for shapes: the pass-through rows (`engine.*` methods) and the
+//! fields typed as JSON `Value` (a call's `error`, a message, a tool definition) are Agix's own
+//! shape, as the locked Agix writes it, and change when the lock moves. Usage is the exception:
+//! it is read into [`usage::tokens_of`]'s four counts, the object kept beside as `usage_raw`.
+//! `crates/engine/tests/agix_shape.rs` checks the shapes Harnix reads against Agix's schema.
+//!
 //! **Every public item here is the extension interface** (S1 in `docs/harnix-ext.md` §16), and
 //! `harnix::engine` is this crate whole: every public structure and enum is `#[non_exhaustive]`
 //! and built by constructors and builders, so a field or variant added later is an addition. How
@@ -19,6 +25,7 @@ pub mod readers;
 pub mod scene;
 pub mod template;
 pub mod tool;
+pub mod usage;
 
 pub use contribution::{AgentPackage, EngineContribution};
 pub use gate::{Delivery, PromptDecision, PromptFacts, PromptGate};

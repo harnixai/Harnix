@@ -16,6 +16,7 @@ pub mod handshake;
 pub mod s1;
 pub mod skills;
 pub mod sync;
+pub mod usage;
 pub mod wire;
 
 pub use frame::{Channel, Frame, FrameSink};
@@ -26,6 +27,7 @@ pub use handshake::{
 pub use s1::product::{self, ProductNames};
 pub use s1::{codes, ChainLink, DefaultInstance, ExtId, RpcError, SessionRef, SpaceDecl, Subject};
 pub use skills::SkillSource;
+pub use usage::Tokens;
 
 /// The instance every process has: the engine built from the profile's
 /// `[engine]` (concept §3).

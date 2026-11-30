@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::s1::{codes, RpcError};
+use crate::usage::Tokens;
 use crate::Limits;
 
 /* ── harnix.hello ──────────────────────────────────────────────────────── */
@@ -860,7 +861,11 @@ pub struct StepRecord {
     pub attempts: u32,
     /// What this call used.
     #[cfg_attr(feature = "ts", ts(type = "Usage | null"))]
-    pub usage: Value,
+    pub usage: Option<Tokens>,
+    /// The engine's usage object as it came, whatever it holds beyond the four counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
+    pub usage_raw: Option<Value>,
     /// The provider and model that served it, when the call was routed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -1007,7 +1012,11 @@ pub struct TurnRecord {
     /// Every model call of the turn, its sub-agents' and side calls' among them: the completion's
     /// when there was one, else the sum of the steps heard.
     #[cfg_attr(feature = "ts", ts(type = "Usage | null"))]
-    pub usage: Value,
+    pub usage: Option<Tokens>,
+    /// The engine's usage object as it came, whatever it holds beyond the four counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
+    pub usage_raw: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional, type = "TurnUsageBreakdown"))]
     pub usage_breakdown: Option<Value>,
@@ -1065,7 +1074,11 @@ pub struct TaskRecord {
     pub model: Option<String>,
     /// What its own model calls used; `null` for a task that makes none.
     #[cfg_attr(feature = "ts", ts(type = "Usage | null"))]
-    pub usage: Value,
+    pub usage: Option<Tokens>,
+    /// The engine's usage object as it came, whatever it holds beyond the four counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
+    pub usage_raw: Option<Value>,
     /// How long it ran, by the engine's clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -1936,13 +1949,24 @@ mod tests {
         assert_eq!(params(&row)["default"], json!(true));
     }
 
+    /// The four counts keep the engine's names on the wire, and what else the engine said is in `usage_raw`.
+    #[test]
+    fn a_turns_usage_is_four_counts_and_the_raw_object() {
+        let mut turn = TurnRecord::new("main", "s", "t1");
+        turn.usage = Some(Tokens { input: 3, output: 2, ..Tokens::default() });
+        turn.usage_raw = Some(json!({"input_tokens": 3, "output_tokens": 2, "service_tier": "x"}));
+        let value = params(&turn);
+        assert_eq!(value["usage"]["input_tokens"], 3);
+        assert_eq!(value["usage_raw"]["service_tier"], "x");
+        assert_eq!(serde_json::from_value::<TurnRecord>(value).unwrap(), turn);
+    }
+
     /// A record says which it is, writes nothing it does not have, and reads back as written.
     #[test]
     fn a_session_record_is_tagged_and_round_trips() {
         let mut turn = TurnRecord::new("main", "s", "t1");
         turn.space = "chat".into();
         turn.ended_ms = 5;
-        turn.usage = json!(null);
         turn.tools.push(ToolRecord::new("tu1", "Read"));
         let value = params(&SessionRecord::Turn(turn.clone()));
         assert_eq!(

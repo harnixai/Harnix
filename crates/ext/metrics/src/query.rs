@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::day;
-use crate::ledger::{Parts, Place, Row, Tokens, TurnRow};
+use crate::ledger::{Parts, Place, Row, TurnRow};
+use harnix_ext::Tokens;
 use crate::wire;
 
 /// The most days a window may be.
@@ -527,7 +528,7 @@ mod tests {
 
     fn step(n: u64, model: &str, provider: &str, input: u64, ms: u64) -> StepRecord {
         let mut step = StepRecord::new(n);
-        step.usage = json!({"input_tokens": input});
+        step.usage = Some(Tokens { input, ..Tokens::default() });
         step.model = Some(model.into());
         step.provider = Some(provider.into());
         step.ms = Some(ms);
@@ -544,7 +545,7 @@ mod tests {
         a.project_root = Some("/p/one".into());
         a.origin = Some("ext:flow".into());
         a.scene_layer = Some("code".into());
-        a.usage = json!({"input_tokens": 100, "output_tokens": 10});
+        a.usage = Some(Tokens { input: 100, output: 10, ..Tokens::default() });
         a.usage_breakdown = Some(json!({"own": {"input_tokens": 70, "output_tokens": 10}, "side": {"input_tokens": 10}, "delegates": {"input_tokens": 20}}));
         a.api_calls = Some(3);
         a.tool_calls = Some(1);
@@ -558,9 +559,9 @@ mod tests {
         let mut b = turn("s2", "t2", 11 * DAY + 60_000);
         b.project_root = Some("/p/two".into());
         b.origin = Some("device".into());
-        b.usage = json!({"input_tokens": 50, "cache_read_input_tokens": 500});
+        b.usage = Some(Tokens { input: 50, cache_read: 500, ..Tokens::default() });
         let mut only = step(0, "m1", "anthropic", 50, 900);
-        only.usage["cache_read_input_tokens"] = json!(500);
+        only.usage.as_mut().unwrap().cache_read = 500;
         b.steps = vec![only];
         b.error = Some(harnix_ext::TurnErrorRecord::new(None, Some("overloaded".into())));
         b.partial = true;
@@ -574,13 +575,13 @@ mod tests {
 
         let mut host = TaskRecord::new("main", "s1", "k1");
         host.space = "flow".into();
-        host.usage = json!({"output_tokens": 7});
+        host.usage = Some(Tokens { output: 7, ..Tokens::default() });
         host.model = Some("m3".into());
         host.ended_ms = 11 * DAY + 120_000;
         rows.extend(rows_of(&SessionRecord::Task(host), &mut places));
         let mut in_turn = TaskRecord::new("main", "s1", "k2");
         in_turn.space = "flow".into();
-        in_turn.usage = json!({"output_tokens": 1000});
+        in_turn.usage = Some(Tokens { output: 1000, ..Tokens::default() });
         in_turn.tool_use_id = Some("u9".into());
         in_turn.ended_ms = 11 * DAY + 130_000;
         rows.extend(rows_of(&SessionRecord::Task(in_turn), &mut places));
@@ -620,7 +621,7 @@ mod tests {
         let mut memory = TaskRecord::new("main", "s1", "memory:t1");
         memory.kind = "memory".into();
         memory.status = "saved".into();
-        memory.usage = json!({"input_tokens": 300, "output_tokens": 20});
+        memory.usage = Some(Tokens { input: 300, output: 20, ..Tokens::default() });
         memory.model = Some("m1".into());
         memory.ended_ms = 10 * DAY + 3_700_000;
         rows.extend(rows_of(&SessionRecord::Task(memory), &mut places));

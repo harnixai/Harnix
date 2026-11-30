@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use harnix_contract::wire::{CompactRecord, ProviderSwitch, StepRecord, ToolRecord, TurnErrorRecord, TurnRecord};
 use harnix_contract::RpcError;
+use harnix_engine_api::usage::tokens_of;
 use harnix_engine_link::events::{Completion, SessionEventKind};
 use serde_json::{Map, Value};
 
@@ -61,7 +62,8 @@ impl Tally {
                         record.attempts = attempts;
                     }
                 }
-                record.usage = usage.clone();
+                record.usage = tokens_of(usage);
+                record.usage_raw = kept_raw(usage);
                 record.provider = provider.clone();
                 record.model = model.clone();
                 self.steps.push(record);
@@ -115,12 +117,19 @@ impl Tally {
                 record.stop_reason = c.stop_reason.as_str().map(str::to_string);
                 record.api_calls = c.api_calls;
                 record.tool_calls = c.tool_calls;
-                record.usage = c.usage.clone();
+                record.usage = tokens_of(&c.usage);
+                record.usage_raw = kept_raw(&c.usage);
                 record.usage_breakdown = c.usage_breakdown.clone();
                 record.context_tokens = c.context_tokens;
             }
             // What the calls that were heard used, which is what an unfinished turn cost.
-            None => record.usage = summed(self.steps.iter().map(|s| &s.usage)),
+            None => {
+                record.usage = self.steps.iter().filter_map(|s| s.usage).reduce(|mut sum, u| {
+                    sum.add(&u);
+                    sum
+                });
+                record.usage_raw = kept_raw(&summed(self.steps.iter().filter_map(|s| s.usage_raw.as_ref())));
+            }
         }
         record.error = match outcome {
             Err(e) => Some(TurnErrorRecord::new(
@@ -138,6 +147,11 @@ impl Tally {
         record.provider_switches = self.switches;
         record
     }
+}
+
+/// An engine usage object kept as it came; nothing when it said none.
+fn kept_raw(usage: &Value) -> Option<Value> {
+    (!usage.is_null()).then(|| usage.clone())
 }
 
 /// Usages added up key by key; `Null` when there are none.
@@ -164,6 +178,7 @@ fn summed<'a>(usages: impl Iterator<Item = &'a Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use harnix_contract::Tokens;
     use harnix_engine_link::events::{Fragment, Joins};
     use serde_json::json;
 
@@ -231,7 +246,8 @@ mod tests {
         assert_eq!((record.started_ms, record.ended_ms), (Some(90), 410));
         assert_eq!(record.stop_reason.as_deref(), Some("end_turn"));
         assert_eq!((record.api_calls, record.tool_calls, record.context_tokens), (Some(2), Some(2), Some(1200)));
-        assert_eq!(record.usage, usage);
+        assert_eq!(record.usage, Some(Tokens { input: 30, output: 2, ..Tokens::default() }));
+        assert_eq!(record.usage_raw, Some(usage));
         assert!(record.usage_breakdown.is_some());
         let steps: Vec<_> = record.steps.iter().map(|s| (s.step, s.ms, s.attempts, s.provider.as_deref())).collect();
         assert_eq!(steps, [(0, Some(200), 2, Some("deepseek")), (1, Some(90), 1, Some("deepseek"))]);
@@ -264,7 +280,8 @@ mod tests {
         error.data = Some(json!({"kind": "overloaded", "retryable": true}));
         let record = tally.finish(KEY, place(), Some(0), 70, None, &Err(error));
         assert_eq!(record.stop_reason, None);
-        assert_eq!(record.usage, json!({"input_tokens": 7, "output_tokens": 1}));
+        assert_eq!(record.usage, Some(Tokens { input: 7, output: 1, ..Tokens::default() }));
+        assert_eq!(record.usage_raw, Some(json!({"input_tokens": 7, "output_tokens": 1})));
         assert_eq!(record.error, Some(TurnErrorRecord::new(Some(-32010), Some("overloaded".into()))));
         assert_eq!(record.steps.len(), 1, "a step that never ended is not one");
         assert_eq!((record.tools[0].is_error, record.tools[0].ms), (None, None));
@@ -276,7 +293,7 @@ mod tests {
         let record = tally.finish(KEY, place(), None, 9, None, &Ok(json!({"initiator": "schedule"})));
         assert_eq!(record.error, Some(TurnErrorRecord::new(None, Some("rate_limited".into()))));
         assert_eq!((record.origin, record.initiator.as_deref()), (None, Some("schedule")));
-        assert_eq!(record.usage, Value::Null);
+        assert_eq!((record.usage, record.usage_raw), (None, None));
     }
 
     /// A turn whose link went away, or that was found over afterwards, says the record is short.

@@ -230,6 +230,26 @@ async fn pages_are_read_in_turn_and_only_what_moved_is_read_on() {
     assert_eq!(asked[3]["generation"], 1);
 }
 
+/// The engine skipped call 1: a call is still found by its `index`, and a call read again lands on
+/// its own row, not on the one that happens to sit at that position.
+#[tokio::test]
+async fn a_skipped_call_number_does_not_shift_the_rows() {
+    let engine = Engine::new(&["S"]);
+    let mut open = row(3, "S", None, 0, None);
+    open["status"] = json!("in_flight");
+    *lock(&engine.rows) = vec![row(0, "S", None, 0, None), row(2, "S", None, 0, None), open];
+    let (reader, activity) = reader(&engine);
+    activity.saw("S", Stir::TurnStarted);
+    let first = reader.calls("S").await.unwrap();
+    assert_eq!(first.calls.iter().map(|c| c.index).collect::<Vec<_>>(), [0, 2, 3]);
+    let mut done = row(3, "S", None, 0, None);
+    done["status"] = json!("error");
+    lock(&engine.rows)[2] = done;
+    let second = reader.calls("S").await.unwrap();
+    let seen: Vec<(usize, &str)> = second.calls.iter().map(|c| (c.index, c.status.as_str())).collect();
+    assert_eq!(seen, [(0, "ok"), (2, "ok"), (3, "error")]);
+}
+
 #[tokio::test]
 async fn a_call_still_streaming_is_read_again_and_does_not_end_the_loop() {
     let engine = Engine::new(&["S"]);

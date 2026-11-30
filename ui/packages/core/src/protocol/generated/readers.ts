@@ -61,11 +61,11 @@ status: string,
 /**
  * The engine's: `{kind, message, http_status, retry_after_ms}`.
  */
-error: { kind?: string; message?: string; http_status?: number | null; retry_after_ms?: number | null } | null, stop_reason: string | null, 
+error: { kind?: string; message?: string; http_status?: number | null; retry_after_ms?: number | null } | null, stop_reason: string | null, usage: Usage | null, 
 /**
- * The engine's.
+ * The engine's usage object as it came, whatever it holds beyond the four counts.
  */
-usage: Usage | null, duration_ms: number | null, timing: Timing | null, };
+usage_raw?: unknown, duration_ms: number | null, timing: Timing | null, };
 
 /**
  * What a call was sent, counted.

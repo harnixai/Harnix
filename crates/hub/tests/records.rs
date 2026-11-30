@@ -242,6 +242,10 @@ fn usage(input: u64) -> Value {
     json!({"input_tokens": input, "output_tokens": 1})
 }
 
+fn tokens(input: u64) -> Option<harnix_contract::Tokens> {
+    Some(harnix_contract::Tokens { input, output: 1, ..Default::default() })
+}
+
 /// A person's turn, start to end: its steps and tools as they went by, the engine's totals, where
 /// it ran — and its record is out before its watchers hear it settled.
 #[tokio::test]
@@ -326,7 +330,8 @@ async fn a_turn_the_engine_started_is_recorded_without_an_origin() {
     assert_eq!(record.turn_id, "e1");
     assert_eq!((record.origin, record.initiator.as_deref()), (None, Some("schedule")));
     assert_eq!(record.error.and_then(|e| e.kind).as_deref(), Some("rate_limited"));
-    assert_eq!(record.usage, usage(3), "what its calls used, with no completion to say");
+    assert_eq!(record.usage, tokens(3), "what its calls used, with no completion to say");
+    assert_eq!(record.usage_raw, Some(usage(3)));
     assert!(!record.partial);
 }
 
@@ -341,7 +346,7 @@ async fn a_finished_task_is_recorded() {
     let SessionRecord::Task(record) = rig.record().await else { panic!("not a task's") };
     assert_eq!((record.task_id.as_str(), record.kind.as_str(), record.status.as_str()), ("k1", "agent", "done"));
     assert_eq!((record.agent_session.as_deref(), record.tool_use_id.as_deref()), (Some("sub"), Some("tu1")));
-    assert_eq!((record.ms, record.usage), (Some(1200), usage(8)));
+    assert_eq!((record.ms, record.usage, record.usage_raw), (Some(1200), tokens(8), Some(usage(8))));
 }
 
 /// A memory extraction after a turn is recorded as a task of its own: what it used is in no turn's
@@ -355,5 +360,5 @@ async fn a_memory_extraction_is_recorded_as_a_task_no_turn_started() {
     let SessionRecord::Task(record) = rig.record().await else { panic!("not a task's") };
     assert_eq!((record.task_id.as_str(), record.kind.as_str(), record.status.as_str()), ("memory:t1", "memory", "saved"));
     assert_eq!((record.tool_use_id, record.agent_session), (None, None));
-    assert_eq!((record.provider.as_deref(), record.model.as_deref(), record.usage), (Some("p"), Some("m"), usage(5)));
+    assert_eq!((record.provider.as_deref(), record.model.as_deref(), record.usage), (Some("p"), Some("m"), tokens(5)));
 }

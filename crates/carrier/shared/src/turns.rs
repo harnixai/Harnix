@@ -15,7 +15,7 @@ pub fn settled_turn(id: &ExtId, turn: &TurnRecord) -> SettledTurn {
         turn_id: turn.turn_id.clone(),
         outcome: json!({
             "stop_reason": turn.stop_reason,
-            "usage": turn.usage,
+            "usage": turn.usage_raw.clone().unwrap_or_else(|| json!(turn.usage)),
             "usage_breakdown": turn.usage_breakdown.clone().unwrap_or(Value::Null),
             "api_calls": turn.api_calls,
             "tool_calls": turn.tool_calls,
@@ -33,7 +33,7 @@ mod tests {
         record.space = "acme.notes".into();
         record.project_root = Some("/home/me/repo".into());
         record.stop_reason = Some("end_turn".into());
-        record.usage = json!({"input_tokens": 5, "output_tokens": 2});
+        record.usage_raw = Some(json!({"input_tokens": 5, "output_tokens": 2}));
         record.api_calls = Some(2);
         let told = settled_turn(&ExtId::package("acme.notes").unwrap(), &record);
         assert_eq!((told.package.as_str(), told.turn_id.as_str()), ("acme.notes", "t1"));

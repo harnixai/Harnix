@@ -46,6 +46,9 @@ Since `Harnix-v0.4.8-2026112501`.
 
 ### Breaking
 
+- `TurnRecord`, `TaskRecord`, `StepRecord` and `CallSummary` carry `usage` as `Option<Tokens>` (`input_tokens`, `output_tokens`,
+  `cache_read_input_tokens`, `cache_creation_input_tokens`, from `harnix::ext::Tokens`) instead of the engine's JSON; what
+  else the engine said is in `usage_raw`. The four keys keep their names on the wire.
 - Resuming a run its token budget paused, and switching a run to another flow, are a person's alone: a model's call
   is refused with "ask the user". A retry no longer clears a task's attempt count.
 - In the flow-author conversation a model's `flow_start` and its `flow_gate_try` of a command or script gate now ask

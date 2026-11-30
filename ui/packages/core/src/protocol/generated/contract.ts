@@ -812,6 +812,10 @@ attempts: number,
  */
 usage: Usage | null, 
 /**
+ * The engine's usage object as it came, whatever it holds beyond the four counts.
+ */
+usage_raw?: unknown, 
+/**
  * The provider and model that served it, when the call was routed.
  */
 provider?: string, model?: string, };
@@ -887,7 +891,11 @@ stop_reason?: string, api_calls?: number, tool_calls?: number,
  * Every model call of the turn, its sub-agents' and side calls' among them: the completion's
  * when there was one, else the sum of the steps heard.
  */
-usage: Usage | null, usage_breakdown?: TurnUsageBreakdown, 
+usage: Usage | null, 
+/**
+ * The engine's usage object as it came, whatever it holds beyond the four counts.
+ */
+usage_raw?: unknown, usage_breakdown?: TurnUsageBreakdown, 
 /**
  * The context its last call sent, by the provider's count.
  */
@@ -924,6 +932,10 @@ tool_use_id?: string, provider?: string, model?: string,
  * What its own model calls used; `null` for a task that makes none.
  */
 usage: Usage | null, 
+/**
+ * The engine's usage object as it came, whatever it holds beyond the four counts.
+ */
+usage_raw?: unknown, 
 /**
  * How long it ran, by the engine's clock.
  */

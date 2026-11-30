@@ -28,7 +28,8 @@ const KEPT_PLACES: usize = 4096;
 #[derive(Clone, Default)]
 pub(super) struct Kept {
     pub run: Option<RunInfo>,
-    /// By `index`: every session of the tree.
+    /// In `index` order, which may skip numbers the engine skipped: look a call up with
+    /// [`Kept::at`], never by position. Every session of the tree.
     pub rows: Vec<Row>,
     pub next: usize,
     pub damaged: usize,
@@ -41,7 +42,25 @@ pub(super) struct Kept {
 impl Kept {
     /// A call that is still streaming is somewhere from `next` on: those rows are read again.
     fn open(&self) -> bool {
-        self.rows.get(self.next..).is_some_and(|rows| rows.iter().any(|r| r.status == "in_flight"))
+        self.rows.iter().any(|r| r.index >= self.next && r.status == "in_flight")
+    }
+
+    /// The call numbered `index`, if the engine made one.
+    pub fn at(&self, index: usize) -> Option<&Row> {
+        self.rows.binary_search_by_key(&index, |r| r.index).ok().map(|p| &self.rows[p])
+    }
+
+    /// A row read, in the place its `index` says: replacing the one read before, or new.
+    fn put(&mut self, row: Row) {
+        match self.rows.binary_search_by_key(&row.index, |r| r.index) {
+            Ok(at) => self.rows[at] = row,
+            Err(at) => {
+                if row.index > self.rows.last().map_or(0, |r| r.index + 1) {
+                    tracing::warn!(index = row.index, "the engine skipped a call: the recording is read in part");
+                }
+                self.rows.insert(at, row);
+            }
+        }
     }
 }
 
@@ -110,17 +129,7 @@ impl Calls {
             kept.run.get_or_insert(run);
             let none = list.calls.is_empty();
             for row in list.calls {
-                match row.index.cmp(&kept.rows.len()) {
-                    std::cmp::Ordering::Less => {
-                        let at = row.index;
-                        kept.rows[at] = row;
-                    }
-                    std::cmp::Ordering::Equal => kept.rows.push(row),
-                    std::cmp::Ordering::Greater => {
-                        tracing::warn!(root, index = row.index, kept = kept.rows.len(), "the engine skipped a call: the recording is read in part");
-                        kept.rows.push(row);
-                    }
-                }
+                kept.put(row);
             }
             kept.next = list.next;
             kept.damaged = list.damaged;
