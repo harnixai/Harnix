@@ -158,7 +158,7 @@ export default function (input, flow) {
 name: unit-tests
 kind: command
 command: cargo test --quiet
-cwd: "."                       # 可选：相对工作目录
+cwd: "."                       # 可选：相对工作目录，不能有 `..`，不存在就建
 timeout_seconds: 600           # 缺省 600，至多 3600；超时杀掉进程，算 error
 env: [CARGO_HOME, RUSTUP_HOME] # 可选：透传的环境变量；缺省一个不传（PATH、HOME、语言这些基础的总在）
 writable: [target]             # 可选：它能写的目录，须是运行工作处被 git 忽略的；缺省一个没有

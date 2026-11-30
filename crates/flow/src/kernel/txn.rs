@@ -288,7 +288,7 @@ impl<'e> Txn<'e> {
                         Ok((inputs, settings)) => {
                             let id = match &own {
                                 Some(o) => o.id.clone(),
-                                None => self.eng.store.alloc_id(&super::engine::id_base(&flow)).await?,
+                                None => self.eng.fresh_id(&super::engine::id_base(&flow)).await?,
                             };
                             let title = format!("{} / {}", parent.run, parent.task);
                             let mut parts = super::parts::pin(&def, packs.as_ref());

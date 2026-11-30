@@ -636,7 +636,27 @@ impl Engine {
             .packs_for(project_root)
             .flow(flow)
             .ok_or_else(|| FlowError::NotFound(format!("flow {flow}")))?;
-        Ok(self.store.alloc_id(&id_base(&def.name)).await?)
+        self.fresh_id(&id_base(&def.name)).await
+    }
+
+    /// The next id of a flow whose name as a directory and a branch no other run has: an id is
+    /// made into those names, `xf.quick-1` and `xf-quick-1` would become the same one. A skipped
+    /// number is never handed out again.
+    pub(crate) async fn fresh_id(&self, base: &str) -> Result<String> {
+        let name = |id: &str| super::refs::workspace_of(std::path::Path::new(""), id);
+        for _ in 0..32 {
+            let id = self.store.alloc_id(base).await?;
+            let mine = name(&id);
+            let mut clash = false;
+            for deleting in [false, true] {
+                let others = self.store.list(&RunQuery { deleting, ..Default::default() }).await?;
+                clash |= others.iter().any(|s| s.id != id && name(&s.id) == mine);
+            }
+            if !clash {
+                return Ok(id);
+            }
+        }
+        Err(FlowError::Conflict(format!("no id for a run of {base} that is free as a directory name")))
     }
 
     /// Start a run of a pack's flow; the definition is validated and pinned.
@@ -667,7 +687,7 @@ impl Engine {
         transact!(self, by.clone(), |t| {
             let id = match &prepared.id {
                 Some(id) => id.clone(),
-                None => self.store.alloc_id(&id_base(&def.name)).await?,
+                None => self.fresh_id(&id_base(&def.name)).await?,
             };
             let mut parts = super::parts::pin(&def, packs.as_ref());
             parts.settings = settings.clone();

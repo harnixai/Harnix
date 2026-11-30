@@ -1617,3 +1617,22 @@ async fn a_run_over_its_flows_budget_is_paused_once() {
     let rec = h.eng.record(&run).await.unwrap();
     assert!(rec.paused.is_none() && rec.budget_paused_at == Some(T0));
 }
+
+/// Two runs never share a directory or a branch: ids are made into names (`.` and `/` as `-`),
+/// so an id whose name another run already has is skipped. A bundle's flow `xf/quick` has runs
+/// `xf.quick-<n>`; here one is put in the store by hand, as a plain flow's name cannot hold a `/`.
+#[tokio::test]
+async fn run_ids_do_not_share_a_directory_name() {
+    let flow = "name: xf-quick\nstations: [{id: a, exit: [{kind: confirm}]}]";
+    let h = harness(packs().flow(flow));
+    let (first, _) = start(&h, "xf-quick").await;
+    assert_eq!(first, "xf-quick-1");
+    let mut dotted = h.store.load(&first).await.unwrap().unwrap();
+    dotted.id = "xf.quick-2".into();
+    dotted.rev = 1;
+    h.store.commit(&ChangeSet { records: vec![(dotted, None)], history: vec![] }).await.unwrap();
+    let (next, _) = start(&h, "xf-quick").await;
+    assert_eq!(next, "xf-quick-3", "xf-quick-2 would have the directory of xf.quick-2");
+    let name = |id: &str| harnix_flow::kernel::refs::workspace_of(std::path::Path::new(""), id);
+    assert_ne!(name("xf.quick-2"), name(&next));
+}
