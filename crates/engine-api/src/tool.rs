@@ -41,6 +41,7 @@ pub struct ToolSpec {
     read_only: bool,
     concurrency_safe: bool,
     destructive: bool,
+    timeout: Option<std::time::Duration>,
 }
 
 impl ToolSpec {
@@ -54,6 +55,7 @@ impl ToolSpec {
             read_only: false,
             concurrency_safe: false,
             destructive: false,
+            timeout: None,
         }
     }
 
@@ -86,6 +88,17 @@ impl ToolSpec {
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
         self
+    }
+
+    /// How long the engine waits for one call of the tool before it withdraws it; a tool that
+    /// says nothing is waited for 600 s.
+    pub fn timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    pub fn call_timeout(&self) -> Option<std::time::Duration> {
+        self.timeout
     }
 
     pub fn name(&self) -> &str {

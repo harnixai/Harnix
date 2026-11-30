@@ -131,8 +131,8 @@ impl Drop for Taken {
 /// How long a call waits for its reply before the link stops waiting. Generous: an ordinary call
 /// answers in milliseconds and the slowest (an install that fetches a package) in seconds, so a
 /// call past this is a daemon that stopped answering or a reader stuck behind a hub that stopped
-/// reading — and from here the two look the same. Either way the caller is told the instance is
-/// unavailable rather than left waiting for good. A turn is the exception ([`LASTS_A_TURN`]), and
+/// reading — and from here the two look the same. Either way the caller is told the deadline passed
+/// rather than left waiting for good. A turn is the exception ([`LASTS_A_TURN`]), and
 /// a call that carries its own time limit — a command run in the sandbox, a plugin's function, an
 /// MCP tool — is waited for as long as it may run (`translate::own_deadline`).
 const CALL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -491,10 +491,10 @@ impl Wire {
             Err(_) => {
                 lock(&self.pending).remove(&id);
                 tracing::warn!(daemon = %self.label, method, "the daemon did not answer in time");
-                Err(RpcError::new(
-                    codes::INSTANCE_UNAVAILABLE,
-                    format!("the instance did not answer `{method}` within {}s", wait.as_secs()),
-                ))
+                // The link is still up: the call's deadline passed, not the instance.
+                let mut e = RpcError::new(codes::DEADLINE_EXCEEDED, format!("the instance did not answer `{method}` within {}s", wait.as_secs()));
+                e.data = Some(json!({"method": method, "seconds": wait.as_secs()}));
+                Err(e)
             }
         }
     }
@@ -760,7 +760,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_call_the_daemon_never_answers_is_answered_unavailable_after_the_timeout() {
+    async fn a_call_the_daemon_never_answers_is_answered_deadline_exceeded_after_the_timeout() {
         let dir = tempfile::tempdir().unwrap();
         let (link, listener, socket) = pair(dir.path(), Duration::from_millis(200)).await;
         let endpoint = Endpoint::Unix(socket);
@@ -774,7 +774,7 @@ mod tests {
         );
         let _taken = taken.map_err(|r| format!("{r:?}")).unwrap();
         let answer = link.ops().passthrough("daemon.status", json!({})).await;
-        assert!(unavailable(&answer), "{answer:?}");
+        assert_eq!(answer.unwrap_err().code, codes::DEADLINE_EXCEEDED);
         assert!(fake.request().await.is_some(), "the call went out");
         assert!(link.status().borrow().is_ready(), "a slow answer is not a lost link");
     }

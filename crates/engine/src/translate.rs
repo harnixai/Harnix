@@ -1291,8 +1291,8 @@ pub(crate) fn permit_answer(session: &str, prompt_id: &str, decision: Result<(),
 
 /// The longest description a declared tool may have, in bytes.
 const MAX_DESCRIPTION: usize = 8192;
-/// How long the engine waits for a declared tool: its longest. A native tool has no timeout of its
-/// own, and a package's has its call's.
+/// How long the engine waits for a declared tool that names no time of its own: its longest. A
+/// native tool has no timeout of its own, and a package's has its call's.
 const HOST_TOOL_TIMEOUT_MS: u64 = 600_000;
 /// How long the engine waits for a registered hook: its longest. A package's hook is a call to
 /// another process.
@@ -1318,7 +1318,7 @@ pub(crate) fn host_tool_decl(spec: &ToolSpec) -> Value {
         "read_only": spec.is_read_only(),
         "destructive": spec.is_destructive(),
         "concurrency_safe": spec.is_concurrency_safe(),
-        "timeout_ms": HOST_TOOL_TIMEOUT_MS,
+        "timeout_ms": spec.call_timeout().map_or(HOST_TOOL_TIMEOUT_MS, |t| u64::try_from(t.as_millis()).unwrap_or(u64::MAX)),
         "subagents": true,
     })
 }
@@ -2028,6 +2028,14 @@ mod tests {
         let wide = ToolSpec::new("t", &"é".repeat(5000), json!({"type": "object"}));
         let cut = host_tool_decl(&wide)["description"].as_str().unwrap().to_string();
         assert!(cut.len() <= 8192 && cut.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn a_declared_tool_waits_as_long_as_it_says() {
+        let plain = ToolSpec::new("t", "d", json!({"type": "object"}));
+        assert_eq!(host_tool_decl(&plain)["timeout_ms"], 600_000);
+        let slow = plain.timeout(std::time::Duration::from_secs(1830));
+        assert_eq!(host_tool_decl(&slow)["timeout_ms"], 1_830_000);
     }
 
     #[test]
