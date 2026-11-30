@@ -746,8 +746,11 @@ impl Cx<'_> {
             }
         }
         if let Some(m) = failed {
-            restore_parts(packs, &before, &saved_parts);
+            let left = restore_parts(packs, &before, &saved_parts);
             self.host.notice(Notice::Packs).await;
+            if !left.is_empty() {
+                return Err(format!("{m}; the parts this call wrote could not all be put back: {}", left.join("; ")));
+            }
             return Err(format!("{m} (nothing this call wrote was kept)"));
         }
         self.host.notice(Notice::Packs).await;
@@ -1113,17 +1116,26 @@ impl Packs for WithParts<'_> {
     }
 }
 
-/// Put back parts a call saved: each as its text was before, or gone if it was not there.
-fn restore_parts(packs: &dyn Packs, before: &[((PartKind, String), Option<String>)], saved: &[(PartKind, String)]) {
+/// Put back parts a call saved: each as its text was before, or gone if it was not there. What
+/// could not be put back is returned, one line each.
+fn restore_parts(packs: &dyn Packs, before: &[((PartKind, String), Option<String>)], saved: &[(PartKind, String)]) -> Vec<String> {
+    let mut left = vec![];
     for ((kind, name), old) in before.iter().filter(|(k, _)| saved.contains(k)) {
+        // A part that is not there or is built in may refuse to be deleted: what counts is what is left.
         let _ = packs.delete_part(*kind, name);
-        let now = packs.part(*kind, name).map(|(b, _)| b);
-        if now != *old {
+        let mut why = String::new();
+        if packs.part(*kind, name).map(|(b, _)| b) != *old {
             if let Some(text) = old {
-                let _ = packs.save_part(*kind, name, text);
+                if let Err(e) = packs.save_part(*kind, name, text) {
+                    why = format!(": {e}");
+                }
             }
         }
+        if packs.part(*kind, name).map(|(b, _)| b) != *old {
+            left.push(format!("{kind} {name} was not put back{why}"));
+        }
     }
+    left
 }
 
 /// The names the packs' catalog offers and the parts on offer, by kind.
@@ -1286,10 +1298,20 @@ mod tests {
         packs.save_part(PartKind::Skill, "mine", "Changed.").unwrap();
         packs.save_part(PartKind::Rule, "new", "Fresh.").unwrap();
         let saved = vec![sk("old"), sk("mine"), (PartKind::Rule, "new".to_string())];
-        restore_parts(&packs, &before, &saved);
+        assert!(restore_parts(&packs, &before, &saved).is_empty());
         assert_eq!(Packs::skill(&packs, "old").unwrap().0, "Built in.");
         assert_eq!(Packs::skill(&packs, "mine").unwrap().0, "Mine before.");
         assert!(Packs::rule(&packs, "new").is_none());
+    }
+
+    /// A part that cannot be put back is said, not passed over.
+    #[test]
+    fn a_part_that_cannot_be_put_back_is_reported() {
+        let packs = MemPacks::new().skill("old", "Built in.");
+        let before = vec![((PartKind::Skill, "old".to_string()), Some("What it was.".to_string()))];
+        let left = restore_parts(&packs, &before, &[(PartKind::Skill, "old".to_string())]);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].contains("old") && left[0].contains("not put back"), "{left:?}");
     }
 
     #[test]
