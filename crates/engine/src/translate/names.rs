@@ -62,7 +62,10 @@ pub const HOST_EXEC: &str = "host_exec";
 /// (`session.startAgent`) with a token budget of its own, the task and session a sub-agent's
 /// question names, and the plugins' functions a host calls (`plugin.call`) for up to ten minutes,
 /// with the connection's hooks asked about one made with no session (without that, it waits out
-/// its timeout).
+/// its timeout), cut off the network and denied paths to read (`network`, `deny_read`), a
+/// sub-agent held to where it may write (`writes`), declared tools that wait up to 1860 s, the
+/// built-in scenes' and commands' descriptions in both languages, and a managed layer read again on
+/// `config.reload`. An engine without one of these ignores the parameter that would tighten.
 pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "host_tool_provider",
     "host_tool_permit",
@@ -83,6 +86,11 @@ pub const REQUIRED_CAPABILITIES: &[&str] = &[
     "plugin_functions",
     "plugin_call_hooks",
     "plugin_call_long",
+    "plugin_call_limits",
+    "agent_writes",
+    "host_tool_long",
+    "builtin_descriptions",
+    "managed_reload",
 ];
 
 /// The two notifications an engine sends.

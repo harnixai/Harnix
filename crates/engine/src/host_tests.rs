@@ -250,7 +250,7 @@ async fn a_link_with_tools_declares_them_before_it_is_ready() {
     assert!(!link.status().borrow().is_ready(), "ready before its tools were declared");
     let decl = &tools["host_tools"][0];
     assert_eq!((&decl["name"], &decl["description"]), (&json!("echo"), &json!("says it back\n\nat length")));
-    assert_eq!((&decl["timeout_ms"], &decl["subagents"]), (&json!(600000), &json!(true)));
+    assert_eq!((&decl["timeout_ms"], &decl["subagents"]), (&json!(1860000), &json!(true)));
     fake.answer(id, json!({"host_tools": ["echo"], "refused": []})).await;
     let (id, hooks) = fake.expect(translate::DAEMON_SET_HOOKS).await;
     assert!(!link.status().borrow().is_ready(), "ready before its hooks were registered");

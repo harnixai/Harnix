@@ -37,6 +37,10 @@ pub(crate) const TOO_MANY_IN_FLIGHT: i32 = agix::rpc::codes::TOO_MANY_IN_FLIGHT;
 /// reader: the pipe's, not a frame's, limit — a larger frame goes through in pieces.
 const DUPLEX_BYTES: usize = 1 << 20;
 
+/// Where the product's default credential source reads its secrets (`EnvCredentials` in
+/// `harnix-ext-api`): the engine's commands never inherit them unless `sandbox.env.allow` names one.
+const HOST_SECRETS: &str = "HARNIX_CREDENTIAL_*";
+
 /// An engine's settings: an instance profile's `[engine]`, on a data root.
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -149,6 +153,8 @@ impl EngineConfig {
         config.groups_file = self.groups_file.clone();
         config.host_exec = self.host_exec;
         config.managed_settings = self.managed.clone();
+        // Harnix's own credentials (`harnix-ext.md` §13): no command the engine starts inherits them.
+        config.host_secrets = vec![HOST_SECRETS.into()];
         config
     }
 }
@@ -675,6 +681,15 @@ mod tests {
         assert_eq!((embed.project_dir.as_deref(), embed.product.as_str()), (Some(".acme"), "Acme"));
         assert_eq!(embed.engine, EmbedConfig::new(dir.path()).engine);
         assert_eq!(embed.engine, "agix");
+    }
+
+    /// The engine's commands never inherit where the product's default credential source reads.
+    #[test]
+    fn the_engine_holds_back_the_products_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let embed = config(dir.path()).embed();
+        assert_eq!(embed.host_secrets, vec![HOST_SECRETS.to_string()]);
+        assert_eq!(crate::embed::HOST_SECRETS.trim_end_matches('*'), "HARNIX_CREDENTIAL_");
     }
 
     /// Harnix checks a product's names by the engine's rules: what it refuses the engine refuses,
