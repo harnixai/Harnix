@@ -293,8 +293,19 @@ pub fn agent_of(path: &Path) -> Result<Option<AgentPackage>, String> {
 }
 
 /// What [`inspect`] says of a package already unpacked at `root`: the manifest, the agent
-/// package, the skills — to put an installed version back in place (an update that failed).
+/// package, the skills — to put an installed version back in place (an update that failed). It
+/// names no artifact: which one is this engine's is [`inspect_dir_for`]'s to say.
 pub fn inspect_dir(root: &Path) -> Result<Inspected, String> {
+    inspect_dir_as(root, None)
+}
+
+/// [`inspect_dir`], with the artifact compiled for the engine whose fingerprint is `fingerprint`
+/// (none when the directory has no such file).
+pub fn inspect_dir_for(root: &Path, fingerprint: &str) -> Result<Inspected, String> {
+    inspect_dir_as(root, Some(fingerprint))
+}
+
+fn inspect_dir_as(root: &Path, fingerprint: Option<&str>) -> Result<Inspected, String> {
     let read = |name: &str| {
         std::fs::read_to_string(root.join(name))
             .map_err(|e| format!("{}: {e}", root.join(name).display()))
@@ -315,16 +326,9 @@ pub fn inspect_dir(root: &Path) -> Result<Inspected, String> {
         })
         .unwrap_or_default();
     skills.sort();
-    let artifact = manifest.component.as_ref().and_then(|c| {
-        let prefix = format!("{}.", c.name);
-        std::fs::read_dir(root.join("wasm"))
-            .ok()?
-            .flatten()
-            .find_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                (name.starts_with(&prefix) && name.ends_with(".cwasm"))
-                    .then(|| format!("wasm/{name}"))
-            })
+    let artifact = fingerprint.and_then(|fp| {
+        let name = format!("wasm/{}.{fp}.cwasm", manifest.component.as_ref()?.name);
+        root.join(&name).is_file().then_some(name)
     });
     Ok(Inspected {
         manifest,
@@ -706,6 +710,22 @@ api_version = 5
             .map(|(n, b)| (n.as_str(), b.as_slice()))
             .collect();
         zip_of(dir, name, &refs)
+    }
+
+    /// An unpacked directory has one artifact per engine it was compiled for: the one for this
+    /// engine's fingerprint is the artifact, not whichever the directory lists first.
+    #[test]
+    fn an_unpacked_package_s_artifact_is_the_one_for_this_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(MANIFEST), MANIFEST_TEXT).unwrap();
+        std::fs::create_dir(dir.path().join("wasm")).unwrap();
+        for fp in ["aaa", "zzz", FP] {
+            std::fs::write(dir.path().join(format!("wasm/tools.{fp}.cwasm")), b"x").unwrap();
+        }
+        let got = inspect_dir_for(dir.path(), FP).unwrap().artifact;
+        assert_eq!(got.as_deref(), Some(format!("wasm/tools.{FP}.cwasm").as_str()));
+        assert_eq!(inspect_dir_for(dir.path(), "none").unwrap().artifact, None, "none for this engine");
+        assert_eq!(inspect_dir(dir.path()).unwrap().artifact, None, "without an engine it names no artifact");
     }
 
     #[test]

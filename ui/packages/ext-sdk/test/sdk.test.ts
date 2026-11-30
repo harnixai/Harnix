@@ -4,6 +4,9 @@
  * the auto-height reporter and modals closing themselves.
  */
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { afterEach, describe, expect, it } from "vitest";
 
 import { BridgeError, PROTOCOL, admits, connect, inDialog, shellKey, sizedToContent, type HarnixExt } from "../src/index.ts";
@@ -239,6 +242,18 @@ describe("what a frame may reach", () => {
     expect(admits("acme.notes", ["topic:harnix.sessions.status"], "harnix.sessions.status", true)).toBe(true);
     expect(admits("acme.notes", ["topic:harnix.sessions.status"], "harnix.sessions.status", false)).toBe(false);
     expect(admits("acme.notes", [], "packages.list", false)).toBe(false);
+  });
+});
+
+describe("the rule Rust holds too", () => {
+  it("agrees with the shared vectors (crates/pkg/tests/vectors/admits.json)", () => {
+    // vitest runs in the package directory.
+    const file = resolve(process.cwd(), "../../../crates/pkg/tests/vectors/admits.json");
+    const { cases } = JSON.parse(readFileSync(file, "utf8")) as {
+      cases: { ext: string; calls: string[]; name: string; topic: boolean; admits: boolean }[];
+    };
+    expect(cases.length).toBeGreaterThanOrEqual(10);
+    for (const c of cases) expect(admits(c.ext, c.calls, c.name, c.topic), JSON.stringify(c)).toBe(c.admits);
   });
 });
 

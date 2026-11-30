@@ -1,0 +1,16 @@
+{
+  "note": "One rule, two implementations: harnix_pkg::surface::admits and @harnix/ext-sdk admits. Both read these cases.",
+  "cases": [
+    {"ext": "acme.notes", "calls": [], "name": "acme.notes.list", "topic": false, "admits": true},
+    {"ext": "acme.notes", "calls": [], "name": "acme.notes.list", "topic": true, "admits": true},
+    {"ext": "acme.notes", "calls": [], "name": "acme.notesx.list", "topic": false, "admits": false},
+    {"ext": "acme.notes", "calls": [], "name": "acme.notes", "topic": false, "admits": false},
+    {"ext": "acme.notes", "calls": [], "name": "packages.list", "topic": false, "admits": false},
+    {"ext": "acme.notes", "calls": ["harnix.sessions.list"], "name": "harnix.sessions.list", "topic": false, "admits": true},
+    {"ext": "acme.notes", "calls": ["harnix.sessions.list"], "name": "harnix.sessions.list", "topic": true, "admits": false},
+    {"ext": "acme.notes", "calls": ["topic:harnix.session.tasks"], "name": "harnix.session.tasks", "topic": true, "admits": true},
+    {"ext": "acme.notes", "calls": ["topic:harnix.session.tasks"], "name": "harnix.session.tasks", "topic": false, "admits": false},
+    {"ext": "acme.notes", "calls": ["harnix.sessions.list"], "name": "harnix.sessions.listx", "topic": false, "admits": false},
+    {"ext": "acme.notes", "calls": ["harnix.sessions.list"], "name": "HARNIX.sessions.list", "topic": false, "admits": false}
+  ]
+}

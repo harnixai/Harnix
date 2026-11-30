@@ -380,6 +380,20 @@ pub fn check(id: &str, interface: &Interface, surfaces: &[Surface]) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    /// The rule `@harnix/ext-sdk`'s `admits` holds too: both read the same cases.
+    #[test]
+    fn admits_agrees_with_the_shared_vectors() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/admits.json")).unwrap();
+        let cases = vectors["cases"].as_array().unwrap();
+        assert!(cases.len() >= 10);
+        for case in cases {
+            let calls = case["calls"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
+            let interface = Interface { calls, ..Interface::default() };
+            let got = admits(case["ext"].as_str().unwrap(), &interface, case["name"].as_str().unwrap(), case["topic"].as_bool().unwrap());
+            assert_eq!(got, case["admits"].as_bool().unwrap(), "{case}");
+        }
+    }
+
     use super::*;
 
     fn surface(toml: &str) -> Surface {
