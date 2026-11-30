@@ -50,6 +50,24 @@ pub fn dropped_notifications() -> u64 {
     DROPPED_NOTIFICATIONS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How the server notices a connection that went away without saying so (a closed laptop, a NAT
+/// that dropped the mapping): it pings, and a connection it has heard nothing from for `idle` is
+/// closed, which frees its hub client.
+#[derive(Clone, Copy)]
+pub(crate) struct Keepalive {
+    pub ping_every: std::time::Duration,
+    pub idle: std::time::Duration,
+}
+
+impl Default for Keepalive {
+    fn default() -> Self {
+        Self {
+            ping_every: std::time::Duration::from_secs(30),
+            idle: std::time::Duration::from_secs(90),
+        }
+    }
+}
+
 #[derive(serde::Deserialize)]
 pub struct TokenQuery {
     token: Option<String>,
@@ -169,7 +187,8 @@ async fn connection(socket: WebSocket, state: AppState, peer: Peer) {
     // How the connection is closed when it is the server that closes it: a code and a reason the
     // client can act on, rather than the socket simply going.
     let (close_with, closing) = tokio::sync::oneshot::channel::<CloseFrame>();
-    let pump = tokio::spawn(pump(ws_sink, outbound, closing, peer.conn));
+    let keepalive = state.keepalive;
+    let pump = tokio::spawn(pump(ws_sink, outbound, closing, peer.conn, keepalive.ping_every));
 
     let mut connection = Connection {
         state,
@@ -178,6 +197,7 @@ async fn connection(socket: WebSocket, state: AppState, peer: Peer) {
         established: None,
         ended: None,
         permits: Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT)),
+        idle: keepalive.idle,
     };
     let why = connection.read(&mut stream).await;
     connection.end(why).await;
@@ -201,10 +221,18 @@ async fn pump(
     mut outbound: mpsc::Receiver<String>,
     mut closing: tokio::sync::oneshot::Receiver<CloseFrame>,
     conn: u64,
+    ping_every: std::time::Duration,
 ) {
+    let mut pings = tokio::time::interval_at(tokio::time::Instant::now() + ping_every, ping_every);
     loop {
         let frame = tokio::select! {
             frame = outbound.recv() => frame,
+            _ = pings.tick() => {
+                if ws_sink.send(Message::Ping(Default::default())).await.is_err() {
+                    break;
+                }
+                continue;
+            }
             close = &mut closing => {
                 if let Ok(close) = close {
                     let _ = ws_sink.send(Message::Close(Some(close))).await;
@@ -243,22 +271,36 @@ struct Connection {
     /// queue full, the process stopping. Then this connection closes, saying which.
     ended: Option<tokio::sync::watch::Receiver<Option<Ended>>>,
     permits: Arc<tokio::sync::Semaphore>,
+    /// Silence after which the connection is taken to be gone.
+    idle: std::time::Duration,
 }
 
 impl Connection {
     /// Read frames until the client goes (`None`) or the server ends the handshake (why).
     async fn read(&mut self, stream: &mut futures::stream::SplitStream<WebSocket>) -> Option<Ended> {
+        let mut heard = tokio::time::Instant::now();
         loop {
             let message = tokio::select! {
                 message = stream.next() => message,
                 reason = ended_of(&mut self.ended) => return Some(reason),
+                // Pongs answer the pump's pings; anything else heard counts as well.
+                _ = tokio::time::sleep_until(heard + self.idle) => {
+                    tracing::debug!(conn = self.peer.conn, "no sign of life; connection closed");
+                    return None;
+                }
             };
             let Some(Ok(message)) = message else { return None };
+            heard = tokio::time::Instant::now();
             let text = match message {
                 Message::Text(t) => t,
                 Message::Close(_) => return None,
                 _ => continue,
             };
+            // Before the handshake a frame is only a handshake: past that size it is refused unread.
+            if self.established.is_none() && text.len() > crate::UNAUTHENTICATED_BODY_BYTES {
+                self.refuse(Value::Null, "a frame this large is not a handshake").await;
+                continue;
+            }
             // A bad frame is refused and the connection stays open: dropping it instead would
             // leave the client guessing at which frame did it.
             match frame::parse_request(text.as_bytes()) {

@@ -65,7 +65,8 @@ impl Challenges {
 
 /// Hand out something to sign.
 ///
-/// The only endpoint reachable before admission, and it gives away nothing: a
+/// One of the few endpoints reachable before admission (with `/pair`, launch links and the static
+/// page), and it gives away nothing: a
 /// challenge is random bytes with a minute to live, useless without the
 /// private key of a device that was paired.
 pub async fn mint(
@@ -87,17 +88,34 @@ pub async fn mint(
 /// The one call a reachable listener takes before any device exists, and the
 /// only thing that breaks the circle — pairing is a method, methods need
 /// admission, and admission needs a paired device. What stands in for
-/// admission here is the code itself: short-lived, single-use, burned after a
-/// few wrong guesses, and it reached the person through a channel this
+/// admission here is the code itself: short-lived, single-use, guessed at only as
+/// fast as one source is allowed to (`pair_limit.rs`), and it reached the person through a channel this
 /// process does not control (the console it printed on).
 ///
 /// The per-process token is still required, so this is not a door onto the
 /// network — it is the second half of one the operator opened deliberately.
 pub async fn pair(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
+    headers: axum::http::HeaderMap,
+    peer: Option<axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse as _;
+    // A browser page from elsewhere may not pair; a command-line client sends no Origin.
+    if !crate::origin_allowed(&headers, &state.config.extra_origins) {
+        return (axum::http::StatusCode::FORBIDDEN, "origin not allowed").into_response();
+    }
+    // Guessing is limited per source. A miss costs the source a pause and the pairing window
+    // nothing, so a stranger cannot spend the code the owner is about to type.
+    let source = peer.map(|axum::extract::Extension(axum::extract::ConnectInfo(addr))| addr.ip());
+    if let Err(wait) = state.pair_limit.take(source, std::time::Instant::now()) {
+        return (
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            [(axum::http::header::RETRY_AFTER, wait.as_secs().max(1).to_string())],
+            "too many pairing attempts from here; try again later",
+        )
+            .into_response();
+    }
     let get = |key: &str| {
         body.get(key)
             .and_then(|v| v.as_str())
@@ -105,6 +123,7 @@ pub async fn pair(
             .to_string()
     };
     if !tokens_equal(&get("token"), &state.config.token) {
+        state.pair_limit.missed(source, std::time::Instant::now());
         return (axum::http::StatusCode::UNAUTHORIZED, "bad token").into_response();
     }
     let now = SystemTime::now();
@@ -115,10 +134,16 @@ pub async fn pair(
         .unwrap_or_else(|_| "0".into());
     match state
         .devices
-        .complete_pairing(&get("code"), &get("public_key"), now, &stamp)
+        .try_pairing(&get("code"), &get("public_key"), now, &stamp)
     {
-        Ok(device) => axum::Json(serde_json::json!({"device": device})).into_response(),
-        Err(e) => (axum::http::StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
+        Ok(device) => {
+            state.pair_limit.paired(source);
+            axum::Json(serde_json::json!({"device": device})).into_response()
+        }
+        Err(e) => {
+            state.pair_limit.missed(source, std::time::Instant::now());
+            (axum::http::StatusCode::UNAUTHORIZED, e.to_string()).into_response()
+        }
     }
 }
 

@@ -22,7 +22,7 @@ mod audit;
 mod devices;
 
 pub use admission::{ChildBindings, ChildSubject};
-pub use audit::{Audit, AuditEntry, AuditSink, Change, Decision};
+pub use audit::{Audit, AuditEntry, AuditSink, Change, Decision, MAX_METHOD_BYTES};
 pub use devices::challenge as devices_challenge;
 pub use devices::{tokens_equal, Device, Devices, PairError, Persist, PAIRING_TTL};
 

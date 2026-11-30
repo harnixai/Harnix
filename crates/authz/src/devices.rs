@@ -41,7 +41,7 @@ pub const PAIRING_TTL: Duration = Duration::from_secs(300);
 
 /// Wrong guesses a code survives. The third one burns it.
 ///
-/// A six-character code deserves very few: the point is that guessing is not
+/// An eight-character code deserves very few: the point is that guessing is not
 /// a strategy, and the person typing it has the code in front of them.
 const MAX_ATTEMPTS: u8 = 3;
 
@@ -152,13 +152,37 @@ impl Devices {
         handle
     }
 
-    /// Redeem a code for a lasting device record.
+    /// Redeem a code for a lasting device record. A wrong guess costs every open window an attempt.
     pub fn complete_pairing(
         &self,
         code: &str,
         public_key: &str,
         now: SystemTime,
         stamp: &str,
+    ) -> Result<Device, PairError> {
+        self.redeem(code, public_key, now, stamp, true)
+    }
+
+    /// [`Devices::complete_pairing`] for a caller that limits guessing by source itself (the
+    /// network's `/pair`): a wrong guess costs no window anything, so a remote party cannot burn
+    /// the window of a device its owner is pairing.
+    pub fn try_pairing(
+        &self,
+        code: &str,
+        public_key: &str,
+        now: SystemTime,
+        stamp: &str,
+    ) -> Result<Device, PairError> {
+        self.redeem(code, public_key, now, stamp, false)
+    }
+
+    fn redeem(
+        &self,
+        code: &str,
+        public_key: &str,
+        now: SystemTime,
+        stamp: &str,
+        charge_windows: bool,
     ) -> Result<Device, PairError> {
         let guess = hash(code);
         let mut pending = lock(&self.pending);
@@ -172,6 +196,9 @@ impl Devices {
             .map(|(handle, p)| (handle.clone(), p.label.clone()));
 
         let Some((handle, label)) = matched else {
+            if !charge_windows {
+                return Err(PairError::Refused);
+            }
             // Nothing matched: charge every open window, and burn the ones
             // that have now been guessed at too often.
             let mut exhausted = false;
@@ -315,6 +342,24 @@ mod tests {
             devices.complete_pairing("ABC123", "pk2", now(), "t1"),
             Err(PairError::Refused)
         ));
+    }
+
+    /// A wrong guess through `try_pairing` leaves the window as it was: the right code still
+    /// works after any number of them, where `complete_pairing` burns the window at the third.
+    #[test]
+    fn guesses_by_source_do_not_burn_the_window() {
+        let devices = Devices::default();
+        devices.begin_pairing("ABC123", "laptop", now());
+        for _ in 0..10 {
+            assert!(matches!(devices.try_pairing("WRONG1", "pk", now(), "t0"), Err(PairError::Refused)));
+        }
+        assert!(devices.try_pairing("ABC123", "pk", now(), "t0").is_ok());
+
+        devices.begin_pairing("XYZ789", "phone", now());
+        for _ in 0..3 {
+            let _ = devices.complete_pairing("WRONG1", "pk", now(), "t0");
+        }
+        assert!(matches!(devices.complete_pairing("XYZ789", "pk", now(), "t0"), Err(PairError::Refused)));
     }
 
     #[test]

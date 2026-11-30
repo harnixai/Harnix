@@ -79,6 +79,9 @@ pub struct Established {
     /// them now.
     pub client: ClientId,
     pub sink: Arc<Downstream>,
+    /// Calls a split-streams credential may have running at once, as a connection has on the
+    /// socket: past it a request is answered `BUSY`.
+    pub rpc_places: Arc<tokio::sync::Semaphore>,
     /// The last request, or the last moment an event stream was open.
     last_seen: Mutex<Instant>,
 }
@@ -326,6 +329,7 @@ impl Sessions {
             topology,
             client,
             sink,
+            rpc_places: Arc::new(tokio::sync::Semaphore::new(harnix_contract::MAX_IN_FLIGHT)),
             last_seen: Mutex::new(Instant::now()),
         });
         // Opaque and unguessable; it is the only thing a later channel shows.

@@ -105,12 +105,20 @@ struct Served {
 
 /// Both topologies on a loopback port, with `admission` as a reachable node would have it.
 async fn serve(admission: Admission) -> Served {
+    serve_with(admission, Arc::new(NoBulk), crate::ws::Keepalive::default()).await
+}
+
+async fn serve_with(
+    admission: Admission,
+    bulk: Arc<dyn crate::BulkStore>,
+    keepalive: crate::ws::Keepalive,
+) -> Served {
     let hub = Arc::new(FakeHub::default());
     let devices = Arc::new(harnix_authz::Devices::default());
-    let (router, _, channels) = crate::assemble(
+    let (router, _, channels) = crate::assemble_with(
         Arc::new(Echo),
         hub.clone(),
-        Arc::new(NoBulk),
+        bulk,
         devices.clone(),
         Config {
             topologies: vec![harnix_contract::Topology::SingleDuplex, harnix_contract::Topology::SplitStreams],
@@ -124,6 +132,7 @@ async fn serve(admission: Admission) -> Served {
             extra_origins: Vec::new(),
         },
         Extensions::default(),
+        keepalive,
     );
     let (bound_tx, bound_rx) = tokio::sync::oneshot::channel::<Vec<SocketAddr>>();
     let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
@@ -337,14 +346,16 @@ async fn an_unknown_credential_is_unauthorized() {
     assert_eq!(stream.status(), 401);
 }
 
-/// The split topology reads the frame before the credential (`docs/harnix-ext.md` §21.1): a frame
-/// with no method, or that is not JSON, is refused whatever the credential, and a credential that is
-/// missing or unknown is a 401 whose body still answers under the request's id.
+/// The split topology checks the credential before it reads the frame (`docs/harnix-ext.md` §21.1):
+/// a request without a good credential is a 401 whatever its body, answered under the request's id
+/// when a small body gives one, and with a good credential a frame with no method or that is not
+/// JSON is refused under its own code.
 #[tokio::test]
-async fn the_split_topology_reads_the_frame_before_the_credential() {
+async fn the_split_topology_checks_the_credential_before_the_frame() {
     let served = serve(Admission::Token).await;
     let http = client();
-    let post = |query: &'static str, body: String| {
+    let credential = split_handshake(&http, &served.base, json!({})).await;
+    let post = |query: String, body: String| {
         let http = http.clone();
         let url = format!("{}/rpc{query}", served.base);
         async move {
@@ -353,17 +364,23 @@ async fn the_split_topology_reads_the_frame_before_the_credential() {
         }
     };
     let no_method = json!({"jsonrpc": "2.0", "id": 7, "params": {}}).to_string();
-    for query in ["", "?token=no-such-credential"] {
-        let (status, body) = post(query, no_method.clone()).await;
-        assert_eq!((status, body["id"].clone()), (200, json!(7)), "{query}: {body}");
-        assert_eq!(body["error"]["code"], harnix_contract::codes::INVALID_REQUEST, "{body}");
-        let (status, body) = post(query, "{not json".into()).await;
-        assert_eq!((status, body["id"].clone()), (200, Value::Null), "{query}: {body}");
-        assert_eq!(body["error"]["code"], harnix_contract::codes::PARSE_ERROR, "{body}");
+    for query in ["".to_string(), "?token=no-such-credential".to_string()] {
+        let (status, body) = post(query.clone(), no_method.clone()).await;
+        assert_eq!((status, body["id"].clone()), (401, json!(7)), "{query}: {body}");
+        assert_eq!(body["error"]["code"], harnix_contract::codes::HANDSHAKE_REFUSED, "{body}");
+        let (status, body) = post(query.clone(), "{not json".into()).await;
+        assert_eq!((status, body["id"].clone()), (401, Value::Null), "{query}: {body}");
     }
+    let good = format!("?token={credential}");
+    let (status, body) = post(good.clone(), no_method).await;
+    assert_eq!((status, body["id"].clone()), (200, json!(7)), "{body}");
+    assert_eq!(body["error"]["code"], harnix_contract::codes::INVALID_REQUEST, "{body}");
+    let (status, body) = post(good, "{not json".into()).await;
+    assert_eq!((status, body["id"].clone()), (200, Value::Null), "{body}");
+    assert_eq!(body["error"]["code"], harnix_contract::codes::PARSE_ERROR, "{body}");
     let ping = json!({"jsonrpc": "2.0", "id": 8, "method": "harnix.ping", "params": {}}).to_string();
-    for query in ["", "?token=no-such-credential"] {
-        let (status, body) = post(query, ping.clone()).await;
+    for query in ["".to_string(), "?token=no-such-credential".to_string()] {
+        let (status, body) = post(query.clone(), ping.clone()).await;
         assert_eq!((status, body["id"].clone()), (401, json!(8)), "{query}: {body}");
         assert_eq!(body["error"]["code"], harnix_contract::codes::HANDSHAKE_REFUSED, "{body}");
     }
@@ -545,4 +562,252 @@ fn the_bridges_extension_is_taken_out_of_the_params() {
     assert!(plain.on_behalf_of.is_none());
     let e = super::on_behalf_of(cx(), serde_json::json!({"$ext": "Not Ok"})).unwrap_err();
     assert_eq!(e.code, harnix_contract::codes::INVALID_PARAMS);
+}
+
+
+// ---- what a request may cost before it is admitted, pairing, and long-lived connections ----
+
+/// A body that sends `sent` bytes and then neither ends nor fails: whoever reads it to the end
+/// waits for good.
+fn stalled_body(sent: usize) -> reqwest::Body {
+    let first = futures::stream::once(async move { Ok::<_, std::io::Error>(bytes::Bytes::from(vec![b'x'; sent])) });
+    reqwest::Body::wrap_stream(first.chain(futures::stream::pending()))
+}
+
+const SHORTLY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A bulk store with one grant, `ok`, good any number of times.
+struct OneGrant(std::path::PathBuf);
+
+#[async_trait::async_trait]
+impl crate::BulkStore for OneGrant {
+    async fn claim(&self, token: &str) -> Option<(std::path::PathBuf, usize)> {
+        (token == "ok").then(|| (self.0.clone(), 1024 * 1024))
+    }
+}
+
+/// A grant that is not good is refused before its body is read: the answer comes while the body is
+/// still unfinished, so nothing of it was held.
+#[tokio::test]
+async fn an_upload_without_a_grant_is_refused_before_its_body_is_read() {
+    let served = serve(Admission::Token).await;
+    let response = tokio::time::timeout(
+        SHORTLY,
+        client().post(format!("{}/upload?token=nope", served.base)).body(stalled_body(1 << 20)).send(),
+    )
+    .await
+    .expect("the answer waited for the body")
+    .unwrap();
+    assert_eq!(response.status(), 403);
+}
+
+/// A request without a good credential is read no further than a handshake could be.
+#[tokio::test]
+async fn an_unadmitted_rpc_is_answered_without_reading_its_body_to_the_end() {
+    let served = serve(Admission::Token).await;
+    for url in ["/rpc?token=nope", "/respond"] {
+        let response = tokio::time::timeout(
+            SHORTLY,
+            client().post(format!("{}{url}", served.base)).body(stalled_body(1 << 20)).send(),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{url}: the answer waited for the body"))
+        .unwrap();
+        assert_eq!(response.status(), 401, "{url}");
+    }
+}
+
+/// A handshake, a pairing and a launch link carry a small body or none: past 64 KiB they are
+/// refused.
+#[tokio::test]
+async fn an_unadmitted_body_is_small() {
+    let served = serve(Admission::Token).await;
+    let big = vec![b' '; crate::UNAUTHENTICATED_BODY_BYTES + 1];
+    for path in ["/handshake", "/pair"] {
+        let response = client()
+            .post(format!("{}{path}", served.base))
+            .header("content-type", "application/json")
+            .body(big.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 413, "{path}");
+    }
+}
+
+/// An upload under its grant lands whole, and over it is refused and leaves no file.
+#[tokio::test]
+async fn an_upload_is_streamed_to_disk_under_its_grants_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("in.bin");
+    let served = serve_with(Admission::Token, Arc::new(OneGrant(path.clone())), Default::default()).await;
+    let url = format!("{}/upload?token=ok", served.base);
+    let body = vec![7u8; 300 * 1024];
+    let answer: Value = client().post(&url).body(body.clone()).send().await.unwrap().json().await.unwrap();
+    assert_eq!(answer["path"], path.display().to_string());
+    assert_eq!(std::fs::read(&path).unwrap(), body);
+    let response = client().post(&url).body(vec![0u8; 1024 * 1024 + 1]).send().await.unwrap();
+    assert_eq!(response.status(), 413);
+    assert!(!path.exists(), "a refused upload left its partial file");
+}
+
+/// At most eight bodies are read at once; the ninth is told to come back, and a slot is free again
+/// once a body ends.
+#[tokio::test]
+async fn uploads_in_flight_are_capped_for_the_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = serve_with(Admission::Token, Arc::new(OneGrant(dir.path().join("in.bin"))), Default::default()).await;
+    let url = format!("{}/upload?token=ok", served.base);
+    let mut held = Vec::new();
+    for _ in 0..crate::MAX_UPLOADS_IN_FLIGHT {
+        let request = client().post(&url).body(stalled_body(10)).send();
+        held.push(tokio::spawn(request));
+    }
+    // Let the eight reach the server and start reading.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let ninth = tokio::time::timeout(SHORTLY, client().post(&url).body(vec![1u8; 10]).send())
+        .await
+        .expect("no answer")
+        .unwrap();
+    assert_eq!(ninth.status(), 503);
+    for h in held {
+        h.abort();
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let again = client().post(&url).body(vec![1u8; 10]).send().await.unwrap();
+    assert_eq!(again.status(), 200);
+}
+
+async fn pair_with(http: &reqwest::Client, base: &str, origin: Option<&str>, code: &str) -> reqwest::Response {
+    let mut request = http.post(format!("{base}/pair")).json(&json!({"token": TOKEN, "code": code, "public_key": "pk"}));
+    if let Some(origin) = origin {
+        request = request.header("origin", origin);
+    }
+    request.send().await.unwrap()
+}
+
+/// `/pair` refuses a browser page from another origin and takes a client that sends none.
+#[tokio::test]
+async fn pairing_refuses_a_foreign_origin_and_takes_no_origin() {
+    let served = serve(Admission::PairedDevice).await;
+    served.devices.begin_pairing("ABC123", "laptop", std::time::SystemTime::now());
+    let http = client();
+    let refused = pair_with(&http, &served.base, Some("https://evil.example"), "ABC123").await;
+    assert_eq!(refused.status(), 403);
+    let paired = pair_with(&http, &served.base, None, "ABC123").await;
+    assert_eq!(paired.status(), 200, "{}", paired.text().await.unwrap());
+}
+
+/// Wrong guesses cost the source, not the window: after several, the code still pairs once the
+/// source's pause is over, and the pause is real (an immediate retry is told to wait).
+#[tokio::test]
+async fn wrong_guesses_do_not_burn_the_pairing_window() {
+    let served = serve(Admission::PairedDevice).await;
+    served.devices.begin_pairing("ABC123", "first device", std::time::SystemTime::now());
+    let http = client();
+    for _ in 0..3 {
+        assert_eq!(pair_with(&http, &served.base, None, "WRONG1").await.status(), 401);
+    }
+    let paused = pair_with(&http, &served.base, None, "ABC123").await;
+    assert_eq!(paused.status(), 429);
+    assert!(paused.headers().contains_key("retry-after"));
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let paired = pair_with(&http, &served.base, None, "ABC123").await;
+    assert_eq!(paired.status(), 200, "the window was burned: {}", paired.text().await.unwrap());
+}
+
+fn quick(ping_every: u64, idle: u64) -> crate::ws::Keepalive {
+    crate::ws::Keepalive {
+        ping_every: std::time::Duration::from_millis(ping_every),
+        idle: std::time::Duration::from_millis(idle),
+    }
+}
+
+/// A connection that answers nothing is closed once it has been silent for the idle time, and one
+/// that is answering pings is not.
+#[tokio::test]
+async fn a_silent_websocket_is_closed_and_a_live_one_is_not() {
+    let served = serve_with(Admission::Token, Arc::new(NoBulk), quick(100, 400)).await;
+    // The first never reads, so its pings go unanswered.
+    let (mut silent, _) = tokio_tungstenite::connect_async(&served.ws).await.unwrap();
+    // The second reads, and so answers every ping.
+    let (mut live, _) = tokio_tungstenite::connect_async(&served.ws).await.unwrap();
+    let keep_reading = tokio::spawn(async move {
+        let mut pings = 0;
+        while let Some(Ok(message)) = live.next().await {
+            if matches!(message, tokio_tungstenite::tungstenite::Message::Ping(_)) {
+                pings += 1;
+            }
+        }
+        pings
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    // The silent one is gone: what is left to read is the end.
+    let ended = tokio::time::timeout(SHORTLY, async {
+        loop {
+            match silent.next().await {
+                None | Some(Err(_)) | Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "a silent connection was kept");
+    assert!(!keep_reading.is_finished(), "a connection that answers pings was closed");
+    keep_reading.abort();
+}
+
+/// A credential has sixteen calls at once on `/rpc`, as a connection has on the socket; the
+/// seventeenth is `BUSY`.
+#[tokio::test]
+async fn the_split_topologys_rpc_has_the_same_in_flight_cap() {
+    struct Slow;
+    #[async_trait::async_trait]
+    impl Dispatch for Slow {
+        async fn call(&self, _cx: CallContext, method: &str, _params: Value) -> Result<Value, RpcError> {
+            if method == "test.slow" {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+            Ok(json!({}))
+        }
+    }
+    let hub = Arc::new(FakeHub::default());
+    let (router, _, _) = crate::assemble(
+        Arc::new(Slow),
+        hub,
+        Arc::new(NoBulk),
+        Arc::new(harnix_authz::Devices::default()),
+        Config {
+            topologies: vec![harnix_contract::Topology::SplitStreams],
+            token: TOKEN.into(),
+            face: Face::Headless,
+            tls: None,
+            admission: Admission::Token,
+            max_upload_bytes: 1024,
+            browser: BrowserAdmission::PageToken,
+            links: Arc::new(LaunchLinks::default()),
+            extra_origins: Vec::new(),
+        },
+        Extensions::default(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let http = client();
+    let credential = split_handshake(&http, &base, json!({})).await;
+    let slow = json!({"jsonrpc": "2.0", "id": 1, "method": "test.slow", "params": {}});
+    let calls: Vec<_> = (0..harnix_contract::MAX_IN_FLIGHT)
+        .map(|_| {
+            let request = http.post(format!("{base}/rpc?token={credential}")).json(&slow).send();
+            tokio::spawn(request)
+        })
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let over = http.post(format!("{base}/rpc?token={credential}")).json(&slow).send().await.unwrap();
+    assert_eq!(over.status(), 429);
+    let body: Value = over.json().await.unwrap();
+    assert_eq!(body["error"]["code"], harnix_contract::codes::BUSY, "{body}");
+    for call in calls {
+        call.abort();
+    }
 }

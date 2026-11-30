@@ -31,16 +31,12 @@ pub(crate) struct Malformed {
 /// Read one request.
 ///
 /// One over the ceiling is refused with the ceiling in the message: letting it through would mean
-/// `hello` publishes a limit that nothing checks, and the client is told which frame it was by its
-/// id, when one can be read.
+/// `hello` publishes a limit that nothing checks. It is not parsed to find its id, which would
+/// spend the work the ceiling exists to refuse: the answer is under a null id.
 pub(crate) fn parse_request(bytes: &[u8]) -> Result<Request, Malformed> {
     if bytes.len() > harnix_contract::MAX_FRAME_BYTES {
-        let id = serde_json::from_slice::<Value>(bytes)
-            .ok()
-            .and_then(|v| v.get("id").cloned())
-            .unwrap_or(Value::Null);
         return Err(Malformed {
-            id,
+            id: Value::Null,
             error: RpcError::new(
                 codes::INVALID_REQUEST,
                 format!(
@@ -65,6 +61,15 @@ pub(crate) fn parse_request(bytes: &[u8]) -> Result<Request, Malformed> {
             error: RpcError::new(codes::INVALID_REQUEST, "missing method"),
         });
     };
+    if method.len() > harnix_authz::MAX_METHOD_BYTES {
+        return Err(Malformed {
+            id,
+            error: RpcError::new(
+                codes::INVALID_REQUEST,
+                format!("method name is {} bytes; the longest is {}", method.len(), harnix_authz::MAX_METHOD_BYTES),
+            ),
+        });
+    }
     let params = value
         .get_mut("params")
         .map(Value::take)
@@ -127,8 +132,19 @@ mod tests {
             "x".repeat(harnix_contract::MAX_FRAME_BYTES)
         );
         let e = parse_request(big.as_bytes()).unwrap_err();
-        assert_eq!((e.id, e.error.code), (json!(3), codes::INVALID_REQUEST));
+        assert_eq!((e.id, e.error.code), (Value::Null, codes::INVALID_REQUEST));
         assert!(e.error.message.contains(&harnix_contract::MAX_FRAME_BYTES.to_string()), "{}", e.error.message);
+    }
+
+    /// A method name is whatever the caller sent and ends up in the audit: a long one is refused
+    /// under its id, at the limit it is read.
+    #[test]
+    fn a_method_name_over_the_limit_is_refused() {
+        let frame = |name: &str| format!(r#"{{"jsonrpc":"2.0","id":4,"method":"{name}"}}"#);
+        let at = "m".repeat(harnix_authz::MAX_METHOD_BYTES);
+        assert!(parse_request(frame(&at).as_bytes()).is_ok());
+        let e = parse_request(frame(&format!("{at}m")).as_bytes()).unwrap_err();
+        assert_eq!((e.id, e.error.code), (json!(4), codes::INVALID_REQUEST));
     }
 
     /// An error's `data` goes out with it; one without is just code and message.

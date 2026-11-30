@@ -23,6 +23,7 @@ mod bulk;
 mod frame;
 mod handshake;
 mod launch;
+mod pair_limit;
 mod session;
 mod split;
 mod statics;
@@ -143,7 +144,17 @@ pub(crate) struct AppState {
     pub devices: Arc<harnix_authz::Devices>,
     pub challenges: Arc<admission::Challenges>,
     pub route_gate: ext_mount::SharedGate,
+    /// Upload bodies being read, process-wide: a body is held in no more than this many places.
+    pub upload_slots: Arc<tokio::sync::Semaphore>,
+    pub pair_limit: Arc<pair_limit::PairLimit>,
+    pub keepalive: ws::Keepalive,
 }
+
+/// Upload bodies read at once, across every connection.
+pub(crate) const MAX_UPLOADS_IN_FLIGHT: usize = 8;
+
+/// The most a request that has not been admitted may send: enough for a handshake or a pairing.
+pub(crate) const UNAUTHENTICATED_BODY_BYTES: usize = 64 * 1024;
 
 /// The channels this transport has open, for what has to end them from
 /// outside: revoking a device, and shutting down.
@@ -211,6 +222,18 @@ pub(crate) fn assemble(
     config: Config,
     extensions: Extensions,
 ) -> (Router, Arc<StaticFace>, Channels) {
+    assemble_with(gate, hub, bulk, devices, config, extensions, ws::Keepalive::default())
+}
+
+pub(crate) fn assemble_with(
+    gate: Arc<dyn Dispatch>,
+    hub: Arc<dyn ClientRegistry>,
+    bulk: Arc<dyn BulkStore>,
+    devices: Arc<harnix_authz::Devices>,
+    config: Config,
+    extensions: Extensions,
+    keepalive: ws::Keepalive,
+) -> (Router, Arc<StaticFace>, Channels) {
     let statics = Arc::new(StaticFace::new(config.face.clone()));
     let topologies = config.topologies.clone();
     let state = AppState {
@@ -223,6 +246,9 @@ pub(crate) fn assemble(
         devices,
         challenges: Arc::new(admission::Challenges::default()),
         route_gate: extensions.route_gate,
+        upload_slots: Arc::new(tokio::sync::Semaphore::new(MAX_UPLOADS_IN_FLIGHT)),
+        pair_limit: Arc::new(pair_limit::PairLimit::default()),
+        keepalive,
     };
     let channels = Channels {
         sessions: state.sessions.clone(),
@@ -237,39 +263,34 @@ pub(crate) fn assemble(
     // carry that topology" are different answers, and only the second one
     // tells the client what to try next.
     let mut router = Router::new()
-        // The framework's own default is 2 MB, which silently became the real
-        // ceiling for every route: a 3 MB upload was refused by axum with
-        // "failed to buffer the request body" while `harnix.bulk.upload` was
-        // handing out grants for 32 MB and `plugins.upload` advertising
-        // 64. Raised here so the check that names Harnix's own number is the
-        // one that fires.
-        .route(
-            "/upload",
-            post(bulk::upload).layer(axum::extract::DefaultBodyLimit::max(bulk::MAX_BODY_BYTES)),
-        )
+        // The handler takes the raw body: the grant is checked before a byte is read, and the body
+        // is then streamed to disk under the grant's own ceiling (`bulk.rs`).
+        .route("/upload", post(bulk::upload))
         .route("/ws", get(ws::upgrade))
         // The two things available before admission. Minting a challenge
         // gives away nothing; redeeming a pairing code is how the first
         // device on a reachable node comes to exist at all.
         .route("/challenge", get(admission::mint))
-        .route("/pair", post(admission::pair))
+        .route("/pair", post(admission::pair).layer(unauthenticated_body()))
         // Minting needs the token; redeeming needs a code that
         // only a token holder could have minted. Routed in both browser
         // admission modes — under the page token a cookie is merely redundant.
-        .route("/auth/link", post(launch::create))
+        .route("/auth/link", post(launch::create).layer(unauthenticated_body()))
         .route("/auth/{code}", get(launch::redeem));
+    // Whatever the topology: a handshake that ended on its own (a full queue) is only forgotten
+    // by the sweep.
+    sweep_idle(&channels);
     if topologies.contains(&Topology::SplitStreams) {
-        sweep_idle(&channels);
         router = router
-            .route("/handshake", post(split::establish))
+            .route("/handshake", post(split::establish).layer(unauthenticated_body()))
             // Deliberately *above* the frame ceiling, for the same reason
             // the socket's own cap is: a body cut off at exactly the limit
             // never reaches the check that names it, and the caller gets the
             // framework's plain-text "failed to buffer the request body"
             // where the other topology answers a JSON-RPC error. One
             // semantic, two topologies (concept §3.3).
-            .route("/rpc", post(split::rpc).layer(over_ceiling()))
-            .route("/respond", post(split::respond).layer(over_ceiling()))
+            .route("/rpc", post(split::rpc))
+            .route("/respond", post(split::respond))
             .route("/events/session", get(split::session_events))
             .route("/events/host", get(split::host_events));
     }
@@ -354,10 +375,12 @@ pub(crate) async fn call_settled(
     }
 }
 
-/// A body limit high enough that Harnix's own frame check is the one that
-/// answers, rather than the framework's.
-fn over_ceiling() -> axum::extract::DefaultBodyLimit {
-    axum::extract::DefaultBodyLimit::max(harnix_contract::MAX_FRAME_BYTES + 1024 * 1024)
+/// What a body is read up to once its sender is admitted: above Harnix's own frame ceiling, so
+/// the frame check is the one that answers rather than the framework's.
+pub(crate) const FRAME_BODY_BYTES: usize = harnix_contract::MAX_FRAME_BYTES + 1024 * 1024;
+
+fn unauthenticated_body() -> axum::extract::DefaultBodyLimit {
+    axum::extract::DefaultBodyLimit::max(UNAUTHENTICATED_BODY_BYTES)
 }
 
 /// Origins a browser may connect from: loopback, any port — and

@@ -26,7 +26,7 @@
 
 use std::convert::Infallible;
 
-use axum::body::Bytes;
+use axum::body::Body;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -102,12 +102,41 @@ pub async fn establish(
 }
 
 /// One request, one reply.
+///
+/// The credential is checked before the body is read: a request that is not admitted is read only
+/// as far as a handshake could be ([`crate::UNAUTHENTICATED_BODY_BYTES`]), to answer under its id.
+/// An admitted one holds one of the credential's in-flight places while its body is read and the
+/// call runs, as a connection's does on the socket.
 pub async fn rpc(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<Credential>,
-    raw: Bytes,
+    body: Body,
 ) -> Response {
+    // 401 with the JSON-RPC error as its body: a credential that is gone —
+    // never issued, idle too long, its device revoked — is a matter of
+    // admission, and a client reads the reason the same way either way.
+    let Some(credential) = credential_of(&headers, &query) else {
+        return unauthorized(body, RpcError::new(codes::HANDSHAKE_REFUSED, "no credential")).await;
+    };
+    let Some(established) = state.sessions.get(&credential) else {
+        return unauthorized(
+            body,
+            RpcError::new(codes::HANDSHAKE_REFUSED, "unknown credential; call /handshake first"),
+        )
+        .await;
+    };
+    let Ok(_place) = established.rpc_places.clone().try_acquire_owned() else {
+        let e = RpcError::with_data(
+            codes::BUSY,
+            format!(
+                "{} requests in flight on this credential; retry when one answers",
+                harnix_contract::MAX_IN_FLIGHT
+            ),
+            json!({"max_in_flight": harnix_contract::MAX_IN_FLIGHT}),
+        );
+        return (StatusCode::TOO_MANY_REQUESTS, Json(frame::error(Value::Null, &e))).into_response();
+    };
     // Taken as bytes and parsed here rather than extracted as `Json`, so the
     // two answers a client can get for a bad frame are the same on both
     // topologies. The extractor's own refusals are plain text with an HTTP
@@ -115,21 +144,22 @@ pub async fn rpc(
     // topology answers a JSON-RPC error naming the ceiling. One semantic, two
     // topologies: a limit that reads differently depending on which one is
     // carrying it is the semantics leaking into the choice (concept §3.3).
+    let raw = match axum::body::to_bytes(body, crate::FRAME_BODY_BYTES).await {
+        Ok(raw) => raw,
+        Err(_) => {
+            let e = RpcError::new(
+                codes::INVALID_REQUEST,
+                format!(
+                    "frame is over the ceiling of {} — use the bulk channel",
+                    harnix_contract::MAX_FRAME_BYTES
+                ),
+            );
+            return Json(frame::error(Value::Null, &e)).into_response();
+        }
+    };
     let request = match frame::parse_request(&raw) {
         Ok(request) => request,
         Err(Malformed { id, error }) => return Json(frame::error(id, &error)).into_response(),
-    };
-    // 401 with the JSON-RPC error as its body: a credential that is gone —
-    // never issued, idle too long, its device revoked — is a matter of
-    // admission, and a client reads the reason the same way either way.
-    let Some(credential) = credential_of(&headers, &query) else {
-        return unauthorized(request.id, RpcError::new(codes::HANDSHAKE_REFUSED, "no credential"));
-    };
-    let Some(established) = state.sessions.get(&credential) else {
-        return unauthorized(
-            request.id,
-            RpcError::new(codes::HANDSHAKE_REFUSED, "unknown credential; call /handshake first"),
-        );
     };
     // `harnix.session.attach` arrives here while the frames it registers a watcher
     // for go out on a different socket entirely: the client is the
@@ -151,9 +181,9 @@ pub async fn respond(
     state: State<AppState>,
     headers: HeaderMap,
     query: Query<Credential>,
-    raw: Bytes,
+    body: Body,
 ) -> Response {
-    rpc(state, headers, query, raw).await
+    rpc(state, headers, query, body).await
 }
 
 /// This client's session events.
@@ -226,6 +256,20 @@ where
         .into_response()
 }
 
-fn unauthorized(id: Value, e: RpcError) -> Response {
+/// 401 under the request's id when a small body gives one; a body past a handshake's size, or
+/// one that does not arrive promptly, is not read further.
+async fn unauthorized(body: Body, e: RpcError) -> Response {
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        axum::body::to_bytes(body, crate::UNAUTHENTICATED_BODY_BYTES),
+    )
+    .await;
+    let id = match read {
+        Ok(Ok(raw)) => serde_json::from_slice::<Value>(&raw)
+            .ok()
+            .and_then(|v| v.get("id").cloned())
+            .unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
     (StatusCode::UNAUTHORIZED, Json(frame::error(id, &e))).into_response()
 }
