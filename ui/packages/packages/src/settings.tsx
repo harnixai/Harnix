@@ -53,7 +53,14 @@ interface Asked {
     ui_in_page?: boolean;
     inline?: Inline | null;
     update?: { from: string; added: Line[]; downgrade?: boolean };
+    /** Its signature is true and nobody trusts the publisher: the person may, from this dialog. */
+    trust_offer?: { publisher: string; key: string };
   };
+}
+
+/** What `packages.trustedPublishers` answers: the publishers the person trusted from the installer. */
+interface TrustedPublishers {
+  publishers?: { publisher: string; key: string; at_ms: number; packages: string[] }[];
 }
 
 /** What a person is asked to agree to, and how to go ahead. */
@@ -85,7 +92,7 @@ function LineText({ line }: { line: Line }) {
   let value = raw;
   if (line.capability === "storage_mb") value = t("packages.megabytes", { size: raw });
   // A line that is the whole of what it says: nothing to show beside it.
-  if (line.value === true || line.capability === "events") value = "";
+  if (line.value === true || line.capability === "events" || line.capability === "prompt") value = "";
   if (line.capability === "calls" && raw.startsWith("topic:")) {
     key = "packages.cap.callsTopic";
     value = raw.slice("topic:".length);
@@ -97,7 +104,7 @@ function LineText({ line }: { line: Line }) {
     value = rest.join(" ");
   }
   const from = line.from !== undefined ? ` (${t("packages.from", { value: t("packages.megabytes", { size: String(line.from) }) })})` : "";
-  const why = ["net", "net_local", "env", "calls", "ui", "ui_calls", "events", "frames", "agent", "agent_mcp", "agent_hook", "agent_ui"].includes(line.capability) ? t(`packages.cap.why.${line.capability}`) : "";
+  const why = ["net", "net_local", "env", "calls", "ui", "ui_calls", "events", "prompt", "route", "frames", "agent", "agent_mcp", "agent_hook", "agent_ui"].includes(line.capability) ? t(`packages.cap.why.${line.capability}`) : "";
   return (
     <li data-capability={line.capability}>
       <span className="packages-cap">{t(key)}</span>
@@ -297,13 +304,19 @@ export function PackagesSettings({ host }: { host: HostApi }) {
       <SettingsSection
         title={t("packages.store")}
         load={() =>
-          host.call<{ name?: string | null; store?: string; packages?: CatalogPackage[] }>("packages.catalog", {}).then((catalog) => {
+          host.call<{ name?: string | null; store?: string; packages?: CatalogPackage[]; unavailable?: boolean }>("packages.catalog", {}).then((catalog) => {
             setLatest(Object.fromEntries((catalog.packages ?? []).filter((c) => c.latest).map((c) => [c.id, c.latest as string])));
             return catalog;
           })
         }
       >
-        {(catalog) => (
+        {(catalog) =>
+          catalog.unavailable ? (
+            <div data-testid="package-store-coming">
+              <div className="hint">{t("packages.store.coming")}</div>
+              <div className="hint">{t("packages.store.comingHint")}</div>
+            </div>
+          ) : (
           <>
             <div className="hint">{catalog.name ? `${catalog.name} · ${catalog.store ?? ""}` : catalog.store}</div>
             {!(catalog.packages ?? []).length ? <div className="hint">{t("packages.storeEmpty")}</div> : null}
@@ -323,7 +336,53 @@ export function PackagesSettings({ host }: { host: HostApi }) {
               </div>
             ))}
           </>
-        )}
+          )
+        }
+      </SettingsSection>
+      <SettingsSection title={t("packages.trusted.title")} load={() => host.call<TrustedPublishers>("packages.trustedPublishers", {})}>
+        {(data) => {
+          const rows = data.publishers ?? [];
+          if (!rows.length) return <div className="hint">{t("packages.trusted.none")}</div>;
+          return (
+            <>
+              {rows.map((p) => (
+                <div key={`${p.publisher}:${p.key}`} data-testid="publisher-trusted" data-publisher={p.publisher}>
+                  <SettingsRow
+                    label={p.publisher}
+                    hint={[
+                      t("packages.trust.key", { key: `${p.key.slice(0, 12)}…` }),
+                      t("packages.trusted.since", { date: new Date(p.at_ms).toLocaleDateString() }),
+                      p.packages.length ? t("packages.trusted.packages", { names: p.packages.join(", ") }) : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  >
+                    <button
+                      type="button"
+                      className="btn sm danger"
+                      data-testid="publisher-revoke"
+                      disabled={busy}
+                      onClick={() =>
+                        void confirmed(
+                          t("packages.trusted.revoke"),
+                          p.packages.length
+                            ? t("packages.trusted.revokeConfirm", { publisher: p.publisher, names: p.packages.join(", ") })
+                            : t("packages.trusted.revokeConfirmNone", { publisher: p.publisher }),
+                          async () => {
+                            await host.call("packages.untrustPublisher", { publisher: p.publisher, key: p.key });
+                            host.shell.notice(t("packages.trusted.revoked", { publisher: p.publisher }));
+                          },
+                        )
+                      }
+                    >
+                      {t("packages.trusted.revoke")}
+                    </button>
+                  </SettingsRow>
+                </div>
+              ))}
+            </>
+          );
+        }}
       </SettingsSection>
     </>
   );
@@ -347,13 +406,15 @@ function Disclosure({ host, first, close, onError }: { host: HostApi; first: Pen
   const t = useT();
   const [pending, setPending] = useState(first);
   const [busy, setBusy] = useState(false);
+  // The offer to trust the publisher is the person's to take, here: installing waits on it.
+  const [trusting, setTrusting] = useState(false);
   const consent = async () => {
     setBusy(true);
     try {
       const done = await host.call<Asked>(
         pending.method,
         pending.method === "packages.installFile"
-          ? { path: pending.path, consent: pending.asked.digest }
+          ? { path: pending.path, consent: pending.asked.digest, ...(pending.asked.disclosure?.trust_offer ? { trust_publisher: trusting } : {}) }
           : {
               id: pending.asked.id,
               version: pending.version,
@@ -375,6 +436,7 @@ function Disclosure({ host, first, close, onError }: { host: HostApi; first: Pen
   const { asked } = pending;
   const d = asked.disclosure ?? {};
   const update = pending.method === "packages.update" ? d.update : undefined;
+  const offer = d.trust_offer;
   return (
     <>
       <DialogBody>
@@ -384,11 +446,22 @@ function Disclosure({ host, first, close, onError }: { host: HostApi; first: Pen
             <SettingsValue>{d.publisher ?? "—"}</SettingsValue>
           </SettingsRow>
           <SettingsRow label={t("packages.signature")}>
-            <SettingsValue tone={d.trust === "unsigned" ? "err" : "ok"}>{trustText(d.trust)}</SettingsValue>
+            <SettingsValue tone={d.trust === "unsigned" ? "err" : "ok"}>{offer ? t("packages.trust.offered") : trustText(d.trust)}</SettingsValue>
           </SettingsRow>
           {update?.downgrade ? (
             <div className="hint err" data-testid="package-downgrade">
               {t("packages.downgrade", { from: update.from, version: asked.version })}
+            </div>
+          ) : null}
+          {offer ? (
+            <div className="packages-offer" data-testid="package-trust-offer">
+              <label>
+                <input type="checkbox" data-testid="package-trust" checked={trusting} disabled={busy} onChange={(e) => setTrusting(e.target.checked)} />{" "}
+                {t("packages.trust.offer", { publisher: offer.publisher })}
+              </label>
+              <div className="hint">{t("packages.trust.offerWhy")}</div>
+              <div className="hint">{t("packages.trust.key", { key: offer.key })}</div>
+              {trusting ? null : <div className="hint err">{t("packages.trust.needed")}</div>}
             </div>
           ) : null}
           <div className="hint">{update ? t("packages.asksMore") : t("packages.asks")}</div>
@@ -407,7 +480,7 @@ function Disclosure({ host, first, close, onError }: { host: HostApi; first: Pen
         <button type="button" className="btn outline" disabled={busy} onClick={() => close(null)}>
           {t("common.cancel")}
         </button>
-        <button type="button" className="btn primary" data-testid="package-consent" disabled={busy} onClick={() => void consent()}>
+        <button type="button" className="btn primary" data-testid="package-consent" disabled={busy || (!!offer && !trusting)} onClick={() => void consent()}>
           {update ? t("packages.consentUpdate") : t("packages.consentInstall")}
         </button>
       </DialogFoot>

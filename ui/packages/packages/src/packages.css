@@ -180,3 +180,11 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* The offer, in an install dialog, to trust a publisher whose signature is true. */
+.packages-offer {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-l1);
+  border-radius: var(--radius-sm);
+}

@@ -50,7 +50,7 @@ describe("@harnix/packages", () => {
     expect(groups.map((g) => [g.id, g.owner])).toEqual([["packages", "packages"]]);
     render(<HarnixUiProvider client={client} strings={en}>{groups[0]!.render()}</HarnixUiProvider>);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(calls).toEqual(["packages.list", "packages.catalog"]);
+    expect(calls).toEqual(["packages.list", "packages.catalog", "packages.trustedPublishers"]);
   });
 
   it("draws the runtime view from the list's topic, and stops following it when it goes", () => {

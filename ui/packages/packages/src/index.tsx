@@ -10,6 +10,7 @@
 import { t, type HostApi, type Registry } from "@harnix/react";
 
 import { PackagesTab } from "./console.tsx";
+import { registerPackagesStrings } from "./strings.ts";
 import { FileInstaller, PackagesSettings } from "./settings.tsx";
 import "./packages.css";
 
@@ -21,7 +22,10 @@ export const extension = "packages";
 /** The diagnostics' block of the packages as they run: what `host.settings.open` names to show it. */
 export const RUNTIME = "packages.runtime";
 
+export { STRINGS, STRINGS_OWNER, registerPackagesStrings } from "./strings.ts";
+
 export function register(r: Registry, host: HostApi): void {
+  registerPackagesStrings(r);
   r.register("settings.extensions.group", { id: "packages", order: 20, render: () => <PackagesSettings host={host} /> }, extension);
   r.register(
     "settings.extensions.installer",

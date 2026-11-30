@@ -388,3 +388,24 @@ async fn a_stranger_whose_signature_is_true_is_installed_only_when_the_person_tr
     assert!(e.message.contains("not one the profile trusts"), "{}", e.message);
     kernel.shutdown().await;
 }
+
+/// A store that is not there answers `packages.catalog` with `unavailable`, not an error: the
+/// interface says the store is coming rather than showing a network failure.
+#[tokio::test]
+async fn a_store_that_is_not_there_is_an_answer_and_not_a_failure() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    std::env::set_var("HARNIX_STATE_DIR", dir.path().join("state"));
+    let app = harnix::App::builder()
+        .extensions(harnix::first_party::standard_with(harnix::first_party::packages()));
+    // Nothing listens on port 1.
+    let profile = "[ext.packages]\nstore = \"https://127.0.0.1:1/index.json\"\n";
+    let kernel = harnix::testing::Kernel::start_with(app, dir.path(), Some(profile)).await.expect("the process starts");
+    let catalog = kernel.call(Subject::device("d"), "packages.catalog", json!({})).await.unwrap();
+    assert_eq!(catalog["unavailable"], true, "{catalog}");
+    assert_eq!(catalog["store"], "https://127.0.0.1:1/index.json");
+    assert_eq!(catalog["packages"], json!([]));
+    assert!(catalog["reason"].as_str().unwrap().contains("the store did not answer"), "{catalog}");
+    kernel.shutdown().await;
+}

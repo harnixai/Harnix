@@ -175,6 +175,13 @@ async fn install_staged(
     starting::install(state, &path, &disclosed, "file").await
 }
 
+/// Whether the store could not be reached or has nothing at its address — as against one that
+/// answered and whose catalog did not check out (a signature that does not verify, one that has
+/// expired), which is the person's to be told.
+fn store_not_there(message: &str) -> bool {
+    message.contains("the store did not answer") || message.contains("the store answered")
+}
+
 /// `packages.trustedPublishers`: `{publishers: [{publisher, key, at_ms, packages: [id…]}]}` — the
 /// packages are those installed on that trust.
 fn trusted_publishers(state: &State) -> Value {
@@ -281,7 +288,21 @@ async fn catalog(state: &State) -> Rpc<Value> {
         &state.carrier.fingerprint(),
         &versions,
     )
-    .await?;
+    .await;
+    let catalog = match catalog {
+        Ok(catalog) => catalog,
+        // A store that is not there (not set up yet, no network) is not a failure to show as one:
+        // the answer says so, and the interface says the store is coming.
+        Err(e) if store_not_there(&e.message) => {
+            return Ok(json!({
+                "unavailable": true,
+                "reason": e.message,
+                "store": state.store.as_deref().unwrap_or(harnix_pkg::store::DEFAULT_STORE),
+                "packages": [],
+            }))
+        }
+        Err(e) => return Err(e),
+    };
     // Kept for as long as it is believed: what a file is checked against, without asking again.
     *lock(&state.store_seen) = Some(catalog.clone());
     // What the store says of a version installed here stays with its record: the list shows it
@@ -477,6 +498,19 @@ async fn uninstall(state: &State, params: Value) -> Rpc<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_store_that_is_not_there_is_told_apart_from_a_catalog_that_does_not_check_out() {
+        for gone in [
+            "the store did not answer (https://store.harnix.dev/index.json): error sending request",
+            "the store answered 404 Not Found for https://store.harnix.dev/index.json",
+        ] {
+            assert!(store_not_there(gone), "{gone}");
+        }
+        for checked in ["the catalog's signature does not verify", "the catalog expired at 2026-01-01T00:00:00Z", "`acme.x` is withdrawn: revoked"] {
+            assert!(!store_not_there(checked), "{checked}");
+        }
+    }
 
     #[test]
     fn a_package_file_is_copied_once_and_the_copy_is_what_is_used() {
