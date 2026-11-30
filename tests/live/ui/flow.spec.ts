@@ -45,6 +45,24 @@ const select = openFlow;
 /** The station panel, in the second side panel. */
 const stationPanel = (page: Page) => page.locator('#secondary [data-testid="flow-station-panel"]');
 
+/**
+ * Turn on the flow space's authoring and advanced features (设置 → 流程, a preference of this
+ * browser, off by default): 添加, 像这样, the hooks over a flow. The page follows the storage event.
+ */
+async function advanced(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const key = "harnix.pref.flow.advanced";
+    localStorage.setItem(key, "true");
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+}
+
+/** Open the station panel's 更多 (force, rework, release). */
+async function more(panel: ReturnType<typeof stationPanel>): Promise<void> {
+  const menu = panel.getByTestId("flow-more");
+  if (!(await menu.evaluate((d) => (d as HTMLDetailsElement).open))) await menu.locator("summary").click();
+}
+
 /** The session open in the middle. */
 async function current(page: Page): Promise<string | null> {
   return page.evaluate(() => ((window as any).harnix.app.snapshot.current?.sessionId as string | undefined) ?? null);
@@ -118,6 +136,9 @@ test("the flows tab: filter and sort; into a flow, its details beside the conver
   await expect(side.getByTestId("flow-part-skill-review")).toContainText("Look at the subject");
   await expect(side.getByTestId("flow-part-rule-review-honest")).toContainText("Report what you saw");
   await expect(side.getByTestId("flow-part-policy-read-only")).toContainText("Look, do not touch");
+  // The hooks over it are an advanced feature: shown once that is on.
+  await expect(side.getByTestId("flow-parts-hook")).toHaveCount(0);
+  await advanced(page);
   await expect(side.getByTestId("flow-parts-hook")).toBeVisible();
   await side.getByTestId("flow-yaml").locator("summary").click();
   await expect(side.getByTestId("flow-yaml-text")).toContainText("name: example-review");
@@ -161,6 +182,8 @@ test("add: the general conversation's context, its composer started", TAGS, asyn
   await open(page, backend.url);
   await select(page, "example-review");
   await toFlows(page);
+  await expect(page.getByTestId("flow-add"), "adding is an advanced feature").toHaveCount(0);
+  await advanced(page);
   await page.getByTestId("flow-add").click();
   await expect(page.locator("#main")).toHaveAttribute("data-space", "flow");
   const general = await conversationOf(page);
@@ -212,6 +235,7 @@ test("in a conversation on no flow, the Agent is told to have one selected first
   await open(page, backend.url);
   await toFlows(page);
   await expect(page.getByTestId("flow-pick-hint")).toBeVisible();
+  await advanced(page);
   await page.getByTestId("flow-add").click();
   await expect(page.getByTestId("flow-context")).toHaveAttribute("data-flow", "");
   await converse(page, "flow-author-unfocused", null);
@@ -292,6 +316,8 @@ test("a run started on the flow: its main session in the middle, its state, paus
     }, run);
   await expect.poll(main, { timeout: 15_000 }).not.toBeNull();
   await expect.poll(() => current(page), { timeout: 15_000 }).toBe(await main());
+  // Its sessions are folded under the run's details.
+  await page.getByTestId("flow-run-details").locator("summary").click();
   await expect(page.getByTestId("flow-open-main")).toBeVisible();
 
   // Entered: its main session works on it, or — with no recording to replay — it has failed.
@@ -316,6 +342,7 @@ test("a run started on the flow: its main session in the middle, its state, paus
   if ((await review.getAttribute("data-status")) === "unmet") {
     await expect(panel.getByTestId("flow-unmet-hint")).toBeVisible();
   }
+  await more(panel);
   await panel.getByTestId("flow-force").click();
   await panel.getByTestId("flow-reason").fill("reviewed by hand");
   await panel.getByTestId("flow-action-submit").click();
@@ -399,7 +426,9 @@ test("the reference, in the right column inside a flow: the guide, the catalog a
   await expect.poll(() => current(page)).toBe(own);
   await expect(page.locator("#secondary")).toHaveAttribute("data-key", "flow:example-review");
 
-  // An example starts a new flow: the general conversation's context, its composer started.
+  // An example starts a new flow (像这样, an advanced feature): the general conversation's context, its composer started.
+  await expect(page.getByTestId("flow-guide-like-0")).toHaveCount(0);
+  await advanced(page);
   await page.getByTestId("flow-guide-like-0").click();
   const general = await conversationOf(page);
   await expect.poll(() => current(page)).toBe(general);
