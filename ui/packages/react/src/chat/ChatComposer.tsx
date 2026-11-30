@@ -253,7 +253,8 @@ export function ChatComposer(props: ChatComposerProps) {
   const autoGrow = (node: HTMLTextAreaElement | null) => {
     if (!node) return;
     node.style.height = "auto";
-    node.style.height = `${Math.min(node.scrollHeight, 220)}px`;
+    // Empty, the box is one line however the placeholder wraps.
+    if (node.value) node.style.height = `${Math.min(node.scrollHeight, 220)}px`;
   };
   // 挂上时按草稿撑开高度
   useEffect(() => autoGrow(input.current), []);
@@ -553,7 +554,8 @@ export function ChatComposer(props: ChatComposerProps) {
           <span>{strings.escAgainToInterrupt}</span>
         </div>
       ) : null}
-      {elsewhere ? (
+      {/* Under a ChatPanel the transcript's own line says it, once. */}
+      {elsewhere && props.elsewhere === undefined ? (
         <div className="hx-cmp-note" data-testid="conv-status" data-state="elsewhere">
           <span className="hx-spark" aria-hidden />
           <span>{strings.runningElsewhere}</span>

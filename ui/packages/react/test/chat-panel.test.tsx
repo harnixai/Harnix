@@ -670,3 +670,12 @@ describe("对回答的反馈", () => {
     expect(screen.getByTestId("conv-copy")).toBeTruthy();
   });
 });
+
+describe("别处在跑", () => {
+  it("会话说在跑、本页没有这一轮时，「正在别处运行」只画一处", async () => {
+    server.handlers["harnix.session.attach"] = (p) => attached(String(p.session_id), { session: { session_id: String(p.session_id), name: "s", scene: "harnix", turn_state: "running" } });
+    mount();
+    await settle();
+    expect(screen.getAllByText(/elsewhere|别处/)).toHaveLength(1);
+  });
+});

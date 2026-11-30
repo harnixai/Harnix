@@ -478,4 +478,7 @@
   .hx-cmp { padding: 4px 10px 8px; }
   .hx-cmp-hint { display: none; }
   .hx-cmp-model { max-width: 112px; }
+  /* The permission button keeps its icon and a few letters instead of being squeezed to nothing. */
+  .hx-cmp-model[data-testid="conv-permission"] { flex: 0 1 auto; min-width: 64px; }
+  .hx-cmp-model[data-testid="conv-permission"] span { min-width: 0; }
 }

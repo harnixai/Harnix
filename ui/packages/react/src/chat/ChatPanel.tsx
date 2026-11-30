@@ -333,7 +333,10 @@ function ChatFrame(props: ChatPanelProps & { state: SessionState | null; control
   const elsewhere = state?.turn == null && state?.session?.turn_state === "running";
   const running = props.busy ?? (state?.turn != null || (managed && elsewhere));
   // "这个会话正在别处运行"只在组件自己说了算的时候讲（应用给了 busy 或自己发送时，别处在跑就是在跑）
-  const otherClient = props.busy === undefined && !managed && elsewhere;
+  // A turn this page sent is its own while the session still reads "running" (the side calls after it).
+  const sentHere = useRef(false);
+  if (state?.session?.turn_state !== "running") sentHere.current = false;
+  const otherClient = props.busy === undefined && !managed && elsewhere && !sentHere.current;
   const viewState = !state ? (props.unavailable ? "unavailable" : "loading") : state.failed ? "failed" : state.loading ? "loading" : running ? "running" : "idle";
 
   const { send: sendProp, interrupt: interruptProp, onBusy } = props;
@@ -343,6 +346,7 @@ function ChatFrame(props: ChatPanelProps & { state: SessionState | null; control
       if (!controller) return false;
       if (onBusy) await controller.send(text, attachments, { onBusy });
       else await controller.send(text, attachments);
+      sentHere.current = true;
       return true;
     },
     [sendProp, controller, onBusy],
