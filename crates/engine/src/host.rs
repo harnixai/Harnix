@@ -30,8 +30,6 @@ use tokio::task::AbortHandle;
 use crate::daemon_link::Refusal;
 use crate::translate::{self, HostFrame};
 
-/// The most tools one connection may declare.
-const MAX_TOOLS: usize = 64;
 /// How long a change waits for the ones that come with it: starting or stopping a package often
 /// changes several providers at once.
 const SETTLE: Duration = Duration::from_millis(100);
@@ -287,7 +285,7 @@ impl HostSide {
         for provider in &self.providers {
             for tool in provider.tools() {
                 let name = tool.spec().name().to_string();
-                if !engine_tool_name(&name) {
+                if !harnix_engine_link::scene::engine_tool_name(&name, true) {
                     tracing::warn!(provider = provider.name(), tool = %name, "not a name the engine takes for a tool; left out");
                 } else if !seen.insert(name.clone()) {
                     tracing::warn!(provider = provider.name(), tool = %name, "a second tool by that name; left out");
@@ -296,10 +294,10 @@ impl HostSide {
                 }
             }
         }
-        if tools.len() > MAX_TOOLS {
-            let left: Vec<String> = tools[MAX_TOOLS..].iter().map(|t| t.spec().name().to_string()).collect();
-            tracing::error!(count = tools.len(), "a connection offers at most {MAX_TOOLS} host tools; these are left out: {}", left.join(", "));
-            tools.truncate(MAX_TOOLS);
+        if tools.len() > translate::MAX_TOOLS {
+            let left: Vec<String> = tools[translate::MAX_TOOLS..].iter().map(|t| t.spec().name().to_string()).collect();
+            tracing::error!(count = tools.len(), "a connection offers at most {} host tools; these are left out: {}", translate::MAX_TOOLS, left.join(", "));
+            tools.truncate(translate::MAX_TOOLS);
         }
         tools
     }
@@ -488,16 +486,6 @@ impl HostSide {
     }
 }
 
-/// Whether the engine takes `name` for a tool: `^[A-Za-z][A-Za-z0-9_-]{0,63}$`, and not one of an
-/// MCP server's.
-fn engine_tool_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && name.len() <= 64
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        && !name.starts_with("mcp__")
-}
-
 /// The tools of the unattended scene layers among `layers`, sorted, once each: nobody answers a
 /// session there, so the engine is told to let them run without an ask.
 fn unattended_tools(layers: &SceneLayers) -> Vec<String> {
@@ -510,18 +498,4 @@ fn unattended_tools(layers: &SceneLayers) -> Vec<String> {
     names.sort();
     names.dedup();
     names
-}
-
-#[cfg(test)]
-mod tests {
-    use super::engine_tool_name;
-
-    #[test]
-    fn a_tool_name_is_what_the_engine_takes() {
-        assert!(engine_tool_name("ext__acme_notes__search"));
-        assert!(engine_tool_name("ext__acme_my-notes__do-it"));
-        assert!(!engine_tool_name("ext__acme.notes__search") && !engine_tool_name("-x"));
-        assert!(!engine_tool_name("1x") && !engine_tool_name("") && !engine_tool_name(&"a".repeat(65)));
-        assert!(!engine_tool_name("mcp__github__x"));
-    }
 }

@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use harnix_engine_api::{BaseKind, BuiltinArgs, Interaction, PromptText, SceneLayer, Tool};
 
-/// The most tools one session may have of its own.
-const MAX_TOOLS: usize = 64;
+/// The most tools one session may declare of its own, and one connection may declare: the
+/// engine's (`MAX_DECLARED` in `agix/crates/runtime/src/host_tools.rs`).
+pub const MAX_TOOLS: usize = 64;
 
 /// One scene layer as a session is set up from it: the engine's own scene it runs on, and what it
 /// adds — each part merged over the layers below it.
@@ -207,7 +208,7 @@ fn expand(layer: &SceneLayer, before: &BTreeMap<String, ExpandedScene>) -> Resul
     let mut tools = below.tools.clone();
     for tool in p.tools {
         let name = tool.spec().name();
-        if !session_tool_name(name) {
+        if !engine_tool_name(name, false) {
             return Err(format!(
                 "the scene `{id}` has a tool named `{name}`: a scene's tool is named ^[A-Za-z][A-Za-z0-9_-]{{0,63}}$, and not ext__… or mcp__…"
             ));
@@ -248,20 +249,32 @@ fn builtin(id: &str, args: &BuiltinArgs) -> ExpandedScene {
     }
 }
 
-/// Whether the engine takes `name` for a session's own tool, apart from the connection's
-/// (`ext__…`) and an MCP server's.
-fn session_tool_name(name: &str) -> bool {
+/// Whether the engine takes `name` for a tool: `^[A-Za-z][A-Za-z0-9_-]{0,63}$`, and not one of an
+/// MCP server's (`mcp__…`; `declaration_problems` in `agix/crates/runtime/src/host_tools.rs`).
+/// A connection's own tools are `ext__…`: `allow_ext` says whether that prefix is taken, as it is
+/// for a connection's and not for a scene's.
+pub fn engine_tool_name(name: &str, allow_ext: bool) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphabetic())
         && name.len() <= 64
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        && !name.starts_with("ext__")
+        && (allow_ext || !name.starts_with("ext__"))
         && !name.starts_with("mcp__")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_name_is_what_the_engine_takes() {
+        assert!(engine_tool_name("ext__acme_notes__search", true));
+        assert!(engine_tool_name("ext__acme_my-notes__do-it", true));
+        assert!(!engine_tool_name("ext__acme.notes__search", true) && !engine_tool_name("-x", true));
+        assert!(!engine_tool_name("1x", true) && !engine_tool_name("", true) && !engine_tool_name(&"a".repeat(65), true));
+        assert!(!engine_tool_name("mcp__github__x", true));
+        assert!(!engine_tool_name("ext__acme_notes__search", false) && engine_tool_name("search", false));
+    }
     use harnix_engine_api::{SceneBase, ToolCx, ToolError, ToolOutput, ToolSpec};
     use serde_json::{json, Value};
 

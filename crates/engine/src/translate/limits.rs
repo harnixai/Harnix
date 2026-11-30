@@ -1,9 +1,13 @@
-//! The limits and time limits of Agix's side that a link keeps to.
+//! The limits and time limits of Agix's side that a link keeps to, each with where Agix says it.
 
 use super::*;
 
+/// The most tools one connection may declare: `MAX_DECLARED` in `agix/crates/runtime/src/host_tools.rs`.
+/// One constant for the engine and the scene layers (`harnix_engine_link::scene`).
+pub(crate) use harnix_engine_link::scene::MAX_TOOLS;
+
 /// The calls that carry their own time limit (`timeout_ms`), with the engine's default and the
-/// most it takes: a link waits for their reply as long as the call may run, and a little more.
+/// most it takes (`agix/docs/daemon_rpc_protocol.md`, each call's `timeout_ms` row): a link waits for their reply as long as the call may run, and a little more.
 pub(super) const OWN_TIMEOUTS: &[(&str, u64, u64)] = &[(EXEC_RUN, 60_000, 1_800_000), (PLUGIN_CALL, 120_000, 600_000), (MCP_CALL_TOOL, 120_000, 600_000)];
 
 /// What a call that times itself is given past its own limit: the reply's way back, and a call
@@ -19,11 +23,14 @@ pub(crate) fn own_deadline(method: &str, params: &Value) -> Option<std::time::Du
     Some(std::time::Duration::from_millis(asked.min(*most) + OWN_TIMEOUT_MARGIN))
 }
 
-/// The longest description a declared tool may have, in bytes.
+/// The longest description a declared tool may have, in bytes: `MAX_DESCRIPTION_BYTES` in
+/// `agix/crates/runtime/src/host_tools.rs`.
 pub(super) const MAX_DESCRIPTION: usize = 8192;
-/// How long the engine waits for a declared tool that names no time of its own: its longest. A
+/// How long the engine waits for a declared tool that names no time of its own: its longest
+/// (`HostToolDecl::MAX_TIMEOUT` in `agix/crates/core/src/interface/host_call.rs`). A
 /// native tool has no timeout of its own, and a package's has its call's.
 pub(super) const HOST_TOOL_TIMEOUT_MS: u64 = 600_000;
-/// How long the engine waits for a registered hook: its longest. A package's hook is a call to
+/// How long the engine waits for a registered hook: its longest (`timeout_ms` of `hook_call` in
+/// `agix/docs/daemon_rpc_protocol.md`, at most 30000). A package's hook is a call to
 /// another process.
 pub(super) const HOST_HOOK_TIMEOUT_MS: u64 = 30_000;
