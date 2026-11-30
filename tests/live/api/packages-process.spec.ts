@@ -89,11 +89,14 @@ async function inTurn(
   }
 }
 
-/** The showcase renamed `id` throughout its manifest. */
+/** The showcase renamed `id` throughout its manifest, and its plugin after it (the id's `.` as `-`, as installing asks). */
 function renamed(dir: string, id: string, more = ""): string {
   return variant(join(dir, `${id}.hxext`), (entries) => {
     const manifest = entries.get("harnix-ext.toml")!.toString("utf8").replaceAll(SHOWCASE_ID, id) + more;
     entries.set("harnix-ext.toml", Buffer.from(manifest));
+    const plugin = entries.get("agent/plugin.toml");
+    const name = (x: string) => x.replaceAll(".", "-");
+    if (plugin) entries.set("agent/plugin.toml", Buffer.from(plugin.toString("utf8").replaceAll(`"${name(SHOWCASE_ID)}"`, `"${name(id)}"`)));
   });
 }
 
