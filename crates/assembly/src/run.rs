@@ -96,6 +96,7 @@ pub(crate) async fn start_process(app: AppBuilder, cli: &Cli, basis: &Basis) -> 
     // back as this says.
     let recording = harnix_instance::Recording::new(cli.replay_dir.clone());
     recording.set_strict(cli.replay_strict);
+    recording.set_retention(profile.recordings.keep_runs, profile.recordings.max_mb.saturating_mul(1024 * 1024));
     let instances = instances::build(
         profile,
         &basis.roots,

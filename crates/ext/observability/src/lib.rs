@@ -95,15 +95,29 @@ impl Extension for Observability {
         let session = || Access::device().scoped(RowScope::Session).consequential();
         r.method("trace")
             .access(session())
-            .describe("the model calls of a session's current run, oldest first, with the tool calls each asked for; {after_index?} only those after it, {from_turn?, to_turn?} only those turns, {last_turns?} only the last turns; the answer says `total`, `last_index` and `max_turn` of the whole run")
+            .describe("the model calls of a session's current run (or of the earlier run named by {run?}, one of `runs`), oldest first, with the tool calls each asked for; {after_index?} only those after it, {from_turn?, to_turn?} only those turns, {last_turns?} only the last turns; the answer says `total`, `last_index` and `max_turn` of the whole run")
             .raw(|call, params| async move {
                 let (reader, session) = recording_of(&call, &params).await?;
-                window(answer(reader.calls(&session).await)?, &params)
+                let read = match earlier_run(&params)? {
+                    Some(run) => reader.calls_in(&session, run).await,
+                    None => reader.calls(&session).await,
+                };
+                window(answer(read)?, &params)
+            });
+        r.method("runs")
+            .access(session())
+            .describe("the earlier runs of a session's recording that are kept, newest first: `{runs: [{name, started_ms, calls, bytes}]}`; the current run is not among them, and `name` is what `run` takes")
+            .raw(|call, params| async move {
+                let (reader, session) = recording_of(&call, &params).await?;
+                answer(reader.runs(&session).await)
             });
         r.method("trace.call")
             .access(session())
-            .describe("one model call in full: the system blocks, the tool catalog, the messages as sent, the answer, and what its tool calls got back")
+            .describe("one model call of the current run in full: the system blocks, the tool catalog, the messages as sent, the answer, and what its tool calls got back; an earlier run is kept as rows (`trace`), not in full")
             .raw(|call, params| async move {
+                if earlier_run(&params)?.is_some() {
+                    return Err(RpcError::missing("an earlier run is kept as rows: read it with `trace`, not call by call"));
+                }
                 let (reader, session) = recording_of(&call, &params).await?;
                 let index = params
                     .get("index")
@@ -113,10 +127,13 @@ impl Extension for Observability {
             });
         r.method("turns")
             .access(session())
-            .describe("the trace summed up per turn: time to first token, tokens, the cache's share, the context's growth")
+            .describe("the trace summed up per turn: time to first token, tokens, the cache's share, the context's growth; {run?} an earlier run, as for `trace`")
             .raw(|call, params| async move {
                 let (reader, session) = recording_of(&call, &params).await?;
-                answer(reader.turns(&session).await)
+                answer(match earlier_run(&params)? {
+                    Some(run) => reader.turns_in(&session, run).await,
+                    None => reader.turns(&session).await,
+                })
             });
         r.method("usage")
             .access(Access::device().consequential())
@@ -128,8 +145,11 @@ impl Extension for Observability {
             .raw(|call, params| async move { usage_daily(&call, &params).await });
         r.method("calls")
             .access(session())
-            .describe("the request envelope's timeline of a session's current run, one entry per change")
+            .describe("the request envelope's timeline of a session's current run, one entry per change; an earlier run's is not kept")
             .raw(|call, params| async move {
+                if earlier_run(&params)?.is_some() {
+                    return Err(RpcError::missing("an earlier run's envelope timeline is not kept: read it with `trace`"));
+                }
                 let (reader, session) = recording_of(&call, &params).await?;
                 answer(reader.envelopes(&session).await)
             });
@@ -398,6 +418,16 @@ fn engine_session(info: &Value) -> Option<Value> {
     parts.as_object().is_some_and(|o| !o.is_empty()).then_some(parts)
 }
 
+/// The earlier run a read names (`run`); `None` for the current one, absent or `"current"`.
+fn earlier_run(params: &Value) -> Rpc<Option<&str>> {
+    match params.get("run") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s == "current" => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => Err(RpcError::invalid_params("`run` is the name of a run, one of `runs`")),
+    }
+}
+
 /// The reader and the session of `{instance?, session_id, space?}`, once the engine has answered
 /// for the session as the caller: a session the caller may not see is refused before its recording
 /// is touched, by the hub's own words.
@@ -473,6 +503,16 @@ mod tests {
 
     fn indexes(v: &Value) -> Vec<u64> {
         v["calls"].as_array().unwrap().iter().map(|c| c["index"].as_u64().unwrap()).collect()
+    }
+
+    /// `run` names an earlier run; absent, null or `current` is the current one.
+    #[test]
+    fn a_read_names_an_earlier_run_or_the_current_one() {
+        assert_eq!(earlier_run(&json!({})).unwrap(), None);
+        assert_eq!(earlier_run(&json!({"run": null})).unwrap(), None);
+        assert_eq!(earlier_run(&json!({"run": "current"})).unwrap(), None);
+        assert_eq!(earlier_run(&json!({"run": "1793354993515"})).unwrap(), Some("1793354993515"));
+        assert!(earlier_run(&json!({"run": 3})).is_err());
     }
 
     /// A trace is read whole, from an index on, by turn range or as its last turns; the run's

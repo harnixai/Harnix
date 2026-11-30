@@ -2,7 +2,7 @@
 //!
 //! The assembly reads the whole file and hands each section to its owner: `[engine]`,
 //! `[[instances]]` and `[[instance_templates]]` to the instance layer; `[transport]`, `[brand]`,
-//! `[shell]`, `[ui]`, `[extensions]` and `[dev]` are read here; `[ext.<id>]` is the extension
+//! `[shell]`, `[ui]`, `[extensions]`, `[dev]` and `[recordings]` are read here; `[ext.<id>]` is the extension
 //! `<id>`'s, read as its own configuration type. A section nobody owns, and a key its owner does
 //! not read, stop the start, naming it: a profile that quietly does not mean what it says is the
 //! failure this file exists to avoid. Nothing can rewrite it while the process runs.
@@ -26,7 +26,7 @@ enum Owner {
 }
 
 /// The sections the assembly reads itself, on its own and the transport's behalf.
-const ASSEMBLY_SECTIONS: &[&str] = &["transport", "brand", "shell", "ui", "extensions", "dev"];
+const ASSEMBLY_SECTIONS: &[&str] = &["transport", "brand", "shell", "ui", "extensions", "dev", "recordings"];
 
 /// The extensions' sections, `[ext.<id>]`.
 const EXT: &str = "ext";
@@ -54,6 +54,7 @@ pub(crate) struct Profile {
     pub ui: UiProfile,
     pub extensions: ExtensionsProfile,
     pub dev: DevProfile,
+    pub recordings: RecordingsProfile,
     /// `[ext.<id>]`, as written: each handed to the extension `<id>`, which reads it as its own
     /// configuration. One no extension here owns stops the start when the extensions are known.
     pub ext: BTreeMap<String, Value>,
@@ -75,6 +76,7 @@ impl Profile {
                     "shell" => profile.shell = read(&section, value)?,
                     "ui" => profile.ui = read(&section, value)?,
                     "dev" => profile.dev = read(&section, value)?,
+                    "recordings" => profile.recordings = read(&section, value)?,
                     _ => profile.extensions = read(&section, value)?,
                 },
                 Some(Owner::Extensions) => {
@@ -138,6 +140,22 @@ pub(crate) struct ExtensionsProfile {
 
 /// `[dev]`: what only a profile for developing the product turns on. A release profile does not
 /// write it.
+/// `[recordings]`: how many earlier runs of a session's recording are kept (`harnix-ext.md` §18).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct RecordingsProfile {
+    /// Earlier runs kept per session; the oldest go first.
+    pub keep_runs: usize,
+    /// MiB the recordings directory may hold before the oldest earlier runs of any session go.
+    pub max_mb: u64,
+}
+
+impl Default for RecordingsProfile {
+    fn default() -> Self {
+        Self { keep_runs: harnix_instance::Recording::KEEP_RUNS, max_mb: harnix_instance::Recording::MAX_BYTES / (1024 * 1024) }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct DevProfile {
@@ -423,6 +441,15 @@ mod tests {
         assert_eq!(profile.extensions.off, ["flow"]);
         assert_eq!(profile.extensions.default_space.as_deref(), Some("home"));
         assert!(Profile::parse("[extensions]\nof = []\n").is_err());
+    }
+
+    #[test]
+    fn earlier_runs_of_a_recording_are_kept_five_and_two_gib_unless_the_profile_says() {
+        let none = Profile::parse("").unwrap().recordings;
+        assert_eq!((none.keep_runs, none.max_mb), (5, 2048));
+        let set = Profile::parse("[recordings]\nkeep_runs = 2\nmax_mb = 64\n").unwrap().recordings;
+        assert_eq!((set.keep_runs, set.max_mb), (2, 64));
+        assert!(Profile::parse("[recordings]\nkeep = 2\n").is_err());
     }
 
     #[test]

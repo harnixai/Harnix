@@ -50,6 +50,22 @@ pub trait Recordings: Send + Sync {
     /// One call in full, by its `index` in [`Recordings::calls`], with the results its tool calls
     /// got.
     async fn call(&self, session: &str, index: usize) -> Result<CallDetail, ReadError>;
+    /// The earlier runs of `session`'s recording that are kept, newest first (the current run is
+    /// not among them). A reader that keeps none says so with an empty list.
+    async fn runs(&self, session: &str) -> Result<Runs, ReadError> {
+        let _ = session;
+        Ok(Runs::new(Vec::new()))
+    }
+    /// [`Recordings::calls`] of the earlier run `run` (a name [`Recordings::runs`] gave).
+    async fn calls_in(&self, session: &str, run: &str) -> Result<Trace, ReadError> {
+        let _ = (session, run);
+        Err(ReadError::Unreadable("this reader keeps no earlier runs".into()))
+    }
+    /// [`Recordings::turns`] of the earlier run `run`.
+    async fn turns_in(&self, session: &str, run: &str) -> Result<Turns, ReadError> {
+        let _ = (session, run);
+        Err(ReadError::Unreadable("this reader keeps no earlier runs".into()))
+    }
     /// The turn calls summed up per turn.
     async fn turns(&self, session: &str) -> Result<Turns, ReadError>;
     /// What the model was sent besides the messages, once per change, oldest first.
@@ -75,7 +91,7 @@ pub trait Transcripts: Send + Sync {
 }
 
 /// Which run of the session a reading covers: its recording started over when the process running
-/// the session first called the model, so what an earlier process recorded is not in it.
+/// the session first called the model; what an earlier process recorded is kept apart (`RunEntry`).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -92,6 +108,41 @@ pub struct RecordingRun {
 impl RecordingRun {
     pub fn new(created_at: String, generation: u64, earlier_run: bool) -> Self {
         Self { created_at, generation, earlier_run }
+    }
+}
+
+/// One earlier run of a session's recording that is kept.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct RunEntry {
+    /// What to ask for it by (`run`): one plain name.
+    pub name: String,
+    /// Milliseconds since the epoch: when the run began.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub started_ms: u64,
+    pub calls: usize,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub bytes: u64,
+}
+
+impl RunEntry {
+    pub fn new(name: String, started_ms: u64, calls: usize, bytes: u64) -> Self {
+        Self { name, started_ms, calls, bytes }
+    }
+}
+
+/// The earlier runs of a session, newest first.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Runs {
+    pub runs: Vec<RunEntry>,
+}
+
+impl Runs {
+    pub fn new(runs: Vec<RunEntry>) -> Self {
+        Self { runs }
     }
 }
 

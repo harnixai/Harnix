@@ -38,6 +38,11 @@ pub(super) struct Kept {
 }
 
 impl Kept {
+    /// What an earlier run's recording held, read once: nothing in it is still being written.
+    pub fn archived(run: RunInfo, rows: Vec<Row>, damaged: usize) -> Self {
+        Self { run: Some(run), rows, damaged, ..Self::default() }
+    }
+
     /// A call that is still streaming is somewhere from `next` on: those rows are read again.
     fn open(&self) -> bool {
         self.rows.iter().any(|r| r.index >= self.next && r.status == "in_flight")

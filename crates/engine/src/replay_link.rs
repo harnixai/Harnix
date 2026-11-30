@@ -45,6 +45,7 @@ use tokio::sync::watch;
 
 use crate::daemon_link::DaemonLink;
 use crate::gate::{waking, WakeGate};
+use crate::readers::archive::{self, Retention};
 use crate::translate::{self, AgixOps, Rpc};
 
 /// The process's recording: record, or play back from a directory. One for every instance.
@@ -59,9 +60,19 @@ pub struct Recording {
     /// The engine keeps none across a restart of its own (Agix: `recorder` is not persisted), so
     /// a session resumed in a daemon that came back would otherwise call the model for real.
     named: Mutex<HashMap<(String, String), String>>,
+    /// The sessions this process has created or resumed, by `(instance, session)`: what a recording
+    /// holds when it first meets one is the previous process's, and is moved aside (`readers::archive`).
+    seen: Mutex<std::collections::HashSet<(String, String)>>,
+    /// How many earlier runs are kept (`[recordings]`).
+    retention: Mutex<Retention>,
 }
 
 impl Recording {
+    /// How many earlier runs of a session are kept, and how many bytes the recordings may hold,
+    /// unless the profile says (`[recordings]`).
+    pub const KEEP_RUNS: usize = archive::KEEP_RUNS;
+    pub const MAX_BYTES: u64 = archive::MAX_BYTES;
+
     pub fn new(replay_from: Option<PathBuf>) -> Arc<Self> {
         Arc::new(Self {
             replay_from,
@@ -74,6 +85,12 @@ impl Recording {
     /// started the process in replay — the same operator's decision as replay itself.
     pub fn set_strict(&self, strict: bool) {
         self.strict.store(strict, Ordering::Relaxed);
+    }
+
+    /// How many earlier runs of a session are kept, and the bytes the recordings directory may hold
+    /// before the oldest go (`[recordings] keep_runs`, `max_mb`).
+    pub fn set_retention(&self, keep_runs: usize, max_bytes: u64) {
+        *lock(&self.retention) = Retention { keep_runs, max_bytes };
     }
 
     /// Where recordings are played back from, when this process was started in replay: an engine
@@ -106,19 +123,42 @@ impl Recording {
 
 /// The `recorder.root` an engine's settings name: asked of it once, kept until [`RootCache::forget`].
 #[derive(Default)]
-pub(crate) struct RootCache(Mutex<Option<Option<PathBuf>>>);
+pub(crate) struct RootCache {
+    configured: Mutex<Option<Option<PathBuf>>>,
+    /// The instance's own recordings directory, and whether the engine's own `recorder.root` is
+    /// believed: where the earlier runs of a session are looked for.
+    own: Mutex<(Option<PathBuf>, bool)>,
+}
 
 impl RootCache {
+    /// Where earlier runs may be: what the engine's settings name (when believed), and the
+    /// instance's own directory.
+    pub(crate) fn roots(&self) -> Vec<PathBuf> {
+        let (own, trust) = lock(&self.own).clone();
+        let configured = if trust { lock(&self.configured).clone().flatten() } else { None };
+        let mut roots: Vec<PathBuf> = configured.into_iter().collect();
+        if let Some(own) = own {
+            if !roots.contains(&own) {
+                roots.push(own);
+            }
+        }
+        roots
+    }
+
+    pub(crate) fn place(&self, own: Option<PathBuf>, trust: bool) {
+        *lock(&self.own) = (own, trust);
+    }
+
     pub(crate) fn forget(&self) {
-        *lock(&self.0) = None;
+        *lock(&self.configured) = None;
     }
 
     fn get(&self) -> Option<Option<PathBuf>> {
-        lock(&self.0).clone()
+        lock(&self.configured).clone()
     }
 
     fn set(&self, root: Option<PathBuf>) {
-        *lock(&self.0) = Some(root);
+        *lock(&self.configured) = Some(root);
     }
 }
 
@@ -235,38 +275,32 @@ impl Recorder {
         }
         let sidechains = deleted.get("sidechain_ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
         let ids = params.get("session_id").and_then(Value::as_str).into_iter().chain(sidechains);
-        for id in ids.filter(|id| one_segment(id)) {
+        for id in ids.filter(|id| archive::one_segment(id)) {
             for root in roots {
-                remove_recording(root, id);
+                archive::remove_session(root, id);
             }
         }
     }
-}
 
-/// Whether `id` is one plain path segment: joined to a root, it cannot leave it, and it is not a
-/// hidden name.
-fn one_segment(id: &str) -> bool {
-    !id.is_empty() && !id.starts_with('.') && !id.contains(['/', '\\', '\0'])
-}
-
-/// Remove `root/id`, without following a link: a root that is itself a link holds nothing of
-/// ours, a recording that is a link goes alone, and `remove_dir_all` removes a link inside one
-/// rather than what it points at.
-fn remove_recording(root: &Path, id: &str) {
-    let is_link = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink());
-    match is_link(root) {
-        Ok(false) => {}
-        Ok(true) => return tracing::warn!(root = %root.display(), "recordings root is a link: nothing removed"),
-        Err(_) => return,
-    }
-    let dir = root.join(id);
-    let result = match is_link(&dir) {
-        Ok(true) => std::fs::remove_file(&dir),
-        Ok(false) => std::fs::remove_dir_all(&dir),
-        Err(_) => return,
-    };
-    if let Err(e) = result {
-        tracing::warn!(dir = %dir.display(), error = %e, "recording not removed");
+    /// The first time this process meets a session, what its recording holds is the previous
+    /// process's: moved aside as an earlier run before the engine starts a new one. A session this
+    /// process created is its own from the start.
+    async fn first_met(&self, session: &str, roots: Vec<PathBuf>) {
+        let key = (self.instance.clone(), session.to_string());
+        if self.recording.replay_from.is_some() || !lock(&self.recording.seen).insert(key) {
+            return;
+        }
+        let retention = *lock(&self.recording.retention);
+        let session = session.to_string();
+        let moved = tokio::task::spawn_blocking(move || {
+            for root in roots {
+                archive::rotate(&root, &session, retention);
+            }
+        })
+        .await;
+        if let Err(e) = moved {
+            tracing::warn!(error = %e, "an earlier run was not moved aside");
+        }
     }
 }
 
@@ -286,9 +320,19 @@ impl Rpc for Recorded {
             }
             _ => None,
         };
+        if method == translate::SESSION_RESUME {
+            if let Some(session) = params.get("session_id").and_then(Value::as_str) {
+                self.recorder.first_met(session, self.recorder.roots(root.clone())).await;
+            }
+        }
         let (params, named) = self.recorder.prepare(method, params, root.as_deref());
         let answer = self.rpc.call(method, params).await;
         self.recorder.answered(named, &answer);
+        if method == translate::SESSION_CREATE {
+            if let Some(sid) = answer.as_ref().ok().and_then(|a| a.get("session_id")).and_then(Value::as_str) {
+                lock(&self.recorder.recording.seen).insert((self.recorder.instance.clone(), sid.to_string()));
+            }
+        }
         if let Some(params) = deleting {
             self.recorder.deleted(method, &params, &answer, &self.recorder.roots(root));
         }
@@ -309,6 +353,7 @@ impl ReplayLink {
     pub fn daemon(link: Arc<DaemonLink>, mut recorder: Recorder) -> Arc<Self> {
         // What the link forgets when the engine's settings may have changed is what this reads.
         recorder.configured = link.recorder_root();
+        recorder.configured.place(recorder.fallback.clone(), recorder.trust_settings);
         let gate: Option<Arc<dyn WakeGate>> = link.gate();
         let rpc = link.rpc();
         Arc::new(Self { inner: link, ops: AgixOps(waking(Arc::new(Recorded { rpc, recorder }), gate)) })
@@ -622,5 +667,156 @@ mod tests {
         let created = rec.call(translate::SESSION_CREATE, json!({"scene": "harnix"})).await.unwrap();
         assert_eq!(created["options"]["recorder"]["dir"], "/own");
         assert!(lock(&theirs.asked).iter().all(|m| m != translate::CONFIG_GET), "its settings are not even asked");
+    }
+
+    /// A recording as the engine writes it: `calls.jsonl` with its header, `bytes` more bytes after it.
+    fn record(root: &Path, session: &str, started: u64, bytes: usize) {
+        let dir = root.join(session);
+        std::fs::create_dir_all(&dir).unwrap();
+        let header = format!("{{\"type\":\"recording\",\"version\":1,\"name\":\"{session}\",\"session_id\":\"{session}\",\"created_at\":{started}}}\n");
+        std::fs::write(dir.join("calls.jsonl"), format!("{header}{}", "x".repeat(bytes))).unwrap();
+    }
+
+    fn runs_of(root: &Path, session: &str) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(root.join(format!("{session}.runs")))
+            .map(|d| d.flatten().map(|e| e.file_name().into_string().unwrap()).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    fn rec_in(root: &Path, recording: &Arc<Recording>) -> Recorded {
+        Recorded { rpc: engine(json!({})), recorder: recording.of("w", Some(root.to_path_buf())) }
+    }
+
+    /// The first time a process creates or resumes a session, what the previous process recorded is
+    /// moved aside as an earlier run; the same process resuming it again leaves its own recording.
+    #[tokio::test]
+    async fn a_new_generation_moves_the_previous_recording_aside_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        record(root, "s1", 1_000, 10);
+        let recording = Recording::new(None);
+        let rec = rec_in(root, &recording);
+        rec.call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        assert!(!root.join("s1").exists(), "the engine starts a new one");
+        assert_eq!(runs_of(root, "s1"), ["1000"]);
+        assert!(root.join("s1.runs/1000/calls.jsonl").is_file());
+        // This process records now; resuming it again must not move that.
+        record(root, "s1", 2_000, 10);
+        rec.call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        assert!(root.join("s1/calls.jsonl").is_file());
+        assert_eq!(runs_of(root, "s1"), ["1000"]);
+        // Another process: the next generation.
+        let next = rec_in(root, &Recording::new(None));
+        next.call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        assert_eq!(runs_of(root, "s1"), ["1000", "2000"]);
+        // A session this process created is its own: resuming it moves nothing.
+        struct Creating;
+        #[async_trait::async_trait]
+        impl Rpc for Creating {
+            async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+                Ok(if method == translate::SESSION_CREATE { json!({"session_id": "s9"}) } else { params })
+            }
+        }
+        let rec = Recorded { rpc: Arc::new(Creating), recorder: Recording::new(None).of("w", Some(root.to_path_buf())) };
+        rec.call(translate::SESSION_CREATE, json!({})).await.unwrap();
+        record(root, "s9", 3_000, 10);
+        rec.call(translate::SESSION_RESUME, json!({"session_id": "s9"})).await.unwrap();
+        assert!(root.join("s9/calls.jsonl").is_file() && runs_of(root, "s9").is_empty());
+    }
+
+    /// Past the number of runs kept, the oldest go; the keep is per session.
+    #[tokio::test]
+    async fn runs_past_the_number_kept_are_removed_oldest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let recording = Recording::new(None);
+        recording.set_retention(2, u64::MAX);
+        for start in [1u64, 2, 3] {
+            record(root, "s1", start * 1000, 10);
+            let rec = Recorded { rpc: engine(json!({})), recorder: recording.of("w", Some(root.to_path_buf())) };
+            // The same `Recording` has seen s1: forget it as a new process would.
+            lock(&recording.seen).clear();
+            rec.call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        }
+        assert_eq!(runs_of(root, "s1"), ["2000", "3000"]);
+        record(root, "s2", 9_000, 10);
+        lock(&recording.seen).clear();
+        rec_in(root, &recording).call(translate::SESSION_RESUME, json!({"session_id": "s2"})).await.unwrap();
+        assert_eq!(runs_of(root, "s2"), ["9000"]);
+        assert_eq!(runs_of(root, "s1"), ["2000", "3000"], "another session's run is not counted");
+    }
+
+    /// Past the bytes the root may hold, the oldest earlier run of any session goes.
+    #[tokio::test]
+    async fn runs_past_the_byte_limit_are_removed_oldest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        record(root, "a", 1_000, 4000);
+        record(root, "b", 2_000, 4000);
+        record(root, "c", 3_000, 4000);
+        let recording = Recording::new(None);
+        recording.set_retention(5, 9_000);
+        for s in ["a", "b", "c"] {
+            rec_in(root, &recording).call(translate::SESSION_RESUME, json!({"session_id": s})).await.unwrap();
+        }
+        // Three runs of about 4.1 KB: the oldest went to get under 9 KB.
+        assert!(runs_of(root, "a").is_empty(), "the oldest went");
+        assert_eq!(runs_of(root, "b"), ["2000"]);
+        assert_eq!(runs_of(root, "c"), ["3000"]);
+    }
+
+    /// Deleting a session deletes its earlier runs with it.
+    #[tokio::test]
+    async fn deleting_a_session_deletes_its_earlier_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        record(root, "s1", 1_000, 10);
+        record(root, "s2", 1_000, 10);
+        let recording = Recording::new(None);
+        let rec = rec_in(root, &recording);
+        rec.call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        rec.call(translate::SESSION_RESUME, json!({"session_id": "s2"})).await.unwrap();
+        record(root, "s1", 2_000, 10);
+        rec.call(translate::SESSION_DELETE, json!({"session_id": "s1"})).await.unwrap();
+        assert!(!root.join("s1").exists() && !root.join("s1.runs").exists());
+        assert_eq!(runs_of(root, "s2"), ["1000"], "another session's runs stay");
+    }
+
+    /// A recording or an earlier-runs directory that is a link is not followed: not moved, not
+    /// pruned through, removed alone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn earlier_runs_are_never_reached_through_a_link() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        record(&outside, "s1", 1_000, 10);
+        std::fs::write(outside.join("keep"), "x").unwrap();
+        let root = dir.path().join("rec");
+        std::fs::create_dir_all(&root).unwrap();
+        // The recording is a link: left where it is.
+        symlink(outside.join("s1"), root.join("s1")).unwrap();
+        let recording = Recording::new(None);
+        rec_in(&root, &recording).call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        assert!(outside.join("s1/calls.jsonl").is_file() && root.join("s1").symlink_metadata().is_ok());
+        assert!(!root.join("s1.runs").exists());
+        // A run that is a link is not counted, and not removed through when pruned or deleted.
+        record(&root, "s2", 5_000, 10);
+        std::fs::create_dir_all(root.join("s2.runs")).unwrap();
+        symlink(&outside, root.join("s2.runs/1")).unwrap();
+        let recording = Recording::new(None);
+        recording.set_retention(1, u64::MAX);
+        rec_in(&root, &recording).call(translate::SESSION_RESUME, json!({"session_id": "s2"})).await.unwrap();
+        assert_eq!(runs_of(&root, "s2"), ["1", "5000"], "the link is not a run");
+        // The earlier-runs directory itself a link: nothing is moved into it; delete removes the link alone.
+        record(&root, "s3", 7_000, 10);
+        symlink(&outside, root.join("s3.runs")).unwrap();
+        rec_in(&root, &Recording::new(None)).call(translate::SESSION_RESUME, json!({"session_id": "s3"})).await.unwrap();
+        assert!(root.join("s3/calls.jsonl").is_file() && !outside.join("7000").exists());
+        rec_in(&root, &Recording::new(None)).call(translate::SESSION_DELETE, json!({"session_id": "s3"})).await.unwrap();
+        assert!(root.join("s3.runs").symlink_metadata().is_err(), "the link itself is removed");
+        assert!(outside.join("keep").exists() && outside.join("s1/calls.jsonl").is_file());
     }
 }

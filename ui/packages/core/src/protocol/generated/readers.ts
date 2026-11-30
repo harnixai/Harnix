@@ -5,7 +5,7 @@ import type { Usage } from "../engine.ts";
 
 /**
  * Which run of the session a reading covers: its recording started over when the process running
- * the session first called the model, so what an earlier process recorded is not in it.
+ * the session first called the model; what an earlier process recorded is kept apart (`RunEntry`).
  */
 export type RecordingRun = { 
 /**
@@ -20,6 +20,24 @@ generation: number,
  * This reader saw an earlier run of the same recording go: figures from before are not in these.
  */
 earlier_run?: boolean, };
+
+/**
+ * One earlier run of a session's recording that is kept.
+ */
+export type RunEntry = { 
+/**
+ * What to ask for it by (`run`): one plain name.
+ */
+name: string, 
+/**
+ * Milliseconds since the epoch: when the run began.
+ */
+started_ms: number, calls: number, bytes: number, };
+
+/**
+ * The earlier runs of a session, newest first.
+ */
+export type Runs = { runs: Array<RunEntry>, };
 
 /**
  * A session's calls.

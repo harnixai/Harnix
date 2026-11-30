@@ -4,9 +4,11 @@
 //! moved on ([`crate::activity`]).
 //!
 //! A recording covers the latest run of the session only: the engine starts it over when the
-//! process running the session first calls the model, so what an earlier process recorded is not
-//! in it. Every answer says which run it covers ([`harnix_engine_api::readers::RecordingRun`]).
+//! process running the session first calls the model. What an earlier process recorded was moved
+//! aside before that ([`archive`]), and is read from there by run name. Every answer says which
+//! run it covers ([`harnix_engine_api::readers::RecordingRun`]).
 
+pub(crate) mod archive;
 mod calls;
 mod days;
 mod envelopes;
@@ -23,7 +25,7 @@ use std::sync::Arc;
 
 use harnix_contract::RpcError;
 use harnix_engine_api::readers::{
-    CallDetail, DayWindow, Envelopes, ReadError, Recordings, SearchLimits, SearchResult, SessionDays, SessionUsage, Trace, Transcripts,
+    CallDetail, DayWindow, Envelopes, ReadError, Recordings, Runs, SearchLimits, SearchResult, SessionDays, SessionUsage, Trace, Transcripts,
     Turns,
 };
 use harnix_engine_link::Readers;
@@ -41,20 +43,28 @@ pub(crate) struct ProtocolReader {
     calls: calls::Calls,
     envelopes: envelopes::Kept,
     days: days::Days,
+    /// Where the earlier runs are looked for: what the link's recorder wrote to.
+    places: Arc<crate::replay_link::RootCache>,
 }
 
 impl DaemonLink {
     /// The readers of this instance, through this link. Made once per instance: what they keep is
     /// theirs.
     pub fn readers(&self) -> Readers {
-        let reader = Arc::new(ProtocolReader::new(self.rpc(), self.gate(), self.activity()));
+        let reader = Arc::new(ProtocolReader::new(self.rpc(), self.gate(), self.activity()).placed(self.recorder_root()));
         Readers::new(reader.clone(), reader)
     }
 }
 
 impl ProtocolReader {
     pub(crate) fn new(rpc: Arc<dyn Rpc>, gate: Option<Arc<dyn WakeGate>>, activity: Arc<Activity>) -> Self {
-        Self { rpc, gate, activity, calls: calls::Calls::new(calls::FRESH), envelopes: envelopes::Kept::default(), days: days::Days::default() }
+        Self { rpc, gate, activity, calls: calls::Calls::new(calls::FRESH), envelopes: envelopes::Kept::default(), days: days::Days::default(), places: Arc::default() }
+    }
+
+    /// Read earlier runs from where `places` says the recorder wrote.
+    fn placed(mut self, places: Arc<crate::replay_link::RootCache>) -> Self {
+        self.places = places;
+        self
     }
 
     /// Up for a call: a sleeping instance woken first (what the person opened is worth a start).
@@ -69,6 +79,16 @@ impl ProtocolReader {
     async fn ask<T: serde::de::DeserializeOwned>(&self, method: &str, params: Value) -> Result<T, ReadError> {
         let answer = self.send(method, params).await.map_err(wire::read_error)?;
         wire::parse(answer, method)
+    }
+
+    /// What an earlier run of `session`'s recording holds, read from its directory: no engine is asked
+    /// but for where the session is in its tree.
+    async fn archived(&self, session: &str, run: &str) -> Result<calls::Kept, ReadError> {
+        let root = self.calls.root_of(self, session, true).await?;
+        let (roots, run) = (self.places.roots(), run.to_string());
+        tokio::task::spawn_blocking(move || archive::read(&roots, &root, &run))
+            .await
+            .map_err(|e| ReadError::Unreadable(e.to_string()))?
     }
 
     /// Whether the instance sleeps now: `usage` then answers from what it kept, waking nothing.
@@ -92,6 +112,25 @@ impl Recordings for ProtocolReader {
     async fn turns(&self, session: &str) -> Result<Turns, ReadError> {
         let root = self.calls.root_of(self, session, true).await?;
         let kept = self.calls.read(self, &root, true).await?;
+        Ok(trace::turns(&kept, session))
+    }
+
+    async fn runs(&self, session: &str) -> Result<Runs, ReadError> {
+        let root = self.calls.root_of(self, session, true).await?;
+        let roots = self.places.roots();
+        let runs = tokio::task::spawn_blocking(move || archive::list(&roots, &root))
+            .await
+            .map_err(|e| ReadError::Unreadable(e.to_string()))?;
+        Ok(Runs::new(runs))
+    }
+
+    async fn calls_in(&self, session: &str, run: &str) -> Result<Trace, ReadError> {
+        let kept = self.archived(session, run).await?;
+        Ok(trace::trace(&kept, session))
+    }
+
+    async fn turns_in(&self, session: &str, run: &str) -> Result<Turns, ReadError> {
+        let kept = self.archived(session, run).await?;
         Ok(trace::turns(&kept, session))
     }
 

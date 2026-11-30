@@ -710,3 +710,57 @@ async fn usage_by_day_wakes_nothing() {
     assert!(asleep["S"].stale && asleep["S"].days.len() == 1);
     assert_eq!(*lock(&gate.woken), 0);
 }
+
+/// After a restart the earlier run is read from where it was moved aside, by its name, and the
+/// current run starts from nothing; a name that is no run, or leaves the directory, is refused.
+#[tokio::test]
+async fn an_earlier_run_is_read_beside_the_current_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("S.runs/1793354993515");
+    std::fs::create_dir_all(&old).unwrap();
+    let lines = [
+        json!({"type": "recording", "version": 1, "name": "S", "session_id": "S", "created_at": 1793354993515u64}),
+        json!({"type": "call", "seq": 0, "ts": 1793354993518u64, "session_id": "S", "turn": 1, "step": 0, "provider": "anthropic",
+               "params": {"model": "m1"}, "system": ["a1"], "tools": "t1", "messages": ["m1", "m2"]}),
+        json!({"type": "text_chunks", "seq0": 1, "ts0": 1793354995340u64, "call": 0, "texts": ["hel", "lo"], "dt": [0, 0]}),
+        json!({"type": "chunk", "seq": 3, "ts": 1793354995341u64, "call": 0, "chunk": {"kind": "tool_use", "id": "u1", "name": "Read", "input": {"p": 1}}}),
+        json!({"type": "end", "seq": 4, "ts": 1793354995342u64, "call": 0, "outcome": {"status": "ok"}, "stop_reason": "tool_use",
+               "usage": {"input_tokens": 7, "output_tokens": 3, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}, "duration_ms": 120}),
+        json!({"type": "call", "seq": 5, "ts": 1793354996000u64, "session_id": "S", "turn": 2, "step": 0, "provider": "anthropic",
+               "params": {"model": "m1"}, "system": [], "tools": "t1", "messages": ["m1"]}),
+    ];
+    let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+    std::fs::write(old.join("calls.jsonl"), text.join("\n") + "\nnot json\n").unwrap();
+
+    let engine = Engine::new(&["S"]);
+    *lock(&engine.rows) = vec![row(0, "S", None, 1, None)];
+    let (mut reader, _) = reader(&engine);
+    let places = Arc::new(crate::replay_link::RootCache::default());
+    places.place(Some(dir.path().to_path_buf()), true);
+    reader.places = places;
+
+    let runs = reader.runs("S").await.unwrap().runs;
+    assert_eq!(runs.len(), 1);
+    assert_eq!((runs[0].name.as_str(), runs[0].started_ms, runs[0].calls), ("1793354993515", 1793354993515, 2));
+    assert!(runs[0].bytes > 100);
+
+    let before = reader.calls_in("S", "1793354993515").await.unwrap();
+    assert_eq!(before.calls.len(), 2);
+    assert_eq!(before.damaged, Some(1));
+    let first = &before.calls[0];
+    assert_eq!((first.model.as_str(), first.turn, first.input.messages), ("m1", 1, 2));
+    assert_eq!((first.status.as_str(), first.output.chars, first.tools.len()), ("ok", 5, 1));
+    assert_eq!(first.usage.as_ref().map(|u| u.output), Some(3));
+    assert_eq!(before.calls[1].status, "unfinished", "no end: the process went away");
+    assert_eq!(before.run.as_ref().unwrap().generation, 1793354993515);
+    assert_eq!(reader.turns_in("S", "1793354993515").await.unwrap().turns.len(), 2);
+
+    // The current run is the engine's, from 0.
+    let now = reader.calls("S").await.unwrap();
+    assert_eq!(now.calls.len(), 1);
+    assert_eq!(now.run.as_ref().unwrap().generation, 1);
+
+    for bad in ["../S", "9", ".hidden", "a/b", ""] {
+        assert!(matches!(reader.calls_in("S", bad).await, Err(ReadError::Missing(_))), "{bad:?}");
+    }
+}
