@@ -127,7 +127,8 @@ defineSuite("workspaces", { feature: "session-space" }, {
       await client.call("harnix-app.sessions.archive",
         { session_id: created.session_id, archived: false });
       notes = await client.call("harnix-app.workspaces.list");
-      assert(notes.sessions?.[created.session_id]?.archived === false,
+      // The table holds only what is set: an un-archived session has no note, read as not archived.
+      assert(!notes.sessions?.[created.session_id]?.archived,
         "un-archiving did not read back");
       await finish(client, created.session_id);
     },
