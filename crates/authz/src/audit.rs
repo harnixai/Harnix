@@ -17,6 +17,21 @@ use harnix_contract::Subject;
 use harnix_kernel::CallContext;
 use serde::Serialize;
 
+/// The longest method name an entry keeps. The name is whatever the caller sent, and an entry sits
+/// in the ring and in a transcript.
+pub const MAX_METHOD_BYTES: usize = 256;
+
+fn clipped(method: &str) -> String {
+    if method.len() <= MAX_METHOD_BYTES {
+        return method.to_string();
+    }
+    let mut end = MAX_METHOD_BYTES;
+    while !method.is_char_boundary(end) {
+        end -= 1;
+    }
+    method[..end].to_string()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
@@ -148,7 +163,7 @@ impl Audit {
     ) {
         self.push(AuditEntry {
             subject: subject.label(),
-            method: method.to_string(),
+            method: clipped(method),
             decision: decision.as_str(),
             reason,
             session,
@@ -173,7 +188,7 @@ impl Audit {
     ) {
         self.push(AuditEntry {
             subject: cx.subject.label(),
-            method: method.to_string(),
+            method: clipped(method),
             decision: decision.as_str(),
             reason,
             session,
@@ -196,7 +211,7 @@ impl Audit {
             .unwrap_or(0);
         self.push(AuditEntry {
             subject: subject.label(),
-            method: name.to_string(),
+            method: clipped(name),
             decision: change.as_str(),
             reason,
             session: None,
@@ -263,6 +278,19 @@ mod tests {
         let json = serde_json::to_value(outer).unwrap();
         assert!(json.get("parent").is_none(), "{json}");
         assert!(json.get("turn").is_none(), "a call made for no turn says none: {json}");
+    }
+
+    /// A name the caller made up is kept clipped, not whole.
+    #[test]
+    fn a_long_method_name_is_clipped() {
+        let audit = Audit::default();
+        let subject = Subject::Device { id: "d".into() };
+        let long = format!("{}é", "x".repeat(MAX_METHOD_BYTES - 1));
+        audit.record(&subject, &long, Decision::Unknown, None, None);
+        audit.record(&subject, &"y".repeat(1 << 20), Decision::Unknown, None, None);
+        let recent = audit.recent(2);
+        assert!(recent.iter().all(|e| e.method.len() <= MAX_METHOD_BYTES));
+        assert_eq!(recent[1].method.len(), MAX_METHOD_BYTES - 1);
     }
 
     /// A call made for a turn, and one made while handling it, say which turn.

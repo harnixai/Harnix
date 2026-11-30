@@ -216,6 +216,18 @@ fn change_refusal(e: &TableError) -> &'static str {
     }
 }
 
+/// The session a call names, for the audit to file its entry under: only one on the `main`
+/// instance, which is where the durable log is written. A call that names another instance
+/// names a session this layer cannot vouch for.
+fn timeline_session(params: &Value) -> Option<String> {
+    match params.get("instance") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(name)) if name == "main" => {}
+        Some(_) => return None,
+    }
+    params.get("session_id").and_then(Value::as_str).map(str::to_string)
+}
+
 fn refusal(decision: Decision) -> Option<&'static str> {
     match decision {
         Decision::Refuse(reason) => Some(reason),
@@ -228,10 +240,7 @@ impl Dispatch for Router {
     async fn call(&self, cx: CallContext, method: &str, params: Value) -> Rpc<Value> {
         // Read out of the call, not known by this layer. A durable sink needs somewhere to file
         // an entry; deciding whether to allow the call does not.
-        let session = params
-            .get("session_id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let session = timeline_session(&params);
         if method == REACHABLE {
             self.audit.record_call(&cx, method, Decision::Allow, None, session, false);
             let table = self.table();
@@ -266,6 +275,8 @@ impl Dispatch for Router {
             let consequential = row.is_some_and(|row| row.access().is_consequential());
             (decision, row.and_then(|row| row.handler().cloned()), subscribing, missing, consequential)
         };
+        // A name that is not in the table is a probe, not a decision about any session.
+        let session = if decision == Decision::Unknown { None } else { session };
         self.audit.record_call(&cx, method, decision, refusal(decision), session, consequential);
         match decision {
             // The handler is a clone out of the table: withdrawing the row while this runs does
@@ -479,6 +490,28 @@ mod tests {
         assert_eq!(answer["parent"], json!(outer.call_id.get()));
         assert_eq!(router.audit().recent(1)[0].parent, Some(outer.call_id.get()));
         assert_eq!(router.audit().recent(1)[0].subject, "ext:system");
+    }
+
+    /// What the audit files under a session: a refusal on the `main` instance names it; a name that
+    /// is not in the table, or a session on another instance, names none.
+    #[tokio::test]
+    async fn only_a_decision_on_a_main_session_names_it_for_the_timeline() {
+        let (router, _, _) = router();
+        let call = |method: &'static str, params: Value| {
+            let router = &router;
+            async move {
+                let _ = router.call(CallContext::root(device(), None), method, params).await;
+                router.audit().recent(1)[0].clone()
+            }
+        };
+        let main = call("engine.config.set", json!({"session_id": "s1"})).await;
+        assert_eq!((main.decision, main.session.as_deref()), ("refuse", Some("s1")));
+        let named_main = call("engine.config.set", json!({"session_id": "s1", "instance": "main"})).await;
+        assert_eq!(named_main.session.as_deref(), Some("s1"));
+        let elsewhere = call("engine.config.set", json!({"session_id": "s1", "instance": "other"})).await;
+        assert_eq!((elsewhere.decision, elsewhere.session), ("refuse", None));
+        let unknown = call("no.such.method", json!({"session_id": "s1"})).await;
+        assert_eq!((unknown.decision, unknown.session), ("unknown", None));
     }
 
     #[tokio::test]
