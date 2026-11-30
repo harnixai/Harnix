@@ -16,7 +16,7 @@
     },
     {
       "access": {
-        "consequential": false,
+        "consequential": true,
         "device": true,
         "extensions": [],
         "hub_owned": false,

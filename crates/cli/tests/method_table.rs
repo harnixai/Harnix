@@ -57,7 +57,7 @@ fn what_is_kept_in_the_timeline_is_what_changes_the_process_or_reads_a_sessions_
         .collect();
     let lifecycle = ["install", "uninstall", "enable", "disable", "reload"];
     let mut expected: Vec<String> = vec![
-        "devices.pair.complete", "devices.revoke",
+        "devices.pair.begin", "devices.pair.complete", "devices.revoke",
         "settings.set", "settings.write", "settings.setProvider",
         "harnix.session.delete", "harnix.diagnostics.bundle",
         "harnix.instances.create", "harnix.instances.stop", "harnix.instances.restart", "harnix.instances.inheritProviders",

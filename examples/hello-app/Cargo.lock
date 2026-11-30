@@ -1891,6 +1891,7 @@ dependencies = [
  "harnix-authz",
  "harnix-contract",
  "harnix-engine",
+ "harnix-engine-api",
  "harnix-engine-link",
  "harnix-ext",
  "harnix-ext-devices",
@@ -1981,6 +1982,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2098,6 +2100,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -2135,6 +2138,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "ts-rs",
  "uuid",
 ]
 
@@ -2149,6 +2153,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -2159,6 +2164,7 @@ dependencies = [
  "harnix-ext",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
@@ -2261,7 +2267,6 @@ dependencies = [
  "axum 0.8.9",
  "harnix-authz",
  "harnix-contract",
- "harnix-engine",
  "harnix-engine-api",
  "harnix-ext",
  "harnix-host-api",
@@ -2365,6 +2370,7 @@ dependencies = [
  "tokio",
  "toml",
  "ts-rs",
+ "unicode-normalization",
  "url",
  "zip",
 ]
@@ -2483,6 +2489,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tokio-tungstenite",
