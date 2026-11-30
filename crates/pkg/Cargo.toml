@@ -23,6 +23,8 @@ serde       = { workspace = true }
 serde_json  = { workspace = true }
 sha2        = { workspace = true }
 toml        = { workspace = true }
+# The name resolver an outgoing request goes through (`egress`).
+tokio       = { workspace = true }
 # Package entry names are compared after Unicode normalization.
 unicode-normalization = "0.1"
 url         = { workspace = true }
@@ -34,7 +36,6 @@ async-trait = { workspace = true, optional = true }
 harnix-pkg-vm = { workspace = true, optional = true }
 # `harnix-pack dev` only: it installs what it packs into a running Harnix.
 harnix-client = { workspace = true, optional = true }
-tokio       = { workspace = true, optional = true }
 ts-rs       = { workspace = true, optional = true }
 
 [features]
@@ -44,7 +45,7 @@ default = []
 ts = ["dep:ts-rs"]
 # The author's packing tool (`harnix-pack`): build the component, compile it for this engine, zip
 # the package. Links the compiler, so it is never part of the product.
-compile = ["dep:anyhow", "dep:async-trait", "dep:harnix-pkg-vm", "dep:tokio", "harnix-pkg-vm/compile"]
+compile = ["dep:anyhow", "dep:async-trait", "dep:harnix-pkg-vm", "harnix-pkg-vm/compile"]
 
 # `harnix-pack dev`: rebuild on a change and put the package over the running one
 # (`packages.installFile {replace}`, which the process allows under `[ext.packages] dev = true`).

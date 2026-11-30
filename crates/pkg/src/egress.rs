@@ -5,7 +5,11 @@
 //! request is sent, so what reaches the network does not rest on the VM's word — in an extension
 //! process it is the only check that counts. [`Egress`] is what sends the requests that pass.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
+
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
 /// reqwest's URL: what [`allowed`] parses is what is sent.
 pub use url::Url;
@@ -82,11 +86,76 @@ pub fn allowed(net: &[String], url: &str) -> Result<Allowed, String> {
     }
 }
 
+/// Whether an address is one a name on the public internet may resolve to: not this machine's,
+/// not a private network's, not link-local (cloud metadata lives at 169.254.169.254).
+pub fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => public_v4(ip),
+        IpAddr::V6(ip) => public_v6(ip),
+    }
+}
+
+fn public_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    !(ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        // 100.64.0.0/10 (shared address space) and 0.0.0.0/8.
+        || (a == 100 && (b & 0xc0) == 64)
+        || a == 0)
+}
+
+fn public_v6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return public_v4(v4);
+    }
+    let first = ip.segments()[0];
+    !(ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        // fc00::/7 unique local, fe80::/10 link-local.
+        || (first & 0xfe00) == 0xfc00
+        || (first & 0xffc0) == 0xfe80)
+}
+
+/// Resolve `host` and keep it to public addresses: a name that resolves to any other address is
+/// refused whole, so a rebinding answer that mixes them gains nothing. The connection goes to
+/// the addresses returned here, not to a second lookup.
+async fn resolve_public(host: &str) -> Result<Vec<SocketAddr>, String> {
+    let found: Vec<SocketAddr> = tokio::net::lookup_host((host, 0)).await.map_err(|e| e.to_string())?.collect();
+    if found.is_empty() {
+        return Err(format!("`{host}` resolves to no address"));
+    }
+    if found.iter().any(|a| !is_public(a.ip())) {
+        return Err(format!(
+            "`{host}` resolves to a loopback, private or link-local address, which a package's `net` does not reach unless its manifest lists that address or `localhost`"
+        ));
+    }
+    Ok(found)
+}
+
+/// reqwest's resolver for requests that go through the product's own lookup.
+struct PublicOnly;
+
+impl Resolve for PublicOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let found = resolve_public(name.as_str()).await.map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+            Ok(Box::new(found.into_iter()) as Addrs)
+        })
+    }
+}
+
 /// The network, for requests already decided. Redirects are not followed: the check was made
 /// against the URL asked for, and a redirect is a URL nobody checked.
 ///
 /// The process's proxy settings apply, except to this machine's own addresses: a proxy elsewhere
-/// cannot reach this machine's loopback, and one here would only hand the request back.
+/// cannot reach this machine's loopback, and one here would only hand the request back. A name
+/// that resolves to a loopback, private or link-local address is refused at connect time (an IP
+/// the manifest lists itself, and `localhost`, are the manifest's word and go as written).
 pub struct Egress {
     client: reqwest::Client,
     direct: reqwest::Client,
@@ -102,7 +171,7 @@ impl Egress {
     pub fn new() -> Self {
         let builder = || reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(60));
         Self {
-            client: builder().build().unwrap_or_default(),
+            client: builder().dns_resolver(Arc::new(PublicOnly)).build().unwrap_or_default(),
             direct: builder().no_proxy().build().unwrap_or_default(),
         }
     }
@@ -201,6 +270,22 @@ mod tests {
         assert!(!e.contains("t0ken") && !e.contains("path"), "{e}");
         let e = host("ftp://user:s3cret@api.example.com/").unwrap_err();
         assert!(!e.contains("s3cret"), "{e}");
+    }
+
+    #[test]
+    fn private_loopback_and_link_local_addresses_are_not_public() {
+        for ip in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "::", "fe80::1", "fd00::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254"] {
+            assert!(!is_public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "93.184.216.34", "2606:4700::1111", "::ffff:8.8.8.8"] {
+            assert!(is_public(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_to_this_machine_is_refused_at_connect() {
+        let e = resolve_public("localhost").await.unwrap_err();
+        assert!(e.contains("loopback, private or link-local"), "{e}");
     }
 
     #[test]
