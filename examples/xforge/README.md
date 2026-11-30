@@ -1,5 +1,7 @@
 # 演示项目：用 xforge 做规格驱动的变更
 
+[English](README.en.md)
+
 一个很小的 Python 库（`src/textkit`），带规格基线、接口基线、单测与几条黑盒测试，给 **xforge** 流程包做演示。
 xforge 是随流程库带的内置包（`crates/flow/packs/xforge/`，约定与每一站的细节见它的 `README.md`）：
 提案与规格、接口增量，设计与工作包，按工作包实施，验证，归档并进基线；按风险选 quick、solid、major 三条路径之一。

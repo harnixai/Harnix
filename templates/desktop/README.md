@@ -1,5 +1,7 @@
 # harnix-desktop：Harnix 应用的桌面壳
 
+[English](README.en.md)
+
 > 读者：要把自己的 Harnix 应用做成桌面程序的人。为什么这样设计见
 > [概念与架构](../../docs/concept_and_architecture.md)（Tauri 只是外壳）。
 
