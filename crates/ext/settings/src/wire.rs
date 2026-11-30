@@ -9,6 +9,10 @@
 
 use std::collections::BTreeMap;
 
+/// The `vendor` values the provider form offers, which the engine's provider check also takes: the
+/// interface's list is generated from this one.
+pub const PROVIDER_VENDORS: &[&str] = crate::providers::VENDORS;
+
 use serde::{Deserialize, Serialize};
 
 /// `settings.mcp.list`'s answer, and what every change answers with: the servers as they stand

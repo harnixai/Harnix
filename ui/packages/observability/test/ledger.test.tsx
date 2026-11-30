@@ -12,6 +12,7 @@ import { localOffsetMinutes, windowDays } from "@harnix/core";
 import { Registry, RegistryProvider } from "@harnix/react";
 
 import { register } from "../src/index";
+import type { UsageTokens } from "../src/generated/ledger";
 import { dayRows, figuresRow, fromLedger, hasLedger, ledgerStore, slowTools, type LedgerFigures, type LedgerTool, type LedgerUsage } from "../src/ledger";
 import { SUMMARY_DAYS, UsageSummaryTab, readUsage } from "../src/summary";
 import { scripted } from "./host";
@@ -32,23 +33,27 @@ function figures(total: number, over: Partial<LedgerFigures> = {}): LedgerFigure
     tool_calls: 1,
     errors: 0,
     partial: 0,
-    usage: { input_tokens: total - 10, output_tokens: 10 },
+    usage: { input_tokens: total - 10, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
     total_tokens: total,
     model_ms: 900,
     ...over,
   };
 }
 
+const tokens = (over: Partial<UsageTokens> = {}): UsageTokens => ({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ...over });
 const PARTS = {
-  own: { input_tokens: 100 },
-  side: { input_tokens: 20 },
-  delegates: { input_tokens: 30 },
-  unsplit: {},
-  tasks: { output_tokens: 5 },
+  own: tokens({ input_tokens: 100 }),
+  side: tokens({ input_tokens: 20 }),
+  delegates: tokens({ input_tokens: 30 }),
+  unsplit: tokens(),
+  tasks: tokens({ output_tokens: 5 }),
 };
 
-function answer(by: string): LedgerUsage {
-  const groups: Record<string, LedgerUsage["groups"]> = {
+const BY = ["day", "project", "model", "provider", "scene"] as const;
+
+/** `metrics.usage`'s answer to `by_sets` of the five dimensions: one table each, the totals once. */
+function answer(): LedgerUsage {
+  const groups: Record<(typeof BY)[number], LedgerUsage["groups"]> = {
     day: [{ key: { day: today }, ...figures(155) }],
     project: [
       { key: { project: "/work/alpha" }, ...figures(120) },
@@ -64,8 +69,10 @@ function answer(by: string): LedgerUsage {
   return {
     since_ms: Date.parse(`${days[0]}T00:00:00Z`) - offset * 60_000,
     days,
+    by: [],
     totals: figures(155, { sessions: 2, turns: 3, breakdown: PARTS }),
-    groups: groups[by]!,
+    groups: [],
+    sets: BY.map((dim) => ({ by: [dim], groups: groups[dim] })),
     dropped: 2,
     enabled: true,
     recorded_since_ms: Date.parse("2026-11-01T00:00:00Z"),
@@ -82,7 +89,7 @@ const TOOLS: LedgerTool[] = [
 function ledgerHost(extensions: { id: string; enabled: boolean }[], failing = false) {
   const s = scripted((method, params) => {
     if (failing && method.startsWith("metrics.")) return new Error("method `metrics.usage` is not declared for this page");
-    if (method === "metrics.usage") return answer((params as { by: string[] }).by[0]!);
+    if (method === "metrics.usage") return answer();
     if (method === "metrics.tools") return { tools: TOOLS };
     if (method === "metrics.status") return { enabled: true, retention_days: 90, set: { enabled: false, retention_days: true }, defaults: { enabled: true, retention_days: 90 }, recorded_since_ms: null, files: 0, bytes: 0, dir: "/state/ext/metrics/data", dropped: 0 };
     if (method === "metrics.configure") return {};
@@ -100,14 +107,15 @@ function ledgerHost(extensions: { id: string; enabled: boolean }[], failing = fa
 describe("the ledger's figures as the summary's", () => {
   it("a group is a row of the tables; by day, every day of the window", () => {
     expect(figuresRow("m1", figures(155))).toMatchObject({ key: "m1", sessions: 1, calls: 2, auxiliary: 0, input: 145, output: 10, total: 155, modelMs: 900 });
-    const rows = dayRows(answer("day"), days);
+    const full = answer();
+    const rows = dayRows({ ...full, groups: full.sets[0]!.groups }, days);
     expect(rows).toHaveLength(SUMMARY_DAYS);
     expect(rows[rows.length - 1]).toMatchObject({ key: today, total: 155 });
     expect(rows[0]).toMatchObject({ key: days[0], total: 0, calls: 0 });
   });
 
   it("is read by each dimension, with the split, what was lost and since when", () => {
-    const read = fromLedger(["day", "project", "model", "provider", "scene"].map(answer), TOOLS);
+    const read = fromLedger(answer(), TOOLS);
     expect(read.totals).toMatchObject({ sessions: 2, total: 155 });
     expect(read.byProject.map((r) => [r.key, r.total])).toEqual([
       ["/work/alpha", 120],
@@ -126,13 +134,14 @@ describe("the ledger's figures as the summary's", () => {
 });
 
 describe("where the figures come from", () => {
-  it("the ledger where hello lists it, one call a dimension and one for the tools", async () => {
+  it("the ledger where hello lists it, one call for every dimension and one for the tools", async () => {
     const s = ledgerHost([{ id: "metrics", enabled: true }]);
     expect(hasLedger(s.host)).toBe(true);
     const summary = await readUsage(s.host, offset);
     expect(summary.source).toBe("ledger");
-    const usage = s.calls.filter((c) => c.method === "metrics.usage").map((c) => c.params as { by: string[]; days: number; tz_offset_min: number });
-    expect(usage.map((p) => p.by[0])).toEqual(["day", "project", "model", "provider", "scene"]);
+    const usage = s.calls.filter((c) => c.method === "metrics.usage").map((c) => c.params as { by_sets: string[][]; days: number; tz_offset_min: number });
+    expect(usage).toHaveLength(1);
+    expect(usage[0]!.by_sets).toEqual([["day"], ["project"], ["model"], ["provider"], ["scene"]]);
     expect(usage[0]).toMatchObject({ days: SUMMARY_DAYS, tz_offset_min: offset });
     expect(s.calls.some((c) => c.method === "metrics.tools")).toBe(true);
     expect(s.calls.some((c) => c.method === "observability.usage.daily")).toBe(false);

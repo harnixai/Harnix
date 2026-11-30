@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorText, type Scene } from "@harnix/core";
 import { DialogBody, DialogFoot, Glyph, t, useHello, useT, type HostApi, type MenuItem } from "@harnix/react";
 
+import type { DirListing, RecentProjects } from "./generated/harnix-app.ts";
 import type { ProjectItemContext, ProjectTrust } from "./items.ts";
 import { SESSIONS, type AppStore, type TrustItem, type TrustStatus, type Workspace } from "./store.ts";
 
@@ -28,17 +29,11 @@ type Close = (result: true | null) => void;
 
 /* ── directory picker ─────────────────────────────────────────────────── */
 
-interface Listing {
-  path: string;
-  breadcrumbs: { name: string; path: string }[];
-  entries: { name: string; hidden?: boolean }[];
-}
-
 export function DirectoryPicker({ host, onPick }: { host: HostApi; onPick: (path: string) => void }) {
   const t = useT();
-  const [listing, setListing] = useState<Listing | null>(null);
+  const [listing, setListing] = useState<DirListing | null>(null);
   const open = async (path?: string) => {
-    await attempt(host, async () => setListing(await host.call<Listing>("harnix-app.listDirectory", path ? { path } : {})));
+    await attempt(host, async () => setListing(await host.call<DirListing>("harnix-app.listDirectory", path ? { path } : {})));
   };
   useEffect(() => {
     void open();
@@ -76,17 +71,11 @@ export function DirectoryPicker({ host, onPick }: { host: HostApi; onPick: (path
 
 /* ── new session ──────────────────────────────────────────────────────── */
 
-interface Recents {
-  projects?: { project_root: string }[];
-  cwd?: string | null;
-  projects_root?: string | null;
-}
-
 /** The new-session dialog; `preselect` is the project it opens on, `scene` the scene. */
 export async function newSessionDialog(host: HostApi, store: AppStore, preselect?: string, scene?: string): Promise<void> {
-  let recents: Recents = {};
+  let recents: Partial<RecentProjects> = {};
   try {
-    recents = await host.call<Recents>("harnix-app.recentProjects", {});
+    recents = await host.call<RecentProjects>("harnix-app.recentProjects", {});
   } catch {
     /* the picker still works without recents */
   }
@@ -103,7 +92,7 @@ function NewSession({
 }: {
   host: HostApi;
   store: AppStore;
-  recents: Recents;
+  recents: Partial<RecentProjects>;
   preselect?: string;
   initialScene?: string;
   close: Close;

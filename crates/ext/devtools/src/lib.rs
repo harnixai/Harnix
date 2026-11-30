@@ -31,6 +31,7 @@
 //! Everything is held in memory and goes with the process.
 
 pub mod ring;
+pub mod wire;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -251,17 +252,17 @@ struct Watch {
 }
 
 impl Watch {
-    fn row(&self) -> Value {
+    fn row(&self) -> wire::Watch {
         let frames = lock(&self.frames);
-        json!({
-            "instance": self.session.instance,
-            "session_id": self.session.session_id,
-            "since_ms": self.since_ms,
-            "frames": frames.len(),
-            "last": frames.last(),
-            "lagged": self.lagged.load(Ordering::Relaxed),
-            "ended": self.task.is_finished(),
-        })
+        wire::Watch {
+            instance: self.session.instance.clone(),
+            session_id: self.session.session_id.clone(),
+            since_ms: self.since_ms,
+            frames: frames.len() as u64,
+            last: frames.last(),
+            lagged: self.lagged.load(Ordering::Relaxed),
+            ended: self.task.is_finished(),
+        }
     }
 }
 
@@ -284,7 +285,7 @@ impl State {
     }
 
     /// The session's watch, started when there is none: what it shares with its reader.
-    async fn watch(&self, cx: &ExtensionContext, session: &SessionRef) -> Rpc<(Arc<Mutex<Ring>>, Arc<Mutex<Vec<String>>>, Value)> {
+    async fn watch(&self, cx: &ExtensionContext, session: &SessionRef) -> Rpc<(Arc<Mutex<Ring>>, Arc<Mutex<Vec<String>>>, wire::Watch)> {
         let read_at = self.reads.fetch_add(1, Ordering::Relaxed);
         {
             let mut watched = lock(&self.watched);
@@ -339,7 +340,7 @@ impl State {
     /// The newest records, as the topic pushes them.
     fn pushed(&self) -> Value {
         let read = lock(&self.records).read(None, PUSHED, READ_BYTES, |_| true);
-        json!({"records": read.items, "next": read.next, "dropped": self.dropped.load(Ordering::Relaxed)})
+        json!(wire::RecordsPushed { records: read.items, next: read.next, dropped: self.dropped.load(Ordering::Relaxed) })
     }
 }
 
@@ -449,29 +450,22 @@ impl Extension for Devtools {
                     turn.as_deref().is_none_or(|t| entry.get("turn_id").and_then(Value::as_str) == Some(t))
                 });
                 let turns = lock(&turns).clone();
-                Ok(json!({
-                    "frames": read.items,
-                    "next": read.next,
-                    "skipped": read.skipped,
-                    "more": read.more,
-                    "turns": turns,
-                    "watch": watch,
-                }))
+                Ok(json!(wire::FramesRead { frames: read.items, next: read.next, skipped: read.skipped, more: read.more, turns, watch }))
             });
         r.method("unwatch")
             .access(device())
             .describe("stop watching a session and forget its frames: {instance?, session_id}")
             .handler(|call: Call, p: Target| async move {
                 let state = call.state::<State>()?;
-                Ok(json!({"unwatched": state.unwatch(&p.session())}))
+                Ok(json!(wire::Unwatched { unwatched: state.unwatch(&p.session()) }))
             });
         r.method("watched")
             .access(device())
             .describe("the sessions watched, each with how many frames are kept and since when")
             .handler(|call: Call, _: Value| async move {
                 let state = call.state::<State>()?;
-                let rows: Vec<Value> = lock(&state.watched).iter().map(Watch::row).collect();
-                Ok(json!({"watched": rows, "max": WATCHED_MAX, "kept": FRAMES_KEPT}))
+                let watched = lock(&state.watched).iter().map(Watch::row).collect();
+                Ok(json!(wire::WatchedRead { watched, max: WATCHED_MAX, kept: FRAMES_KEPT }))
             });
         r.method("functions")
             .access(device())
@@ -540,12 +534,12 @@ impl Extension for Devtools {
                 let read = lock(&state.records).read(p.after, limit_of(p.limit), READ_BYTES, |entry| {
                     session.as_deref().is_none_or(|s| entry["record"].get("session_id").and_then(Value::as_str) == Some(s))
                 });
-                Ok(json!({
-                    "records": read.items,
-                    "next": read.next,
-                    "skipped": read.skipped,
-                    "more": read.more,
-                    "dropped": state.dropped.load(Ordering::Relaxed),
+                Ok(json!(wire::RecordsRead {
+                    records: read.items,
+                    next: read.next,
+                    skipped: read.skipped,
+                    more: read.more,
+                    dropped: state.dropped.load(Ordering::Relaxed),
                 }))
             });
     }
@@ -638,6 +632,52 @@ mod tests {
         let info = json!({"session_id": "S", "scripts": {"calls": 2}, "health": {"status": "ok"}, "usage": {"input_tokens": 3}, "context": {"tokens": 9}, "name": null});
         assert_eq!(session_parts(&info), json!({"scripts": {"calls": 2}, "health": {"status": "ok"}, "usage": {"input_tokens": 3}}));
         assert_eq!(session_parts(&json!({"scripts": null})), json!({}));
+    }
+
+    fn keys(v: &Value) -> Vec<String> {
+        let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        k.sort_unstable();
+        k
+    }
+
+    #[test]
+    fn the_answers_carry_exactly_the_fields_the_declared_types_do() {
+        // A frame with every optional field, as the ring numbers it.
+        let frame = json!({"method": "harnix.event", "params": {"seq": 7, "turn_id": "t1", "event": {"kind": "text_delta"}}});
+        let mut ring = Ring::new(4);
+        ring.push(frame_entry(frame, 5));
+        let read = ring.read(None, 10, READ_BYTES, |_| true);
+        let declared = wire::FrameEntry {
+            n: 1,
+            at_ms: 5,
+            method: "m".into(),
+            seq: Some(1),
+            turn_id: Some("t".into()),
+            kind: Some("k".into()),
+            last_seq: Some(1),
+            frame: Some(json!({})),
+        };
+        let mut built = keys(&read.items[0]);
+        let mut said = keys(&json!(declared));
+        // `last_seq` belongs to the lag marker alone.
+        said.retain(|k| k != "last_seq");
+        built.sort_unstable();
+        assert_eq!(built, said);
+        let lag = json!({"at_ms": 1, "method": "devtools.lagged", "last_seq": 3});
+        let mut ring = Ring::new(4);
+        ring.push(lag);
+        assert_eq!(keys(&ring.read(None, 10, READ_BYTES, |_| true).items[0]), ["at_ms", "last_seq", "method", "n"]);
+
+        let watch = wire::Watch { instance: "main".into(), session_id: "s".into(), since_ms: 1, frames: 2, last: 2, lagged: 0, ended: false };
+        assert_eq!(keys(&json!(watch)), ["ended", "frames", "instance", "lagged", "last", "session_id", "since_ms"]);
+        let read = wire::FramesRead { frames: vec![], next: 0, skipped: 0, more: false, turns: vec![], watch };
+        assert_eq!(keys(&json!(read)), ["frames", "more", "next", "skipped", "turns", "watch"]);
+
+        let state = State::new();
+        lock(&state.records).push(json!({"at_ms": 1, "record": {"record": "turn", "session_id": "a"}}));
+        let pushed = state.pushed();
+        assert_eq!(keys(&pushed), ["dropped", "next", "records"]);
+        assert_eq!(keys(&pushed["records"][0]), ["at_ms", "n", "record"]);
     }
 
     #[tokio::test]

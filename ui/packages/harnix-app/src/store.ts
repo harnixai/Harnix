@@ -14,6 +14,8 @@
 import { errorText, type SessionRow } from "@harnix/core";
 import { t, type HostApi } from "@harnix/react";
 
+import type { AppSearchHit, AppSearchResult, TrustItem, TrustStatus, Workspace as WireWorkspace, WorkspacesList } from "./generated/harnix-app.ts";
+
 /** The backend space the Harnix app declares: its sessions are the ones listed here. */
 export const SESSIONS = "sessions";
 
@@ -26,13 +28,8 @@ export function noteKey(instance: string, sessionId: string): string {
   return instance === "main" ? sessionId : `${instance}/${sessionId}`;
 }
 
-export interface Workspace {
-  id: string;
-  path: string;
-  title?: string | null;
-  collapsed?: boolean;
-  session_order?: string[];
-}
+/** A project the page lists: the no-project group the backend allows for has nothing to open, so it is left out at the read. */
+export type Workspace = WireWorkspace & { path: string };
 
 /** A row of `harnix.sessions.list`, with what this product notes about it. */
 export interface AppSession extends SessionRow {
@@ -41,37 +38,10 @@ export interface AppSession extends SessionRow {
   workspace_id?: string | null;
 }
 
-/** One key of a project's settings that waits on trust, as `harnix-app.projects.status` says it. */
-export interface TrustItem {
-  key: string;
-  /** hooks · mcp · permissions · sandbox · models · telemetry · plugins · agents · skills · other */
-  category: string;
-  /** The one thing the key names (an MCP server, an agent type, a rule), when it names one. */
-  name?: string | null;
-}
+export type { TrustItem, TrustStatus };
 
-/** A project's trust (`harnix-app.projects.status` / `.trust`, the `harnix-app.trust` topic). */
-export interface TrustStatus {
-  project_root: string | null;
-  /** `none`: the directory has no project settings of its own. */
-  trust: "trusted" | "untrusted" | "none";
-  /** Who decided: `host` (trusted from here), `user` (an entry in the global settings), `default`. */
-  trust_source?: string | null;
-  /** The global settings' entry that trusts it, when one does. */
-  matched?: string | null;
-  /** Every key that waits on trust, whether or not it is withheld now. */
-  items: TrustItem[];
-  /** The kinds among `items`, in the order a page lists them. */
-  categories: string[];
-  /** What is not in force now: `items` while untrusted, nothing otherwise. */
-  withheld: TrustItem[];
-}
-
-export interface SearchHit {
-  session_id: string;
-  name?: string | null;
-  snippet?: string;
-}
+/** One hit of the transcript search, with the title the engine gives the session. */
+export type SearchHit = AppSearchHit;
 
 export interface AppState {
   sessions: AppSession[];
@@ -256,11 +226,11 @@ export class AppStore {
       const [listed, spaces] = await Promise.all([
         this.host.call<{ sessions: SessionRow[] }>("harnix.sessions.list", { space: SESSIONS }),
         this.host
-          .call<{ workspaces: Workspace[]; prefs?: Record<string, unknown>; sessions?: Record<string, { archived?: boolean }> }>("harnix-app.workspaces.list", {})
-          .catch(() => ({ workspaces: [], prefs: {}, sessions: {} }) as { workspaces: Workspace[]; prefs?: Record<string, unknown>; sessions?: Record<string, { archived?: boolean }> }),
+          .call<WorkspacesList>("harnix-app.workspaces.list", {})
+          .catch((): WorkspacesList => ({ workspaces: [], prefs: {}, sessions: {} })),
       ]);
       const notes = spaces.sessions ?? {};
-      const workspaces = spaces.workspaces ?? [];
+      const workspaces = spaces.workspaces.filter((w): w is Workspace => w.path !== null);
       // Which workspace a session belongs to is its project root matched against a workspace's
       // path: the backend knows the paths, the hub the roots, and the join is made here. A
       // session another extension exposed to this space (`exposed_from`: a task's main session)
@@ -301,9 +271,9 @@ export class AppStore {
   private async searchTranscripts(query: string): Promise<void> {
     this.set({ search: { query, hits: "pending", truncated: false } });
     try {
-      const result = await this.host.call<{ hits?: SearchHit[]; truncated?: boolean }>("harnix-app.search", { query: query.trim() });
+      const result = await this.host.call<AppSearchResult>("harnix-app.search", { query: query.trim() });
       if (this.state.search.query !== query) return;
-      this.set({ search: { query, hits: result.hits ?? [], truncated: Boolean(result.truncated) } });
+      this.set({ search: { query, hits: result.hits, truncated: result.truncated } });
     } catch (e) {
       this.set({ search: { ...this.state.search, hits: [] } });
       this.host.shell.notice(t("banner.searchFailed", { error: errorText(e) }), "error");

@@ -2111,6 +2111,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -2150,6 +2151,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "ts-rs",
  "uuid",
 ]
 
@@ -2176,6 +2178,7 @@ dependencies = [
  "harnix-ext",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

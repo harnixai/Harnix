@@ -56,9 +56,10 @@ testing = []
 axum = ["harnix-ext/axum", "dep:axum"]
 # `tests/ts_export.rs`: the interface's protocol declarations, generated from the Rust types that
 # serialize onto the wire — the kernel's (`harnix_contract::wire`), the readers', the packages', the
-# flows', the settings' MCP methods', the schedules'. It reaches every crate whose types are
+# flows', the settings' MCP methods', the schedules', the ledger's, observability's, devtools' and the
+# Harnix app's. It reaches every crate whose types are
 # declared there, so it is only ever a test's feature.
-ts = ["dep:ts-rs", "harnix-ext/ts", "harnix-ext-packages/ts", "dep:harnix-flow", "harnix-flow/ts", "harnix-ext-flow/ts", "harnix-ext-settings/ts", "harnix-ext-schedule/ts"]
+ts = ["dep:ts-rs", "harnix-ext/ts", "harnix-ext-packages/ts", "dep:harnix-flow", "harnix-flow/ts", "harnix-ext-flow/ts", "harnix-ext-settings/ts", "harnix-ext-schedule/ts", "harnix-ext-metrics/ts", "harnix-ext-observability/ts", "harnix-ext-devtools/ts", "harnix-ext-harnix-app/ts"]
 
 [dependencies]
 harnix-assembly       = { workspace = true }

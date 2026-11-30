@@ -13,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use harnix_ext::{codes, Call, RpcError, MAIN_INSTANCE};
 use serde_json::{json, Value};
 
+use crate::wire::{FileRead, TreeEntry, TreeListing};
 use crate::{require_session_id, require_str, App};
 
 /// Directories a listing leaves out unless asked for all: heavy, generated, or the VCS's own.
@@ -118,7 +119,7 @@ pub(crate) fn listing(root: &Path, dir: &Path, all: bool) -> Value {
             .map(|e| e.file_name().to_os_string())
             .collect()
     });
-    let mut entries: Vec<(bool, String, Value)> = Vec::new();
+    let mut entries: Vec<(bool, String, TreeEntry)> = Vec::new();
     let mut hidden = 0usize;
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
@@ -133,24 +134,19 @@ pub(crate) fn listing(root: &Path, dir: &Path, all: bool) -> Value {
         // Followed, so a link to a directory opens like one; where it leads is checked on opening.
         let meta = entry.path().metadata().ok();
         let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
-        let mut row = json!({"name": shown, "path": relative(root, &dir.join(&name)), "dir": is_dir});
-        if link {
-            row["link"] = json!(true);
-        }
-        if let Some(m) = meta.filter(|m| m.is_file()) {
-            row["size"] = json!(m.len());
-        }
+        let size = meta.filter(|m| m.is_file()).map(|m| m.len());
+        let row = TreeEntry { name: shown.clone(), path: relative(root, &dir.join(&name)), dir: is_dir, link: link.then_some(true), size };
         entries.push((!is_dir, shown.to_lowercase(), row));
     }
     entries.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     let truncated = entries.len() > MAX_ENTRIES;
     entries.truncate(MAX_ENTRIES);
-    json!({
-        "root": root.display().to_string(),
-        "path": relative(root, dir),
-        "entries": entries.into_iter().map(|(_, _, row)| row).collect::<Vec<_>>(),
-        "hidden": hidden,
-        "truncated": truncated,
+    json!(TreeListing {
+        root: root.display().to_string(),
+        path: relative(root, dir),
+        entries: entries.into_iter().map(|(_, _, row)| row).collect(),
+        hidden,
+        truncated,
     })
 }
 
@@ -175,33 +171,26 @@ fn image_type(path: &Path) -> Option<&'static str> {
 pub(crate) fn read(root: &Path, file: &Path) -> Result<Value, RpcError> {
     let unreadable = |e: std::io::Error| RpcError::new(codes::INTERNAL_ERROR, format!("unreadable: {e}"));
     let size = file.metadata().map_err(unreadable)?.len();
-    let mut answer = json!({"path": relative(root, file), "size": size});
-    if let Some(mime) = image_type(file) {
+    let path = relative(root, file);
+    let answer = if let Some(mime) = image_type(file) {
         if size > MAX_IMAGE_BYTES {
-            answer["kind"] = json!("too_large");
+            FileRead::TooLarge { path, size }
         } else {
             use base64::Engine as _;
             let bytes = std::fs::read(file).map_err(unreadable)?;
-            answer["kind"] = json!("image");
-            answer["mime"] = json!(mime);
-            answer["data"] = json!(base64::engine::general_purpose::STANDARD.encode(&bytes));
+            FileRead::Image { path, size, mime: mime.to_string(), data: base64::engine::general_purpose::STANDARD.encode(&bytes) }
         }
-        return Ok(answer);
-    }
-    if size > MAX_TEXT_BYTES {
-        answer["kind"] = json!("too_large");
-        return Ok(answer);
-    }
-    let bytes = std::fs::read(file).map_err(unreadable)?;
-    let looks_binary = bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0);
-    match String::from_utf8(bytes) {
-        Ok(text) if !looks_binary => {
-            answer["kind"] = json!("text");
-            answer["text"] = json!(text);
+    } else if size > MAX_TEXT_BYTES {
+        FileRead::TooLarge { path, size }
+    } else {
+        let bytes = std::fs::read(file).map_err(unreadable)?;
+        let looks_binary = bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0);
+        match String::from_utf8(bytes) {
+            Ok(text) if !looks_binary => FileRead::Text { path, size, text },
+            _ => FileRead::Binary { path, size },
         }
-        _ => answer["kind"] = json!("binary"),
-    }
-    Ok(answer)
+    };
+    Ok(json!(answer))
 }
 
 #[cfg(test)]

@@ -10,8 +10,14 @@ description  = "The Harnix app: the session space, workspaces, archive, export, 
 [lib]
 name = "harnix_ext_harnix_app"
 
+[features]
+# `crates/harnix/tests/ts_export.rs` declares the answers' types (`wire.rs`) for the interface. Off
+# in every build that ships.
+ts = ["dep:ts-rs", "harnix-ext/ts"]
+
 [dependencies]
 harnix-ext  = { workspace = true }
+ts-rs       = { workspace = true, optional = true }
 async-trait = { workspace = true }
 anyhow      = { workspace = true }
 serde       = { workspace = true }

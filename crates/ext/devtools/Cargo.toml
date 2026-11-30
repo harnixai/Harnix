@@ -13,8 +13,14 @@ name = "harnix_ext_devtools"
 # An extension like any other: it taps sessions, calls the engine and reads the hub's records
 # through its context, and names no other layer of Harnix. A product registers it only under a
 # profile that says `[dev] devtools = true` (`AppBuilder::devtools`).
+[features]
+# `crates/harnix/tests/ts_export.rs` declares the answers' types (`wire.rs`) for the interface. Off in
+# every build that ships.
+ts = ["dep:ts-rs", "harnix-ext/ts"]
+
 [dependencies]
 harnix-ext  = { workspace = true }
+ts-rs       = { workspace = true, optional = true }
 anyhow      = { workspace = true }
 async-trait = { workspace = true }
 serde       = { workspace = true }

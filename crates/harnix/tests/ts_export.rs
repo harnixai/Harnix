@@ -15,7 +15,7 @@
 //! mirror of them would be a third copy with no check behind it either.
 //!
 //! Where a file goes: a type several UI packages read, or the shell, is `@harnix/core`'s; one a
-//! single first-party package reads is generated into that package (flow's, schedule's): the
+//! single first-party package reads is generated into that package (flow's, schedule's, observability's, devtools', the Harnix app's): the
 //! first-party packages do not import each other, and `@harnix/core` holds no extension's own
 //! types (`tests/ui-layering.mjs`, U5).
 #![cfg(feature = "ts")]
@@ -276,10 +276,15 @@ fn settings(cfg: &Config) -> Generated {
         path: "core/src/protocol/generated/settings.ts",
         text: joined(
             header(""),
-            declarations![cfg;
+            std::iter::once(constant(
+                "The `vendor` values a provider may have: what the engine tells an endpoint apart by.",
+                "PROVIDER_VENDORS",
+                serde_json::to_string(PROVIDER_VENDORS).expect("a list of names"),
+            ))
+            .chain(declarations![cfg;
                 McpList, McpPaths, McpServer, McpValue, McpOAuth, McpStatus, McpAuthStatus, McpAuthStarted, McpAuthDone,
                 McpContext, McpContextServer, McpContextTool,
-            ],
+            ]),
         ),
     }
 }
@@ -303,6 +308,65 @@ fn schedule(cfg: &Config) -> Generated {
     }
 }
 
+/// `harnix-ext-metrics`: what the usage ledger answers. Only `@harnix/observability` reads them.
+fn ledger(cfg: &Config) -> Generated {
+    use harnix_ext_metrics::query::Dim;
+    use harnix_ext_metrics::wire::*;
+    Generated {
+        path: "observability/src/generated/ledger.ts",
+        text: joined(
+            header(""),
+            declarations![cfg;
+                harnix_contract::Tokens, Dim, UsageAnswer, GroupSet, Figures, Parts, Group, ToolsAnswer, Tool, Status, Choice, Defaults,
+            ],
+        ),
+    }
+}
+
+/// `harnix-ext-observability`: what the engine says of a session beside its context, and this
+/// process's figures. Only `@harnix/observability` reads them.
+fn observability(cfg: &Config) -> Generated {
+    use harnix_ext_observability::wire::*;
+    Generated {
+        path: "observability/src/generated/observability.ts",
+        text: joined(
+            header(""),
+            declarations![cfg;
+                EngineSession, ScriptsReport, ScriptRun, HealthReport, HealthCheck, SessionSpent, ProcessFigures, ProcessApp, Connection,
+            ],
+        ),
+    }
+}
+
+/// `harnix-ext-devtools`: the frames and records the developer tools read. Only `@harnix/devtools`
+/// reads them.
+fn devtools(cfg: &Config) -> Generated {
+    use harnix_ext_devtools::wire::*;
+    Generated {
+        path: "devtools/src/generated/devtools.ts",
+        text: joined(
+            header("import type { SessionRecord } from \"@harnix/core\";\n"),
+            declarations![cfg; FrameEntry, Watch, FramesRead, WatchedRead, Unwatched, RecordEntry, RecordsRead, RecordsPushed],
+        ),
+    }
+}
+
+/// `harnix-ext-harnix-app`: what the Harnix app answers. Only `@harnix/harnix-app` reads them.
+fn harnix_app(cfg: &Config) -> Generated {
+    use harnix_ext_harnix_app::wire::*;
+    Generated {
+        path: "harnix-app/src/generated/harnix-app.ts",
+        text: joined(
+            header(""),
+            declarations![cfg;
+                Workspace, SessionNote, WorkspacesList, TrustItem, TrustStatus, SearchHit, SearchResult,
+                MentionFile, MentionFiles, DirEntry, Breadcrumb, DirListing, RecentProject, RecentProjects, TreeEntry, TreeListing,
+                FileRead,
+            ],
+        ),
+    }
+}
+
 fn ui_packages() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/packages")
 }
@@ -310,7 +374,7 @@ fn ui_packages() -> PathBuf {
 #[test]
 fn export_the_protocol_types() {
     let cfg = Config::new().with_large_int("number");
-    let files = [contract(&cfg), readers(&cfg), packages(&cfg), flow(&cfg), settings(&cfg), schedule(&cfg)];
+    let files = [contract(&cfg), readers(&cfg), packages(&cfg), flow(&cfg), settings(&cfg), schedule(&cfg), ledger(&cfg), observability(&cfg), devtools(&cfg), harnix_app(&cfg)];
     let root = ui_packages();
     // `HARNIX_TS_CHECK`: compare instead of writing, and fail on a difference.
     let check = std::env::var_os("HARNIX_TS_CHECK").is_some_and(|v| !v.is_empty() && v != "0");

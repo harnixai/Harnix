@@ -17,7 +17,7 @@
  */
 
 import { useEffect, useState, type ReactNode } from "react";
-import { errorText, modelConfigured, type Hello } from "@harnix/core";
+import { PROVIDER_VENDORS, errorText, modelConfigured, type Hello } from "@harnix/core";
 import { FieldForm, Glyph, SettingsRow, SettingsSection, SettingsValue, SetupStep, onLocaleChoice, setupStepDismissed, t, useHello, useSetupStep, useSettingsReload, useT, type FieldDoc, type FieldStore, type HostApi, type Registry, type LocaleChoice, type SettingsNeed } from "@harnix/react";
 
 import { writeFailed } from "./errors.ts";
@@ -475,9 +475,8 @@ const API_TYPES = [
   { id: "openai_responses", label: "settings.apiTypeOpenaiResponses", url: "https://api.openai.com/v1", model: "gpt-4.1" },
 ];
 
-/** What the engine tells a provider's endpoint apart by: how thinking is switched, whether
- *  reasoning is sent back, how effort is written. */
-const VENDORS = ["anthropic", "openai", "deepseek", "qwen", "vllm", "sglang", "generic"];
+/** What the engine tells a provider's endpoint apart by (the backend's list, generated). */
+const VENDORS: readonly string[] = PROVIDER_VENDORS;
 
 /** The tiers of model a provider fills, `strong` first and the only one required. */
 const TIERS = ["strong", "balanced", "fast"] as const;

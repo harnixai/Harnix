@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use harnix_ext::{Call, RpcError};
 use serde_json::{json, Map, Value};
 
+use crate::wire::TrustItem;
 use crate::{require_session_id, require_str, App};
 
 /// The topic each project's last known status is published on: `harnix-app.trust`.
@@ -77,8 +78,8 @@ pub(crate) fn described(mut status: Value) -> Value {
         .and_then(Value::as_array)
         .map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
-    let items: Vec<Value> =
-        keys.iter().map(|key| json!({"key": key, "category": category(key), "name": named(key)})).collect();
+    let items: Vec<TrustItem> =
+        keys.iter().map(|key| TrustItem { key: key.clone(), category: category(key).to_string(), name: named(key) }).collect();
     let categories: Vec<&str> =
         CATEGORIES.iter().copied().filter(|c| keys.iter().any(|key| category(key) == *c)).collect();
     let untrusted = status.get("trust").and_then(Value::as_str) == Some("untrusted");
@@ -282,6 +283,23 @@ mod tests {
         // No project tier of its own: nothing to hold back.
         assert_eq!(described(json!({"trust": "none", "requires_trust": []}))["withheld"], json!([]));
         assert_eq!(no_project()["withheld"], json!([]));
+    }
+
+    #[test]
+    fn a_status_carries_the_fields_the_declared_type_does_and_the_engines_own() {
+        let engine = json!({"project_root": "/p", "trust": "untrusted", "trust_source": "default", "matched": "/p", "default": "untrusted", "requires_trust": ["hooks"]});
+        let said = described(engine);
+        let typed: crate::wire::TrustStatus = serde_json::from_value(said.clone()).unwrap();
+        let mut declared: Vec<String> = serde_json::to_value(&typed).unwrap().as_object().unwrap().keys().cloned().collect();
+        // What the engine adds and the page does not read.
+        declared.extend(["default".to_string(), "requires_trust".to_string()]);
+        declared.sort_unstable();
+        let mut got: Vec<String> = said.as_object().unwrap().keys().cloned().collect();
+        got.sort_unstable();
+        assert_eq!(got, declared);
+        // A session with no project answers the same shape, with its id once asked.
+        let typed: crate::wire::TrustStatus = serde_json::from_value(no_project()).unwrap();
+        assert_eq!((typed.trust.as_str(), typed.project_root), ("none", None));
     }
 
     #[test]

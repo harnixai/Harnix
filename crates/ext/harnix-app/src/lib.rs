@@ -24,6 +24,7 @@ mod project;
 mod store;
 mod trust;
 mod workspaces;
+pub mod wire;
 
 use std::collections::BTreeMap;
 use std::future::Future;

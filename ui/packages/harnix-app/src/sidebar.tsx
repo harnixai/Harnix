@@ -28,6 +28,7 @@ import {
   type HostSessionRef as SessionRef,
 } from "@harnix/react";
 
+import type { FileRead, TreeListing } from "./generated/harnix-app.ts";
 import type { AppStore } from "./store.ts";
 import "./sidebar.css";
 
@@ -41,20 +42,6 @@ export const FILE_PATTERN = "harnix-resource://file/**";
 const UNSUPPORTED = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "key", "pages", "numbers"]);
 /** The most lines a text preview draws: past it, it says so. */
 const MAX_LINES = 20_000;
-
-interface Listing {
-  root: string;
-  path: string;
-  entries: { name: string; path: string; dir: boolean; link?: boolean; size?: number }[];
-  hidden: number;
-  truncated: boolean;
-}
-
-type Read =
-  | { kind: "text"; path: string; size: number; text: string }
-  | { kind: "image"; path: string; size: number; mime: string; data: string }
-  | { kind: "binary"; path: string; size: number }
-  | { kind: "too_large"; path: string; size: number };
 
 /** Where a call about a session claims it is: the backend space the front space lists. */
 export function claimFor(r: Registry, host: HostApi): string {
@@ -189,13 +176,13 @@ function FilesTab({ r, host }: { r: Registry; host: HostApi }) {
   const session = tab.session;
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
-  const [dirs, setDirs] = useState<Map<string, Listing | { error: string }>>(() => new Map());
+  const [dirs, setDirs] = useState<Map<string, TreeListing | { error: string }>>(() => new Map());
   const [generation, setGeneration] = useState(0);
 
   const load = (path: string) => {
     if (!session) return;
     host
-      .call<Listing>("harnix-app.files.list", { ...sessionParams(r, host, session), path, all })
+      .call<TreeListing>("harnix-app.files.list", { ...sessionParams(r, host, session), path, all })
       .then((listing) => setDirs((m) => new Map(m).set(path, listing)))
       .catch((e: unknown) => setDirs((m) => new Map(m).set(path, { error: message(e) })));
   };
@@ -260,9 +247,9 @@ function Entries({
   toggle,
   onFile,
 }: {
-  listing: Listing | { error: string } | undefined;
+  listing: TreeListing | { error: string } | undefined;
   depth: number;
-  dirs: Map<string, Listing | { error: string }>;
+  dirs: Map<string, TreeListing | { error: string }>;
   open: Set<string>;
   toggle(path: string): void;
   onFile(path: string): void;
@@ -324,7 +311,7 @@ function PreviewTab({ r, host }: { r: Registry; host: HostApi }) {
   const path = parseResource(tab.address ?? "")?.path ?? "";
   const ext = /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
   const unsupported = UNSUPPORTED.has(ext);
-  const [read, setRead] = useState<Read | { error: string } | null>(null);
+  const [read, setRead] = useState<FileRead | { error: string } | null>(null);
   const [reload, setReload] = useState(0);
   const [source, setSource] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -334,7 +321,7 @@ function PreviewTab({ r, host }: { r: Registry; host: HostApi }) {
     let live = true;
     setRead(null);
     host
-      .call<Read>("harnix-app.files.read", { ...sessionParams(r, host, session), path })
+      .call<FileRead>("harnix-app.files.read", { ...sessionParams(r, host, session), path })
       .then((answer) => live && setRead(answer))
       .catch((e: unknown) => live && setRead({ error: message(e) }));
     return () => {

@@ -6,6 +6,7 @@ use harnix_ext::{codes, Call, RpcError};
 use serde_json::{json, Value};
 
 use crate::project::session_root;
+use crate::wire::{Breadcrumb, DirEntry, DirListing, MentionFile, MentionFiles, RecentProject, RecentProjects};
 use crate::store::{new_workspace_id, Workspace};
 use crate::{home_dir, require_str, App};
 
@@ -50,13 +51,8 @@ impl App {
             .await
             .map_err(|e| RpcError::new(codes::INTERNAL_ERROR, e.to_string()))?;
 
-        Ok(json!({
-            "project_root": root_display,
-            "files": files
-                .into_iter()
-                .map(|(path, size)| json!({"path": path, "size": size}))
-                .collect::<Vec<_>>(),
-        }))
+        let files = files.into_iter().map(|(path, size)| MentionFile { path, size }).collect();
+        Ok(json!(MentionFiles { project_root: root_display, files }))
     }
 
     /// One directory level, for the project picker.
@@ -84,7 +80,7 @@ impl App {
             .canonicalize()
             .unwrap_or_else(|_| self.projects_root.clone());
         let target = fenced(&target, &home, &projects)?;
-        let mut entries: Vec<Value> = Vec::new();
+        let mut entries: Vec<DirEntry> = Vec::new();
         let read = std::fs::read_dir(&target)
             .map_err(|e| RpcError::new(codes::INVALID_PARAMS, format!("unreadable: {e}")))?;
         for entry in read.flatten() {
@@ -93,27 +89,21 @@ impl App {
             if !is_dir {
                 continue; // a project root is a directory; files are noise here
             }
-            entries.push(json!({"name": name, "hidden": name.starts_with('.')}));
+            entries.push(DirEntry { hidden: name.starts_with('.'), name });
         }
-        entries.sort_by(|a, b| {
-            a["name"]
-                .as_str()
-                .unwrap_or("")
-                .cmp(b["name"].as_str().unwrap_or(""))
-        });
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
         let anchor = if target.starts_with(&projects) && !projects.starts_with(&home) {
             projects.as_path()
         } else {
             home.as_path()
         };
-        let mut breadcrumbs: Vec<Value> = Vec::new();
+        let mut breadcrumbs: Vec<Breadcrumb> = Vec::new();
         let mut walk = target.as_path();
         loop {
-            breadcrumbs.push(json!({
-                "name": walk.file_name().map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| walk.display().to_string()),
-                "path": walk.display().to_string(),
-            }));
+            breadcrumbs.push(Breadcrumb {
+                name: walk.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| walk.display().to_string()),
+                path: walk.display().to_string(),
+            });
             if walk == anchor {
                 break;
             }
@@ -123,12 +113,12 @@ impl App {
             }
         }
         breadcrumbs.reverse();
-        Ok(json!({
-            "path": target.display().to_string(),
-            "home": home.display().to_string(),
-            "projects_root": self.projects_root.display().to_string(),
-            "entries": entries,
-            "breadcrumbs": breadcrumbs,
+        Ok(json!(DirListing {
+            path: target.display().to_string(),
+            home: home.display().to_string(),
+            projects_root: self.projects_root.display().to_string(),
+            entries,
+            breadcrumbs,
         }))
     }
 
@@ -203,13 +193,8 @@ impl App {
         let cwd = std::env::current_dir()
             .ok()
             .map(|p| p.display().to_string());
-        Ok(json!({
-            "cwd": cwd,
-            "projects_root": self.projects_root.display().to_string(),
-            "projects": seen.into_iter()
-                .map(|(root, at)| json!({"project_root": root, "last_active": at}))
-                .collect::<Vec<_>>(),
-        }))
+        let projects = seen.into_iter().map(|(project_root, last_active)| RecentProject { project_root, last_active }).collect();
+        Ok(json!(RecentProjects { cwd, projects_root: self.projects_root.display().to_string(), projects }))
     }
 }
 

@@ -6,6 +6,7 @@ use harnix_ext::engine::readers::{ReadError, SearchLimits};
 use harnix_ext::{codes, Call, RpcError, MAIN_INSTANCE};
 use serde_json::{json, Value};
 
+use crate::wire::{SearchHit, SearchResult, SessionNote, WorkspacesList};
 use crate::store::{new_workspace_id, session_key, split_key, SessionMeta, Workspace};
 use crate::{default_title, require_session_id, require_str, App};
 
@@ -18,21 +19,8 @@ impl App {
         self.sweep_notes(call).await;
         let store = self.store.lock().await;
         let state = store.state();
-        let sessions: serde_json::Map<String, Value> = state
-            .sessions
-            .iter()
-            .map(|(id, meta)| {
-                (
-                    id.clone(),
-                    json!({"archived": meta.archived}),
-                )
-            })
-            .collect();
-        Ok(json!({
-            "workspaces": state.workspaces,
-            "prefs": state.prefs,
-            "sessions": sessions,
-        }))
+        let sessions = state.sessions.iter().map(|(id, meta)| (id.clone(), SessionNote { archived: meta.archived })).collect();
+        Ok(json!(WorkspacesList { workspaces: state.workspaces.clone(), prefs: state.prefs.clone(), sessions }))
     }
 
     pub(crate) async fn workspaces_create(&self, params: Value) -> Result<Value, RpcError> {
@@ -233,35 +221,29 @@ impl App {
         })?;
 
         // The session's title is the engine's name for it, in the list read above.
-        let titles: HashMap<String, Value> = listed
+        let titles: HashMap<String, String> = listed
             .get("sessions")
             .and_then(Value::as_array)
             .map(|rows| {
                 rows.iter()
-                    .filter_map(|row| Some((row.get("session_id")?.as_str()?.to_string(), row.get("name")?.clone())))
+                    .filter_map(|row| Some((row.get("session_id")?.as_str()?.to_string(), row.get("name")?.as_str()?.to_string())))
                     .collect()
             })
             .unwrap_or_default();
-        let hits: Vec<Value> = outcome
+        let hits = outcome
             .hits
             .iter()
-            .map(|hit| {
-                json!({
-                    "session_id": hit.session_id,
-                    "name": titles.get(&hit.session_id).cloned().unwrap_or(Value::Null),
-                    "role": hit.role,
-                    "snippet": hit.snippet,
-                    "ts": hit.ts,
-                    "seq": hit.seq,
-                })
+            .map(|hit| SearchHit {
+                session_id: hit.session_id.clone(),
+                name: titles.get(&hit.session_id).cloned(),
+                role: hit.role.clone(),
+                snippet: hit.snippet.clone(),
+                ts: hit.ts.clone(),
+                seq: hit.seq,
             })
             .collect();
 
-        Ok(json!({
-            "hits": hits,
-            "scanned": outcome.scanned,
-            "truncated": outcome.truncated,
-        }))
+        Ok(json!(SearchResult { hits, scanned: outcome.scanned, truncated: outcome.truncated }))
     }
 }
 

@@ -5,43 +5,12 @@
 
 import type { SessionRecord } from "@harnix/core";
 
-/** One frame as `devtools.frames` gives it. */
-export interface FrameEntry {
-  n: number;
-  at_ms: number;
-  method: string;
-  seq?: number;
-  turn_id?: string;
-  kind?: string;
-  last_seq?: number;
-  frame?: unknown;
-}
+import type { FrameEntry, FramesRead, RecordEntry, RecordsPushed, RecordsRead as DevtoolsRecordsRead } from "./generated/devtools.ts";
 
-/** `devtools.frames`' answer. */
-export interface FramesRead {
-  frames: FrameEntry[];
-  next: number;
-  skipped: number;
-  more: boolean;
-  turns: string[];
-  watch: { instance: string; session_id: string; since_ms: number; frames: number; last: number; lagged: number; ended: boolean };
-}
-
-/** One record as `devtools.turns` and its topic give it. */
-export interface RecordEntry {
-  n: number;
-  at_ms: number;
-  record: SessionRecord;
-}
+export type { FrameEntry, FramesRead, RecordEntry };
 
 /** `devtools.turns`' answer, and the topic's value (which has no `skipped` or `more`). */
-export interface RecordsRead {
-  records: RecordEntry[];
-  next: number;
-  dropped: number;
-  skipped?: number;
-  more?: boolean;
-}
+export type RecordsRead = RecordsPushed & Partial<Omit<DevtoolsRecordsRead, keyof RecordsPushed>>;
 
 /** One of the engine's plugin functions (`engine.plugin.functions`). */
 export interface PluginFunction {

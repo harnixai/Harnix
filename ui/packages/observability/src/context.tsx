@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { errorText, type McpContext, type SessionHooks, type SessionSkills } from "@harnix/core";
 import { ContextReport, Disclosure, useT, useTabInfo, type ContextReportData, type HostSessionRef as SessionKey } from "@harnix/react";
 
+import type { EngineSession } from "./generated/observability.ts";
 import { Failure, sessionParams, type Observed } from "./shared.tsx";
 
 /** `harnix-app.sessions.projectStatus`: the project's trust, and what it holds back (harnix-app.md §3.1). */
@@ -24,21 +25,6 @@ interface ProjectStatus {
   trust: "trusted" | "untrusted" | "none" | string;
   categories?: string[];
   withheld?: { key: string; category: string; name: string | null }[];
-}
-
-/** `observability.context`'s `engine_session`: `engine.session.get`'s keys, each only when the engine gave it. */
-interface EngineSession {
-  scripts?: {
-    calls: number;
-    applied: number;
-    no_change: number;
-    failed: number;
-    refused: number;
-    dropped?: number;
-    recent?: { point: string; script: string; entry?: string; turn?: number; outcome: string; detail?: string }[];
-  };
-  health?: { status?: string; checks?: { name: string; status?: string; summary?: string }[] };
-  usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
 }
 
 type ContextAnswer = ContextReportData & { engine_session?: EngineSession };

@@ -22,6 +22,7 @@
 import { t, type ActionTarget, type CommandCandidate, type Dispose, type HostApi, type Registry } from "@harnix/react";
 
 import { exportDialog } from "./dialogs.tsx";
+import type { MentionFiles } from "./generated/harnix-app.ts";
 import { HOME, HOME_PANELS, HomePage, registerHome } from "./home.tsx";
 import { INBOX, Inbox, InboxEntryButton, hubAsks } from "./inbox.tsx";
 import { PROJECT_ITEMS, PROJECT_PANELS, SESSION_BADGE } from "./items.ts";
@@ -204,14 +205,14 @@ export function register(r: Registry, host: HostApi): Dispose {
         const context = host.session.context()?.session?.project_root;
         // Known to have no project: nothing to ask for.
         if (!(listed ?? (typeof context === "string" ? context : null))) return [];
-        const { files } = await host.call<{ files: { path: string; size?: number }[] }>("harnix-app.files", {
+        const { files } = await host.call<MentionFiles>("harnix-app.files", {
           instance: session.instance,
           session_id: session.sessionId,
           space: claimFor(r, host),
           query,
         });
         // As the menu draws a candidate: the path, its size beside it, `@path ` inserted.
-        return files.map((f) => ({ label: f.path, description: f.size != null ? `${(f.size / 1024).toFixed(1)} KB` : undefined, replacement: `@${f.path} ` }));
+        return files.map((f) => ({ label: f.path, description: `${(f.size / 1024).toFixed(1)} KB`, replacement: `@${f.path} ` }));
       },
     },
     extension,

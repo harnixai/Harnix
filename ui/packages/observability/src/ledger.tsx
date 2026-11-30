@@ -9,7 +9,8 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { emptyTotals, errorText, type Usage, type UsageRow, type UsageTotals } from "@harnix/core";
+import { emptyTotals, errorText, type UsageRow, type UsageTotals } from "@harnix/core";
+import type { LedgerFigures, LedgerGroup, LedgerParts, LedgerStatus, LedgerTool, LedgerUsage } from "./generated/ledger.ts";
 import { FieldForm, SettingsRow, SettingsValue, fileSize, useT, type FieldDoc, type FieldStore, type HostApi } from "@harnix/react";
 
 /** The backend extension the ledger is. */
@@ -24,59 +25,7 @@ export function hasLedger(host: HostApi): boolean {
   }
 }
 
-/** One part of `usage_breakdown`, and the others the ledger adds. */
-export interface LedgerParts {
-  own: Usage;
-  side: Usage;
-  delegates: Usage;
-  /** Of turns the engine did not split. */
-  unsplit: Usage;
-  /** Of sub-agents no turn started (the host's own). */
-  tasks: Usage;
-}
-
-/** What a set of turns and tasks came to (`metrics.usage`'s totals and each group). */
-export interface LedgerFigures {
-  turns: number;
-  sessions: number;
-  tasks: number;
-  api_calls: number;
-  tool_calls: number;
-  errors: number;
-  partial: number;
-  usage: Usage;
-  total_tokens: number;
-  model_ms: number;
-  breakdown?: LedgerParts;
-}
-
-export interface LedgerGroup extends LedgerFigures {
-  key: Record<string, string | null>;
-}
-
-/** `metrics.usage`'s answer. */
-export interface LedgerUsage {
-  since_ms: number;
-  days: string[];
-  totals: LedgerFigures;
-  groups: LedgerGroup[];
-  dropped: number;
-  enabled?: boolean;
-  recorded_since_ms?: number | null;
-}
-
-/** One tool, as `metrics.tools` lists it. */
-export interface LedgerTool {
-  name: string;
-  calls: number;
-  errors: number;
-  unanswered: number;
-  error_rate: number;
-  p50_ms: number | null;
-  p95_ms: number | null;
-  max_ms: number | null;
-  total_ms: number;
-}
+export type { LedgerFigures, LedgerGroup, LedgerParts, LedgerStatus, LedgerTool, LedgerUsage };
 
 /** What the summary draws from the ledger past what it draws from the recordings. */
 export interface LedgerExtras {
@@ -93,11 +42,11 @@ export interface LedgerExtras {
 
 /** A ledger's figures as a row of the summary's tables. */
 export function figuresRow(key: string, f: LedgerFigures): UsageRow {
-  const u = f.usage ?? {};
-  const input = u.input_tokens ?? 0;
-  const output = u.output_tokens ?? 0;
-  const cacheRead = u.cache_read_input_tokens ?? 0;
-  const cacheWrite = u.cache_creation_input_tokens ?? 0;
+  const u = f.usage;
+  const input = u.input_tokens;
+  const output = u.output_tokens;
+  const cacheRead = u.cache_read_input_tokens;
+  const cacheWrite = u.cache_creation_input_tokens;
   return { key, sessions: f.sessions, calls: f.api_calls, auxiliary: 0, errors: f.errors, input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite, modelMs: f.model_ms };
 }
 
@@ -118,7 +67,7 @@ export function dayRows(answer: LedgerUsage, days: readonly string[]): UsageRow[
   return days.map((day) => by.get(day) ?? { key: day, ...emptyTotals() });
 }
 
-/** The dimensions the summary reads, one call each. */
+/** The dimensions the summary reads: one table each, from one `metrics.usage` call. */
 const DIMS = ["day", "project", "model", "provider", "scene"] as const;
 
 /** What the summary is made of, read from the ledger. */
@@ -132,33 +81,34 @@ export interface LedgerRead {
   extras: LedgerExtras;
 }
 
-/** The ledger's last `days` days at `offset`, by each of the summary's dimensions, and its tools. */
+/** The ledger's last `days` days at `offset`, by each of the summary's dimensions (one call), and its tools. */
 export async function readLedger(host: HostApi, days: number, offset: number): Promise<LedgerRead> {
-  const [answers, tools] = await Promise.all([
-    Promise.all(DIMS.map((dim) => host.call<LedgerUsage>("metrics.usage", { days, tz_offset_min: offset, by: [dim] }))),
+  const [answer, tools] = await Promise.all([
+    host.call<LedgerUsage>("metrics.usage", { days, tz_offset_min: offset, by_sets: DIMS.map((dim) => [dim]) }),
     host.call<{ tools?: LedgerTool[] }>("metrics.tools", { days, tz_offset_min: offset }),
   ]);
-  return fromLedger(answers, tools.tools ?? []);
+  return fromLedger(answer, tools.tools ?? []);
 }
 
-/** The summary from `metrics.usage`'s answers by day, project, model, provider and scene. */
-export function fromLedger(answers: readonly LedgerUsage[], tools: readonly LedgerTool[]): LedgerRead {
-  const [byDay, byProject, byModel, byProvider, byScene] = answers as [LedgerUsage, LedgerUsage, LedgerUsage, LedgerUsage, LedgerUsage];
+/** The summary from `metrics.usage`'s one answer, whose sets are by day, project, model, provider and scene. */
+export function fromLedger(answer: LedgerUsage, tools: readonly LedgerTool[]): LedgerRead {
+  const set = (dim: (typeof DIMS)[number]): LedgerUsage => ({ ...answer, groups: answer.sets.find((s) => s.by.length === 1 && s.by[0] === dim)?.groups ?? [] });
+  const byDay = set("day");
   return {
-    since: byDay.since_ms,
-    days: byDay.days,
-    totals: figuresTotals(byDay.totals),
-    byDay: dayRows(byDay, byDay.days),
-    byProject: groupRows(byProject, "project"),
-    byModel: groupRows(byModel, "model"),
+    since: answer.since_ms,
+    days: answer.days,
+    totals: figuresTotals(answer.totals),
+    byDay: dayRows(byDay, answer.days),
+    byProject: groupRows(set("project"), "project"),
+    byModel: groupRows(set("model"), "model"),
     extras: {
-      byProvider: groupRows(byProvider, "provider"),
-      byScene: groupRows(byScene, "scene"),
+      byProvider: groupRows(set("provider"), "provider"),
+      byScene: groupRows(set("scene"), "scene"),
       tools: [...tools],
-      parts: byDay.totals.breakdown,
-      recordedSince: byDay.recorded_since_ms ?? null,
-      dropped: byDay.dropped ?? 0,
-      enabled: byDay.enabled !== false,
+      parts: answer.totals.breakdown,
+      recordedSince: answer.recorded_since_ms,
+      dropped: answer.dropped,
+      enabled: answer.enabled,
     },
   };
 }
@@ -169,19 +119,6 @@ export function slowTools(tools: readonly LedgerTool[], n = 10): LedgerTool[] {
 }
 
 /* ── the settings section ───────────────────────────────────────────── */
-
-/** `metrics.status`. */
-export interface LedgerStatus {
-  enabled: boolean;
-  retention_days: number;
-  set: { enabled: boolean; retention_days: boolean };
-  defaults: { enabled: boolean; retention_days: number };
-  recorded_since_ms: number | null;
-  files: number;
-  bytes: number;
-  dir: string;
-  dropped: number;
-}
 
 /** The section's id among the settings'. */
 export const LEDGER_SECTION = "metrics";

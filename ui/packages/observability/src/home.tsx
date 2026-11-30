@@ -18,6 +18,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { InstanceRow, SessionRow } from "@harnix/core";
 import { clock, since, useT, type HostApi } from "@harnix/react";
 
+import type { ProcessFigures } from "./generated/observability.ts";
+
 /** The Harnix app's point for a block of the home page. */
 export const HOME_PANELS = "harnix-app.home.panels";
 
@@ -27,25 +29,7 @@ export interface HomeContext {
   openWaiting(): void;
 }
 
-/** Who is connected, as `observability.process` lists it. */
-interface Connection {
-  client: string;
-  device: string;
-  topology: string;
-  user_agent?: string;
-  since_ms?: number;
-}
-
-/** `observability.process`: this process's figures. */
-export interface ProcessFigures {
-  app?: { name: string; version: string };
-  harnix?: string;
-  agix?: string | null;
-  uptime_secs?: number;
-  peak_rss_bytes?: number | null;
-  threads?: number | null;
-  connections?: Connection[];
-}
+export type { ProcessFigures };
 
 /** A topic's last value, followed while the component is drawn; undefined until one comes. */
 function useTopicValue<T>(host: HostApi, topic: string, params: Record<string, unknown> = {}): T | undefined {

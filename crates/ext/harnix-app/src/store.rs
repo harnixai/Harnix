@@ -25,6 +25,7 @@ const STATE_VERSION: u32 = 1;
 /// the no-project group, which exists so no-project sessions can be ordered
 /// and collapsed like any other.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Workspace {
     pub id: String,
     pub path: Option<String>,

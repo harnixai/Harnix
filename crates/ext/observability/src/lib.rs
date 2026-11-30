@@ -26,6 +26,8 @@
 //! it — the home page's global statistics; and each extension's log (`extensions.log`), the kernel's
 //! `harnix.extensions.log` read with the same grant — the settings' diagnostics.
 
+pub mod wire;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -579,6 +581,20 @@ mod tests {
 
     /// The blocks the hub sent say who gave them, the engine's own counts kept; the engine's
     /// other blocks stay as they were.
+    #[test]
+    fn an_engine_session_is_what_the_declared_type_says() {
+        let info = json!({
+            "session_id": "S",
+            "scripts": {"calls": 2, "applied": 1, "no_change": 0, "failed": 1, "refused": 0, "dropped": 0,
+                "recent": [{"point": "p", "script": "s", "entry": "e", "turn": 1, "outcome": "failed", "detail": "d"}]},
+            "health": {"status": "ok", "checks": [{"name": "db", "status": "ok", "summary": "up"}]},
+            "usage": {"input_tokens": 1, "output_tokens": 2, "cache_creation_input_tokens": 3, "cache_read_input_tokens": 4},
+        });
+        let parts = engine_session(&info).unwrap();
+        let typed: wire::EngineSession = serde_json::from_value(parts.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&typed).unwrap(), parts, "no field the declaration lacks, none it adds");
+    }
+
     #[test]
     fn the_hubs_blocks_say_who_gave_them() {
         let block = |name: &str, origin: Value, tokens: u64| json!({"name": name, "role": "system", "origin": origin, "tokens": tokens, "text": "t"});
