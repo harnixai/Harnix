@@ -320,7 +320,7 @@ Harnix 进程
 
 | 层级 | 包含 | 承诺 |
 |---|---|---|
-| **S1 扩展接口** | Rust：`harnix-ext`、`harnix-engine-api`、`harnix_contract::s1` 的全部公开项，以及 `harnix` 门面根部来自装配的项（`AppBuilder`、`ExtensionSlot`、`ExtensionStatus`、`MethodStatus`、`HARNIX_VERSION`、`SHUTDOWN_GRACE`）；都经 `harnix` 门面重导出（门面只依赖 assembly 与 `harnix-ext`，引擎词汇经 `harnix::engine`）；包：清单、WIT `harnix:ext@3`（现在 `3.1.0`）、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`；界面：`@harnix/react` 的公开导出 | 两次升号之间只做加法（Rust 的 `EXT_API_VERSION`、包的 `HARNIX_API`、界面的 `CONTRIB_API_VERSION`，各自什么时候升见 [原生扩展](harnix-ext.md) §16） |
+| **S1 扩展接口** | Rust：`harnix-ext`、`harnix-engine-api`、`harnix_contract::s1` 的全部公开项，以及 `harnix` 门面根部来自装配的项（`AppBuilder`、`ExtensionSlot`、`ExtensionStatus`、`MethodStatus`、`HARNIX_VERSION`、`SHUTDOWN_GRACE`）；都经 `harnix` 门面重导出（门面只依赖 assembly 与 `harnix-ext`，引擎词汇经 `harnix::engine`）；包：清单、WIT `harnix:ext@3`（现在 `3.2.0`）、桥、`@harnix/ext-sdk`、`@harnix/ext-kit`；界面：`@harnix/react` 的公开导出 | 两次升号之间只做加法（Rust 的 `EXT_API_VERSION`、包的 `HARNIX_API`、界面的 `CONTRIB_API_VERSION`，各自什么时候升见 [原生扩展](harnix-ext.md) §16） |
 | **S2 线上协议** | 方法、主题、通知、错误码、握手，**除了**随 Agix 变的两块（§9） | 只做加法；改形状升 `PROTOCOL_VERSION` |
 | **S3 内核内部接口** | `harnix-kernel`、`harnix-engine-link`（引擎链接、操作、事件）、`harnix-host-api`、端口与扩展线 | 骨架与宿主组件之间的契约；本仓库内可改；普通扩展不许依赖 |
 | **U 不稳定** | `harnix::testing`、`harnix_ext::http::axum`、事件负载与 `engine.*` 的答 | 不在任何承诺里，文档首句写明 |
