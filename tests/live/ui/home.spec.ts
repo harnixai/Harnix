@@ -2,9 +2,9 @@
  * The home page in the browser (harnix-app.md §10): a page opened afresh lands on it, first in the
  * left column; a reload stays where the tab was. It holds no conversation — no composer, no "new
  * session" — only the blocks of `harnix-app.home.panels`, by order, each its package's: the first
- * run while unfinished (`first-run.spec.ts`), the process at a glance (§10.1), what waits, the
- * recent sessions, the recent tasks, every schedule (§10.2, `schedule.spec.ts`), the usage of the
- * last 30 days (§10.3, `usage-summary.spec.ts`).
+ * run while unfinished (`first-run.spec.ts`), what waits, the recent sessions, the recent tasks,
+ * every schedule (§10.2, `schedule.spec.ts`), the usage of the last 30 days (§10.3,
+ * `usage-summary.spec.ts`), and last, folded, the process at a glance (§10.1).
  * That the backend refuses a session there is the API's (`no_sessions`).
  *
  * Replayed: `says-ready`, `runs-a-while` (a turn whose Bash call waits on its permission).
@@ -16,7 +16,8 @@ import { type Backend, expect, launchFor, startHarnix, test } from "@harnix/test
 import { connected, newSession, open, reply, say, sessionRow, spaceEntry, toSpace, watchConsole } from "./page";
 
 const TAGS = { tag: ["@feature:home", "@layer:ui"] };
-const BLOCKS = ["harnix-app.setup", "observability.stats", "harnix-app.inbox", "harnix-app.sessions", "flow.tasks", "schedule.all", "observability.summary"];
+// The operator's figures last: what a person came for first.
+const BLOCKS = ["harnix-app.setup", "harnix-app.inbox", "harnix-app.sessions", "flow.tasks", "schedule.all", "observability.summary", "observability.stats"];
 
 let backend: Backend;
 
@@ -68,17 +69,22 @@ test("a reload stays where the tab was; another tab lands on the home page again
   expect(errors).toEqual([]);
 });
 
-test("the statistics: the versions, the uptime counting on, memory and threads, the instances, and who is connected", TAGS, async ({ page, context }) => {
+test("the statistics, folded until opened: the versions, the uptime counting on, memory and threads, and who is connected", TAGS, async ({ page, context }) => {
   const errors = watchConsole(page);
   await open(page, backend.url);
   const other = await context.newPage();
   await open(other, backend.url);
-  const stats = block(page, "observability.stats").getByTestId("home-stats");
+  const system = block(page, "observability.stats").getByTestId("home-system");
+  await expect(system).not.toHaveAttribute("open");
+  await system.locator("summary").click();
+  const stats = system.getByTestId("home-stats");
+  await expect(stats).toBeVisible();
   await expect(stats.locator('[data-kpi="harnix"] .v')).toHaveText(/^\d+\.\d+\.\d+$/, { timeout: 15_000 });
   await expect(stats.locator('[data-kpi="agix"] .v')).toHaveText(/^\d+\.\d+\.\d+$/);
   await expect(stats.locator('[data-kpi="memory"] .v')).toHaveText(/MB$/);
   await expect(stats.locator('[data-kpi="threads"] .v')).toHaveText(/^\d+$/);
-  await expect(stats.locator('[data-kpi="instances"] .v')).toHaveText(/^[1-9]\d*$/);
+  // One instance: its count shows only where there is more than one.
+  await expect(stats.locator('[data-kpi="instances"]')).toHaveCount(0);
   // The uptime counts on by the second, between the pushes.
   const uptime = stats.locator('[data-kpi="uptime"] .v');
   const before = await uptime.textContent();
@@ -91,7 +97,7 @@ test("the statistics: the versions, the uptime counting on, memory and threads, 
   expect(errors).toEqual([]);
 });
 
-test("a turn waiting on its permission: the running sessions and what waits are counted, the count opens the list, a row the conversation", TAGS, async ({ page }) => {
+test("a turn waiting on its permission: the running sessions and what waits are counted, the left column's count opens the list, a row the conversation", TAGS, async ({ page }) => {
   const errors = watchConsole(page);
   await open(page, backend.url);
   const sid = await newSession(page, "runs-a-while");
@@ -101,8 +107,9 @@ test("a turn waiting on its permission: the running sessions and what waits are 
   await toSpace(page, "home");
   const stats = page.getByTestId("home-stats");
   await expect(stats.locator('[data-kpi="sessions"] .v')).toHaveText("1", { timeout: 15_000 });
-  const waiting = page.getByTestId("home-stats-waiting");
-  await expect(waiting.locator(".v")).toHaveText("1", { timeout: 15_000 });
+  // What waits is counted once, by the way to it under the space list (not among the figures).
+  const waiting = page.getByTestId("inbox-open");
+  await expect(waiting).toHaveAttribute("data-count", "1", { timeout: 15_000 });
   await expect(block(page, "harnix-app.inbox").locator('[data-testid="inbox-item"][data-kind="approval"]')).toBeVisible();
   // Its running row among the recent sessions.
   await expect(block(page, "harnix-app.sessions").locator(`[data-testid="home-session"][data-sid="${sid}"] .live`)).toBeVisible();
@@ -118,7 +125,7 @@ test("a turn waiting on its permission: the running sessions and what waits are 
 
   await toSpace(page, "home");
   await expect(stats.locator('[data-kpi="sessions"] .v')).toHaveText("0", { timeout: 15_000 });
-  await expect(waiting.locator(".v")).toHaveText("0");
+  await expect(waiting).toHaveCount(0);
   await expect(block(page, "harnix-app.inbox").getByTestId("inbox-empty")).toBeVisible();
   expect(errors).toEqual([]);
 });

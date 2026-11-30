@@ -111,13 +111,14 @@ test("a permission a turn waits on is in 待我处理 — the overview, the left
   await expect(item).toHaveAttribute("data-source", "harnix-app.asks");
   await expect(item).toContainText("Bash");
 
-  // The home page: its block lists it, and its count of what waits opens the same list.
+  // The home page: its block lists it, and the count under its space list (what waits is counted
+  // there, not among the figures) opens the same list.
   await spaceEntry(page, "home").click();
   await expect(page.locator("#main")).toHaveAttribute("data-space", "home");
   const block = page.locator('[data-testid="home-block"][data-block="harnix-app.inbox"]');
   await expect(block.locator('[data-testid="inbox-item"][data-kind="approval"]')).toContainText("Bash");
-  const waiting = page.getByTestId("home-stats-waiting");
-  await expect(waiting.locator(".v")).toHaveText("1", { timeout: 10_000 });
+  const waiting = page.getByTestId("inbox-open");
+  await expect(waiting).toHaveAttribute("data-count", "1", { timeout: 10_000 });
   await waiting.click();
   const listed = page.getByTestId("modal").locator('[data-testid="inbox-list"] [data-testid="inbox-item"]');
   await expect(listed).toHaveCount(1);
