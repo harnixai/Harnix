@@ -17,6 +17,8 @@ pub(crate) const METHODS: &[(&str, &str)] = &[
     ("disable", "stop a package and switch it off"),
     ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one, never a version the store has withdrawn; disclosed first and installed on consent to that digest; under dev `replace` puts it over the installed one of its id, unasked"),
     ("uninstall", "stop a package, take back what it put in place, delete its directory"),
+    ("trustedPublishers", "the publishers the person trusted from the installer (a store's tier, revocable), and the packages installed on that trust"),
+    ("untrustPublisher", "stop trusting a publisher the person trusted from the installer: its packages installed on that trust are switched off"),
     ("catalog", "what the store offers this Harnix, and what of it is installed"),
     ("install", "install from the store: disclosed first, installed on consent to that digest"),
     ("update", "move a package to another of the store's versions, keeping its data"),
@@ -37,6 +39,8 @@ pub(crate) async fn answer(name: &'static str, call: Call, params: Value) -> Rpc
         "install" => from_store(&state, params, false).await,
         "update" => from_store(&state, params, true).await,
         "clearData" => clear(&state, params).await,
+        "trustedPublishers" => return Ok(trusted_publishers(&state)),
+        "untrustPublisher" => untrust(&state, params).await,
         other => Err(RpcError::not_found(format!("`packages.{other}` is not a method"))),
     };
     changed(&state, id.as_deref()).await;
@@ -56,6 +60,7 @@ async fn install_file(state: &State, params: Value) -> Rpc<Value> {
         .ok_or_else(|| RpcError::invalid_params("missing path"))?;
     let replace = params.get("replace").and_then(Value::as_bool) == Some(true);
     let consent = params.get("consent").and_then(Value::as_str);
+    let trust_publisher = params.get("trust_publisher").and_then(Value::as_bool) == Some(true);
     // Asked unless it is the developer's reinstall: the server holds the consent, not the page.
     let ask = !replace;
     if replace && (consent.is_some() || params.get("ask").and_then(Value::as_bool) == Some(true)) {
@@ -72,7 +77,7 @@ async fn install_file(state: &State, params: Value) -> Rpc<Value> {
     // Read once: verifying, digesting and unpacking all work on this copy, not on a path that
     // someone else can swap in between.
     let (staging, path) = stage_file(&state.dir, &path)?;
-    let outcome = install_staged(state, path, replace, ask, consent).await;
+    let outcome = install_staged(state, path, replace, ask, consent, trust_publisher).await;
     let _ = std::fs::remove_dir_all(&staging);
     outcome
 }
@@ -102,9 +107,10 @@ async fn install_staged(
     replace: bool,
     ask: bool,
     consent: Option<&str>,
+    trust_publisher: bool,
 ) -> Rpc<Value> {
     let fingerprint = state.carrier.fingerprint();
-    let disclosed = state.admission.disclose(&path, None, &fingerprint)?;
+    let disclosed = state.admission().disclose(&path, None, &fingerprint)?;
     if !disclosed.trust.signed() && !state.dev {
         return Err(RpcError::refused(
             "the package is unsigned, and installing an unsigned package from a file needs \
@@ -117,13 +123,44 @@ async fn install_staged(
             // The update's way: the data and the record's consent stay, the version is swapped.
             let package_dir = state.package_dir(&record.id);
             let disclosed = state
-                .admission
+                .admission()
                 .disclose(&path, Some((record.version.as_str(), package_dir.as_path())), &fingerprint)?;
             return starting::update(state, &record, &path, &disclosed, true).await;
         }
     }
     refuse_installed(&state.dir, &disclosed.id)?;
-    if ask && disclosed.needs_consent && consent != Some(disclosed.digest.as_str()) {
+    // A publisher nobody else vouches for: the person may trust it, here, with the consent to the
+    // disclosure — the disclosure is of the package as it would be then (a store's tier). Nothing
+    // is installed, and nothing is trusted, without both.
+    if let Some(offer) = &disclosed.offer {
+        if !ask {
+            return Err(RpcError::refused(format!(
+                "the publisher `{}` is not trusted here, and `replace` is not asked: trust it by installing the file",
+                offer.publisher
+            )));
+        }
+        if consent == Some(disclosed.digest.as_str()) {
+            if !trust_publisher {
+                return Err(RpcError::refused(format!(
+                    "`{}` is signed by the publisher `{}` (key {}), whom nobody here trusts: it is installed only if you trust \
+                     that publisher (`trust_publisher`)",
+                    disclosed.id,
+                    offer.publisher,
+                    offer.key.hex()
+                )));
+            }
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let added = state.user_trust.add(&offer.publisher, &offer.key, now).map_err(internal)?;
+            let installed = starting::install(state, &path, &disclosed, "file").await;
+            if installed.is_err() && added {
+                // The trust was for this package: one that did not install leaves none behind.
+                let _ = state.user_trust.remove(&offer.publisher, &offer.key.hex());
+            }
+            return installed;
+        }
+    }
+    let needs_consent = disclosed.needs_consent || disclosed.offer.is_some();
+    if ask && needs_consent && consent != Some(disclosed.digest.as_str()) {
         // Disclosed, and nothing done: the same call with the digest goes ahead.
         return Ok(json!({
             "id": disclosed.id,
@@ -136,6 +173,63 @@ async fn install_staged(
         }));
     }
     starting::install(state, &path, &disclosed, "file").await
+}
+
+/// `packages.trustedPublishers`: `{publishers: [{publisher, key, at_ms, packages: [id…]}]}` — the
+/// packages are those installed on that trust.
+fn trusted_publishers(state: &State) -> Value {
+    let (records, _) = records::read_all(&state.dir);
+    let publishers: Vec<Value> = state
+        .user_trust
+        .list()
+        .into_iter()
+        .map(|e| {
+            let packages: Vec<&str> = records
+                .iter()
+                .filter(|r| r.via_user() && r.id.split('.').next() == Some(e.publisher.as_str()))
+                .map(|r| r.id.as_str())
+                .collect();
+            json!({"publisher": e.publisher, "key": e.key, "at_ms": e.at_ms, "packages": packages})
+        })
+        .collect();
+    json!({"publishers": publishers})
+}
+
+/// `packages.untrustPublisher {publisher, key}`: the person's trust revoked, and every package
+/// installed on it switched off (and stopped) — they would not start again anyway.
+async fn untrust(state: &State, params: Value) -> Rpc<Value> {
+    let field = |name: &str| {
+        params
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| RpcError::invalid_params(format!("missing {name}")))
+    };
+    let (publisher, key) = (field("publisher")?, field("key")?);
+    let _serial = state.serial.lock().await;
+    if !state.user_trust.remove(&publisher, &key).map_err(internal)? {
+        return Err(RpcError::invalid_params(format!("the publisher `{publisher}` with that key is not one you trusted")));
+    }
+    let (records, _) = records::read_all(&state.dir);
+    let mut switched_off = Vec::new();
+    for mut record in records {
+        if !record.via_user() || record.id.split('.').next() != Some(publisher.as_str()) {
+            continue;
+        }
+        // Still trusted another way (the same publisher's other key, the profile's): it stays.
+        if state.admission().admit_root(&state.package_dir(&record.id).join(&record.version), &harnix_pkg::acquire::manifest_in(&state.package_dir(&record.id).join(&record.version))?).is_ok() {
+            continue;
+        }
+        if let Ok(ext) = harnix_ext::ExtId::package(&record.id) {
+            state.carrier.stop(&ext, StopReason::Disabled).await;
+        }
+        record.enabled = false;
+        record.reason = Some(format!("its publisher `{publisher}` is no longer trusted"));
+        write_one(&state.dir, &record)?;
+        lock(&state.failed).remove(&record.id);
+        switched_off.push(record.id);
+    }
+    Ok(json!({"publisher": publisher, "key": key, "switched_off": switched_off}))
 }
 
 /// Refuse a version the store has withdrawn (revoked, or older than its `min_version`), as far as
@@ -249,7 +343,7 @@ async fn from_store(state: &State, params: Value, updating: bool) -> Rpc<Value> 
         )
         .await?;
         let package_dir = state.package_dir(&id);
-        let disclosed = state.admission.disclose(
+        let disclosed = state.admission().disclose(
             &package,
             installed.as_ref().map(|r| (r.version.as_str(), package_dir.as_path())),
             &fingerprint,

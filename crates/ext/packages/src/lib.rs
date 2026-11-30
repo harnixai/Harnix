@@ -59,6 +59,7 @@ mod records;
 mod skills;
 mod snapshot;
 mod starting;
+mod trust;
 pub mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -198,7 +199,11 @@ pub(crate) struct State {
     dir: PathBuf,
     dev: bool,
     store: Option<String>,
+    /// What the profile trusts and the store countersigns; the person's own trust is added to it
+    /// at each use ([`State::admission`]).
     admission: Admission,
+    /// The publishers the person trusted from the installer.
+    user_trust: trust::UserTrust,
     carrier: Arc<dyn Carrier>,
     cx: ExtensionContext,
     host: Arc<dyn HostApi>,
@@ -222,6 +227,14 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// What a package is admitted by now: the profile's and the store's keys, and the publishers
+    /// the person trusted from the installer as they stand — a revoked one is not.
+    fn admission(&self) -> Admission {
+        let mut admission = self.admission.clone();
+        admission.keys.user = self.user_trust.keys();
+        admission
+    }
+
     fn package_dir(&self, id: &str) -> PathBuf {
         self.dir.join(id)
     }
@@ -293,6 +306,7 @@ impl Extension for Packages {
             dev: config.dev,
             store: config.store.clone(),
             admission: Admission { keys, dev: config.dev },
+            user_trust: trust::UserTrust::open(cx.data_dir()),
             carrier,
             cx: cx.clone(),
             host,

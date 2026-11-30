@@ -266,6 +266,7 @@ publisher = "acme"
             trust: crate::signature::Trust::Unsigned,
             publisher_key: None,
             files: Default::default(),
+            via_user: false,
         };
         let installed = at("1.10.0").manifest;
         let older = disclose(&at("1.9.0"), &verified, Some((&installed, None)));
@@ -413,7 +414,7 @@ publisher = "acme"
             agent: Some(agent.clone()),
             skills: Vec::new(),
         };
-        let verified = |trust| Verified { trust, publisher_key: None, files: Default::default() };
+        let verified = |trust| Verified { trust, publisher_key: None, files: Default::default(), via_user: false };
         let d = disclose(&inspected(&after), &verified(Trust::Store), Some((&installed, Some(&before))));
         assert_eq!(d["update"]["added"], json!([{"capability": "agent_command", "value": "go"}]));
         assert_eq!(d["update"]["needs_consent"], json!(true));

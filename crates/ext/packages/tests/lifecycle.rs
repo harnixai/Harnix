@@ -309,3 +309,82 @@ async fn a_file_the_store_has_withdrawn_is_not_installed() {
     assert!(!dir.path().join("state/ext/acme.board").exists());
     kernel.shutdown().await;
 }
+
+/// A publisher nobody trusts, whose signature is true: the installer offers to trust it, nothing is
+/// installed or trusted without the person's consent to that disclosure and the tick, what is
+/// installed is a store's tier, and revoking the trust switches it off.
+#[tokio::test]
+async fn a_stranger_whose_signature_is_true_is_installed_only_when_the_person_trusts_him() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    std::env::set_var("HARNIX_STATE_DIR", dir.path().join("state"));
+    let app = harnix::App::builder()
+        .extensions(harnix::first_party::standard_with(harnix::first_party::packages()));
+    // No `dev`: an unsigned package would be refused, and so is a signed one nobody trusts.
+    let kernel = harnix::testing::Kernel::start_with(app, dir.path(), None).await.expect("the process starts");
+    let device = Subject::device("d");
+    let call = |method: &'static str, params: Value| {
+        let kernel = &kernel;
+        let device = device.clone();
+        async move { kernel.call(device, method, params).await }
+    };
+
+    let plain = package(dir.path(), "acme.stranger", &[], "");
+    let (secret, _) = harnix_pkg::signature::SecretKey::generate().unwrap();
+    let signed = dir.path().join("acme.stranger.signed.hxext");
+    harnix_pkg::publish::sign(&plain, &secret, &signed).unwrap();
+    let key = secret.public().hex();
+    let record = dir.path().join("state/ext/acme.stranger/install.json");
+    let trust = |list: &Value| list["publishers"].as_array().unwrap().clone();
+
+    // Disclosed with the offer, as the package would be once trusted: a store's tier. Nothing is
+    // installed, nothing trusted.
+    let asked = call("packages.installFile", json!({"path": signed})).await.unwrap();
+    assert_eq!(asked["consent"], "required", "{asked}");
+    assert_eq!(asked["disclosure"]["trust"], "store");
+    assert_eq!(asked["disclosure"]["trust_offer"], json!({"publisher": "acme", "key": key}));
+    let digest = asked["digest"].as_str().unwrap().to_string();
+    assert!(!record.exists());
+    assert!(trust(&call("packages.trustedPublishers", json!({})).await.unwrap()).is_empty());
+
+    // Consent to the digest without the tick: refused, and nothing trusted.
+    let e = call("packages.installFile", json!({"path": signed, "consent": digest})).await.unwrap_err();
+    assert_eq!(e.code, codes::REFUSED);
+    assert!(e.message.contains("trust_publisher") && e.message.contains(&key), "{}", e.message);
+    assert!(!record.exists());
+    assert!(trust(&call("packages.trustedPublishers", json!({})).await.unwrap()).is_empty());
+    // The tick without consent to this digest is disclosed afresh, not installed.
+    let again = call("packages.installFile", json!({"path": signed, "consent": "not-this", "trust_publisher": true})).await.unwrap();
+    assert_eq!((again["consent"].as_str(), again["changed"].as_bool()), (Some("required"), Some(true)));
+    assert!(!record.exists());
+    assert!(trust(&call("packages.trustedPublishers", json!({})).await.unwrap()).is_empty());
+    // A stranger's file with nothing wrong with its signature but a changed file is not offered.
+    let unsigned = call("packages.installFile", json!({"path": plain})).await.unwrap_err();
+    assert_eq!(unsigned.code, codes::REFUSED, "an unsigned file needs dev");
+
+    // Both: installed at a store's tier, and trusted.
+    let installed = call("packages.installFile", json!({"path": signed, "consent": digest, "trust_publisher": true})).await.unwrap();
+    assert_eq!((installed["id"].as_str(), installed["trust"].as_str()), (Some("acme.stranger"), Some("store")), "{installed}");
+    let trusted = trust(&call("packages.trustedPublishers", json!({})).await.unwrap());
+    assert_eq!(trusted.len(), 1);
+    assert_eq!((trusted[0]["publisher"].as_str(), trusted[0]["key"].as_str()), (Some("acme"), Some(key.as_str())));
+    assert_eq!(trusted[0]["packages"], json!(["acme.stranger"]));
+    assert!(dir.path().join("state/ext/packages/data/user-trust.json").exists());
+    let list = call("packages.list", json!({})).await.unwrap();
+    assert_eq!(listed(&list, "acme.stranger").unwrap()["registered"], true);
+
+    // Revoked: the packages installed on that trust are switched off, with why.
+    let e = call("packages.untrustPublisher", json!({"publisher": "acme", "key": "00".repeat(32)})).await.unwrap_err();
+    assert_eq!(e.code, codes::INVALID_PARAMS, "a key the person never trusted");
+    let revoked = call("packages.untrustPublisher", json!({"publisher": "acme", "key": key})).await.unwrap();
+    assert_eq!(revoked["switched_off"], json!(["acme.stranger"]));
+    assert!(trust(&call("packages.trustedPublishers", json!({})).await.unwrap()).is_empty());
+    let list = call("packages.list", json!({})).await.unwrap();
+    let entry = listed(&list, "acme.stranger").unwrap();
+    assert_eq!((entry["enabled"].as_bool(), entry["registered"].as_bool()), (Some(false), Some(false)), "{entry}");
+    // It does not start again on the strength of what was revoked.
+    let e = call("packages.enable", json!({"id": "acme.stranger"})).await.unwrap_err();
+    assert!(e.message.contains("not one the profile trusts"), "{}", e.message);
+    kernel.shutdown().await;
+}

@@ -670,7 +670,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 
 | 等级 | 什么时候 | 界面 | 谁能装 |
 |---|---|---|---|
-| `store` | 商店的副署对这个 Harnix 带的商店公钥验得过 | iframe | 任何带 `packages` 的产品 |
+| `store` | 商店的副署对这个 Harnix 带的商店公钥验得过；**或**签名是真的、签全每个文件，而这位发布者是**用户自己**在安装框里勾「信任这个发布者」信的（用户信任表，下） | iframe | 任何带 `packages` 的产品 |
 | `trusted` | 它的公钥是 profile 的 `[ext.packages.trusted_publishers]` 为这个发布者写的，且它的签名覆盖每一个文件——经商店来的，覆盖商店加的编译产物以外的每一个文件（产物由商店副署） | 进页面（可选 iframe） | 配了这个发布者的产品 |
 | `unsigned` | 没有 `SIGNATURES` | iframe | 只有 `[ext.packages] dev = true` 的进程，只能从文件装 |
 
@@ -680,6 +680,13 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 - 发布者受信时，经不经商店都是 `trusted`：商店副署验得过、发布者也受信，取 `trusted`，不是 `store`。
 - 商店副署是未知的商店公钥、而发布者受信且签全时，也算 `trusted`。
 - 开发模式下，验不过的签名一律拒，不当作 `unsigned`。
+- **用户自己信的发布者**（商店过渡期，商店还没立起来时的第一条路）：从文件装一个签名是真的、签全了每个文件、只是发布者没人信的包，安装框照常披露，
+  并多一个选项「信任这个发布者」（披露里 `trust_offer: {publisher, key}`；披露的就是信了以后的样子，`trust` 是 `store`）。勾了再同意，才装、才信：
+  `packages.installFile {path, consent: <digest>, trust_publisher: true}`；只同意不勾，或勾了而同意的是别的 digest，都不装、不信。信任记在状态目录里
+  `ext/packages/data/user-trust.json`（0600，`{publisher, key, at_ms}`），**不是** profile 的 `[ext.packages.trusted_publishers]`，设置里可撤：
+  `packages.trustedPublishers` 列出（带靠它装上的包），`packages.untrustPublisher {publisher, key}` 撤，靠它装上的包随之停用并写明原因，之后也起不来（每次启动都按当下的表再验）。
+  它**只到 `store` 档，不是 `trusted`**：界面只在 iframe 里，agent 部分带 `[[x-harnix-ui]]`、`[[mcp]]`、改写工具的脚本钩子的拒（同 `store`），`[[ui]]` 模块不进页面。
+  记录里 `parts.via = "user"`。**要知道的一点**：这位发布者的 `.cwasm` 是他自己编的原生代码，产品里没有编译器，没法重编——所以信他，就是让他编的组件在这个进程里（模式 3 是在沙箱进程里）跑；安装框里这样写。
 
 ## 8. 签名
 
@@ -726,6 +733,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 - **界面**：设置 → 扩展（`@harnix/packages`：从商店或本机的 `.hxext` 文件装、升、卸、启停、同意、数据大小与清空；披露是一个模态框，两种装法同一个，[Harnix app](harnix-app.md) §7.6），设置 → 诊断里的「扩展包运行状况」（只看，[Harnix app](harnix-app.md) §12.1）。
   模式 3 的行带「无沙箱」标记（沙箱没套上时），`off` 与 `unavailable` 标红并带原因。
 - 产品可以换自己的商店（`[ext.packages] store`）与受信发布者，也可以不开商店，只用 `installFile` 装本地文件（签了名的照样验签，未签名的只在开发模式；设置 → 扩展的「安装…」就是它）。
+- 商店连不上时（没有立起来、域名不通、断网），设置里的「商店」页签写「商店即将上线」，并指向「从文件安装」，不把网络错误原样摆给人；其他的错（目录验签不过、被撤）照样显示。
 
 ## 10. `harnix-pack` 工具
 

@@ -90,7 +90,7 @@ pub(crate) fn installed(state: &State, record: &InstallRecord, verified: Option<
         Some(verified) => described(state, record, Some(verified)),
         None => {
             let manifest = harnix_pkg::acquire::manifest_in(&pkg_dir)?;
-            let on_disk = state.admission.admit_root(&pkg_dir, &manifest)?;
+            let on_disk = state.admission().admit_root(&pkg_dir, &manifest)?;
             described(state, record, Some(&on_disk))
         }
     }
@@ -151,10 +151,13 @@ fn described(state: &State, record: &InstallRecord, verified: Option<&Verified>)
 }
 
 /// What its record says from now on, from what its carrier placed and how it was trusted.
-fn parts(placed: Value, trust: &str, source: &str) -> Value {
+fn parts(placed: Value, trust: &str, source: &str, via_user: bool) -> Value {
     let mut parts = if placed.is_object() { placed } else { json!({}) };
     parts["trust"] = json!(trust);
     parts["source"] = json!(source);
+    if via_user {
+        parts["via"] = json!("user");
+    }
     parts
 }
 
@@ -175,7 +178,7 @@ pub(crate) async fn start(state: &State, record: &InstallRecord) -> Rpc<Value> {
     };
     let (placed, summary) = running.into_parts();
     let source = record.parts.get("source").and_then(Value::as_str).unwrap_or("file");
-    let next = InstallRecord { parts: parts(placed, record.trust(), source), reason: None, ..record.clone() };
+    let next = InstallRecord { parts: parts(placed, record.trust(), source, record.via_user()), reason: None, ..record.clone() };
     if next.parts != record.parts || record.reason.is_some() {
         write_one(&state.dir, &next)?;
     }
@@ -187,7 +190,7 @@ pub(crate) async fn install(state: &State, path: &Path, disclosed: &Disclosure, 
     let fingerprint = state.carrier.fingerprint();
     let inspected = package::inspect(path, &fingerprint).map_err(refused)?;
     // Before a byte of it is written.
-    let verified = state.admission.admit_zip(path, &inspected.manifest)?;
+    let verified = state.admission().admit_zip(path, &inspected.manifest)?;
     instances_named(state, &inspected.manifest)?;
     tools_named(state, &inspected.manifest)?;
     let package = &inspected.manifest.package;
@@ -198,13 +201,13 @@ pub(crate) async fn install(state: &State, path: &Path, disclosed: &Disclosure, 
         version: package.version.clone(),
         title: package.title.clone(),
         enabled: true,
-        parts: parts(Value::Null, verified.trust.as_str(), source),
+        parts: parts(Value::Null, verified.trust.as_str(), source, verified.via_user),
         ..InstallRecord::default()
     };
     let started = async {
         package::extract(path, &package_dir.join(&package.version)).map_err(refused)?;
         // What is on disk is what was signed, before anything of it runs.
-        state.admission.admit_root(&package_dir.join(&package.version), &inspected.manifest)?;
+        state.admission().admit_root(&package_dir.join(&package.version), &inspected.manifest)?;
         record.digest = Some(manifest_digest(&package_dir.join(&package.version))?);
         // Before its carrier starts it: a process of its own reads them from its sandbox.
         crate::skills::sync(&package_dir, &package_dir.join(&package.version))?;
@@ -219,7 +222,7 @@ pub(crate) async fn install(state: &State, path: &Path, disclosed: &Disclosure, 
             return Err(e);
         }
     };
-    record.parts = parts(placed, verified.trust.as_str(), source);
+    record.parts = parts(placed, verified.trust.as_str(), source, verified.via_user);
     if let Err(e) = write_one(&state.dir, &record) {
         // The record is what makes it installed; without it, take the rest back.
         let id = ext_id(&record.id)?;
@@ -260,7 +263,7 @@ pub(crate) async fn update(
     if inspected.manifest.package.id != record.id {
         return Err(refused(format!("the package is `{}`, not `{}`", inspected.manifest.package.id, record.id)));
     }
-    let verified = state.admission.admit_zip(path, &inspected.manifest)?;
+    let verified = state.admission().admit_zip(path, &inspected.manifest)?;
     // Before the installed version is taken down.
     instances_named(state, &inspected.manifest)?;
     tools_named(state, &inspected.manifest)?;
@@ -290,7 +293,7 @@ pub(crate) async fn update(
     let mut next = InstallRecord {
         version: version.clone(),
         title: inspected.manifest.package.title.clone(),
-        parts: parts(Value::Null, verified.trust.as_str(), source),
+        parts: parts(Value::Null, verified.trust.as_str(), source, verified.via_user),
         // Another version: what the store said of the last one is not said of this.
         revoked: None,
         reason: None,
@@ -313,7 +316,7 @@ pub(crate) async fn update(
             if let Err(e) = std::fs::remove_dir_all(if same { &aside } else { &old_root }) {
                 tracing::warn!(package = %record.id, error = %e, "the old version's files were not removed");
             }
-            let next = InstallRecord { parts: parts(placed, verified.trust.as_str(), source), ..next };
+            let next = InstallRecord { parts: parts(placed, verified.trust.as_str(), source, verified.via_user), ..next };
             write_one(&state.dir, &next)?;
             tracing::info!(package = %next.id, from = %record.version, to = %next.version, downgrade = disclosed.downgrade, "package updated");
             Ok(json!({
@@ -338,7 +341,7 @@ pub(crate) async fn update(
                 tracing::warn!(package = %record.id, error = %again.message, "the installed version's skills were not put back");
             }
             let kept = record.parts.get("source").and_then(Value::as_str).unwrap_or(source);
-            let back = InstallRecord { parts: parts(Value::Null, record.trust(), kept), ..record.clone() };
+            let back = InstallRecord { parts: parts(Value::Null, record.trust(), kept, record.via_user()), ..record.clone() };
             let restored = match installed(state, &back, None) {
                 Ok(old) => match state.carrier.start(&*state.host, &state.cx, old).await {
                     Ok(running) => {

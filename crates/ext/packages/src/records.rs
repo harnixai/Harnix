@@ -66,12 +66,19 @@ impl InstallRecord {
         self.parts.get("trust").and_then(Value::as_str).unwrap_or("unsigned")
     }
 
+    /// It was trusted (as a store's package is) because the person trusted its publisher from the
+    /// installer: revoking that trust switches it off.
+    pub fn via_user(&self) -> bool {
+        self.parts.get("via").and_then(Value::as_str) == Some("user")
+    }
+
     /// What its carrier put in place, with what this component wrote beside it left out.
     pub fn placed(&self) -> Value {
         let mut placed = self.parts.clone();
         if let Some(map) = placed.as_object_mut() {
             map.remove("trust");
             map.remove("source");
+            map.remove("via");
         }
         placed
     }

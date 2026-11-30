@@ -149,6 +149,12 @@ pub struct Keys {
     pub store: Vec<PublicKey>,
     /// `[ext.packages.trusted_publishers]`: a publisher's id, and the keys that sign as it.
     pub trusted: BTreeMap<String, Vec<PublicKey>>,
+    /// The publishers the person running this process trusted from the installer (the user's trust
+    /// table, kept in the state directory, revocable): as `trusted`, a publisher's id and the keys
+    /// that sign as it — but trusted as far as a store's package is (`Trust::Store`), never as far
+    /// as the profile's `trusted` publisher: its interface runs in frames, and what an agent package
+    /// may carry is what a store's may.
+    pub user: BTreeMap<String, Vec<PublicKey>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,6 +342,9 @@ pub struct Verified {
     /// The publisher's key, when it is signed.
     pub publisher_key: Option<PublicKey>,
     pub files: BTreeMap<String, String>,
+    /// It is trusted (as a store's package is) because the person trusted its publisher from the
+    /// installer, not because a store countersigned it or the profile names the publisher.
+    pub via_user: bool,
 }
 
 impl Verified {
@@ -370,6 +379,7 @@ pub fn verify(
             trust: Trust::Unsigned,
             publisher_key: None,
             files: present.clone(),
+            via_user: false,
         });
     };
     if let Some(path) = present.keys().find(|p| !s.files.contains_key(*p)) {
@@ -408,11 +418,16 @@ pub fn verify(
         trust,
         publisher_key: Some(publisher_key),
         files: s.files.clone(),
+        via_user: false,
     };
     let trusted_publisher = keys
         .trusted
         .get(publisher)
         .is_some_and(|ks| ks.contains(&publisher_key));
+    // The person's own trust: a store's tier, and only when the publisher signed every file.
+    let user_trusted = covers_all
+        && keys.user.get(publisher).is_some_and(|ks| ks.contains(&publisher_key));
+    let by_user = || Verified { via_user: true, ..verified(Trust::Store) };
     if let Some(store) = &s.store {
         check_added(s)?;
         let store_key =
@@ -445,6 +460,9 @@ pub fn verify(
         if trusted_publisher && covers_all {
             return Ok(verified(Trust::Trusted));
         }
+        if user_trusted {
+            return Ok(by_user());
+        }
         return Err(format!(
             "the package is countersigned by a store this Harnix does not trust (key {}), and its \
              publisher `{publisher}` is not one the profile trusts ([ext.packages.trusted_publishers])",
@@ -459,11 +477,36 @@ pub fn verify(
     if trusted_publisher {
         return Ok(verified(Trust::Trusted));
     }
+    if user_trusted {
+        return Ok(by_user());
+    }
     Err(format!(
         "the package is signed by the publisher `{publisher}` (key {}), which is not one the profile \
          trusts ([ext.packages.trusted_publishers]), and no store countersigned it",
         s.publisher.key
     ))
+}
+
+/// The publisher's key, when `signatures` is a package that is in every way what it says and would
+/// be trusted as a store's package if the person trusted that publisher: every file as signed, the
+/// publisher's signature true, and nothing but the trust missing. `None` for anything else — an
+/// unsigned package, a signature that does not hold, one a trusted store or the profile already
+/// vouches for. This is what the installer offers a person to trust.
+pub fn offer(
+    signatures: Option<&Signatures>,
+    present: &BTreeMap<String, String>,
+    package: (&str, &str),
+    publisher: &str,
+    keys: &Keys,
+) -> Option<PublicKey> {
+    let s = signatures?;
+    if verify(Some(s), present, package, publisher, keys).is_ok() {
+        return None;
+    }
+    let key = PublicKey::parse(&s.publisher.key).ok()?;
+    let mut with = keys.clone();
+    with.user.entry(publisher.to_string()).or_default().push(key);
+    verify(Some(s), present, package, publisher, &with).ok().filter(|v| v.via_user).map(|_| key)
 }
 
 /* ── the files of a package, as signed ─────────────────────────────────── */
@@ -668,6 +711,59 @@ mod tests {
         // A key of the publisher's name that is not its key.
         let impostor = keys(&[], &[("acme", &key(9))]);
         assert!(verify(Some(&signed), &files(true), PACKAGE, "acme", &impostor).is_err());
+    }
+
+    fn user(publisher: &str, k: &SecretKey) -> Keys {
+        let mut keys = Keys::default();
+        keys.user.entry(publisher.to_string()).or_default().push(k.public());
+        keys
+    }
+
+    /// A publisher the person trusted from the installer is trusted as far as a store's package is,
+    /// and not as far as the profile's trusted publisher: `Store`, never `Trusted`.
+    #[test]
+    fn a_publisher_the_person_trusted_is_a_stores_tier_and_never_trusted() {
+        let publisher = key(1);
+        let signed = Signatures::sign(PACKAGE, "acme", &publisher, files(true));
+        let verified = verify(Some(&signed), &files(true), PACKAGE, "acme", &user("acme", &publisher)).unwrap();
+        assert_eq!((verified.trust, verified.via_user), (Trust::Store, true));
+        // The same publisher in the profile is `Trusted`, and does not read as the person's.
+        let both = Keys { trusted: keys(&[], &[("acme", &publisher)]).trusted, ..user("acme", &publisher) };
+        let verified = verify(Some(&signed), &files(true), PACKAGE, "acme", &both).unwrap();
+        assert_eq!((verified.trust, verified.via_user), (Trust::Trusted, false));
+        // Another key of that name, or another name, or nothing: refused as before.
+        for keys in [user("acme", &key(9)), user("other", &publisher), Keys::default()] {
+            let err = verify(Some(&signed), &files(true), PACKAGE, "acme", &keys).unwrap_err();
+            assert!(err.contains("not one the profile trusts"), "{err}");
+        }
+        // The publisher must have signed every file: the person trusts what the publisher made.
+        let partial = Signatures::sign(PACKAGE, "acme", &publisher, files(false));
+        assert!(verify(Some(&partial), &files(true), PACKAGE, "acme", &user("acme", &publisher)).is_err());
+        // Unsigned is not helped by anyone's trust.
+        assert_eq!(verify(None, &files(true), PACKAGE, "acme", &user("acme", &publisher)).unwrap().trust, Trust::Unsigned);
+    }
+
+    #[test]
+    fn what_the_installer_offers_to_trust_is_a_valid_signature_whose_publisher_nobody_trusts() {
+        let publisher = key(1);
+        let signed = Signatures::sign(PACKAGE, "acme", &publisher, files(true));
+        let none = Keys::default();
+        assert_eq!(offer(Some(&signed), &files(true), PACKAGE, "acme", &none), Some(publisher.public()));
+        // Already trusted by the profile or by the person: nothing to offer.
+        assert!(offer(Some(&signed), &files(true), PACKAGE, "acme", &keys(&[], &[("acme", &publisher)])).is_none());
+        assert!(offer(Some(&signed), &files(true), PACKAGE, "acme", &user("acme", &publisher)).is_none());
+        // Unsigned, a signature that does not hold, a file changed, the publisher's name another's,
+        // a signature over some of the files: nothing to offer, since trust would not fix them.
+        assert!(offer(None, &files(true), PACKAGE, "acme", &none).is_none());
+        let mut changed = files(true);
+        changed.insert("ui/notes.js".into(), sha256(b"swapped"));
+        assert!(offer(Some(&signed), &changed, PACKAGE, "acme", &none).is_none());
+        assert!(offer(Some(&signed), &files(true), PACKAGE, "other", &none).is_none());
+        let partial = Signatures::sign(PACKAGE, "acme", &publisher, files(false));
+        assert!(offer(Some(&partial), &files(true), PACKAGE, "acme", &none).is_none());
+        let mut forged = signed.clone();
+        forged.publisher.signature = "00".repeat(64);
+        assert!(offer(Some(&forged), &files(true), PACKAGE, "acme", &none).is_none());
     }
 
     #[cfg(unix)]
