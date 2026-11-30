@@ -705,6 +705,9 @@ impl Inner {
 
     /// A trap's message, or the memory limit when that is what caused it.
     fn describe(&self, e: &wasmtime::Error, refused: bool) -> String {
+        // The full backtrace stays in the log; what goes on (to the model) has no offsets.
+        tracing::debug!(package = %self.shared.package, error = %format!("{e:#}"), "component error");
+        let e = &anyhow!("{}", normalize_wasm_error(&format!("{e:#}")));
         if refused {
             format!(
                 "memory limit of {} MiB reached ({e:#})",
@@ -844,5 +847,74 @@ impl Shared {
             tracing::error!(package = %self.package, %reason, "application disabled");
             *state = VmState::Disabled { reason };
         }
+    }
+}
+
+/// A trap's text without what changes at every recompile: the code offsets and function
+/// numbers of its wasm backtrace. The error and the function names stay.
+pub(crate) fn normalize_wasm_error(text: &str) -> String {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        out.push(normalize_line(line));
+    }
+    out.join("\n")
+}
+
+fn normalize_line(line: &str) -> String {
+    // `    3:   0x1f2c - module.wasm!name`: frame index, offset, then the name.
+    let trimmed = line.trim_start();
+    let frame = trimmed.split_once(':').and_then(|(n, rest)| {
+        let rest = rest.trim_start();
+        let (off, name) = rest.split_once(" - ")?;
+        (n.chars().all(|c| c.is_ascii_digit())
+            && off.starts_with("0x")
+            && off[2..].chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| format!("{}{n}: {}", &line[..line.len() - trimmed.len()], strip_numbers(name)))
+    });
+    frame.unwrap_or_else(|| strip_numbers(line))
+}
+
+/// `<wasm function 12>` -> `<wasm function>`, and a `[12]` after a name, which wasmtime writes
+/// for a function with no name.
+fn strip_numbers(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("<wasm function ") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + "<wasm function ".len()..];
+        match tail.find('>') {
+            Some(j) if tail[..j].chars().all(|c| c.is_ascii_digit()) => {
+                out.push_str("<wasm function>");
+                rest = &tail[j + 1..];
+            }
+            _ => {
+                out.push_str("<wasm function ");
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod normalize_tests {
+    use super::normalize_wasm_error;
+
+    #[test]
+    fn one_crash_with_two_recompiles_reads_the_same() {
+        let a = "error while executing at wasm backtrace:\n    0:  0x1f2c - app.wasm!core::panicking::panic\n    1:  0x2a10 - app.wasm!<wasm function 41>\n    2: 0x9 - app.wasm!handle: wasm trap: wasm `unreachable` instruction executed";
+        let b = "error while executing at wasm backtrace:\n    0:  0x2210 - app.wasm!core::panicking::panic\n    1:  0x31ff - app.wasm!<wasm function 57>\n    2: 0xabc - app.wasm!handle: wasm trap: wasm `unreachable` instruction executed";
+        let (na, nb) = (normalize_wasm_error(a), normalize_wasm_error(b));
+        assert_eq!(na, nb);
+        assert!(na.contains("core::panicking::panic"), "{na}");
+        assert!(na.contains("unreachable"), "{na}");
+        assert!(!na.contains("0x"), "{na}");
+    }
+
+    #[test]
+    fn text_without_a_backtrace_is_unchanged() {
+        let t = "memory limit of 64 MiB reached (out of memory)";
+        assert_eq!(normalize_wasm_error(t), t);
     }
 }
