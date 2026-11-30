@@ -17,6 +17,7 @@
 
 pub mod core;
 pub mod host;
+pub mod own;
 pub mod store;
 pub mod timing;
 pub mod wire;
@@ -31,6 +32,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 pub use crate::core::{Host, Scheduler};
+use crate::own::Own;
 use crate::wire::{CreateParams, HistoryParams, IdParams, ListParams, ModelDeleteParams, UpdateParams};
 
 /// The extension's id: its methods are `schedule.*`.
@@ -76,6 +78,24 @@ where
         });
 }
 
+/// `f` answered for the package that called, over its own schedules (`schedule.own.*`): open to
+/// extensions, the space it names narrowed to its own by the router, nothing held.
+fn own_method<C, P, R, F, Fut>(r: &mut Registrar<'_, C>, name: &str, describe: &str, f: F)
+where
+    P: DeserializeOwned + Send + 'static,
+    R: Serialize + Send + 'static,
+    F: Fn(Own, P) -> Fut + Send + Sync + Copy + 'static,
+    Fut: Future<Output = Rpc<R>> + Send + 'static,
+{
+    r.method(&format!("own.{name}"))
+        .access(Access::kernel().with_extensions().scoped(RowScope::Space))
+        .describe(describe)
+        .handler(move |call: Call, p: P| async move {
+            let by = own::subject_of(call.subject())?;
+            f(Own::new(call.state::<Scheduler>()?, &by), p).await
+        });
+}
+
 #[async_trait::async_trait]
 impl Extension for Schedules {
     type Config = ();
@@ -85,7 +105,7 @@ impl Extension for Schedules {
             .title("Schedules")
             .disclosure(
                 "定时：到点替定时的主人往会话里发一轮、在项目里新建会话、或起一个任务（flow.start）；\
-                 读、删模型在引擎里建的定时（engine.schedule.*）",
+                 读、删模型在引擎里建的定时（engine.schedule.*）；扩展包经 schedule.own.* 管自己建的定时",
             )
             .defines(CapabilitySpec::new("schedule.manage", "建、改、删、暂停、立即执行定时，读它们的投递记录"))
             // Without them the engines' own jobs are neither listed nor deleted.
@@ -129,6 +149,23 @@ impl Extension for Schedules {
             "delete a job a model made in the engine: {instance, id}",
             |s, _, p: ModelDeleteParams| async move { s.delete_model_job(&p).await },
         );
+        // What a package may do with its own: it lists these rows in its manifest's `calls`.
+        own_method(r, "list", "the schedules this package made: {space?, project?}", |o, p: ListParams| async move { Ok(o.list(p).await) });
+        own_method(r, "get", "one schedule of this package's: {id}", |o, p: IdParams| async move { o.get(&p) });
+        own_method(
+            r,
+            "create",
+            "a schedule of this package's, in one of its spaces: {space, title, timing, time_zone?, target (a turn in a session of the space, or a new session; never a task), missed?, concurrency?, enabled?}; at most 20",
+            |o, p: CreateParams| async move { o.create(p).await },
+        );
+        own_method(r, "update", "change one of this package's schedules: {id, revision, space, ...}", |o, p: UpdateParams| async move { o.update(p).await });
+        own_method(r, "delete", "delete one of this package's schedules: {id, space}", |o, p: IdParams| async move { o.delete(&p).await });
+        own_method(r, "enable", "switch one of this package's schedules on", |o, p: IdParams| async move { o.set_enabled(&p, true).await });
+        own_method(r, "disable", "switch one of this package's schedules off", |o, p: IdParams| async move { o.set_enabled(&p, false).await });
+        own_method(r, "runNow", "deliver one of this package's schedules now", |o, p: IdParams| async move { o.run_now(&p).await });
+        own_method(r, "history", "one of this package's schedules' receipts, newest first: {id, limit?}", |o, p: HistoryParams| async move {
+            o.history(&p)
+        });
         r.topic(TOPIC).access(Access::device_or_capability(MANAGE));
     }
 

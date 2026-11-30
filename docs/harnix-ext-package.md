@@ -216,6 +216,12 @@ calls = ["harnix.session.create", "harnix.session.send", "topic:harnix.sessions.
 fs = ["${data}", "${project}"]   # ${data}：自己的数据目录 /data，读写；${project}：发起工具调用的会话的项目 /project，只读，只在工具调用里（模式 3 没有）
 ```
 
+**`schedule.own.*`**（`3.2.0` 起，写进 `calls`，每一行装的时候披露）：包可以建、改、停、删**自己建的**定时，到点往自己 space 的会话发一轮、或在这个 space 里新开一个会话发一轮；
+`schedule.own.list / get / create / update / delete / enable / disable / runNow / history`。它们是对扩展开放的行，不要求能力，所以和 `harnix.session.create` 一样只是 `calls` 里的名字。
+范围是收紧的：只看得到、动得到 `created_by` 为 `ext:<自己的 id>` 的定时（别人的与人建的一律「找不到」，不告诉有没有）；每条定时落在包自己的 space（调用必须写 `space`，路由器核对它是包自己的）；
+目标只能是自己 space 里一个会话的一轮或这个 space 里的新会话，**不能是任务**（在项目里跑 flow 不是包的 space 该有的权力）；`origin` 不收（带 `origin` 的建立会找回已有的那条，等于能读别人的）；同时至多 20 条；`list` 不含引擎里模型建的定时。
+定时由 `schedule` 扩展以自己的名义送到点，Harnix 没在跑时不送，和别的定时一样（[Harnix app](harnix-app.md) §9）。后端另有 `set-timer`：非持久，进程重启即失，要跨重启的用这个。
+
 一律默认不给。能力只有这五样，写了别的按名字拒。`fs` 给了 `${data}` 而 `storage_mb = 0` 时拒（写进去的东西算存储，0 就什么都写不了）。
 每一项在宿主函数里逐次检查，拒绝时说是哪一项能力本可以放行它；`secret` 是例外：没列的名字、列了而 profile 没给的，读起来都和没设一样
 （日志里记一笔），因为一个秘密有没有，本身也是不该给的信息。

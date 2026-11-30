@@ -27,8 +27,8 @@
 /// - 3.2.0: the event `prompt.before` (`events.on-event`), and two things that are not
 ///   functions of this package but names carried by existing ones: the methods
 ///   `route:<name>` that `backend.handle` is called with for an inbound HTTP request the
-///   manifest declared (`[[route]]`), and the capability `schedule.own`, which lets `host.call`
-///   reach the schedule methods for the package's own schedules. No function and no type changed.
+///   manifest declared (`[[route]]`), and the methods `schedule.own.*`, which a package lists in
+///   `calls` to manage the schedules it made. No function and no type changed.
 /// - **An existing record's fields and an existing variant's cases are
 ///   frozen.** Unlike JSON, component-model types are checked structurally
 ///   when a component is linked: a field added to `tool-def` makes it a

@@ -780,3 +780,101 @@ async fn a_file_set_aside_at_start_is_told_in_the_list_and_never_overwrites_an_e
     let fresh = Rig::new();
     assert_eq!(fresh.s.list(ListParams::default()).await.set_aside, None);
 }
+
+fn own(r: &Rig, by: &str) -> harnix_ext_schedule::own::Own {
+    harnix_ext_schedule::own::Own::new(r.s.clone(), by)
+}
+
+fn in_space(mut p: CreateParams, space: &str) -> CreateParams {
+    p.space = Some(space.into());
+    p
+}
+
+#[tokio::test]
+async fn a_package_manages_the_schedules_it_made_and_nobody_elses() {
+    let r = Rig::new();
+    let (mine, theirs) = (own(&r, "ext:acme.notes"), own(&r, "ext:acme.other"));
+    let device = r.create(daily("08:00"), session("s1")).await;
+    let a = mine.create(in_space(params(daily("09:00"), session("s1")), "sessions")).await.unwrap();
+    assert_eq!(a.created_by, "ext:acme.notes");
+    // Only its own are listed, and none of the engines' jobs beside them.
+    let listed = mine.list(ListParams::default()).await;
+    assert_eq!(listed.schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [a.id.as_str()]);
+    assert!(listed.model.is_empty() && listed.unreachable.is_empty());
+    assert!(theirs.list(ListParams::default()).await.schedules.is_empty());
+    // Another package's, and a person's, are not found: not even known to be there.
+    for other in [&theirs] {
+        assert_eq!(other.get(&id(&a)).unwrap_err().code, codes::NOT_FOUND);
+        assert_eq!(other.delete(&id(&a)).await.unwrap_err().code, codes::NOT_FOUND);
+        assert_eq!(other.set_enabled(&id(&a), false).await.unwrap_err().code, codes::NOT_FOUND);
+        assert_eq!(other.run_now(&id(&a)).await.unwrap_err().code, codes::NOT_FOUND);
+        assert_eq!(other.history(&HistoryParams { id: a.id.clone(), space: None, limit: None }).unwrap_err().code, codes::NOT_FOUND);
+    }
+    assert_eq!(mine.get(&id(&device)).unwrap_err().code, codes::NOT_FOUND);
+    assert_eq!(mine.delete(&id(&device)).await.unwrap_err().code, codes::NOT_FOUND);
+    assert!(r.s.get(&id(&device)).is_ok(), "a person's schedule was touched");
+    // Its own, it may change, switch, run and delete.
+    let edit = UpdateParams {
+        id: a.id.clone(),
+        revision: a.revision,
+        space: None,
+        title: Some("Mine".into()),
+        timing: None,
+        time_zone: None,
+        target: None,
+        missed: None,
+        concurrency: None,
+    };
+    assert_eq!(mine.update(edit).await.unwrap().title, "Mine");
+    assert!(!mine.set_enabled(&id(&a), false).await.unwrap().enabled);
+    mine.run_now(&id(&a)).await.unwrap();
+    assert_eq!(mine.history(&HistoryParams { id: a.id.clone(), space: None, limit: None }).unwrap().total, 1);
+    assert!(mine.delete(&id(&a)).await.unwrap().deleted);
+}
+
+#[tokio::test]
+async fn a_package_cannot_start_a_task_claim_an_origin_or_make_more_than_its_share() {
+    let r = Rig::new();
+    let mine = own(&r, "ext:acme.notes");
+    // A task runs a flow in a project, which is not what a package's own space is for.
+    let refused = mine.create(in_space(params(daily("09:00"), task(&r.project)), "sessions")).await.unwrap_err();
+    assert_eq!(refused.code, codes::REFUSED, "{refused:?}");
+    let ok = mine.create(in_space(params(daily("09:00"), session("s1")), "sessions")).await.unwrap();
+    let mut edit = UpdateParams {
+        id: ok.id.clone(),
+        revision: ok.revision,
+        space: None,
+        title: None,
+        timing: None,
+        time_zone: None,
+        target: Some(task(&r.project)),
+        missed: None,
+        concurrency: None,
+    };
+    assert_eq!(mine.update(edit.clone()).await.unwrap_err().code, codes::REFUSED, "an edit may not turn it into a task");
+    edit.target = Some(session("s2"));
+    assert!(mine.update(edit).await.is_ok());
+    // An origin would find another's schedule instead of making one: it is not taken from a package.
+    let other = r.s.create("device:d1", {
+        let mut p = params(daily("07:00"), session("s1"));
+        p.origin = Some(Origin { bundle: "b".into(), job: "j".into() });
+        p
+    }).await.unwrap();
+    let mut claim = in_space(params(daily("10:00"), session("s1")), "sessions");
+    claim.origin = Some(Origin { bundle: "b".into(), job: "j".into() });
+    let made = mine.create(claim).await.unwrap();
+    assert_ne!(made.id, other.id, "a package was handed another's schedule");
+    assert!(made.origin.is_none());
+    // No space named: a package's schedule belongs to one of its own.
+    let nameless = mine.create(params(daily("09:00"), session("s1"))).await.unwrap_err();
+    assert_eq!(nameless.code, codes::INVALID_PARAMS);
+    // A share.
+    for n in 0..harnix_ext_schedule::own::MAX_PER_PACKAGE - 2 {
+        mine.create(in_space(params(daily("11:00"), session(&format!("s{n}"))), "sessions")).await.unwrap();
+    }
+    let over = mine.create(in_space(params(daily("12:00"), session("s1")), "sessions")).await.unwrap_err();
+    assert_eq!(over.code, codes::REFUSED);
+    assert!(over.message.contains("20"), "{}", over.message);
+    // Another package has a share of its own.
+    assert!(own(&r, "ext:acme.other").create(in_space(params(daily("12:00"), session("s1")), "sessions")).await.is_ok());
+}
