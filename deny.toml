@@ -1,0 +1,49 @@
+# Supply-chain policy for the Rust dependencies, checked by `cargo deny check` (CI: check.yml).
+#
+# The licenses are the ones the locked dependencies actually use (2026-11-30); a new one is a
+# decision, written here with the reason, not a line added to make a build pass. No copyleft goes
+# into the binary: LGPL appears only as one option of a dual license (`MIT OR ... OR LGPL-...`),
+# which `cargo deny` reads as satisfied by the permissive option. Two licenses bind the project
+# itself, not the dependencies: Apache-2.0 for Harnix's own crates (their `license` field).
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# An advisory we have looked at and accepted goes here as { id = "RUSTSEC-…", reason = "…" }.
+ignore = []
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Two majors of one crate cost binary size (the interface and the engine each pull their own
+# in places); listed, not failed, until the count is something to hold down.
+multiple-versions = "warn"
+# Path dependencies between Agix's and Harnix's own crates read as wildcards; they are not
+# registry requirements, so this does not fail on them.
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

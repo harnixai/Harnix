@@ -2,7 +2,7 @@
 # author packs a package with (so writing one needs nothing of this repository's source).
 #
 # Pushing a tag `Harnix-v<x.y.z>-<YYYYMMDD><NN>` builds both on each platform,
-# packages them as `harnix-<tag>-<target>.tar.gz` with a `.sha256` beside it, and creates a
+# packages them (with LICENSE, NOTICE and the generated THIRD_PARTY_NOTICES) as `harnix-<tag>-<target>.tar.gz` with a `.sha256` beside it, and creates a
 # GitHub Release for the tag whose body is the tag's message (its first line names the Agix
 # release). `workflow_dispatch` is a dry run: it builds and uploads the artifacts to the run
 # and creates no release.
@@ -71,13 +71,18 @@ jobs:
       - name: Build harnix-pack
         run: cargo build --release -p harnix-pkg --features dev --bin harnix-pack --target-dir target/pack
 
+      # The third-party license list for what this binary links and the interface bundles
+      # (scripts/third-party-notices.mjs); it goes in the archive beside LICENSE and NOTICE.
+      - name: Third-party notices
+        run: node scripts/third-party-notices.mjs THIRD_PARTY_NOTICES
+
       - name: Package
         shell: bash
         run: |
           set -euo pipefail
           base="harnix-${NAME}-${{ matrix.target }}"
           mkdir -p "dist/$base"
-          cp target/release/harnix target/pack/release/harnix-pack LICENSE NOTICE README.md "dist/$base/"
+          cp target/release/harnix target/pack/release/harnix-pack LICENSE NOTICE THIRD_PARTY_NOTICES README.md "dist/$base/"
           tar -C dist -czf "dist/$base.tar.gz" "$base"
           (cd dist && if command -v sha256sum >/dev/null; then sha256sum "$base.tar.gz"; else shasum -a 256 "$base.tar.gz"; fi > "$base.tar.gz.sha256")
           rm -rf "dist/$base"
