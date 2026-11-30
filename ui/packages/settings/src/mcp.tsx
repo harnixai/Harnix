@@ -19,7 +19,7 @@
 
 import { useState } from "react";
 import { errorText, type McpAuthDone, type McpAuthStarted, type McpList, type McpServer, type McpValue } from "@harnix/core";
-import { Glyph, SettingsSection, SettingsValue, useSettingsReload, useT, Button, Input, Select, Textarea, type HostApi } from "@harnix/react";
+import { Glyph, SettingsSection, SettingsValue, useSettingsReload, useT, Button, Input, Select, Textarea, SegmentedControl, type HostApi } from "@harnix/react";
 
 import { writeFailed } from "./errors.ts";
 
@@ -297,13 +297,12 @@ function McpForm({
       ) : null}
       <div className="field">
         <label>{t("settings.mcpTransport")}</label>
-        <div className="seg" role="radiogroup">
-          {TRANSPORTS.map((x) => (
-            <button type="button" role="radio" key={x} data-testid={`mcp-transport-${x}`} aria-checked={transport === x} className={transport === x ? "on" : ""} onClick={() => setTransport(x)}>
-              {x}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          label={t("settings.mcpTransport")}
+          value={transport}
+          onChange={setTransport}
+          options={TRANSPORTS.map((x) => ({ value: x, label: x, testId: `mcp-transport-${x}` }))}
+        />
       </div>
       {stdio ? (
         <>

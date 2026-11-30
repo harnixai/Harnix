@@ -5,7 +5,7 @@
 
 import type { KeyboardEvent, ReactNode } from "react";
 
-import { cx } from "./classes";
+import { cx, dataAttrs } from "./classes";
 import { moveAmong } from "./roving";
 
 export interface SegmentOption<V extends string = string> {
@@ -14,6 +14,8 @@ export interface SegmentOption<V extends string = string> {
   disabled?: boolean;
   title?: string;
   testId?: string;
+  /** Extra `data-*` attributes (the key without the prefix). */
+  data?: Record<string, string>;
 }
 
 export interface SegmentedControlProps<V extends string = string> {
@@ -49,6 +51,7 @@ export function SegmentedControl<V extends string>({ value, options, onChange, l
             tabIndex={on || (!anyChosen && i === 0) ? 0 : -1}
             className={cx("hx-segment", on && "on")}
             data-testid={option.testId}
+            {...dataAttrs(option.data)}
             onClick={() => onChange(option.value)}
           >
             {option.label}

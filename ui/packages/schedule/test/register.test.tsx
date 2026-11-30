@@ -185,7 +185,7 @@ describe("the registration", () => {
     fireEvent.click(page.getByTestId("schedule-new"));
     const editor = drawn(fake, fake.dialogs[0]!(() => undefined));
     await settle();
-    expect(editor.getByTestId("schedule-target-new_session").getAttribute("aria-pressed")).toBe("true");
+    expect(editor.getByTestId("schedule-target-new_session").getAttribute("aria-checked")).toBe("true");
     expect(editor.getByTestId("schedule-project-fixed").textContent).toBe(`${ROOT}/`);
   });
 

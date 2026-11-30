@@ -134,6 +134,7 @@ export function Details({ app, s, resizer }: { app: App; s: ShellState; resizer:
                     if (e.button === 1 && !pinned) close(tab);
                   }}
                 >
+                  {pinned ? <Glyph name="pin" className="tab-pin" /> : null}
                   {title}
                 </button>
                 {pinned ? null : (

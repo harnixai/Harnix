@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CONFLICT, type Scene } from "@harnix/core";
 import type { Schedule } from "./generated/schedule";
-import { DialogBody, DialogFoot, t, useHello, useT, Button, Input, Select, Textarea, type HostApi, type Registry } from "@harnix/react";
+import { DialogBody, DialogFoot, t, useHello, useT, Button, Input, Select, Textarea, SegmentedControl, type HostApi, type Registry } from "@harnix/react";
 
 import { baseName, errorCode, errorText, sessionName } from "./common";
 import { changedFields, changesAnything, createParams, draftProblems, initialDraft, rebase, seedInputs, updateParams, type Draft, type EditorContext, type TargetKind } from "./draft";
@@ -185,13 +185,12 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
           <div className="field">
             <label>{tt("schedule.editor.target")}</label>
             {kinds.length > 1 ? (
-              <div className="seg hx-sched-seg" role="group">
-                {kinds.map((k) => (
-                  <button type="button" key={k} className={draft.kind === k ? "on" : ""} aria-pressed={draft.kind === k} data-testid={`schedule-target-${k}`} onClick={() => set("kind", k)}>
-                    {tt(`schedule.editor.target.${k}`)}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                label={tt("schedule.editor.target")}
+                value={draft.kind}
+                onChange={(k) => set("kind", k)}
+                options={kinds.map((k) => ({ value: k, label: tt(`schedule.editor.target.${k}`), testId: `schedule-target-${k}` }))}
+              />
             ) : (
               <div className="hx-sched-faint" data-testid="schedule-target">
                 {tt(`schedule.editor.target.${draft.kind}`)}
@@ -240,13 +239,12 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
             <>
               <div className="field">
                 <label>{tt("schedule.editor.mode")}</label>
-                <div className="seg hx-sched-seg" role="group">
-                  {(["new_once_then_reuse", "new_each"] as const).map((m) => (
-                    <button type="button" key={m} className={draft.mode === m ? "on" : ""} aria-pressed={draft.mode === m} data-testid={`schedule-mode-${m}`} onClick={() => set("mode", m)}>
-                      {tt(`schedule.editor.mode.${m}`)}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl
+                  label={tt("schedule.editor.mode")}
+                  value={draft.mode}
+                  onChange={(m) => set("mode", m)}
+                  options={(["new_once_then_reuse", "new_each"] as const).map((m) => ({ value: m, label: tt(`schedule.editor.mode.${m}`), testId: `schedule-mode-${m}` }))}
+                />
               </div>
               <div className="field hx-sched-pair">
                 <label className="hx-sched-inline">
@@ -326,13 +324,12 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
               </div>
               <div className="field">
                 <label>{tt("schedule.editor.concurrency")}</label>
-                <div className="seg hx-sched-seg" role="group">
-                  {(["skip", "parallel"] as const).map((c) => (
-                    <button type="button" key={c} className={draft.concurrency === c ? "on" : ""} aria-pressed={draft.concurrency === c} data-testid={`schedule-concurrency-${c}`} onClick={() => set("concurrency", c)}>
-                      {tt(`schedule.editor.concurrency.${c}`)}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl
+                  label={tt("schedule.editor.concurrency")}
+                  value={draft.concurrency}
+                  onChange={(c) => set("concurrency", c)}
+                  options={(["skip", "parallel"] as const).map((c) => ({ value: c, label: tt(`schedule.editor.concurrency.${c}`), testId: `schedule-concurrency-${c}` }))}
+                />
                 {draft.concurrency === "parallel" ? <div className="hint">{tt("schedule.editor.parallelHint")}</div> : null}
               </div>
             </>
@@ -340,13 +337,12 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
 
           <div className="field" data-testid="schedule-frequency" data-freq={f.kind}>
             <label>{tt("schedule.editor.frequency")}</label>
-            <div className="seg hx-sched-seg" role="group">
-              {FREQUENCY_KINDS.map((k) => (
-                <button type="button" key={k} className={f.kind === k ? "on" : ""} aria-pressed={f.kind === k} data-testid={`schedule-freq-${k}`} onClick={() => setFreq({ kind: k })}>
-                  {tt(`schedule.editor.freq.${k}`)}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              label={tt("schedule.editor.frequency")}
+              value={f.kind}
+              onChange={(k) => setFreq({ kind: k })}
+              options={FREQUENCY_KINDS.map((k) => ({ value: k, label: tt(`schedule.editor.freq.${k}`), testId: `schedule-freq-${k}` }))}
+            />
             <div className="hx-sched-pair">
               {f.kind === "once" ? (
                 <>
@@ -444,13 +440,12 @@ export function ScheduleEditor({ host, ctx, close }: { host: HostApi; ctx: Edito
 
           <div className="field">
             <label>{tt("schedule.editor.missed")}</label>
-            <div className="seg hx-sched-seg" role="group">
-              {(["catch_up_latest", "skip"] as const).map((m) => (
-                <button type="button" key={m} className={draft.missed === m ? "on" : ""} aria-pressed={draft.missed === m} data-testid={`schedule-missed-${m}`} onClick={() => set("missed", m)}>
-                  {tt(`schedule.editor.missed.${m}`)}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              label={tt("schedule.editor.missed")}
+              value={draft.missed}
+              onChange={(m) => set("missed", m)}
+              options={(["catch_up_latest", "skip"] as const).map((m) => ({ value: m, label: tt(`schedule.editor.missed.${m}`), testId: `schedule-missed-${m}` }))}
+            />
             <div className="hint">{tt("schedule.notRunning")}</div>
           </div>
 

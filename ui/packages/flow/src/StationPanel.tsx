@@ -20,7 +20,7 @@
  */
 
 import { useEffect, useState, type ReactNode } from "react";
-import { useHost, useT, Button, Select, Textarea } from "@harnix/react";
+import { useHost, useT, Button, Select, Textarea, Tabs } from "@harnix/react";
 
 import { CheckList } from "./checks";
 import { errorText } from "./hooks";
@@ -97,14 +97,15 @@ export function StationPanel({ station, def, view, info, module = "flow", initia
           </span>
         ) : null}
       </div>
-      <div className="seg hx-flow-seg" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === "definition"} className={tab === "definition" ? "on" : ""} data-testid="flow-tab-definition" onClick={() => setTab("definition")}>
-          {t("flowui.panel.definition")}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === "run"} className={tab === "run" ? "on" : ""} data-testid="flow-tab-run" disabled={!view} onClick={() => setTab("run")}>
-          {t("flowui.panel.run")}
-        </button>
-      </div>
+      <Tabs
+        label={t("flowui.panel.definition")}
+        value={tab}
+        onChange={(id) => setTab(id as typeof tab)}
+        tabs={[
+          { id: "definition", label: t("flowui.panel.definition"), testId: "flow-tab-definition" },
+          { id: "run", label: t("flowui.panel.run"), testId: "flow-tab-run", disabled: !view },
+        ]}
+      />
       {tab === "run" && view ? <RunTab station={s} view={view} module={module} /> : <DefinitionTab station={s} def={def} info={info ?? null} view={view ?? null} />}
     </div>
   );

@@ -9,7 +9,7 @@ import { useId, type KeyboardEvent, type ReactNode } from "react";
 
 import { Glyph } from "../glyph";
 import { useT } from "../i18n/index";
-import { cx } from "./classes";
+import { cx, dataAttrs } from "./classes";
 import { moveAmong } from "./roving";
 
 export interface TabItem {
@@ -20,6 +20,8 @@ export interface TabItem {
   /** A small figure after the label (a count). */
   badge?: ReactNode;
   testId?: string;
+  /** Extra `data-*` attributes (the key without the prefix). */
+  data?: Record<string, string>;
 }
 
 export interface TabsProps {
@@ -67,6 +69,7 @@ export function Tabs({ tabs, value, onChange, label, panelId, idBase, className,
             className={cx("hx-tab", on && "on", tab.pinned && "pinned")}
             data-pinned={tab.pinned ? "true" : undefined}
             data-testid={tab.testId}
+            {...dataAttrs(tab.data)}
             onClick={() => onChange(tab.id)}
           >
             {tab.pinned ? (

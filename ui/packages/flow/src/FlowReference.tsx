@@ -6,7 +6,7 @@
  */
 
 import { useState } from "react";
-import { useT } from "@harnix/react";
+import { useT, SegmentedControl } from "@harnix/react";
 
 import { useMethod } from "./hooks";
 import { catalogEntries, PART_KINDS, schemaRows } from "./model";
@@ -84,13 +84,13 @@ export function FlowReference({ module = "flow" }: FlowReferenceProps) {
         <div className="hx-flow-section-head">
           <span>{t("flowui.ref.fields")}</span>
           <span className="hx-flow-grow" />
-          <div className="seg hx-flow-seg" role="tablist">
-            {(["definition", "run"] as const).map((x) => (
-              <button key={x} type="button" role="tab" aria-selected={of === x} className={of === x ? "on" : ""} data-testid={`flow-ref-${x}`} onClick={() => setOf(x)}>
-                {t("flowui.ref.of." + x)}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            label={t("flowui.ref.fields")}
+            size="sm"
+            value={of}
+            onChange={setOf}
+            options={(["definition", "run"] as const).map((x) => ({ value: x, label: t("flowui.ref.of." + x), testId: `flow-ref-${x}` }))}
+          />
         </div>
         {schema.error ? <div className="hx-flow-error">{schema.error}</div> : null}
         {!schema.value && !schema.error ? <p className="hx-flow-hint">{t("flowui.loading")}</p> : null}

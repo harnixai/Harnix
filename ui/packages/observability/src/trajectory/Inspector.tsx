@@ -1,7 +1,7 @@
 /** The inspector inside the trajectory: one call in full — what went in, what came out, what changed since the call before. */
 
 import { useEffect, useState } from "react";
-import { Disclosure, clip, useT, Glyph, Button, type HostSessionRef as SessionKey } from "@harnix/react";
+import { Disclosure, clip, useT, Glyph, Button, Tabs, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, locateInConversation, messageText, sessionParams, usageText, type Observed, type TraceCall } from "../shared.tsx";
 import { cacheBreak, failed } from "./model.ts";
@@ -120,13 +120,12 @@ export function CallDetail({
         {/* The engine leaves `message` empty when the provider said nothing more than the kind. */}
         {failed(call) ? <span data-testid="call-failure"> · {call.error?.message || call.error?.kind}</span> : null}
       </div>
-      <div className="stabs" role="tablist">
-        {(["input", "output"] as const).map((s) => (
-          <button type="button" role="tab" key={s} data-side={s} aria-selected={side === s} className={side === s ? "on" : ""} onClick={() => setSide(s)}>
-            {tr(`obs.side.${s}`)}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label={tr("obs.side.input")}
+        value={side}
+        onChange={(id) => setSide(id as typeof side)}
+        tabs={(["input", "output"] as const).map((s) => ({ id: s, label: tr(`obs.side.${s}`), data: { side: s } }))}
+      />
       {error ? <Failure error={error} /> : null}
       {data && compare && before ? <CallDiff before={before} after={data} /> : null}
       {data && side === "input" ? (

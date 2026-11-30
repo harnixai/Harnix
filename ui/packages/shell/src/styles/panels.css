@@ -888,21 +888,35 @@
 
 /* ── the session's tabs in the strip ─────────────────────────────────── */
 /* A session tab is a chip: the tab itself, and a close control that shows on hover and while it is
-   in front. The space's tabs beside it are plain buttons, as they were. */
+   in front. It is drawn like the space's tabs beside it — the page's `.chip` (a card) does not apply
+   here — and a standing tab (`pinned`) differs only by its pin icon. */
 #details .tabs .chip {
   position: relative;
   display: flex;
   align-items: stretch;
   flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
 }
 
-/* A standing tab (`pinned`) sits at the strip's end, after everything the person opened. */
-#details .tabs .chip.pinned {
-  margin-left: auto;
+#details .tabs .chip:hover {
+  background: none;
+  color: inherit;
 }
 
-#details .tabs .chip.pinned ~ .chip.pinned {
-  margin-left: 0;
+#details .tabs .chip .tab-pin {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  color: var(--label-tertiary);
+}
+
+#details .tabs .chip.on .tab-pin {
+  color: inherit;
 }
 
 #details .tabs .chip .tab-close {
