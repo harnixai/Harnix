@@ -38,7 +38,7 @@ const inExample = (path) =>
       : path.startsWith("xforge/")
         ? "harnix/" + path
         : path;
-const ONLY_IN_EXAMPLE = ["README.md"];
+const ONLY_IN_EXAMPLE = ["README.md", "README.en.md"];
 
 let failed = false;
 const fail = (m) => {
