@@ -102,6 +102,41 @@ impl ProviderKeys {
 /// in an extension's process, the product over that process's wire.
 pub trait KeyLookup: Send + Sync + std::fmt::Debug {
     fn key(&self, provider: &str) -> Result<Option<String>, String>;
+
+    /// The key of `provider` for the requests its client sends to `endpoint`: what the engine
+    /// asks, as it builds that client. The product's own store gives it wherever it goes; an
+    /// extension's process only for the endpoint the product holds its engine to.
+    fn key_at(&self, provider: &str, endpoint: &ProviderEndpoint) -> Result<Option<String>, String> {
+        let _ = endpoint;
+        self.key(provider)
+    }
+}
+
+/// Where a provider's key goes with its requests: the protocol, the vendor and the address. Two
+/// definitions of one provider with the same endpoint send its key to the same place, whatever
+/// else (models, tiers, quota) they say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderEndpoint {
+    pub api: String,
+    pub vendor: String,
+    pub base_url: Option<String>,
+}
+
+impl ProviderEndpoint {
+    /// A `providers` entry of a settings file, read as the engine reads one; `None` for one it
+    /// does not read.
+    pub fn of(entry: &serde_json::Value) -> Option<Self> {
+        let config: agix::settings::ProviderConfig = serde_json::from_value(entry.clone()).ok()?;
+        Some(Self::of_config(&config))
+    }
+
+    /// A provider as the engine has it.
+    pub fn of_config(config: &agix::settings::ProviderConfig) -> Self {
+        let vendor = serde_json::to_value(config.vendor).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        // The engine's default protocol, as its settings say: no `api` is Anthropic's.
+        let api = config.api.clone().unwrap_or_else(|| "anthropic".to_string());
+        Self { api, vendor, base_url: config.base_url.clone() }
+    }
 }
 
 impl KeyLookup for ProviderKeys {

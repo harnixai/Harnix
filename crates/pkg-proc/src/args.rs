@@ -1,7 +1,7 @@
 //! The command line an extension process is started with:
 //!
 //! ```text
-//! <program> ext-proc --ext <id> [--pkg <dir>] [--run <dir>] [--wire-fd 3] [--engine-fd 4]
+//! <program> ext-proc --ext <id> [--pkg <dir>] [--run <dir>] [--wire-fd 3] [--engine-fd 4 [--engine-held <dir>]]
 //! ```
 //!
 //! A build with the `probe` feature also takes `--probe <targets>` (`crate::probe`).
@@ -28,6 +28,9 @@ pub struct Args {
     pub wire_fd: RawFd,
     /// The wire its own engine is served on, when it has one.
     pub engine_fd: Option<RawFd>,
+    /// What the product holds that engine to: its managed layer and what goes over its settings
+    /// files, read-only to this process (`harnix_engine::tiers::held_dir`).
+    pub engine_held: Option<PathBuf>,
     /// Probe the sandbox instead of serving: what to try (feature `probe`).
     pub probe: Option<String>,
 }
@@ -39,6 +42,7 @@ impl Args {
         let mut run = None;
         let mut wire_fd = WIRE_FD;
         let mut engine_fd = None;
+        let mut engine_held = None;
         let mut probe = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -50,6 +54,7 @@ impl Args {
                 "--run" => run = Some(PathBuf::from(value()?)),
                 "--wire-fd" => wire_fd = fd(&arg, value()?)?,
                 "--engine-fd" => engine_fd = Some(fd(&arg, value()?)?),
+                "--engine-held" => engine_held = Some(PathBuf::from(value()?)),
                 "--probe" if cfg!(feature = "probe") => {
                     probe = Some(value()?.into_string().map_err(|a| anyhow!("--probe {a:?} is not UTF-8"))?)
                 }
@@ -66,6 +71,7 @@ impl Args {
             run,
             wire_fd,
             engine_fd,
+            engine_held,
             probe,
         })
     }
@@ -93,7 +99,7 @@ mod tests {
 
     #[test]
     fn what_the_product_starts_it_with() {
-        let args = parse(&["--ext", "example.showcase", "--pkg", "/p", "--run", "/r", "--wire-fd", "3", "--engine-fd", "4"]).unwrap();
+        let args = parse(&["--ext", "example.showcase", "--pkg", "/p", "--run", "/r", "--wire-fd", "3", "--engine-fd", "4", "--engine-held", "/h"]).unwrap();
         assert_eq!(
             args,
             Args {
@@ -102,6 +108,7 @@ mod tests {
                 run: Some("/r".into()),
                 wire_fd: 3,
                 engine_fd: Some(4),
+                engine_held: Some("/h".into()),
                 probe: None,
             }
         );

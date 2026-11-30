@@ -8,12 +8,13 @@
 //!
 //! The process gets an emptied environment: `PATH` (the system's, not this process's — a shell the
 //! process starts finds the system's tools first), `LANG` and `RUST_LOG` when this process has them,
-//! `HOME` and `TMPDIR` in its run directory, which is also where it starts. It reads no profile and
-//! no state directory of the product's.
+//! the proxy variables without any credentials in them, `HOME` and `TMPDIR` in its run directory,
+//! which is also where it starts. It reads no profile and no state directory of the product's.
 //!
 //! It starts inside an operating-system sandbox ([`harnix_supervise::sandbox`]), applied here and
-//! not by the carrier that asked: it reads and writes its run directory, reads its package, and
-//! reaches nothing else of the state — no other extension's, no consent record, no token. Where
+//! not by the carrier that asked: it reads and writes its run directory, reads its package (and,
+//! with an engine of its own, what the product holds that engine to), and reaches nothing else of
+//! the state — no other extension's, no consent record, no token. Where
 //! there can be no sandbox (no `sandbox-exec`, no Landlock, Yama's `ptrace_scope` at 0, another
 //! system) no process starts, and the refusal says why. Only the component's own section turns it
 //! off (`sandbox = "off"`), for development: then each start is a warning.
@@ -50,7 +51,8 @@ pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 /// What of this process's environment an extension process is handed, when it is set: the locale,
 /// the product's log filter, and how this machine reaches the network — a process with an engine of
 /// its own calls the model through the same proxy the product's engine does (where the endpoint is
-/// reached only through one, without it every call is refused).
+/// reached only through one, without it every call is refused). A proxy's credentials are not
+/// handed on ([`without_credentials`]): whatever the process runs could read them.
 const PASSED: &[&str] = &[
     "LANG",
     "RUST_LOG",
@@ -107,9 +109,16 @@ pub fn spawn(children: &Arc<ChildBindings>, id: &ExtId, req: ChildRequest, unsan
     };
     let pkg = req.pkg().cloned().ok_or_else(|| refused("no package directory".into()))?;
     let run = req.run().cloned().ok_or_else(|| refused("no run directory".into()))?;
+    std::fs::create_dir_all(&run).map_err(|e| refused(format!("{}: {e}", run.display())))?;
+    // The process's to write since it last ran: a link there is refused, never followed.
     for dir in [run.join("home"), run.join("tmp")] {
-        std::fs::create_dir_all(&dir).map_err(|e| refused(format!("{}: {e}", dir.display())))?;
+        own_dir(&dir).map_err(|e| {
+            tracing::warn!(extension = %id, dir = %dir.display(), error = %e, "its extension process not started");
+            refused(format!("{}: {e}", dir.display()))
+        })?;
     }
+    // Written by the adoption of its engine, before this.
+    let held = req.has_engine().then(|| harnix_engine::tiers::held_dir(&run.join("engine"))).flatten().filter(|dir| dir.is_dir());
     let jail = match sandboxing(unsandboxed) {
         ChildSandbox::Unavailable(why) => return Err(refused(format!("it cannot be sandboxed here: {why}"))),
         ChildSandbox::Off => {
@@ -117,10 +126,13 @@ pub fn spawn(children: &Arc<ChildBindings>, id: &ExtId, req: ChildRequest, unsan
             None
         }
         // Absolute, as a sandbox's paths are; a relative one is read from where this process runs.
-        _ => Some(sandbox_spec(&pkg, &run, replay.and_then(|dir| std::path::absolute(dir).ok()).as_deref())),
+        _ => Some(sandbox_spec(&pkg, &run, held.as_deref(), replay.and_then(|dir| std::path::absolute(dir).ok()).as_deref())),
     };
-    let env = environment(&run, |name| std::env::var(name).ok());
-    let args = arguments(id, &pkg, &run, req.has_engine());
+    let (env, stripped) = environment(&run, |name| std::env::var(name).ok());
+    if !stripped.is_empty() {
+        tracing::warn!(extension = %id, variables = ?stripped, "a proxy with credentials is handed to its extension process without them: a proxy that asks for them is not reached from it");
+    }
+    let args = arguments(id, &pkg, &run, req.has_engine().then_some(held.as_deref()));
     let subject = children.bind_child(id);
     let (ends_tx, ends) = mpsc::unbounded_channel::<Ends>();
     let with_engine = req.has_engine();
@@ -155,14 +167,18 @@ pub fn spawn(children: &Arc<ChildBindings>, id: &ExtId, req: ChildRequest, unsan
 }
 
 /// What the process reaches of the state: its run directory, read and written (its data, kv, own
-/// engine, `HOME`, `TMPDIR`), and its package, read. Not the directory both are in, which holds
-/// its consent record. The program and what any program needs are the sandbox's to add. Its skills
+/// engine, `HOME`, `TMPDIR`), and its package, read; with an engine of its own, what the product
+/// holds that engine to (`held`), read. Not the directory these are in, which holds its consent
+/// record. The program and what any program needs are the sandbox's to add. Its skills
 /// directory (beside its package's), read, when it has one: its own engine lists it, and the rules
 /// are made from the paths that exist as it starts — a package that gets skills is restarted. In
 /// replay, the recordings too, read: its own engine plays them back as every other engine of the
 /// product.
-fn sandbox_spec(pkg: &Path, run: &Path, replay: Option<&Path>) -> SandboxSpec {
+fn sandbox_spec(pkg: &Path, run: &Path, held: Option<&Path>, replay: Option<&Path>) -> SandboxSpec {
     let mut spec = SandboxSpec::new().read_write(run).read_only(pkg);
+    if let Some(held) = held {
+        spec = spec.read_only(held);
+    }
     if let Some(skills) = pkg.parent().map(|dir| dir.join("skills")).filter(|dir| dir.is_dir()) {
         spec = spec.read_only(skills);
     }
@@ -172,8 +188,9 @@ fn sandbox_spec(pkg: &Path, run: &Path, replay: Option<&Path>) -> SandboxSpec {
     }
 }
 
-/// `ext-proc --ext <id> --pkg <dir> --run <dir> --wire-fd 3 [--engine-fd 4]`.
-fn arguments(id: &ExtId, pkg: &Path, run: &Path, engine: bool) -> Vec<String> {
+/// `ext-proc --ext <id> --pkg <dir> --run <dir> --wire-fd 3 [--engine-fd 4 [--engine-held <dir>]]`.
+/// `engine`: it has an engine of its own, held to what is in the directory given, if any.
+fn arguments(id: &ExtId, pkg: &Path, run: &Path, engine: Option<Option<&Path>>) -> Vec<String> {
     let mut args = vec![
         SUBCOMMAND.to_string(),
         "--ext".into(),
@@ -185,21 +202,60 @@ fn arguments(id: &ExtId, pkg: &Path, run: &Path, engine: bool) -> Vec<String> {
         "--wire-fd".into(),
         "3".into(),
     ];
-    if engine {
+    if let Some(held) = engine {
         args.extend(["--engine-fd".to_string(), "4".to_string()]);
+        if let Some(held) = held {
+            args.extend(["--engine-held".to_string(), held.display().to_string()]);
+        }
     }
     args
 }
 
-/// What the process's environment is: nothing of this process's but [`PASSED`].
-fn environment(run: &Path, get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+/// What the process's environment is: nothing of this process's but [`PASSED`], a proxy's
+/// credentials taken out. With it, the names of the variables they were taken out of.
+fn environment(run: &Path, get: impl Fn(&str) -> Option<String>) -> (Vec<(String, String)>, Vec<&'static str>) {
     let mut env = vec![
         ("PATH".to_string(), SYSTEM_PATH.to_string()),
         ("HOME".to_string(), run.join("home").display().to_string()),
         ("TMPDIR".to_string(), run.join("tmp").display().to_string()),
     ];
-    env.extend(PASSED.iter().filter_map(|name| get(name).map(|value| (name.to_string(), value))));
-    env
+    let mut stripped = Vec::new();
+    for name in PASSED {
+        let Some(value) = get(name) else { continue };
+        let proxy = !name.eq_ignore_ascii_case("no_proxy");
+        let value = match without_credentials(&value).filter(|_| proxy) {
+            Some(bare) => {
+                stripped.push(*name);
+                bare
+            }
+            None => value,
+        };
+        env.push((name.to_string(), value));
+    }
+    (env, stripped)
+}
+
+/// A proxy's address with the `user:password@` of its authority taken out; `None` when it has
+/// none. With or without a scheme (`http://u:p@host:3128`, `u:p@host:3128`), as tools read it.
+/// A list of hosts (`NO_PROXY`) has no authority, and none is found in it.
+fn without_credentials(value: &str) -> Option<String> {
+    let start = value.find("://").map_or(0, |at| at + 3);
+    let rest = &value[start..];
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let at = authority.rfind('@')?;
+    Some(format!("{}{}", &value[..start], &rest[at + 1..]))
+}
+
+/// `dir` as a directory of its own, made when it is missing; a link, or anything but a directory,
+/// is refused rather than followed.
+fn own_dir(dir: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_dir() => Ok(()),
+        Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::other("a symbolic link, not a directory")),
+        Ok(_) => Err(std::io::Error::other("not a directory")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(dir),
+        Err(e) => Err(e),
+    }
 }
 
 fn policy(restart: RestartPolicy) -> harnix_supervise::RestartPolicy {
@@ -281,7 +337,7 @@ mod tests {
     #[test]
     fn the_process_is_given_its_own_directories_and_the_systems_path() {
         let run = Path::new("/state/ext/acme.notes/run");
-        let env = environment(run, |name| match name {
+        let (env, _) = environment(run, |name| match name {
             "LANG" => Some("en_US.UTF-8".into()),
             "HOME" | "PATH" => Some("/Users/someone".into()),
             _ => None,
@@ -297,7 +353,7 @@ mod tests {
 
     #[test]
     fn the_process_reaches_the_network_as_this_one_does() {
-        let env = environment(Path::new("/run"), |name| match name {
+        let (env, stripped) = environment(Path::new("/run"), |name| match name {
             "HTTPS_PROXY" | "http_proxy" => Some("http://127.0.0.1:7890".into()),
             "NO_PROXY" => Some("localhost".into()),
             "ANTHROPIC_API_KEY" | "HARNIX_CREDENTIAL_X" => Some("secret".into()),
@@ -310,17 +366,47 @@ mod tests {
         // Keys are not the environment's to pass: the product hands its engine one over the wire.
         assert_eq!(get("ANTHROPIC_API_KEY"), None);
         assert_eq!(get("HARNIX_CREDENTIAL_X"), None);
+        assert!(stripped.is_empty());
+    }
+
+    /// A proxy's credentials are not handed on: whatever the process runs could read them. The
+    /// proxy itself is, and the variables they were taken from are named for the log.
+    #[test]
+    fn a_proxys_credentials_are_not_handed_to_the_process() {
+        let (env, stripped) = environment(Path::new("/run"), |name| match name {
+            "HTTPS_PROXY" => Some("http://alice:s3cret@proxy.corp:3128".into()),
+            "all_proxy" => Some("socks5h://bob@10.0.0.1:1080/".into()),
+            "http_proxy" => Some("carol:pw@proxy.corp:8080".into()),
+            "HTTP_PROXY" => Some("http://proxy.corp:8080/p@th".into()),
+            "NO_PROXY" => Some("localhost,me@internal".into()),
+            _ => None,
+        });
+        let get = |name: &str| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+        assert_eq!(get("HTTPS_PROXY"), Some("http://proxy.corp:3128"));
+        assert_eq!(get("all_proxy"), Some("socks5h://10.0.0.1:1080/"));
+        assert_eq!(get("http_proxy"), Some("proxy.corp:8080"));
+        // An `@` past the authority is no credential, and a list of hosts has none.
+        assert_eq!(get("HTTP_PROXY"), Some("http://proxy.corp:8080/p@th"));
+        assert_eq!(get("NO_PROXY"), Some("localhost,me@internal"));
+        assert!(env.iter().all(|(_, v)| !v.contains("s3cret") && !v.contains("alice") && !v.contains(":pw")), "{env:?}");
+        assert_eq!(stripped, ["HTTPS_PROXY", "http_proxy", "all_proxy"]);
     }
 
     #[test]
     fn the_process_reaches_its_run_directory_and_reads_its_package() {
-        let spec = sandbox_spec(Path::new("/s/ext/acme.notes/1.0.0"), Path::new("/s/ext/acme.notes/run"), None);
+        let spec = sandbox_spec(Path::new("/s/ext/acme.notes/1.0.0"), Path::new("/s/ext/acme.notes/run"), None, None);
         assert_eq!(spec.read_write, [Path::new("/s/ext/acme.notes/run")]);
         assert_eq!(spec.read_only, [Path::new("/s/ext/acme.notes/1.0.0")]);
         // In replay its engine reads the recordings, and writes nothing there.
-        let spec = sandbox_spec(Path::new("/s/ext/acme.notes/1.0.0"), Path::new("/s/ext/acme.notes/run"), Some(Path::new("/fixtures/recordings")));
+        let spec = sandbox_spec(Path::new("/s/ext/acme.notes/1.0.0"), Path::new("/s/ext/acme.notes/run"), None, Some(Path::new("/fixtures/recordings")));
         assert_eq!(spec.read_write, [Path::new("/s/ext/acme.notes/run")]);
         assert_eq!(spec.read_only, [Path::new("/s/ext/acme.notes/1.0.0"), Path::new("/fixtures/recordings")]);
+        // What its engine is held to, beside the run directory: read, never written.
+        let held = harnix_engine::tiers::held_dir(Path::new("/s/ext/acme.notes/run/engine")).unwrap();
+        assert_eq!(held, Path::new("/s/ext/acme.notes/engine-held"));
+        let spec = sandbox_spec(Path::new("/s/ext/acme.notes/1.0.0"), Path::new("/s/ext/acme.notes/run"), Some(&held), None);
+        assert_eq!(spec.read_write, [Path::new("/s/ext/acme.notes/run")]);
+        assert_eq!(spec.read_only, [Path::new("/s/ext/acme.notes/1.0.0"), held.as_path()]);
     }
 
     #[test]
@@ -329,9 +415,28 @@ mod tests {
         std::fs::create_dir_all(&state).unwrap();
         let state = tempfile::tempdir_in(state).unwrap();
         let (pkg, run) = (state.path().join("1.0.0"), state.path().join("run"));
-        assert_eq!(sandbox_spec(&pkg, &run, None).read_only, std::slice::from_ref(&pkg));
+        assert_eq!(sandbox_spec(&pkg, &run, None, None).read_only, std::slice::from_ref(&pkg));
         std::fs::create_dir_all(state.path().join("skills")).unwrap();
-        assert_eq!(sandbox_spec(&pkg, &run, None).read_only, [pkg.clone(), state.path().join("skills")]);
+        assert_eq!(sandbox_spec(&pkg, &run, None, None).read_only, [pkg.clone(), state.path().join("skills")]);
+    }
+
+    /// What the process made of its run directory since it last ran is not followed: a link where
+    /// its `HOME` or `TMPDIR` is to be is refused, and what it points at is left as it was.
+    #[test]
+    fn a_link_where_its_home_is_to_be_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (run, outside) = (dir.path().join("run"), dir.path().join("outside"));
+        std::fs::create_dir_all(&run).unwrap();
+        own_dir(&run.join("home")).unwrap();
+        own_dir(&run.join("home")).unwrap();
+        assert!(run.join("home").is_dir());
+        std::os::unix::fs::symlink(&outside, run.join("tmp")).unwrap();
+        assert!(own_dir(&run.join("tmp")).unwrap_err().to_string().contains("symbolic link"));
+        assert!(!outside.exists(), "it made what the link points at");
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(own_dir(&run.join("tmp")).is_err(), "a link to a directory is still a link");
+        std::fs::write(run.join("file"), "").unwrap();
+        assert!(own_dir(&run.join("file")).is_err());
     }
 
     #[test]
@@ -346,9 +451,11 @@ mod tests {
     #[test]
     fn the_command_line_names_the_extension_its_directories_and_its_streams() {
         let id = ExtId::package("acme.notes").unwrap();
-        let args = arguments(&id, Path::new("/p/1.0.0"), Path::new("/p/run"), false);
+        let args = arguments(&id, Path::new("/p/1.0.0"), Path::new("/p/run"), None);
         assert_eq!(args, ["ext-proc", "--ext", "acme.notes", "--pkg", "/p/1.0.0", "--run", "/p/run", "--wire-fd", "3"]);
-        let args = arguments(&id, Path::new("/p/1.0.0"), Path::new("/p/run"), true);
+        let args = arguments(&id, Path::new("/p/1.0.0"), Path::new("/p/run"), Some(None));
         assert_eq!(&args[args.len() - 2..], ["--engine-fd", "4"]);
+        let args = arguments(&id, Path::new("/p/1.0.0"), Path::new("/p/run"), Some(Some(Path::new("/p/engine-held"))));
+        assert_eq!(&args[args.len() - 4..], ["--engine-fd", "4", "--engine-held", "/p/engine-held"]);
     }
 }

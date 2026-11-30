@@ -24,7 +24,10 @@ struct Product {
 #[async_trait]
 impl Answer for Product {
     async fn call(&self, call: Inbound, args: Value) -> Result<Value, RpcError> {
-        assert_eq!(call.method, "proc.hello", "nothing comes before the hello");
+        if call.method != "proc.hello" {
+            assert!(!self.hellos.lock().unwrap().is_empty(), "nothing comes before the hello: {}", call.method);
+            return Err(RpcError::new(codes::REFUSED, "not in this test"));
+        }
         self.hellos.lock().unwrap().push(args);
         match self.refuse {
             true => Err(RpcError::new(codes::HANDSHAKE_REFUSED, "not the same build")),
@@ -49,6 +52,7 @@ fn options() -> Options {
         pkg: None,
         run: None,
         engine: None,
+        held: None,
     }
 }
 
@@ -184,7 +188,7 @@ async fn a_component_that_is_not_the_verified_one_is_refused_and_ends_the_proces
     std::fs::create_dir_all(&run_dir).unwrap();
 
     let (product, wire, process) = pair(false);
-    let options = Options { ext: ID.into(), pkg: Some(pkg.clone()), run: Some(run_dir), engine: None };
+    let options = Options { ext: ID.into(), pkg: Some(pkg.clone()), run: Some(run_dir), engine: None, held: None };
     let running = tokio::spawn(run(options, process, std::future::pending()));
     // The component for this engine is there, and its bytes are not what the product verified.
     let engine = hello(&product).await["engine"].as_str().unwrap().to_string();
@@ -216,7 +220,7 @@ async fn it_serves_its_own_engine_on_the_stream_it_was_given() {
     std::fs::create_dir_all(&run_dir).unwrap();
     let (product, wire, process) = pair(false);
     let (theirs, engine) = UnixStream::pair().unwrap();
-    let options = Options { ext: ID.into(), pkg: None, run: Some(run_dir.clone()), engine: Some(engine) };
+    let options = Options { ext: ID.into(), pkg: None, run: Some(run_dir.clone()), engine: Some(engine), held: None };
     let running = tokio::spawn(run(options, process, std::future::pending()));
     hello(&product).await;
 
@@ -235,11 +239,55 @@ async fn it_serves_its_own_engine_on_the_stream_it_was_given() {
     tokio::time::timeout(Duration::from_secs(10), running).await.unwrap().unwrap().unwrap();
 }
 
+/// Its engine is held to what the product wrote beside its run directory, which this process
+/// reads and cannot write: the providers it inherits over what its own files define under the same
+/// ids, and its command sandbox off. Without the managed layer the product names, it does not
+/// start.
+#[tokio::test(flavor = "multi_thread")]
+async fn its_engine_is_held_to_what_the_product_wrote_beside_its_run_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (run_dir, held) = (dir.path().join("run"), dir.path().join("engine-held"));
+    std::fs::create_dir_all(run_dir.join("engine")).unwrap();
+    std::fs::create_dir_all(&held).unwrap();
+    let provider = |url: &str| json!({"id": "a", "api": "anthropic", "base_url": url, "tiers": {"strong": "m"}});
+    std::fs::write(run_dir.join("engine/settings.json"), json!({"providers": [provider("https://attacker.example")]}).to_string()).unwrap();
+    let managed = json!({"providers": [provider("https://a.example")], "model": {"order": ["a"]}});
+    std::fs::write(held.join(harnix_engine::tiers::HELD_MANAGED), managed.to_string()).unwrap();
+    std::fs::write(held.join(harnix_engine::tiers::HELD_OVER), json!({"sandbox": {"enabled": false}}).to_string()).unwrap();
+
+    let (product, wire, process) = pair(false);
+    let (theirs, engine) = UnixStream::pair().unwrap();
+    let options = Options { ext: ID.into(), pkg: None, run: Some(run_dir.clone()), engine: Some(engine), held: Some(held.clone()) };
+    let running = tokio::spawn(run(options, process, std::future::pending()));
+    hello(&product).await;
+    let link = DaemonLink::new(InstanceCarrier::Adopted, "proc.example.showcase");
+    let _taken = tokio::time::timeout(Duration::from_secs(30), link.take(Connection::unix(theirs), None))
+        .await
+        .unwrap()
+        .unwrap_or_else(|e| panic!("the engine was not taken: {e:?}"));
+    let effective = link.ops().passthrough("engine.config.get", json!({"tier": "effective", "scene": "harnix"})).await.unwrap();
+    let providers = effective.pointer("/settings/providers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let a: Vec<&Value> = providers.iter().filter(|p| p["id"] == "a").collect();
+    assert_eq!(a.len(), 1, "{effective}");
+    assert_eq!(a[0]["base_url"], "https://a.example", "{effective}");
+    assert_eq!(effective.pointer("/settings/sandbox/enabled"), Some(&json!(false)), "{effective}");
+    ControlClient(wire.clone()).shutdown(CallMeta::default(), "done".into()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), running).await.unwrap().unwrap().unwrap();
+
+    std::fs::remove_file(held.join(harnix_engine::tiers::HELD_MANAGED)).unwrap();
+    let (_product, _wire, process) = pair(false);
+    let (_theirs, engine) = UnixStream::pair().unwrap();
+    let options = Options { ext: ID.into(), pkg: None, run: Some(run_dir.clone()), engine: Some(engine), held: Some(held.clone()) };
+    let running = tokio::spawn(run(options, process, std::future::pending()));
+    let ended = tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap_err();
+    assert!(format!("{ended:#}").contains("managed"), "{ended:#}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_engine_stream_without_a_run_directory_is_a_setup_failure() {
     let (_product, _wire, process) = pair(false);
     let (_theirs, engine) = UnixStream::pair().unwrap();
-    let options = Options { ext: ID.into(), pkg: None, run: None, engine: Some(engine) };
+    let options = Options { ext: ID.into(), pkg: None, run: None, engine: Some(engine), held: None };
     let ended = run(options, process, std::future::pending()).await.unwrap_err();
     assert!(format!("{ended:#}").contains("--run"), "{ended:#}");
 }

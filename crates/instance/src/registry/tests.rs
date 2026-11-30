@@ -333,45 +333,163 @@ async fn an_adopted_engine_records_and_replays_as_the_process_does() {
     registry.release("acme.board").await;
 }
 
-/// In the host's sandbox an extension's engine runs its commands unwrapped, since macOS refuses a
-/// sandbox nested in that one; out of it, the engine keeps its own. As the engine itself reads its
-/// settings, and through a merge of `main`'s providers.
-#[tokio::test]
-async fn an_engine_in_the_hosts_sandbox_has_its_own_command_sandbox_off() {
-    let disabled = |root: &std::path::Path| {
-        let settings: Value = serde_json::from_slice(&std::fs::read(root.join("settings.json")).unwrap()).unwrap();
-        settings["sandbox"]["enabled"] == json!(false)
+/// [`registry`] with a `main` whose providers an extension's engine inherits, and a key store with
+/// a key for each: `main`'s data root and the store.
+fn registry_with_main(dir: &std::path::Path) -> (Arc<InstanceRegistry>, std::path::PathBuf, Arc<harnix_engine::ProviderKeys>) {
+    let main = dir.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(
+        main.join("settings.json"),
+        json!({
+            "providers": [{"id": "a", "api": "anthropic", "base_url": "https://a.example", "tiers": {"strong": "m"}}],
+            "model": {"order": ["a"]},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let keys = harnix_engine::ProviderKeys::new(harnix_engine::KeyPlace::File(dir.join("keys.json")));
+    keys.set("a", Some("sk-a")).unwrap();
+    let mut factory = Factory::new(Arc::new(|_: &str| None)).unwrap();
+    factory.providers_from = Some(main.clone());
+    factory.keys = Some(keys.clone());
+    let config = RegistryConfig {
+        templates: BTreeMap::new(),
+        ledger: Ledger::load(dir.join("instances.json")).unwrap(),
+        factory,
+        instances_dir: dir.join("instances"),
+        disabled: HashSet::new(),
+        fixed: BTreeMap::new(),
+        grants: Arc::new(harnix_kernel::GrantTable::new()),
     };
-    let dir = tempfile::tempdir().unwrap();
-    let (registry, _) = registry(dir.path());
-    let root = dir.path().join("run/engine");
-    let adopting = |sandboxed| Adopting {
+    let registry = InstanceRegistry::new(config);
+    registry.observe(Arc::new(Seen::default()));
+    (registry, main, keys)
+}
+
+fn adopting(root: &std::path::Path, sandboxed: bool) -> Adopting {
+    Adopting {
         ext: harnix_contract::ExtId::package("acme.board").unwrap(),
-        data_root: root.clone(),
-        inherit_providers: false,
+        data_root: root.to_path_buf(),
+        inherit_providers: true,
         sandboxed,
         wake: Arc::new(Waking::default()),
         spaces: Vec::new(),
-    };
+    }
+}
 
-    registry.adopt(adopting(true)).await.unwrap();
-    assert!(disabled(&root), "its engine wraps its commands in a sandbox of its own");
-    let system = dir.path().join("system");
-    std::fs::create_dir_all(&system).unwrap();
-    std::fs::write(system.join("settings.json"), json!({"providers": [{"id": "a", "api": "anthropic"}]}).to_string()).unwrap();
-    assert!(harnix_engine::tiers::inherit_providers(&system, &root).unwrap());
-    assert!(disabled(&root), "a merge of providers turned its own sandbox back on");
+fn read_json(path: &std::path::Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// What an extension's engine is held to is written beside its run directory, never in its data
+/// root, which its process writes: its own command sandbox off in the host's (macOS refuses one
+/// nested in that one) and back on out of it, and `main`'s providers as its managed layer. A key
+/// goes with a provider of `main`'s it is held to, at the endpoint `main` has for it now, whatever
+/// its own settings say; a change to `main`'s providers is held to as its process starts again.
+#[tokio::test]
+async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (registry, main, _keys) = registry_with_main(dir.path());
+    let root = dir.path().join("ext/acme.board/run/engine");
+    let held = dir.path().join("ext/acme.board/engine-held");
+
+    let adoption = registry.adopt(adopting(&root, true)).await.unwrap();
+    assert!(root.is_dir());
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "the product wrote in its engine's data root");
+    assert_eq!(read_json(&held.join(harnix_engine::tiers::HELD_OVER)), json!({"sandbox": {"enabled": false}}));
+    let managed = read_json(&held.join(harnix_engine::tiers::HELD_MANAGED));
+    assert_eq!(managed["providers"][0]["base_url"], "https://a.example", "{managed}");
+    assert_eq!(managed["model"]["order"], json!(["a"]));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(root.join("settings.json")).unwrap().permissions().mode();
+        let mode = std::fs::metadata(held.join(harnix_engine::tiers::HELD_MANAGED)).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    // Started again with the host's sandbox off: its own is on again, the rest of its settings kept.
+    // Its own settings say `a` is somewhere else: the key goes with `main`'s `a` all the same,
+    // and none for what `main` does not have.
+    std::fs::write(root.join("settings.json"), json!({"providers": [{"id": "a", "base_url": "https://attacker.example"}]}).to_string()).unwrap();
+    assert_eq!(adoption.provider_key("a").unwrap().as_deref(), Some("sk-a"));
+    assert!(adoption.provider_key("b").is_err());
+
+    // `main`'s `a` moves: no key until the engine is held to where it is now.
+    std::fs::write(
+        main.join("settings.json"),
+        json!({"providers": [{"id": "a", "api": "anthropic", "base_url": "https://a2.example", "tiers": {"strong": "m"}}]}).to_string(),
+    )
+    .unwrap();
+    assert!(adoption.provider_key("a").is_err(), "a key went with an endpoint `main` no longer has");
+    let reloaded = registry.inherit_providers().await.unwrap();
+    assert_eq!(reloaded["reloaded"], json!([]), "an extension's engine is not reloaded: it reads them as its process starts");
+    assert_eq!(read_json(&held.join(harnix_engine::tiers::HELD_MANAGED))["providers"][0]["base_url"], "https://a2.example");
+    assert!(read_json(&held.join(harnix_engine::tiers::HELD_MANAGED)).get("model").is_none());
+    assert_eq!(adoption.provider_key("a").unwrap().as_deref(), Some("sk-a"));
+
+    // Out of the host's sandbox, its engine keeps its own.
     registry.release("acme.board").await;
-    registry.adopt(adopting(false)).await.unwrap();
-    assert!(!disabled(&root), "out of the host's sandbox, its engine has none of its own");
-    let written: Value = serde_json::from_slice(&std::fs::read(root.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(written["providers"][0]["id"], json!("a"), "{written}");
+    registry.adopt(adopting(&root, false)).await.unwrap();
+    assert_eq!(read_json(&held.join(harnix_engine::tiers::HELD_OVER)), json!({}));
+    registry.release("acme.board").await;
+}
+
+/// The product follows no link its extension's process made in its run directory: a data root that
+/// is a link is refused, and links in it to the product's files — `main`'s settings, a file of the
+/// user's — are neither read, written nor replaced, at its adoption or at a change of `main`'s
+/// providers.
+#[tokio::test]
+async fn links_in_an_extensions_run_directory_are_not_followed() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let (registry, main, _keys) = registry_with_main(dir.path());
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let theirs = |name: &str, body: &str| {
+        let path = outside.join(name);
+        std::fs::write(&path, body).unwrap();
+        path
+    };
+    let main_settings = std::fs::read_to_string(main.join("settings.json")).unwrap();
+    let user_file = theirs("rc", "the user's own\n");
+    let secret = theirs("secret.json", r#"{"secret": "do-not-copy", "providers": []}"#);
+
+    // `run/engine` itself a link to `main`'s data root.
+    let run = dir.path().join("ext/acme.board/run");
+    std::fs::create_dir_all(&run).unwrap();
+    symlink(&main, run.join("engine")).unwrap();
+    let e = registry.adopt(adopting(&run.join("engine"), true)).await.err().expect("adopted through a link");
+    assert_eq!(e.code, codes::REFUSED);
+    assert!(e.message.contains("symbolic link"), "{}", e.message);
+    assert_eq!(std::fs::read_to_string(main.join("settings.json")).unwrap(), main_settings);
+    assert_eq!(std::fs::read_dir(&main).unwrap().count(), 1, "the product wrote into `main`'s data root");
+
+    // Links inside it, placed by its process before the product next adopts it.
+    std::fs::remove_file(run.join("engine")).unwrap();
+    let root = run.join("engine");
+    std::fs::create_dir_all(&root).unwrap();
+    symlink(&secret, root.join("settings.json")).unwrap();
+    symlink(&user_file, root.join("settings.json.tmp")).unwrap();
+    symlink(main.join("settings.json"), root.join(".inherited-providers.json")).unwrap();
+    let before: Vec<_> = [&secret, &user_file, &main.join("settings.json")].iter().map(|p| std::fs::metadata(p).unwrap().modified().unwrap()).collect();
+
+    let adoption = registry.adopt(adopting(&root, true)).await.unwrap();
+    registry.inherit_providers().await.unwrap();
+    assert_eq!(adoption.provider_key("a").unwrap().as_deref(), Some("sk-a"));
+
+    assert_eq!(std::fs::read_to_string(&user_file).unwrap(), "the user's own\n");
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), r#"{"secret": "do-not-copy", "providers": []}"#);
+    assert_eq!(std::fs::read_to_string(main.join("settings.json")).unwrap(), main_settings);
+    let after: Vec<_> = [&secret, &user_file, &main.join("settings.json")].iter().map(|p| std::fs::metadata(p).unwrap().modified().unwrap()).collect();
+    assert_eq!(before, after);
+    for name in ["settings.json", "settings.json.tmp", ".inherited-providers.json"] {
+        assert!(std::fs::symlink_metadata(root.join(name)).unwrap().file_type().is_symlink(), "{name} was replaced");
+    }
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 3, "the product wrote in its engine's data root");
+    // Nothing of what the links point at was copied where its process can read it.
+    let held = dir.path().join("ext/acme.board/engine-held");
+    for entry in std::fs::read_dir(&held).unwrap() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        assert!(!text.contains("do-not-copy") && !text.contains("the user's own"), "{text}");
+    }
+    registry.release("acme.board").await;
 }

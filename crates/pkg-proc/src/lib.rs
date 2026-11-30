@@ -78,8 +78,11 @@ pub struct Options {
     pub pkg: Option<std::path::PathBuf>,
     pub run: Option<std::path::PathBuf>,
     /// The stream its own engine is served on, when it has one (`--engine-fd`): the engine's data
-    /// root is `run/engine/`, with provider settings the product wrote there beforehand.
+    /// root is `run/engine/`, this process's alone.
     pub engine: Option<tokio::net::UnixStream>,
+    /// What the product holds that engine to (`--engine-held`), from outside the run directory:
+    /// its managed layer — the providers it inherits — and what goes over its settings files.
+    pub held: Option<std::path::PathBuf>,
 }
 
 /// The `ext-proc` subcommand: what the product registers with `AppBuilder::child_entry`.
@@ -111,6 +114,7 @@ pub fn entry(args: Vec<OsString>) -> anyhow::Result<()> {
         pkg: args.pkg,
         run: args.run,
         engine: None,
+        held: args.engine_held,
     };
     let ran = runtime.block_on(async move {
         let stream = tokio::net::UnixStream::from_std(stream)?;
@@ -160,8 +164,9 @@ where
         WireOptions::default(),
     );
     let kernel: Arc<dyn Kernel> = Arc::new(KernelClient(Arc::new(weak.expect("made with the wire")) as Arc<dyn Wire>));
-    // Its own engine asks the product for the keys of the providers it inherits.
-    let keys = Arc::new(keys::WireKeys::new(kernel.clone(), tokio::runtime::Handle::current()));
+    // Its own engine asks the product for the keys of the providers it inherits, at the endpoints
+    // the product holds it to.
+    let keys = Arc::new(keys::WireKeys::new(kernel.clone(), tokio::runtime::Handle::current(), options.held.clone()));
     // With an engine of its own, its tool calls' progress and turn chains stay here.
     let local = match (&options.engine, &options.run) {
         (Some(_), Some(_)) => Some(Local::new(&options.ext, kernel.clone())),
@@ -188,7 +193,8 @@ where
     let engine = match (local, options.engine) {
         (Some(local), Some(stream)) => {
             local.host_is(&host);
-            match serve_engine(&options.ext, &local, keys.clone(), options.run.as_deref().unwrap_or(Path::new(".")), stream).await {
+            let run = options.run.as_deref().unwrap_or(Path::new("."));
+            match serve_engine(&options.ext, &local, keys.clone(), run, options.held.as_deref(), stream).await {
                 Ok(engine) => Some(engine),
                 Err(e) => {
                     wire.close("the extension process could not be set up").await;
@@ -251,19 +257,34 @@ where
 }
 
 /// The process's own engine, built on `run/engine/` with the package's tools in its sessions, and
-/// served to the product on `stream` for as long as the stream stays open. The keys of the
-/// providers it inherits it asks the product for ([`keys::WireKeys`]).
+/// served to the product on `stream` for as long as the stream stays open. Held to what the
+/// product wrote in `held`, which nothing in this process can change: the providers it inherits as
+/// its managed layer, over whatever its own settings files say, and what goes over those files.
+/// The keys of those providers it asks the product for ([`keys::WireKeys`]).
 async fn serve_engine(
     ext: &str,
     local: &Arc<Local>,
     keys: Arc<keys::WireKeys>,
     run: &Path,
+    held: Option<&Path>,
     stream: tokio::net::UnixStream,
 ) -> anyhow::Result<Arc<InProcessEngine>> {
     let root = run.join("engine");
     std::fs::create_dir_all(&root).with_context(|| format!("its engine's data root {}", root.display()))?;
     let mut config = EngineConfig::from_profile(&EngineProfile::new(), &root);
     config.keys = Some(keys);
+    if let Some(held) = held {
+        // Required: without it the engine would start on its own files' providers (and refuse
+        // every tool call); it does not start.
+        let managed = held.join(harnix_engine::tiers::HELD_MANAGED);
+        if !managed.is_file() {
+            anyhow::bail!("its engine's managed layer {} is not there: the product writes it before the process starts", managed.display());
+        }
+        config.managed = Some(managed);
+        let over = held.join(harnix_engine::tiers::HELD_OVER);
+        let over = harnix_engine::tiers::read(&over).with_context(|| format!("what its engine is held to, {}", over.display()))?;
+        config.over = Some(over);
+    }
     let engine = Engine::start(config).await.with_context(|| format!("the engine of `{ext}`"))?;
     // The package's tools are offered on this process's own link to its engine: the product's
     // connection only reads and drives its sessions.

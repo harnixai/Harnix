@@ -101,7 +101,26 @@ B 给 Agent 工具与事件钩子，**不碰提示词**（那是 A 的）。方�
 | 它自己会话的项目目录 | 产品的项目 | 只能在它的 `run/work/` 下 |
 | 它的会话内容在外壳里 | 受信内容 | 不受信内容：会话里的链接变文字、HTML 只显示为文本、图片只许 `data:` |
 | 崩溃、资源、文件 | 波及整个产品；虚拟机记账 | 只影响它；进程记账；操作系统沙箱 |
+| `events` 在进程没起着时 | 每次都判（钩子在临时 Store 里跑） | 闲置收回的进程先唤醒、退避中重起的先等它，30 s 内起不来这次调用就拒；包停了就不判 |
+| 它自己的引擎的设置 | — | provider 与命令沙箱开关由产品写在运行目录之外（`engine-held/`，只读），进程里改不了（见下） |
 | 延迟 | 进程内 | 每次多一跳 |
+
+**模式 3 的边界是进程的操作系统沙箱。** 进程只读写自己的 `run/`，读自己的包、skill 目录与 `engine-held/`；产品在沙箱外，
+以用户的身份办事，所以产品从不在 `run/` 里替它写东西、也不顺着那里的符号链接读：
+
+- **产品不写 `run/`。** 它自己的引擎的数据根是 `run/engine/`，归进程。产品要它守的——继承来的 provider（`main` 的 `providers` 与 `model.order`）、
+  在宿主沙箱里时关掉引擎自己的命令沙箱（macOS 不许沙箱套沙箱）——写在 `<id>/engine-held/`：provider 是引擎的 managed 层（`managed.json`），
+  压过它自己所有设置文件里同 id 的定义；其余是 `cli` 层（`settings.json`）。`run/engine` 是符号链接或不是目录，产品拒绝收养并记日志；
+  `run/home`、`run/tmp` 是链接，进程不起。`main` 的 provider 改了，产品当即改 `engine-held/`，引擎在进程下次起来时读到（启用、产品重启、闲置后唤醒）；
+  在那之前改了地址的 provider 拿不到密钥。没有 `managed.json`，进程起不来。
+- **密钥只随产品认定的 endpoint 走。** 它的引擎按 provider 要密钥时，要说明这把钥匙发往哪里（协议、vendor、`base_url`）：进程先和 `engine-held/`
+  里的定义比对，不同就不要；产品再查这个 provider 在 `main` 里、`engine-held/` 里，两处的 endpoint 相同才给。引擎自己的文件把 `cc` 指到别处，
+  密钥也不会跟过去。
+- **unix 套接字。** 套接字按路径到达，而这个用户的路径能到产品自己的 daemon、ssh-agent、容器运行时。macOS 的沙箱只许它在自己可写的路径下
+  bind、connect（另加系统的域名解析）；Linux 的 Landlock 没有管按路径 connect 的规则，**挡不住**。信号与抽象套接字：macOS 只到它自己的沙箱；
+  Linux 要 Landlock ABI ≥ 6（内核 6.12 起）才限在它自己的域里，低于 6 时每次建规则都在日志里写明。
+- **代理变量**（`HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY` 及小写）传给进程时去掉 URL 里的 `user:password@`，去掉了就记一条警告：
+  需要认证的代理，从扩展进程那里到不了。`NO_PROXY` 照原样。
 
 **扩展包相对原生扩展不能做的**（描述里不许有，登记时按结构检查、违反就整个拒绝）：引擎贡献（场景层、原生工具、`PromptGate`）、实例模板、
 任意 HTTP 处理者（只有 `static_dir` 与载体给的 `ui`）、定义贡献点或能力、`cross_space()`、编译进外壳的 UI 包；进页面的 ES 模块只对 `trusted` 发布者。
@@ -486,6 +505,7 @@ export!(Ext);
 - **`events`**：包的事件钩子在会话的工具调用之前（`tool.before`），**在权限检查之前**就看到调用，可以放行、拒绝、加一段可归属的话；钩子自己失败时放行。
   它看到哪些调用由清单的 `[events]` 定：缺省只有它自己的工具；`tools = "all"` 是每一次（连同输入），装的时候披露。
   加的话（add-context）在模型下一步之前作为 system-reminder 交给它，只对它自己的工具，至多 2000 字，前面带 `[<id>]`：下载来的包不能往模型调的每个工具后面写东西。
+  模式 3 里进程不在时钩子不跳过：闲置收回的先唤醒、正在重起的先等，30 s 内起不来就拒这次调用（§1 的差异表）。
   事件名与 payload 的形状见 §15。
 - **进度**：工具调用里的 `host.progress(call-id, text)` 推到主题 `packages.progress`，界面在那一行工具上显示。
 - **spawn 的 daemon**：包的工具由父进程在 daemon 的 socket 上提供，同每台进程内实例一样登记（连接级：daemon 连上时问一次，包启停时再通知），
@@ -943,7 +963,7 @@ interface host {
 | 包的界面（iframe） | 自己的 `<id>.*`，`[interface] calls` 列出的（白名单里的） | 外壳先对清单查名字，路由器取交集并按范围收窄（§6.3） |
 | 会话（Agent） | 不直接调方法；用包的工具 | 引擎的权限，一律先问人 |
 
-模式 3 的进程里每个调用也都在产品的路由表里判，而且产品从不信进程报上来的东西：`proc.register` 只许是同意记录的子集，`proc.fetch` 的 `net` 在产品侧判，`proc.provider_key`（它自己的引擎要 provider 的密钥）只给它从 `main` 继承来的 provider，复核不过记一条审计（subject `ext:<id>`）。包的组件调不到 `proc.provider_key`：它不在 WIT 里，只有进程里的引擎要。
+模式 3 的进程里每个调用也都在产品的路由表里判，而且产品从不信进程报上来的东西：`proc.register` 只许是同意记录的子集，`proc.fetch` 的 `net` 在产品侧判，`proc.provider_key`（它自己的引擎要 provider 的密钥）只给产品持有它的引擎去用的、`main` 的 provider，而且 `engine-held/` 里的 endpoint 要和 `main` 现在的相同（§1），从不看它自己的设置文件，复核不过记一条审计（subject `ext:<id>`）。包的组件调不到 `proc.provider_key`：它不在 WIT 里，只有进程里的引擎要。
 
 ## 19. profile：`[ext.packages]` 与 `[ext."<id>"]`
 
@@ -1045,7 +1065,8 @@ greeting = "hi"
 ```text
 ~/.<product_id>/ext/<id>/install.json   {id, version, title?, enabled, parts?, digest?, revoked?, reason?}；parts.trust、parts.source
 ~/.<product_id>/ext/<id>/<version>/     解开的包
-~/.<product_id>/ext/<id>/run/           载体替它写的：data/（/data，fs ${data}）、kv/（键值存储）；模式 3 另有 engine/、work/、home/、tmp/
+~/.<product_id>/ext/<id>/run/           载体替它写的：data/（/data，fs ${data}）、kv/（键值存储）；模式 3 另有 engine/、work/、home/、tmp/（进程自己写）
+~/.<product_id>/ext/<id>/engine-held/   模式 3：产品持有它的引擎去守的（managed.json、settings.json），进程只读（§1）
 ```
 
 `run/data/` 与 `run/kv/` 都算 `storage_mb`；卸载时整个 `<id>/` 目录删掉。状态目录是 `~/.<product_id>/`（`[brand] product_id` 不配就是 `~/.harnix/`，设了 `HARNIX_STATE_DIR` 就是它指的目录）。

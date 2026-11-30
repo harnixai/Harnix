@@ -438,38 +438,36 @@ impl InstanceRegistry {
         self.show(id, built, Record::fixed(owner), Handover::Added, providers).await;
     }
 
-    /// Adopt an extension's own engine as `proc.<id>`: its data root made, its own command sandbox
-    /// off when its process is in the host's, `main`'s providers written into it when it inherits
-    /// them, the hub handed its link and the instance listed — starting until the first run of its
-    /// process attaches. Not in the ledger: it is the extension's for as long as the extension
-    /// runs, and adopted again when it starts again.
+    /// Adopt an extension's own engine as `proc.<id>`: its data root made, what the product holds
+    /// it to written beside its run directory — its own command sandbox off when its process is in
+    /// the host's, `main`'s providers when it inherits them — the hub handed its link and the
+    /// instance listed, starting until the first run of its process attaches. Nothing is written
+    /// in its data root, which its process writes: a data root that is not a directory of its own
+    /// (a link, say) is refused. Not in the ledger: it is the extension's for as long as the
+    /// extension runs, and adopted again when it starts again.
     pub async fn adopt(&self, spec: Adopting) -> Rpc<Arc<Adoption>> {
         let id = instance_of(spec.ext.as_str());
         let _claim = self.claim(&id).await;
         if self.slot(&id).is_some() {
             return Err(refused(format!("there is already an instance `{id}`")));
         }
-        std::fs::create_dir_all(&spec.data_root)
-            .map_err(|e| RpcError::new(codes::INTERNAL_ERROR, format!("{}: {e}", spec.data_root.display())))?;
-        // Before its process first starts, and kept by every merge of providers after.
-        if let Err(e) = harnix_engine::tiers::command_sandbox(&spec.data_root, spec.sandboxed) {
-            tracing::warn!(instance = %id, error = %e, "its engine's command sandbox was not set");
+        if let Err(e) = own_dir(&spec.data_root) {
+            tracing::warn!(instance = %id, data_root = %spec.data_root.display(), error = %e, "an extension's engine not adopted: its data root is not a directory of its own");
+            return Err(refused(format!("`{id}`: its data root {}: {e}", spec.data_root.display())));
         }
+        let held = harnix_engine::tiers::held_dir(&spec.data_root)
+            .ok_or_else(|| refused(format!("`{id}`: its data root {} is in no run directory", spec.data_root.display())))?;
+        // Before its process first starts: its engine reads them as it starts, and fails to start
+        // without them.
+        let main_root = if spec.inherit_providers { self.factory.providers_from.as_deref() } else { None };
+        harnix_engine::tiers::hold(&held, main_root, spec.sandboxed)
+            .map_err(|e| RpcError::new(codes::INTERNAL_ERROR, format!("`{id}`: what its engine is held to, {}: {e}", held.display())))?;
         let facts = Facts { data_root: spec.data_root.clone(), ..Facts::default() };
-        if spec.inherit_providers {
-            if let Err(e) = self.factory.inherit_into(&facts) {
-                tracing::warn!(instance = %id, error = %e, "the inherited providers were not written");
-            }
-        }
         let keys = match (spec.inherit_providers, &self.factory.keys, &self.factory.providers_from) {
-            (true, Some(store), Some(main_root)) => Some(adopt::InheritedKeys {
-                store: store.clone(),
-                main_root: main_root.clone(),
-                data_root: spec.data_root.clone(),
-            }),
+            (true, Some(store), Some(main_root)) => Some(adopt::InheritedKeys { store: store.clone(), main_root: main_root.clone() }),
             _ => None,
         };
-        let adoption = Adoption::new(id.clone(), &spec, self.observer().clone(), self.factory.turns.clone(), keys);
+        let adoption = Adoption::new(id.clone(), &spec, held, self.observer().clone(), self.factory.turns.clone(), keys);
         self.factory.turns.watch(&id, adoption.clone());
         // Handed to the hub as any daemon's link is: the hub alone takes its events, and its calls
         // go through the process's recorder, so its sessions record — or, in replay, play back.
@@ -796,9 +794,23 @@ impl InstanceRegistry {
     }
 
     /// Write `main`'s providers into each of `slots`, and reload each one that changed. Its ids.
+    /// An extension's engine is held to them from outside its data root instead, and reads them
+    /// as its process starts again: it is not reloaded.
     async fn inherit_into(&self, slots: &[Arc<Slot>]) -> Vec<String> {
         let changed: Vec<&Arc<Slot>> = slots
             .iter()
+            .filter(|slot| match &slot.adopted {
+                Some(adoption) if !adoption.inherits => false,
+                Some(adoption) => {
+                    match harnix_engine::tiers::hold_providers(&adoption.held, self.factory.providers_from.as_deref()) {
+                        Ok(true) => tracing::info!(instance = %slot.id, "`main`'s providers changed: its engine has them when its process starts again"),
+                        Ok(false) => {}
+                        Err(e) => tracing::warn!(instance = %slot.id, error = %e, "the providers its engine is held to were not written"),
+                    }
+                    false
+                }
+                None => true,
+            })
             .filter(|slot| match self.factory.inherit_into(&slot.facts) {
                 Ok(changed) => changed,
                 Err(e) => {
@@ -980,5 +992,21 @@ fn not_found(instance: &str) -> RpcError {
     RpcError::new(codes::INSTANCE_NOT_FOUND, format!("there is no instance `{instance}`"))
 }
 
+/// `dir` as a directory of its own, made when it is missing: its parent made as needed (the
+/// product's), `dir` itself never followed — a link or anything but a directory is refused.
+fn own_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_dir() => Ok(()),
+        Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::other("a symbolic link, not a directory")),
+        Ok(_) => Err(std::io::Error::other("not a directory")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(dir),
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests;
+

@@ -50,11 +50,12 @@ pub trait Wake: Send + Sync {
 /// How an extension's engine is adopted.
 pub struct Adopting {
     pub ext: harnix_contract::ExtId,
-    /// The engine's data root, in the extension's run directory (`run/engine/`): written before
-    /// its process starts, read by its engine.
+    /// The engine's data root, in the extension's run directory (`run/engine/`): its process's to
+    /// write, and never the product's. What the product holds the engine to is beside the run
+    /// directory ([`harnix_engine::tiers::held_dir`]), read-only to the process.
     pub data_root: PathBuf,
-    /// `main`'s providers are written into its settings before it starts, and again when they
-    /// change.
+    /// It is held to `main`'s providers, written before it starts and again when they change; its
+    /// engine reads them as its process starts.
     pub inherit_providers: bool,
     /// Its process runs in the host's sandbox. That is then the one boundary of the commands its
     /// engine runs, and the engine's own command sandbox is turned off: macOS refuses one nested
@@ -104,20 +105,22 @@ pub struct Adoption {
     flooded: AtomicBool,
     /// Where its process's engine is given keys from: of what it inherits, only.
     keys: Option<InheritedKeys>,
+    /// What the product holds its engine to ([`harnix_engine::tiers::held_dir`]).
+    pub(super) held: PathBuf,
 }
 
-/// The product's key store and `main`'s data root, beside the adopted engine's own: what its keys
-/// are looked up in and held to.
+/// The product's key store and `main`'s data root: what the adopted engine's keys are looked up
+/// in and held to.
 pub(super) struct InheritedKeys {
     pub store: Arc<harnix_engine::ProviderKeys>,
     pub main_root: PathBuf,
-    pub data_root: PathBuf,
 }
 
 impl Adoption {
     pub(super) fn new(
         instance: String,
         spec: &Adopting,
+        held: PathBuf,
         observer: Arc<dyn InstanceObserver<dyn EngineLink>>,
         turns: Arc<TurnChains>,
         keys: Option<InheritedKeys>,
@@ -140,20 +143,25 @@ impl Adoption {
             notes_rx: Mutex::new(Some(notes_rx)),
             flooded: AtomicBool::new(false),
             keys,
+            held,
         })
     }
 
     /// The key of `provider` for its process's own engine, which cannot read the product's store:
-    /// only for a provider it took from `main`, and none when nothing is saved for it. Its process
-    /// holds what it is given in memory.
+    /// only for a provider of `main`'s it is held to, at the endpoint `main` has for it now
+    /// ([`harnix_engine::tiers::held_provider`]) — never by what the engine's own files say — and
+    /// none when nothing is saved for it. Its process holds what it is given in memory.
     pub fn provider_key(&self, provider: &str) -> Result<Option<String>, String> {
         let Some(keys) = &self.keys else {
             return Err(format!("`{}` inherits no providers", self.instance));
         };
-        match harnix_engine::tiers::inherits_provider(&keys.main_root, &keys.data_root, provider) {
+        match harnix_engine::tiers::held_provider(&keys.main_root, &self.held, provider) {
             Ok(true) => keys.store.get(provider),
-            Ok(false) => Err(format!("`{}` did not take a provider `{provider}` from `main`", self.instance)),
-            Err(e) => Err(format!("which providers `{}` inherits: {e}", self.instance)),
+            Ok(false) => {
+                tracing::warn!(instance = %self.instance, provider, "a key refused: not a provider of `main`'s the engine is held to, at `main`'s endpoint");
+                Err(format!("`{}` is not held to a provider `{provider}` of `main`'s at `main`'s endpoint", self.instance))
+            }
+            Err(e) => Err(format!("which providers `{}` is held to: {e}", self.instance)),
         }
     }
 

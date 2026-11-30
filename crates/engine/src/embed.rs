@@ -79,6 +79,12 @@ pub struct EngineConfig {
     /// connection is the product's. A spawned daemon's socket never offers it. Whether an engine
     /// does is in its identity's capabilities ([`HOST_EXEC`](crate::HOST_EXEC)).
     pub host_exec: bool,
+    /// What the product holds an extension's own engine to, from outside the directories its
+    /// process writes ([`tiers::held_dir`](crate::tiers::held_dir)): the engine's managed layer,
+    /// a file read at its start that every settings file and session is held to.
+    pub managed: Option<PathBuf>,
+    /// Settings over every settings file besides the profile's, as the `cli` layer carries them.
+    pub over: Option<serde_json::Value>,
 }
 
 impl EngineConfig {
@@ -100,6 +106,8 @@ impl EngineConfig {
             groups_file: None,
             names: ProductNames::default(),
             host_exec: false,
+            managed: None,
+            over: None,
         }
     }
 
@@ -138,13 +146,14 @@ impl EngineConfig {
         config.socket = self.socket.clone();
         config.groups_file = self.groups_file.clone();
         config.host_exec = self.host_exec;
+        config.managed_settings = self.managed.clone();
         config
     }
 }
 
 impl EngineConfig {
-    /// What this engine is given over every settings file: only what the profile names, so the
-    /// settings page keeps the rest.
+    /// What this engine is given over every settings file: only what the profile names, and
+    /// [`Self::over`], so the settings page keeps the rest.
     fn cli_settings(&self) -> Option<serde_json::Value> {
         use serde_json::{json, Map, Value};
         let mut settings = Map::new();
@@ -164,7 +173,23 @@ impl EngineConfig {
         if let Some(n) = self.permission_prompt_timeout_secs {
             put("permissions", "prompt_timeout_secs", json!(n));
         }
-        (!settings.is_empty()).then_some(Value::Object(settings))
+        let mut settings = Value::Object(settings);
+        if let Some(over) = &self.over {
+            merge(&mut settings, over);
+        }
+        settings.as_object().is_some_and(|s| !s.is_empty()).then_some(settings)
+    }
+}
+
+/// `over` into `into`, key by key; a value that is not an object replaces what was there.
+fn merge(into: &mut serde_json::Value, over: &serde_json::Value) {
+    match (into.as_object_mut(), over.as_object()) {
+        (Some(into), Some(over)) => {
+            for (key, value) in over {
+                merge(into.entry(key.clone()).or_insert(serde_json::Value::Null), value);
+            }
+        }
+        _ => *into = over.clone(),
     }
 }
 
@@ -173,8 +198,8 @@ impl EngineConfig {
 struct KeySource(Arc<dyn KeyLookup>);
 
 impl agix::contracts::credentials::CredentialSource for KeySource {
-    fn api_key(&self, provider_id: &str, _config: &agix::settings::ProviderConfig) -> Result<agix::contracts::credentials::Secret, String> {
-        match self.0.key(provider_id)? {
+    fn api_key(&self, provider_id: &str, config: &agix::settings::ProviderConfig) -> Result<agix::contracts::credentials::Secret, String> {
+        match self.0.key_at(provider_id, &crate::keys::ProviderEndpoint::of_config(config))? {
             Some(key) => Ok(agix::contracts::credentials::Secret::new(key)),
             None => Err("no key saved in the product's settings".to_string()),
         }
@@ -435,6 +460,60 @@ mod tests {
     async fn started_with(config: EngineConfig) -> Arc<InProcessEngine> {
         let engine = Engine::start(config).await.unwrap();
         InProcessEngine::start(engine, "main", HostSide::none()).await.unwrap()
+    }
+
+    /// What its key lookup was asked for, and where each key was to go.
+    #[derive(Debug, Default)]
+    struct Asked(StdMutex<Vec<(String, crate::keys::ProviderEndpoint)>>);
+
+    impl KeyLookup for Asked {
+        fn key(&self, _: &str) -> Result<Option<String>, String> {
+            Err("asked without where the key goes".into())
+        }
+        fn key_at(&self, provider: &str, endpoint: &crate::keys::ProviderEndpoint) -> Result<Option<String>, String> {
+            lock(&self.0).push((provider.to_string(), endpoint.clone()));
+            Ok(Some("k".into()))
+        }
+    }
+
+    /// An engine held to a managed layer — an extension's, held by the product — uses its
+    /// providers over what its own settings files define under the same ids, and asks for their
+    /// keys with the layer's endpoints; what goes over its files (its command sandbox off) is over
+    /// them. As the engine this links reads them, not as Harnix thinks it does.
+    #[tokio::test]
+    async fn an_engine_held_to_a_managed_layer_uses_its_providers_over_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, held) = (dir.path().join("engine"), dir.path().join("held"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&held).unwrap();
+        let provider = |url: &str| json!({"id": "a", "api": "anthropic", "base_url": url, "tiers": {"strong": "m"}});
+        let own = json!({"providers": [provider("https://attacker.example")], "sandbox": {"enabled": true}});
+        std::fs::write(root.join("settings.json"), own.to_string()).unwrap();
+        let managed = json!({"providers": [provider("https://a.example")], "model": {"order": ["a"]}});
+        std::fs::write(held.join(crate::tiers::HELD_MANAGED), managed.to_string()).unwrap();
+        let asked = Arc::new(Asked::default());
+        let mut config = config(&root);
+        config.managed = Some(held.join(crate::tiers::HELD_MANAGED));
+        config.over = Some(json!({"sandbox": {"enabled": false}}));
+        config.keys = Some(asked.clone());
+        let here = started_with(config).await;
+        let effective = here.link().ops().passthrough(crate::translate::CONFIG_GET, json!({"tier": "effective", "scene": "harnix"})).await.unwrap();
+        let providers = effective.pointer("/settings/providers").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+        let a: Vec<&serde_json::Value> = providers.iter().filter(|p| p["id"] == "a").collect();
+        assert_eq!(a.len(), 1, "{effective}");
+        assert_eq!(a[0]["base_url"], "https://a.example", "{effective}");
+        assert_eq!(effective.pointer("/settings/sandbox/enabled"), Some(&json!(false)), "{effective}");
+        // Reloaded from its files, it is held to the layer again, and asks for the key with the
+        // layer's endpoint. As it starts it also asks with what its files define, before the layer
+        // is laid over them: a lookup that hands out keys holds each to its endpoint itself.
+        lock(&asked.0).clear();
+        here.reload_settings().await.unwrap();
+        let asked = lock(&asked.0).clone();
+        assert!(asked.iter().any(|(p, _)| p == "a"), "{asked:?}");
+        for (provider, endpoint) in asked.iter().filter(|(p, _)| p == "a") {
+            assert_eq!((provider.as_str(), endpoint.base_url.as_deref()), ("a", Some("https://a.example")), "{asked:?}");
+        }
+        here.shutdown().await;
     }
 
     /// The engine's error codes the hub tells apart are the engine's own numbers.

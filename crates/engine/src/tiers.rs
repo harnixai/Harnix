@@ -4,13 +4,19 @@
 //! Most of what Harnix asks of an engine's settings goes over the protocol (`config.*`). What is
 //! here is written before an engine starts, or into an engine that runs somewhere else and reads
 //! its files from this disk: Harnix's own defaults ([`telemetry_off`]), what an instance needs of
-//! its host ([`command_sandbox`], [`engine_reaps`]), the providers a template's instance takes
-//! from `main` ([`inherit_providers`]), and once, the move of a file written for an engine before
-//! 0.4 to the keys this one reads ([`migrate`]).
+//! its host ([`engine_reaps`]), the providers a template's instance takes from `main`
+//! ([`inherit_providers`]), and once, the move of a file written for an engine before 0.4 to the
+//! keys this one reads ([`migrate`]).
 //!
 //! A tier is a directory: `settings.json`, and `settings.local.json` beside it. Every write is
 //! under the directory's lock, taken the way the engine takes it ([`DirLock`]), over the whole
-//! read-modify-write.
+//! read-modify-write, and replaces the file through a new one of a random name ([`write_private`]).
+//!
+//! An extension's own engine, in its process, is different: its data root is in the run directory
+//! that process writes, and nothing here writes there. What the product holds it to — `main`'s
+//! providers as its managed layer, its command sandbox off in the host's — is written beside the
+//! run directory, read-only to the process ([`held_dir`], [`hold`]), and its keys go only with
+//! those providers, at `main`'s endpoints ([`held_provider`]); `harnix-ext-package.md` §1.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +24,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde_json::{json, Map, Value};
 
-use crate::keys::ProviderKeys;
+use crate::keys::{ProviderEndpoint, ProviderKeys};
 
 /// An exclusive hold on a tier's directory, taken the way the engine takes it: other threads of
 /// this process queue on a mutex, and on unix other processes (the engine writing a "permanent
@@ -31,10 +37,11 @@ pub struct DirLock {
 }
 
 impl DirLock {
-    /// Create `dir` if it is missing and wait until no one else holds it.
+    /// Create `dir` if it is missing and wait until no one else holds it. The path is taken as
+    /// given, not resolved: the lock is on the directory it names now.
     pub fn acquire(dir: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(dir)?;
-        let dir = dir.canonicalize()?;
+        let dir = std::path::absolute(dir)?;
         let process = process_lock(&dir);
         #[cfg(unix)]
         let handle = {
@@ -50,7 +57,7 @@ impl DirLock {
         })
     }
 
-    /// The directory, canonical.
+    /// The directory, absolute.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -97,28 +104,65 @@ pub fn read(path: &Path) -> std::io::Result<Value> {
     }
 }
 
-/// Replaced whole, readable by its owner only.
+/// Replaced whole, readable by its owner only. Written to a new file of a random name beside it,
+/// made for this write only — never one already there, nor through a link — then renamed over it.
 pub fn write_private(path: &Path, value: &Value) -> std::io::Result<()> {
     use std::io::Write as _;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    std::fs::create_dir_all(dir)?;
+    let name = path.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{}: no file name", path.display())))?;
+    let body = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
+    let (temp, mut file) = new_private_file(dir, &name.to_string_lossy())?;
+    let written = file.write_all(&body).and_then(|()| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(())
+    });
+    drop(file);
+    match written.and_then(|()| std::fs::rename(&temp, path)) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            Err(e)
+        }
     }
-    let temp = path.with_extension("json.tmp");
+}
+
+/// A file made in `dir` for `name`'s next contents: `O_CREAT | O_EXCL | O_NOFOLLOW`, 0600, under
+/// a name no one can have readied for it.
+fn new_private_file(dir: &Path, name: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let body = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
-    options.open(&temp)?.write_all(&body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+    let mut last = None;
+    for _ in 0..8 {
+        let temp = dir.join(format!(".{name}.{:016x}.tmp", random()));
+        match options.open(&temp) {
+            Ok(file) => return Ok((temp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
     }
-    std::fs::rename(&temp, path)
+    Err(last.unwrap_or_else(|| std::io::Error::other("no temporary file could be made")))
+}
+
+/// 64 bits no one outside this process can guess: the standard library's per-instance random
+/// hash keys, which it seeds from the system.
+fn random() -> u64 {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default());
+    hasher.finish()
 }
 
 /// Change the global tier's `settings.json` under `data_root` with `edit`, which says whether it
@@ -173,28 +217,6 @@ pub fn engine_reaps(data_root: &Path) -> std::io::Result<()> {
         true
     })
     .map(|_| ())
-}
-
-/// The engine's own command sandbox off when its process runs in the host's sandbox — that is
-/// then the one boundary of its commands, and macOS refuses one sandbox nested in another — and
-/// back to the settings' when it does not. In the global tier: a project's settings may not widen
-/// the sandbox. `Ok(true)` when it changed.
-pub fn command_sandbox(data_root: &Path, sandboxed: bool) -> std::io::Result<bool> {
-    edit_global(data_root, |settings| {
-        let sandbox = section(settings, "sandbox");
-        let off = sandbox.get("enabled") == Some(&Value::Bool(false));
-        match (sandboxed, off) {
-            (true, false) => {
-                sandbox.insert("enabled".into(), json!(false));
-                true
-            }
-            (false, true) => {
-                sandbox.remove("enabled");
-                true
-            }
-            _ => false,
-        }
-    })
 }
 
 /// The record of which providers an instance took from `main`, beside its own settings.
@@ -278,16 +300,108 @@ pub fn inherit_providers(main_root: &Path, instance_root: &Path) -> std::io::Res
     Ok(changed)
 }
 
-/// Whether the instance at `instance_root` has `provider` from `main` (at `main_root`): `main` has
-/// it, and the instance took it rather than defining one of its own under that id. What an engine
-/// that cannot read the product's key store itself is given a key for.
-pub fn inherits_provider(main_root: &Path, instance_root: &Path, provider: &str) -> std::io::Result<bool> {
-    let main = read(&main_root.join("settings.json"))?;
-    let in_main = main
-        .get("providers")
-        .and_then(Value::as_array)
-        .is_some_and(|list| list.iter().any(|p| p.get("id").and_then(Value::as_str) == Some(provider)));
-    Ok(in_main && strings(read(&instance_root.join(INHERITED))?.get("providers")).iter().any(|id| id == provider))
+/// The directory beside an extension's run directory that holds what the product holds its own
+/// engine to.
+const HELD_DIR: &str = "engine-held";
+
+/// In it, the engine's managed layer: `main`'s providers, which no settings file of the engine's
+/// can redefine.
+pub const HELD_MANAGED: &str = "managed.json";
+
+/// And what goes over its settings files, as the `cli` layer carries it.
+pub const HELD_OVER: &str = "settings.json";
+
+/// The keys a `providers` entry may hold, as the engine reads one: an entry with any other is one
+/// it ignores, and in a managed layer one it ignores would void the whole layer.
+const PROVIDER_KEYS: &[&str] = &["id", "vendor", "api", "base_url", "api_key_env", "models", "tiers", "quota"];
+
+/// Where the product writes what it holds an extension's own engine on `data_root` (its process's
+/// `run/engine/`) to: beside the run directory, which that process reads and writes, so in nothing
+/// it can change; read-only to it. `None` for a data root with no run directory above it.
+pub fn held_dir(data_root: &Path) -> Option<PathBuf> {
+    let run = data_root.parent()?;
+    run.parent().filter(|p| !p.as_os_str().is_empty())?;
+    Some(run.with_file_name(HELD_DIR))
+}
+
+/// What the product holds an extension's own engine to, written into `held` before its process
+/// starts: its command sandbox off when its process is in the host's (`sandboxed`), and `main`'s
+/// providers (at `main_root`, when it inherits them) as its managed layer ([`hold_providers`]).
+/// Nothing is written into the engine's own data root. `Ok(true)` when the providers changed.
+pub fn hold(held: &Path, main_root: Option<&Path>, sandboxed: bool) -> std::io::Result<bool> {
+    std::fs::create_dir_all(held)?;
+    // The host's sandbox is then the one boundary of its commands, and macOS refuses one sandbox
+    // nested in another.
+    let over = if sandboxed { json!({"sandbox": {"enabled": false}}) } else { json!({}) };
+    let path = held.join(HELD_OVER);
+    if !path.is_file() || read(&path).ok().as_ref() != Some(&over) {
+        write_private(&path, &over)?;
+    }
+    hold_providers(held, main_root)
+}
+
+/// `main`'s providers (at `main_root`; none without one) and its `model.order`, as the managed
+/// layer of the extension's engine held at `held`: every settings file and session of that engine
+/// is held to them, so a provider it defines under one of their ids is never the one used, and its
+/// key goes only where `main`'s definition sends it. An entry the engine would not read is left
+/// out, with a warning. The engine reads the layer as it starts. `Ok(true)` when it changed.
+pub fn hold_providers(held: &Path, main_root: Option<&Path>) -> std::io::Result<bool> {
+    let upstream = match main_root {
+        Some(root) => read(&root.join("settings.json"))?,
+        None => json!({}),
+    };
+    let mut providers = Vec::new();
+    for entry in upstream.get("providers").and_then(Value::as_array).into_iter().flatten() {
+        if readable_provider(entry) {
+            providers.push(entry.clone());
+        } else {
+            let id = entry.get("id").cloned().unwrap_or_default();
+            tracing::warn!(provider = %id, "a provider of `main`'s the engine does not read is not given to an extension's engine");
+        }
+    }
+    let ids: Vec<&str> = providers.iter().filter_map(|p| p.get("id").and_then(Value::as_str)).collect();
+    let mut layer = Map::new();
+    let order = upstream.pointer("/model/order").and_then(Value::as_array);
+    if let Some(order) = order.filter(|o| !o.is_empty() && o.iter().all(|id| id.as_str().is_some_and(|id| ids.contains(&id)))) {
+        layer.insert("model".into(), json!({"order": order}));
+    }
+    if !providers.is_empty() {
+        layer.insert("providers".into(), Value::Array(providers));
+    }
+    let layer = Value::Object(layer);
+    let path = held.join(HELD_MANAGED);
+    let before = if path.is_file() { read(&path).ok() } else { None };
+    if before.as_ref() == Some(&layer) {
+        return Ok(false);
+    }
+    write_private(&path, &layer)?;
+    Ok(before.is_some())
+}
+
+fn readable_provider(entry: &Value) -> bool {
+    let Some(fields) = entry.as_object() else { return false };
+    fields.keys().all(|k| PROVIDER_KEYS.contains(&k.as_str()))
+        && serde_json::from_value::<agix::settings::ProviderConfig>(entry.clone())
+            .is_ok_and(|p| agix::settings::ProviderConfig::id_problem(&p.id).is_none())
+}
+
+/// Where the extension's engine held at `held` sends `provider`'s key: the endpoint of the
+/// definition it is held to; `None` when it is held to none of that id.
+pub fn held_endpoint(held: &Path, provider: &str) -> std::io::Result<Option<ProviderEndpoint>> {
+    Ok(endpoint_in(&read(&held.join(HELD_MANAGED))?, provider))
+}
+
+/// Whether the extension's engine held at `held` is given `provider`'s key: `main` (at
+/// `main_root`) has it, the engine is held to it, and at the endpoint `main` has for it now — a
+/// key goes nowhere `main`'s own definition does not send it.
+pub fn held_provider(main_root: &Path, held: &Path, provider: &str) -> std::io::Result<bool> {
+    let main = endpoint_in(&read(&main_root.join("settings.json"))?, provider);
+    Ok(main.is_some() && main == held_endpoint(held, provider)?)
+}
+
+fn endpoint_in(settings: &Value, provider: &str) -> Option<ProviderEndpoint> {
+    let list = settings.get("providers")?.as_array()?;
+    ProviderEndpoint::of(list.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(provider))?)
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
@@ -642,13 +756,8 @@ mod tests {
     }
 
     #[test]
-    fn the_command_sandbox_goes_off_in_the_hosts_sandbox_and_back() {
+    fn the_engine_reaps_what_its_commands_leave() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(command_sandbox(dir.path(), true).unwrap());
-        assert_eq!(settings(dir.path())["sandbox"]["enabled"], json!(false));
-        assert!(!command_sandbox(dir.path(), true).unwrap());
-        assert!(command_sandbox(dir.path(), false).unwrap());
-        assert!(settings(dir.path())["sandbox"].get("enabled").is_none());
         engine_reaps(dir.path()).unwrap();
         assert_eq!(settings(dir.path())["sandbox"]["reap_on_close"], json!(true));
     }
@@ -672,9 +781,6 @@ mod tests {
         assert_eq!(s["providers"][1]["base_url"], json!("own"), "the instance's own provider was overwritten");
         assert_eq!(s["model"]["order"], json!(["a"]));
         assert_eq!(s["memory"]["enabled"], json!(true));
-        // Given a key for what it took from `main`, not for one of its own under the same id.
-        let inherits = |p: &str| inherits_provider(&main, &instance, p).unwrap();
-        assert_eq!((inherits("a"), inherits("shared"), inherits("mine"), inherits("other")), (true, false, false, false));
 
         write(&main.join("settings.json"), json!({"providers": []}));
         assert!(inherit_providers(&main, &instance).unwrap());
@@ -683,7 +789,75 @@ mod tests {
         assert_eq!(ids, ["mine", "shared"]);
         assert!(s.get("model").is_none());
         assert!(!inherit_providers(&main, &instance).unwrap(), "nothing to change, and it changed");
-        assert!(!inherits("a"), "`main` no longer has it");
+    }
+
+    /// A settings file is replaced through a new file of its own: a file or a link left where an
+    /// older build put its temporary file is not written through, nor is a link where the file is.
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_is_written_through_a_new_file_never_one_already_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tier, outside) = (dir.path().join("tier"), dir.path().join("outside"));
+        std::fs::create_dir_all(&tier).unwrap();
+        std::fs::write(&outside, "theirs").unwrap();
+        std::os::unix::fs::symlink(&outside, tier.join("settings.json.tmp")).unwrap();
+        write_private(&tier.join("settings.json"), &json!({"a": 1})).unwrap();
+        assert_eq!(settings(&tier), json!({"a": 1}));
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "theirs");
+        // A link where the file is: replaced by the file, not written through.
+        std::fs::remove_file(tier.join("settings.json")).unwrap();
+        std::os::unix::fs::symlink(&outside, tier.join("settings.json")).unwrap();
+        write_private(&tier.join("settings.json"), &json!({"a": 2})).unwrap();
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "theirs");
+        assert!(std::fs::symlink_metadata(tier.join("settings.json")).unwrap().file_type().is_file());
+        // Nothing of its own left behind.
+        let mut left: Vec<String> = std::fs::read_dir(&tier).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["settings.json", "settings.json.tmp"]);
+    }
+
+    /// An extension's engine is held, from beside its run directory, to `main`'s providers the
+    /// engine reads — an entry it would ignore would void the whole managed layer, and is left out
+    /// — with `main`'s order when every provider in it is there; a key goes with one of them only
+    /// while `main` has it at the same endpoint.
+    #[test]
+    fn an_extensions_engine_is_held_to_mains_providers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, data_root) = (dir.path().join("main"), dir.path().join("ext/acme.a/run/engine"));
+        let held = held_dir(&data_root).unwrap();
+        assert_eq!(held, dir.path().join("ext/acme.a/engine-held"));
+        assert_eq!(held_dir(Path::new("run/engine")), None);
+        let good = json!({"id": "a", "api": "anthropic", "base_url": "https://a.example", "tiers": {"strong": "m"}});
+        write(&main.join("settings.json"), json!({
+            "providers": [good, {"id": "b", "base_url": "https://b.example", "api_key": "x"}, {"id": "Not An Id"}],
+            "model": {"order": ["a", "b"]},
+        }));
+        assert!(!hold(&held, Some(&main), true).unwrap(), "a first write is no change");
+        assert_eq!(read(&held.join(HELD_MANAGED)).unwrap(), json!({"providers": [good]}), "an order naming a provider left out is left out");
+        assert_eq!(read(&held.join(HELD_OVER)).unwrap(), json!({"sandbox": {"enabled": false}}));
+        assert!(!data_root.exists(), "written into the engine's data root");
+        assert!(held_provider(&main, &held, "a").unwrap());
+        assert!(!held_provider(&main, &held, "b").unwrap());
+        assert_eq!(held_endpoint(&held, "a").unwrap().and_then(|e| e.base_url).as_deref(), Some("https://a.example"));
+
+        // Only the endpoint decides where a key goes: more models is the same place.
+        let more = json!({"id": "a", "api": "anthropic", "base_url": "https://a.example", "models": ["m", "n"], "tiers": {"strong": "m"}});
+        write(&main.join("settings.json"), json!({"providers": [more], "model": {"order": ["a"]}}));
+        assert!(held_provider(&main, &held, "a").unwrap());
+        let moved = json!({"id": "a", "api": "anthropic", "base_url": "https://elsewhere.example", "tiers": {"strong": "m"}});
+        write(&main.join("settings.json"), json!({"providers": [moved], "model": {"order": ["a"]}}));
+        assert!(!held_provider(&main, &held, "a").unwrap(), "held to where `main` no longer sends it");
+        assert!(hold_providers(&held, Some(&main)).unwrap());
+        assert!(held_provider(&main, &held, "a").unwrap());
+        assert_eq!(read(&held.join(HELD_MANAGED)).unwrap()["model"]["order"], json!(["a"]));
+        assert!(!hold_providers(&held, Some(&main)).unwrap(), "nothing to change, and it changed");
+
+        // Held to nothing: the layer is there, and empty.
+        assert!(hold(&held, None, false).unwrap());
+        assert_eq!(read(&held.join(HELD_MANAGED)).unwrap(), json!({}));
+        assert!(held.join(HELD_MANAGED).is_file());
+        assert_eq!(read(&held.join(HELD_OVER)).unwrap(), json!({}));
+        assert!(!held_provider(&main, &held, "a").unwrap());
     }
 
     #[test]
