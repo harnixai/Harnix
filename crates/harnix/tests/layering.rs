@@ -753,7 +753,8 @@ fn harnix_reads_only_its_own_manifest_section() {
 
 /// The same rule's second reader. An extension package's `agent/` is an Agix package, installed
 /// by `engine.plugin.install` under the name and version its `plugin.toml` gives; `harnix-pkg`
-/// reads those two keys of `[plugin]` and nothing else of the engine's manifest.
+/// reads those two keys of `[plugin]` for that, and in `agent_powers` what the part can do, to
+/// disclose it and gate it by trust; nothing else of the engine's manifest.
 #[test]
 fn a_plugin_applications_agent_package_is_read_for_its_name_and_version_only() {
     let path = workspace_root().join("crates/pkg/src/package.rs");
@@ -784,11 +785,24 @@ fn a_plugin_applications_agent_package_is_read_for_its_name_and_version_only() {
     );
     // And that reader is the only place the file parses TOML: anything else reading the
     // manifest would be a second truth about what an extension is.
-    let outside = format!("{}{}", &code[..start], &code[end..]);
+    // `agent_powers` is the one other reader: what the agent part can do is read so that it is
+    // disclosed and gated by trust (docs/harnix-ext-package.md §5); nothing else parses it.
+    let outside = without_fn(&without_fn(&code, "fn agent_package("), "fn agent_powers(");
     assert!(
         !outside.contains("toml::"),
-        "package.rs parses TOML outside `agent_package`; the engine's manifest is the engine's"
+        "package.rs parses TOML outside `agent_package` and `agent_powers`; the engine's manifest is the engine's"
     );
+}
+
+/// `code` without the function that starts at `head` (up to its closing brace at column 0).
+fn without_fn(code: &str, head: &str) -> String {
+    match code.find(head) {
+        Some(start) => {
+            let end = start + code[start..].find("\n}").expect("its closing brace");
+            format!("{}{}", &code[..start], &code[end..])
+        }
+        None => code.to_string(),
+    }
 }
 
 /// The rules read what cargo reads: kind and optionality come from cargo, not from which
@@ -1884,8 +1898,8 @@ mod rules {
         };
         assert_eq!(quoted(".get("), BTreeSet::from(["plugin".to_string()]), "a table besides `[plugin]` is read");
         assert_eq!(quoted("field("), BTreeSet::from(["name".to_string(), "version".to_string()]), "a key besides name and version is read");
-        let outside = format!("{}{}", &code[..start], &code[end..]);
-        assert!(!outside.contains("toml::"), "{} parses TOML outside `agent_package`", path.display());
+        let outside = without_fn(&without_fn(&code, "fn agent_package("), "fn agent_powers(");
+        assert!(!outside.contains("toml::"), "{} parses TOML outside `agent_package` and `agent_powers`", path.display());
     }
 
     #[test]
