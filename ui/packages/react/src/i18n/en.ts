@@ -307,6 +307,7 @@ const en: Record<string, string> = {
   "settings.providerIdRequired": "Give it a name first",
   "settings.apiType": "API mode",
   "settings.baseUrl": "Base URL",
+  "settings.baseUrlKeyMoves": "The saved key will be sent to the new address. Type the key again to replace it.",
   "settings.apiKey": "API key",
   "settings.apiKeyHint": "Saved on this machine in the product's key store and sent to no settings file, the browser or the logs; once saved it is never shown again",
   "settings.keySet": "key configured",

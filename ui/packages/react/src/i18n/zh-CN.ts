@@ -305,6 +305,7 @@ const zhCN: Record<string, string> = {
   "settings.providerIdRequired": "先填一个名称",
   "settings.apiType": "API 模式",
   "settings.baseUrl": "Base URL",
+  "settings.baseUrlKeyMoves": "已保存的 key 会发往新地址；要换 key 请重新输入。",
   "settings.apiKey": "API Key",
   "settings.apiKeyHint": "保存在本机产品自己的密钥库里，不写进任何设置文件，不进浏览器，也不进日志；保存之后不再显示",
   "settings.keySet": "已配置 key",
