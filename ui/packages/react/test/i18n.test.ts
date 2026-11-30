@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { DICTIONARIES, currentLocale, setLocale, t } from "../src/i18n/index";
+import { DICTIONARIES, currentLocale, localizedDescription, setLocale, t } from "../src/i18n/index";
 import { en, uiStrings, zhCN } from "../src/strings";
 import { hunks, lineDiff } from "../src/diff";
 
@@ -81,5 +81,28 @@ describe("a diff's folded lines", () => {
     setLocale("zh-CN");
     expect(hunks(lines, 1)[0]).toEqual({ op: "gap", text: "… 5 行未变" });
     setLocale("en");
+  });
+});
+
+describe("the engine's descriptions of its own things", () => {
+  const key = "desc.command.compact";
+  const original = DICTIONARIES.en[key]!;
+
+  it("are said in the page's language when they are the built-in text, in either language", () => {
+    const before = currentLocale();
+    try {
+      setLocale("zh-CN");
+      expect(localizedDescription(key, original)).toBe(DICTIONARIES["zh-CN"][key]);
+      expect(localizedDescription("desc.scene.harnix", DICTIONARIES["zh-CN"]["desc.scene.harnix"])).toBe(DICTIONARIES["zh-CN"]["desc.scene.harnix"]);
+      setLocale("en");
+      expect(localizedDescription("desc.scene.harnix", DICTIONARIES["zh-CN"]["desc.scene.harnix"])).toBe(DICTIONARIES.en["desc.scene.harnix"]);
+    } finally {
+      setLocale(before);
+    }
+  });
+
+  it("stay as written when someone else's text: a user's own skill of the same name", () => {
+    expect(localizedDescription(key, "my own compaction")).toBe("my own compaction");
+    expect(localizedDescription(key, undefined)).toBeUndefined();
   });
 });

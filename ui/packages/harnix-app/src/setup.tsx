@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from "react";
 import type { Scene } from "@harnix/core";
-import { SetupStep, dismissSetupStep, setupStepDismissed, useHello, useSetupStep, useT, type HostApi } from "@harnix/react";
+import { SetupStep, localizedDescription, dismissSetupStep, setupStepDismissed, useHello, useSetupStep, useT, type HostApi } from "@harnix/react";
 
 import { addWorkspaceDialog, newSessionDialog } from "./dialogs.tsx";
 import { useApp } from "./sessions.tsx";
@@ -118,7 +118,7 @@ export function SceneStep({ host, store }: { host: HostApi; store: AppStore }) {
       }
     >
       <div className="line" data-testid="setup-scene-default" data-scene={sceneId ?? undefined}>
-        {scene?.description ? t("setup.scene.scene", { name: sceneName, description: scene.description }) : t("setup.scene.sceneBare", { name: sceneName })}
+        {scene?.description ? t("setup.scene.scene", { name: sceneName, description: localizedDescription(`desc.scene.${scene.scene}`, scene.description) }) : t("setup.scene.sceneBare", { name: sceneName })}
       </div>
       <div className="line" data-testid="setup-scene-mode" data-mode={mode}>
         {t("setup.scene.mode", { mode, what: t(`setup.mode.${mode}`) })}

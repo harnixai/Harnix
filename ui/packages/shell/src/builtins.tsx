@@ -8,7 +8,7 @@
  */
 
 import type { BlockOf } from "@harnix/core/state";
-import { Disclosure, STATUS_GLYPH, ToolDetails, t, toolArgs, toolDisplayName, TOOL_NAMES, useToolState, type ActionTarget, type CommandContext, type DetailItem, Glyph } from "@harnix/react";
+import { Disclosure, localizedDescription, STATUS_GLYPH, ToolDetails, t, toolArgs, toolDisplayName, TOOL_NAMES, useToolState, type ActionTarget, type CommandContext, type DetailItem, Glyph } from "@harnix/react";
 
 import type { App } from "./app.ts";
 import { startInline } from "./inline/index.tsx";
@@ -53,7 +53,7 @@ export function registerBuiltins(app: App): void {
         const q = query.toLowerCase();
         return commands
           .filter((c) => typeof c.name === "string" && c.name.toLowerCase().startsWith(q))
-          .map((c) => ({ replacement: `/${c.name} `, label: `/${c.name}`, description: c.description, source: c.source }));
+          .map((c) => ({ replacement: `/${c.name} `, label: `/${c.name}`, description: localizedDescription(`desc.command.${c.name}`, c.description), source: c.source }));
       },
     },
     OWNER,
