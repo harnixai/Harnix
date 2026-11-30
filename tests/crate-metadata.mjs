@@ -63,7 +63,7 @@ const constants = [
   ["扩展 API", "crates/ext/api/src/lib.rs", "EXT_API_VERSION"],
   ["贡献点 API", "crates/contract/src/handshake.rs", "CONTRIB_API_VERSION"],
   ["协议", "crates/contract/src/handshake.rs", "PROTOCOL_VERSION"],
-  ["扩展包接口", "crates/pkg/src/manifest.rs", "HARNIX_API"],
+  ["扩展包接口", "crates/pkg/src/manifest/mod.rs", "HARNIX_API"],
   ["扩展线", "crates/pkg-port/src/lib.rs", "EXT_WIRE_VERSION"],
   ["流程库 API", "crates/flow/src/lib.rs", "FLOW_API_VERSION"],
 ];
