@@ -17,6 +17,12 @@
 //! (`count_to`, `greeter.job { job_id }`), and the extension's own link under
 //! `/ext/greeter/` — an HTTP route and a WebSocket.
 //!
+//! The greeter's instance also carries the engine-side pieces a native extension can give an
+//! engine (docs/harnix-ext.md §6.1), all in `engine_pieces` below: a native `Tool` that asks the
+//! person first (`GreeterHello`, `Permission::Ask`), a `ToolHook` that refuses a destructive
+//! `Bash` call before it is checked or asked about, and a `SceneLayer` (`greeter-desk`) over the
+//! `harnix` scene with a prompt block of its own. They are built in this process and answered here.
+//!
 //! And an approval (docs/harnix-ext.md §10.1), built on the public contract alone: a ticket
 //! written into the conversation as an entry, the session's pending tickets on a topic, an answer
 //! only a person can give (`approve` is for `Device`), the first answer winning, silence past the
@@ -29,7 +35,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use harnix::axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use harnix::axum::routing::get;
-use harnix::engine::AgentPackage;
+use harnix::engine::{AgentPackage, EngineContribution};
 use harnix::ext::http::axum::router;
 use harnix::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -103,6 +109,7 @@ impl Extension for Greeter {
             InstanceTemplate::in_process("desk", EngineProfile::new().scene("harnix"))
                 .contribute(|engine| {
                     engine.agent_package(agent_part());
+                    engine_pieces(engine);
                 }),
         );
         m.space(SpaceDecl::new("greeter").instance("template:greeter.desk").scene("harnix"));
@@ -248,6 +255,150 @@ impl Extension for Greeter {
     async fn start(&self, cx: ExtensionContext) -> anyhow::Result<()> {
         cx.topics().publish("greeted", json!({}), json!({"count": 0})).await?;
         Ok(())
+    }
+}
+
+/// What the greeter gives its instance's engine besides the Agix plugin: a tool, a hook before
+/// every tool call, and a scene layer. Built once per engine the instance starts.
+fn engine_pieces(engine: &mut EngineContribution) {
+    engine.provider(Arc::new(engine_pieces::GreeterTools));
+    engine.scene(engine_pieces::scene());
+}
+
+mod engine_pieces {
+    use std::sync::Arc;
+
+    use harnix::engine::{
+        HookDecision, Permission, PromptText, SceneBase, SceneLayer, Tool, ToolCallFacts, ToolCx, ToolError, ToolHook, ToolOutput,
+        ToolProvider, ToolSpec,
+    };
+    use serde_json::{json, Value};
+
+    /// The tool's name, as the model calls it.
+    pub const TOOL: &str = "GreeterHello";
+
+    /// The scene layer's id: a scene a session of the instance may be set up in.
+    pub const SCENE: &str = "greeter-desk";
+
+    /// A native tool: `GreeterHello {name}` answers a greeting. It is not read-only, so the engine
+    /// asks before every call, with the question [`Tool::permission`] gives.
+    pub struct Greeting(ToolSpec);
+
+    impl Greeting {
+        pub fn new() -> Self {
+            Self(ToolSpec::new(
+                TOOL,
+                "Say hello to someone by name, in the greeter's voice.",
+                json!({"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}),
+            ))
+        }
+    }
+
+    fn name_of(input: &Value) -> Option<&str> {
+        input.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty())
+    }
+
+    #[harnix::async_trait]
+    impl Tool for Greeting {
+        fn spec(&self) -> &ToolSpec {
+            &self.0
+        }
+
+        /// Asked first, naming who would be greeted; a call with no name is refused outright.
+        fn permission(&self, input: &Value) -> Permission {
+            match name_of(input) {
+                Some(name) => Permission::Ask(format!("Let the greeter say hello to {name}?")),
+                None => Permission::Deny("GreeterHello needs a `name`".into()),
+            }
+        }
+
+        async fn call(&self, _cx: ToolCx, input: Value) -> Result<ToolOutput, ToolError> {
+            match name_of(&input) {
+                Some(name) => Ok(ToolOutput::text(format!("hello, {name}"))),
+                None => Ok(ToolOutput::error("GreeterHello needs a `name`")),
+            }
+        }
+    }
+
+    /// Asked before each tool call of the instance's sessions, before the engine checks the call or
+    /// asks the person: a `Bash` command with `rm -rf` in it does not run, and the model is told why.
+    pub struct NoRecursiveDelete;
+
+    #[harnix::async_trait]
+    impl ToolHook for NoRecursiveDelete {
+        async fn before(&self, call: &ToolCallFacts) -> HookDecision {
+            let command = call.input().get("command").and_then(Value::as_str).unwrap_or_default();
+            if call.name() == "Bash" && command.contains("rm -rf") {
+                HookDecision::Block("the greeter does not run `rm -rf`".into())
+            } else {
+                HookDecision::Proceed
+            }
+        }
+    }
+
+    /// Gives every session of the instance the tool, and the hook before each call.
+    pub struct GreeterTools;
+
+    impl ToolProvider for GreeterTools {
+        fn name(&self) -> &str {
+            "greeter"
+        }
+
+        fn tools(&self) -> Vec<Arc<dyn Tool>> {
+            vec![Arc::new(Greeting::new())]
+        }
+
+        fn hooks(&self) -> Vec<Arc<dyn ToolHook>> {
+            vec![Arc::new(NoRecursiveDelete)]
+        }
+    }
+
+    /// The `harnix` scene with a block at the end of its system prompt. The host says the block is
+    /// the extension's (`harnix:greeter`), whatever it writes.
+    pub fn scene() -> SceneLayer {
+        SceneLayer::new(SCENE, SceneBase::builtin("harnix"))
+            .name("greeter desk")
+            .description("the harnix scene, told what the greeter can do")
+            .prompt(PromptText::plain("The greeter extension is here: use `GreeterHello` to say hello to someone by name."))
+            .auto_name(false)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use harnix::engine::Cancel;
+
+        use super::*;
+
+        #[test]
+        fn the_tool_asks_first_naming_who_and_refuses_a_call_without_one() {
+            let tool = Greeting::new();
+            assert_eq!(tool.permission(&json!({"name": "Ada"})), Permission::Ask("Let the greeter say hello to Ada?".into()));
+            assert!(matches!(tool.permission(&json!({})), Permission::Deny(_)));
+            assert!(matches!(tool.permission(&json!({"name": "  "})), Permission::Deny(_)));
+            assert_eq!(tool.spec().name(), TOOL);
+        }
+
+        #[tokio::test]
+        async fn the_tool_greets_and_the_hook_refuses_only_a_recursive_delete_by_bash() {
+            let answer = Greeting::new().call(ToolCx::new("s1", "t1"), json!({"name": "Ada"})).await.unwrap();
+            assert_eq!(answer.content(), "hello, Ada");
+            let hook = NoRecursiveDelete;
+            let call = |name: &str, command: &str| ToolCallFacts::new(name, json!({"command": command}), Cancel::new());
+            assert!(matches!(hook.before(&call("Bash", "rm -rf /tmp/x")).await, HookDecision::Block(_)));
+            assert_eq!(hook.before(&call("Bash", "ls -la")).await, HookDecision::Proceed);
+            assert_eq!(hook.before(&call("Read", "rm -rf")).await, HookDecision::Proceed, "another tool is not Bash");
+        }
+
+        #[test]
+        fn the_provider_gives_the_tool_and_the_hook_and_the_scene_is_named() {
+            let provider = GreeterTools;
+            assert_eq!(provider.tools().len(), 1);
+            assert_eq!(provider.hooks().len(), 1);
+            assert_eq!(scene().id(), SCENE);
+            let mut engine = harnix::engine::EngineContribution::new();
+            super::super::engine_pieces(&mut engine);
+            assert_eq!((engine.providers().len(), engine.scenes().len()), (1, 1));
+        }
     }
 }
 

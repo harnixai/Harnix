@@ -16,6 +16,7 @@ HOME and the session space come with Harnix.
 |---|---|---|
 | B, backend | `app/src/main.rs`, `Greeter` | methods, topics, its own route and WebSocket, an approval card, the space and its instance template |
 | A, Agent | `agent/plugin.toml`, `agent/greet.js` | an Agix plugin carried in the binary (`AgentPackage`) and given to the space's instance (`InstanceTemplate::contribute`): the command `greet` (`greet en Ada` through RunExt, or `/greet en Ada` typed in the composer, run without a model call) and the function `phrase`, for the backend only |
+| A, engine side | `app/src/main.rs`, `engine_pieces` | what a native extension gives its instance's engine besides the plugin (docs/harnix-ext.md §6.1): a `Tool` that asks first (`GreeterHello`, `Permission::Ask`), a `ToolHook` that refuses a `Bash` call with `rm -rf` in it before the engine checks it, and a `SceneLayer` (`greeter-desk`, the `harnix` scene with a prompt block). Built in this process, in the instance's template (`contribute`), with unit tests beside them |
 | C, frontend | `ui/src/index.tsx` | the greeter's tab (its "Ask its plugin" button calls `greeter.phrase`), its HOME card, the cards its entries become |
 
 The calls go one way. The backend calls its plugin (`greeter.phrase` → `engine.plugin.call`,

@@ -10,8 +10,8 @@
 > 分两部分。**第一部分（§1–§14）是指南**：怎么做、为什么。**第二部分（§16 起）是接口清单**：每个类型、方法、
 > profile 键、命令行开关、目录、线上方法与主题、贡献点的形状，以及迁移时要知道的缺口。指南讲到接口就链到第二部分，不重复。
 >
-> 示例就是真实的签名：`crates/testapp`、`examples/hello-app` 是能编译、有测试的完整例子（hello-app 的 greeter 是三个部分都有的范例：B `app/`、A `agent/`、C `ui/`），`templates/app`、
-> `templates/desktop` 是起步用的模板。用词照 [术语](glossary.md)。为什么是这个形状见 [概念与架构](concept_and_architecture.md)。
+> 示例就是真实的签名：`examples/hello-app` 是能编译、有测试的完整例子（它的 greeter 是三个部分都有的范例：B `app/`、A `agent/`、C `ui/`；A 部分还有 Rust 一层的原生 `Tool`（带权限）、`ToolHook`、`SceneLayer`，在 `app/src/main.rs` 的 `engine_pieces`），`templates/app`、
+> `templates/desktop` 是起步用的模板。`crates/testapp` 是**测试夹具**：LIVE 套件驱动的、有些故意失败的扩展，用来验证接口的行为，不是该照着写的范例。用词照 [术语](glossary.md)。为什么是这个形状见 [概念与架构](concept_and_architecture.md)。
 
 ### 一个扩展的三个部分
 
@@ -349,7 +349,7 @@ A 是扩展交给 Agent 的东西：改提示词、加 skill 与 agent 类型、
 | 场景 | `harnix::engine::SceneLayer`（建在 `SceneBase::builtin("harnix")` 之类的底上：`.prompt(..)`、`.tool(..)`、`.interactive(..)`、`.requires_project(..)`、`.auto_name(..)`、`.prompts_from(source)`）；`PromptText::plain(..)`/`cached(..)`、`.with_source(..)`/`.source()` |
 | 拦截人的消息 | `harnix::engine::PromptGate`：`PromptDecision::{Proceed, Block}` |
 
-完整的例子是 `crates/testapp`。
+完整的例子是 `examples/hello-app`（`app/src/main.rs` 的 `engine_pieces`：一个带 `Permission::Ask` 的原生工具、一个拦 `rm -rf` 的 `ToolHook`、一个 `SceneLayer`）；`crates/testapp` 是测试夹具，里面有 `PromptGate` 的用法（`Blocklist`）。
 
 ```rust
 fn register(&self, r: &mut Registrar<'_, ()>) {
