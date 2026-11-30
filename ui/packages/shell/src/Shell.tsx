@@ -752,6 +752,8 @@ function usagePills(t: (k: string, v?: Record<string, unknown>) => string, usage
   const n = (v: number | undefined) => v ?? 0;
   const cached = n(usage.cache_read_input_tokens) + n(usage.cache_creation_input_tokens);
   const count = n(usage.input_tokens) + n(usage.output_tokens) + cached;
+  // A session nothing has been sent in yet says nothing about tokens.
+  if (!count) return null;
   return (
     <>
       <span className="pill" data-testid="head-tokens">{t("header.tokens", { count })}</span>
