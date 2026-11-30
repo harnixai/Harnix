@@ -549,6 +549,25 @@ async fn a_session_made_just_after_a_change_has_the_tools_as_they_are_now() {
     create.await.unwrap().unwrap();
 }
 
+#[tokio::test]
+async fn a_sub_agent_started_just_after_a_change_has_the_tools_as_they_are_now() {
+    let provider = provider(vec![]);
+    let (link, mut fake, _taken, _events) = ready(&provider).await;
+    lock(&provider.tools).push(echo("second"));
+    provider.changed.notify();
+    let rpc = link.rpc();
+    let create = tokio::spawn(async move { rpc.call("session.startAgent", json!({})).await });
+    // Declared before the session is made, not after the change settles.
+    let (id, tools) = fake.expect(translate::DAEMON_SET_HOST_TOOLS).await;
+    assert_eq!(tools["host_tools"].as_array().unwrap().len(), 2);
+    fake.answer(id, json!({"host_tools": ["echo", "second"], "refused": []})).await;
+    let (id, _) = fake.expect(translate::DAEMON_SET_HOOKS).await;
+    fake.answer(id, json!({"hooks": [], "refused": []})).await;
+    let (id, _) = fake.expect("session.startAgent").await;
+    fake.answer(id, json!({"session_id": "s2"})).await;
+    create.await.unwrap().unwrap();
+}
+
 /// A change the engine did not take is not taken as heard: it is declared again before the next
 /// session is made.
 #[tokio::test]

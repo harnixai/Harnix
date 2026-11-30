@@ -141,7 +141,22 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 const LASTS_A_TURN: &[&str] = &[translate::SESSION_RUN_TURN];
 /// Calls that may build a session, which takes the tools the connection declared then: a change
 /// a provider made just before is declared first (`HostSide::catch_up`).
-const MAKES_A_SESSION: &[&str] = &[translate::SESSION_CREATE, translate::SESSION_FORK, translate::SESSION_RESUME, translate::SESSION_RUN_TURN];
+/// A sub-agent the host starts builds a session too, so it is among them.
+const MAKES_A_SESSION: &[&str] =
+    &[translate::SESSION_CREATE, translate::SESSION_FORK, translate::SESSION_RESUME, translate::SESSION_RUN_TURN, SESSION_START_AGENT];
+const SESSION_START_AGENT: &str = "session.startAgent";
+/// How long the calls that open a connection (auth, ping, subscribe, registering what the link
+/// offers) wait each: a daemon that took the connection and does not answer is retried soon.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long a call waits: the handshake's calls their own short limit, the rest the link's, or
+/// the call's own when it is longer.
+fn call_wait(call_timeout: Duration, own: Option<Duration>, ready: bool) -> Duration {
+    if !ready {
+        return HANDSHAKE_TIMEOUT.min(call_timeout);
+    }
+    own.map_or(call_timeout, |own| own.max(call_timeout))
+}
 
 type Pending = HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>;
 
@@ -256,6 +271,11 @@ impl DaemonLink {
     /// this returns `Ok`; a connection it refuses is closed again.
     pub async fn take(&self, connection: Connection, token: Option<&str>) -> Result<Taken, Refusal> {
         let Connection { reader, writer } = connection;
+        // A connection still held is let go first: what waits on it is told now, not after the
+        // link's timeout.
+        if self.wire.writer.lock().await.is_some() {
+            self.disconnect().await;
+        }
         *self.wire.writer.lock().await = Some(writer);
         let lost = CancellationToken::new();
         lock(&self.wire.mcp_announced).clear();
@@ -401,8 +421,9 @@ impl Wire {
 
     /// Route every line: replies to their callers, the daemon's calls of what this link offers to
     /// it, everything else to the event stream, in the order read. A reply is therefore never
-    /// handed over before the events the daemon wrote ahead of it, and a call of this link's never
-    /// waits behind the hub reading its events.
+    /// handed over before the events the daemon wrote ahead of it. A call of this link's does not
+    /// wait behind the hub reading its events unless the event channel is full ([`EVENT_CAPACITY`]):
+    /// the reader then waits for the hub, and everything behind it with it.
     async fn read(self: Arc<Self>, reader: Reader, lost: CancellationToken) {
         let wired: Arc<dyn Wired> = self.clone();
         let mut lines = BufReader::new(reader).lines();
@@ -466,7 +487,7 @@ impl Wire {
     }
 
     async fn send_call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
-        let wait = translate::own_deadline(method, &params).map_or(self.call_timeout, |own| own.max(self.call_timeout));
+        let wait = call_wait(self.call_timeout, translate::own_deadline(method, &params), self.status.borrow().is_ready());
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         lock(&self.pending).insert(id, tx);
@@ -519,6 +540,11 @@ impl Rpc for Wire {
 #[async_trait::async_trait]
 impl Wired for Wire {
     async fn send(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        // A connection that has not said it is ready has not been authenticated yet: only the
+        // registration (`daemon.*`) goes before, whatever the old connection's tasks still send.
+        if !self.is_ready() && !method.starts_with("daemon.") {
+            return Err(self.status.borrow().unavailable());
+        }
         Wire::call(self, method, params).await
     }
 
@@ -822,6 +848,74 @@ mod tests {
         );
         assert!(matches!(taken, Err(Refusal::Fatal(_))));
         assert!(!link.status().borrow().is_ready());
+    }
+
+    /// A new connection let go of the old one first: what waited on it is told at once.
+    #[tokio::test]
+    async fn taking_a_connection_lets_go_of_the_one_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let (link, listener, socket) = pair(dir.path(), CALL_TIMEOUT).await;
+        let endpoint = Endpoint::Unix(socket);
+        let (taken, mut fake) = tokio::join!(
+            async { link.take(Connection::open(&endpoint).await.unwrap(), None).await },
+            async {
+                let mut fake = Fake::accept(&listener).await;
+                fake.greet().await;
+                fake
+            }
+        );
+        let _first = taken.map_err(|r| format!("{r:?}")).unwrap();
+        let call = {
+            let link = link.clone();
+            tokio::spawn(async move { link.ops().passthrough("daemon.status", json!({})).await })
+        };
+        assert!(fake.request().await.is_some());
+        let (second, _fake2) = tokio::join!(
+            async { link.take(Connection::open(&endpoint).await.unwrap(), None).await },
+            async {
+                let mut fake = Fake::accept(&listener).await;
+                fake.greet().await;
+                fake
+            }
+        );
+        let _second = second.map_err(|r| format!("{r:?}")).unwrap();
+        let answered = tokio::time::timeout(Duration::from_secs(5), call).await.expect("the call waited for the old connection").unwrap();
+        assert!(unavailable(&answered));
+    }
+
+    /// Before the handshake is through, only `daemon.*` is written to a new connection: a task of
+    /// the old one answering a call does not reach a daemon that wants `daemon.auth` first.
+    #[tokio::test]
+    async fn nothing_but_the_registration_is_written_before_the_link_is_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let (link, listener, socket) = pair(dir.path(), CALL_TIMEOUT).await;
+        let endpoint = Endpoint::Unix(socket);
+        let taking = {
+            let (link, endpoint) = (link.clone(), endpoint.clone());
+            tokio::spawn(async move { link.take(Connection::open(&endpoint).await.unwrap(), None).await.map(|_| ()) })
+        };
+        let mut fake = Fake::accept(&listener).await;
+        let (ping, method) = fake.request().await.unwrap();
+        assert_eq!(method, translate::DAEMON_PING);
+        let wired: Arc<dyn Wired> = link.wire.clone();
+        let early = wired.send("session.respondToolCall", json!({})).await;
+        assert!(unavailable(&early), "{early:?}");
+        fake.answer(ping, json!({"version": "x", "protocol_version": crate::AGIX_PROTOCOL, "capabilities": crate::REQUIRED_CAPABILITIES})).await;
+        let (id, method) = fake.request().await.unwrap();
+        assert_eq!(method, translate::DAEMON_SUBSCRIBE_EVENTS, "something else was written first");
+        fake.answer(id, json!({})).await;
+        taking.await.unwrap().map_err(|r| format!("{r:?}")).unwrap();
+    }
+
+    /// The handshake's calls wait a short limit of their own; the link's applies once it is ready.
+    #[test]
+    fn the_handshake_has_a_limit_of_its_own() {
+        let link = Duration::from_secs(300);
+        assert_eq!(call_wait(link, None, false), HANDSHAKE_TIMEOUT);
+        assert_eq!(call_wait(link, Some(Duration::from_secs(900)), false), HANDSHAKE_TIMEOUT);
+        assert_eq!(call_wait(Duration::from_millis(100), None, false), Duration::from_millis(100));
+        assert_eq!(call_wait(link, None, true), link);
+        assert_eq!(call_wait(link, Some(Duration::from_secs(900)), true), Duration::from_secs(900));
     }
 
     /// Shut down, a link stays down whatever its connection does after.
