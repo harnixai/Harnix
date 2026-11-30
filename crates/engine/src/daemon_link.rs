@@ -37,7 +37,7 @@ use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::activity::Activity;
-use crate::gate::{GatedOps, WakeGate};
+use crate::gate::{waking, WakeGate};
 use crate::host::{HostSide, Wired};
 use crate::replay_link::RootCache;
 use crate::translate::{self, AgixOps, Rpc};
@@ -147,7 +147,8 @@ type Pending = HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>;
 
 pub struct DaemonLink {
     wire: Arc<Wire>,
-    ops: GatedOps,
+    ops: AgixOps,
+    gate: Option<Arc<dyn WakeGate>>,
     events_rx: StdMutex<Option<EventReceiver>>,
 }
 
@@ -230,8 +231,8 @@ impl DaemonLink {
         });
         let wired: Arc<dyn Wired> = wire.clone();
         wire.host.watch(Arc::downgrade(&wired));
-        let ops = GatedOps { agix: AgixOps(wire.clone()), gate };
-        Arc::new(Self { ops, wire, events_rx: StdMutex::new(Some(events_rx)) })
+        let ops = AgixOps(waking(wire.clone(), gate.clone()));
+        Arc::new(Self { ops, gate, wire, events_rx: StdMutex::new(Some(events_rx)) })
     }
 
 
@@ -247,7 +248,7 @@ impl DaemonLink {
 
     /// What wakes it before a call, when it may be let go while idle ([`DaemonLink::gated`]).
     pub(crate) fn gate(&self) -> Option<Arc<dyn WakeGate>> {
-        self.ops.gate.clone()
+        self.gate.clone()
     }
 
     /// Take a connection to the daemon: present `token` when there is one, check that it speaks

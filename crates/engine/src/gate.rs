@@ -3,16 +3,17 @@
 //! An extension process's engine sleeps with its process. The link the hub holds is still the one
 //! [`DaemonLink`](crate::DaemonLink); with a [`WakeGate`] it wakes the daemon before a call that
 //! needs it, and answers the session list from what was listed before it went, waking nothing.
+//! The waking is in the calls themselves ([`waking`]), under every method, so a method added to
+//! `EngineOps` later cannot go round it.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use harnix_contract::wire::{RewindParams, RewindResult};
 use harnix_contract::RpcError;
-use harnix_engine_link::ops::{Answer, EngineOps, Entry, HistoryPage, PermissionModeChoice, Said, SessionCreated, SessionInfo, SessionSetup, Subscribed, Tasks, TurnInput};
-use serde_json::Value;
+use harnix_engine_link::ops::SessionInfo;
+use serde_json::{json, Value};
 
-use crate::translate::AgixOps;
+use crate::translate::{Rpc, SESSION_LIST};
 
 /// What wakes a daemon let go while idle, and keeps its list while it sleeps: the instance
 /// layer's, for an adopted engine.
@@ -28,135 +29,95 @@ pub trait WakeGate: Send + Sync {
     fn listed(&self, rows: &[SessionInfo]);
 }
 
-/// A daemon link's calls, behind its gate when it has one.
-pub(crate) struct GatedOps {
-    pub(crate) agix: AgixOps,
-    pub(crate) gate: Option<Arc<dyn WakeGate>>,
-}
-
-impl GatedOps {
-    async fn awake(&self) -> Result<(), RpcError> {
-        match &self.gate {
-            Some(gate) => gate.awake().await,
-            None => Ok(()),
-        }
+/// `rpc`, behind `gate` when there is one: every call wakes a sleeping daemon first but the
+/// list, which is answered from what was listed while it sleeps.
+pub(crate) fn waking(rpc: Arc<dyn Rpc>, gate: Option<Arc<dyn WakeGate>>) -> Arc<dyn Rpc> {
+    match gate {
+        Some(gate) => Arc::new(Waking { rpc, gate }),
+        None => rpc,
     }
 }
 
-/// Every call wakes a sleeping daemon but the list.
+struct Waking {
+    rpc: Arc<dyn Rpc>,
+    gate: Arc<dyn WakeGate>,
+}
+
 #[async_trait]
-impl EngineOps for GatedOps {
-    async fn create(&self, params: Value, setup: SessionSetup) -> Answer<SessionCreated> {
-        self.awake().await?;
-        self.agix.create(params, setup).await
-    }
-    async fn get(&self, session: &str) -> Answer<SessionInfo> {
-        self.awake().await?;
-        self.agix.get(session).await
-    }
-    async fn list(&self) -> Answer<Vec<SessionInfo>> {
-        let Some(gate) = &self.gate else { return self.agix.list().await };
-        if let Some(rows) = gate.asleep_list() {
-            return Ok(rows);
+impl Rpc for Waking {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        if method != SESSION_LIST {
+            self.gate.awake().await?;
+            return self.rpc.call(method, params).await;
         }
-        let rows = self.agix.list().await?;
-        gate.listed(&rows);
-        Ok(rows)
+        if let Some(rows) = self.gate.asleep_list() {
+            return Ok(json!({"sessions": rows.into_iter().map(SessionInfo::into_value).collect::<Vec<_>>()}));
+        }
+        let listed = self.rpc.call(method, params).await?;
+        if let Some(Value::Array(rows)) = listed.get("sessions") {
+            let rows: Vec<SessionInfo> = rows.iter().cloned().map(SessionInfo::new).collect();
+            self.gate.listed(&rows);
+        }
+        Ok(listed)
     }
-    async fn subscribe(&self, session: &str) -> Answer<Option<Subscribed>> {
-        self.awake().await?;
-        self.agix.subscribe(session).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    use super::*;
+
+    struct Daemon(AtomicUsize);
+
+    #[async_trait]
+    impl Rpc for Daemon {
+        async fn call(&self, _: &str, _: Value) -> Result<Value, RpcError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(json!({"sessions": [{"session_id": "s1"}]}))
+        }
     }
-    async fn resume(&self, session: &str, from: &SessionInfo) -> Answer<()> {
-        self.awake().await?;
-        self.agix.resume(session, from).await
+
+    #[derive(Default)]
+    struct Gate {
+        woken: AtomicUsize,
+        asleep: Mutex<Option<Vec<SessionInfo>>>,
+        listed: Mutex<Vec<String>>,
     }
-    async fn history_len(&self, session: &str) -> Answer<u64> {
-        self.awake().await?;
-        self.agix.history_len(session).await
+
+    #[async_trait]
+    impl WakeGate for Gate {
+        async fn awake(&self) -> Result<(), RpcError> {
+            self.woken.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        fn asleep_list(&self) -> Option<Vec<SessionInfo>> {
+            self.asleep.lock().unwrap().clone()
+        }
+        fn listed(&self, rows: &[SessionInfo]) {
+            self.listed.lock().unwrap().extend(rows.iter().map(|r| r.value()["session_id"].as_str().unwrap().to_string()));
+        }
     }
-    async fn transcript(&self, session: &str, limit: usize) -> Answer<Vec<Said>> {
-        self.awake().await?;
-        self.agix.transcript(session, limit).await
-    }
-    async fn history(&self, session: &str, offset: u64, limit: usize) -> Answer<HistoryPage> {
-        self.awake().await?;
-        self.agix.history(session, offset, limit).await
-    }
-    async fn tasks(&self, session: &str) -> Answer<Tasks> {
-        self.awake().await?;
-        self.agix.tasks(session).await
-    }
-    async fn run_turn(&self, session: &str, input: TurnInput) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.run_turn(session, input).await
-    }
-    async fn interrupt(&self, session: &str) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.interrupt(session).await
-    }
-    async fn rename(&self, session: &str, title: &str) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.rename(session, title).await
-    }
-    async fn set_model(&self, session: &str, choice: &harnix_contract::wire::ModelChoice) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.set_model(session, choice).await
-    }
-    async fn set_prompt(&self, session: &str, append: Option<Option<Vec<harnix_engine_link::AppendBlock>>>, override_text: Option<Option<String>>) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.set_prompt(session, append, override_text).await
-    }
-    async fn set_skill_dirs(&self, session: &str, dirs: &[std::path::PathBuf]) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.set_skill_dirs(session, dirs).await
-    }
-    async fn close(&self, params: Value, delete: bool) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.close(params, delete).await
-    }
-    async fn fork(&self, params: Value) -> Answer<SessionCreated> {
-        self.awake().await?;
-        self.agix.fork(params).await
-    }
-    async fn append_entry(&self, session: &str, entry: Entry) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.append_entry(session, entry).await
-    }
-    async fn respond(&self, params: Value) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.respond(params).await
-    }
-    async fn passthrough(&self, method: &str, params: Value) -> Answer<Value> {
-        self.awake().await?;
-        self.agix.passthrough(method, params).await
-    }
-    async fn rewind(&self, session: &str, ask: &RewindParams) -> Answer<RewindResult> {
-        self.awake().await?;
-        self.agix.rewind(session, ask).await
-    }
-    async fn live_turns(&self, session: &str) -> Answer<Vec<String>> {
-        self.awake().await?;
-        self.agix.live_turns(session).await
-    }
-    async fn set_permission_mode(&self, session: &str, mode: &str) -> Answer<PermissionModeChoice> {
-        self.awake().await?;
-        self.agix.set_permission_mode(session, mode).await
-    }
-    async fn permission_mode(&self, session: &str, from: &SessionInfo) -> Answer<Option<String>> {
-        self.awake().await?;
-        self.agix.permission_mode(session, from).await
-    }
-    async fn models(&self) -> Answer<harnix_contract::wire::EngineProviders> {
-        self.awake().await?;
-        self.agix.models().await
-    }
-    async fn session_skills(&self, session: &str) -> Answer<harnix_contract::wire::SessionSkills> {
-        self.awake().await?;
-        self.agix.session_skills(session).await
-    }
-    async fn settings_hooks(&self, session: &str) -> Answer<harnix_contract::wire::SessionHooks> {
-        self.awake().await?;
-        self.agix.settings_hooks(session).await
+
+    /// Whatever the method, a call wakes the daemon; the list does not, and is answered from what
+    /// was kept while it sleeps.
+    #[tokio::test]
+    async fn every_call_but_the_list_wakes_a_sleeping_daemon() {
+        let (daemon, gate) = (Arc::new(Daemon(AtomicUsize::new(0))), Arc::new(Gate::default()));
+        let rpc = waking(daemon.clone(), Some(gate.clone()));
+        rpc.call("session.get", json!({})).await.unwrap();
+        rpc.call("a.method.nobody.forwarded", json!({})).await.unwrap();
+        assert_eq!(gate.woken.load(Ordering::Relaxed), 2);
+
+        rpc.call(SESSION_LIST, json!({})).await.unwrap();
+        assert_eq!(gate.woken.load(Ordering::Relaxed), 2, "the list woke it");
+        assert_eq!(*gate.listed.lock().unwrap(), ["s1"]);
+
+        *gate.asleep.lock().unwrap() = Some(vec![SessionInfo::new(json!({"session_id": "kept"}))]);
+        let before = daemon.0.load(Ordering::Relaxed);
+        let listed = rpc.call(SESSION_LIST, json!({})).await.unwrap();
+        assert_eq!(listed["sessions"][0]["session_id"], "kept");
+        assert_eq!(daemon.0.load(Ordering::Relaxed), before, "the sleeping daemon was asked");
     }
 }

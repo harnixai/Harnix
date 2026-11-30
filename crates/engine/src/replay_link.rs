@@ -44,7 +44,7 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use crate::daemon_link::DaemonLink;
-use crate::gate::{GatedOps, WakeGate};
+use crate::gate::{waking, WakeGate};
 use crate::translate::{self, AgixOps, Rpc};
 
 /// The process's recording: record, or play back from a directory. One for every instance.
@@ -300,7 +300,7 @@ impl Rpc for Recorded {
 /// [`DaemonLink`], with its calls through a [`Recorder`].
 pub struct ReplayLink {
     inner: Arc<DaemonLink>,
-    ops: GatedOps,
+    ops: AgixOps,
 }
 
 impl ReplayLink {
@@ -311,7 +311,7 @@ impl ReplayLink {
         recorder.configured = link.recorder_root();
         let gate: Option<Arc<dyn WakeGate>> = link.gate();
         let rpc = link.rpc();
-        Arc::new(Self { inner: link, ops: GatedOps { agix: AgixOps(Arc::new(Recorded { rpc, recorder })), gate } })
+        Arc::new(Self { inner: link, ops: AgixOps(waking(Arc::new(Recorded { rpc, recorder }), gate)) })
     }
 }
 
