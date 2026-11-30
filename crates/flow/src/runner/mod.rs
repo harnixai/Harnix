@@ -259,6 +259,10 @@ impl Runner {
     /// Take up the work that was handed out and not answered (`recover`), open or watch again
     /// every active run's main session, and start looking for expired leases.
     pub async fn start(self: &Arc<Self>) {
+        // Before the first tick: what stopped holding while nothing ran is not lost to the clock.
+        if let Err(e) = self.engine.reclaim_own().await {
+            tracing::warn!(error = %e, "claims of the last process could not be taken up");
+        }
         let rn = self.clone();
         self.spawn(async move {
             // Runs in projects read their project's packs as they go: its trust first.

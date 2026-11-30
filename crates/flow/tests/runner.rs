@@ -20,6 +20,11 @@ fn runner(host: Arc<ScriptedHost>, extra: Option<MemPacks>, data: &Path) -> (Arc
 
 /// [`runner`], the host starting sub-agents when `host_agents`.
 fn runner_with(host: Arc<ScriptedHost>, extra: Option<MemPacks>, data: &Path, host_agents: bool) -> (Arc<Runner>, Arc<Engine>) {
+    runner_on(host, extra, data, host_agents, Arc::new(ManualClock::new(T0)))
+}
+
+/// [`runner_with`], on the clock given.
+fn runner_on(host: Arc<ScriptedHost>, extra: Option<MemPacks>, data: &Path, host_agents: bool, clock: Arc<ManualClock>) -> (Arc<Runner>, Arc<Engine>) {
     let cfg = RunnerConfig {
         profiles: vec!["flow-harnix".into(), "flow-code".into()],
         submit_profiles: ["flow-harnix".to_string(), "flow-code".to_string()].into(),
@@ -39,7 +44,7 @@ fn runner_with(host: Arc<ScriptedHost>, extra: Option<MemPacks>, data: &Path, ho
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
-            .with_clock(Arc::new(ManualClock::new(T0)))
+            .with_clock(clock)
             .with_lease_ms(60_000)
             .with_submit_scenes(cfg.profiles.clone())
             .with_main_scene("flow-harnix")
@@ -983,4 +988,56 @@ async fn after_dropped_frames_the_host_is_asked_for_the_sub_agent() {
     let started = host.agents_started();
     assert_eq!((started.len(), started[0].tag == started[1].tag), (2, true));
     assert!(rn.stop(Duration::from_secs(5)).await);
+}
+
+/// The machine was off for longer than a lease: the claims the dispatcher held when the last
+/// runner stopped are its own still, taken up again and not failed with "the lease ran out".
+#[tokio::test(start_paused = true)]
+async fn a_restart_after_longer_than_the_lease_takes_the_claims_up_instead_of_failing_them() {
+    let data = tempfile::tempdir().unwrap();
+    let host = ScriptedHost::new();
+    host.station("a", vec![Turn::Runs, Turn::Ends { output: Some(json!({"n": 1})) }]);
+    let extra = MemPacks::new().skill("do", "Do it.").flow(
+        "{name: f, stations: [{id: a, executor: {kind: session, scene: flow-harnix, session: new}, skill: do, \
+         output: {type: object, required: [n]}, exit: [{kind: output}]}, {id: b, exit: [{kind: confirm}]}]}",
+    );
+    let clock = Arc::new(ManualClock::new(T0));
+    let (rn, engine) = runner_on(host.clone(), Some(extra), data.path(), false, clock.clone());
+    rn.start().await;
+    let run = start(&rn, "f", None).await;
+    let own_key = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(s) = host.opened().into_iter().find(|s| !s.main) {
+                if host.sent_to(&host.session_of(&s.key).unwrap()).len() == 1 {
+                    return s.key;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the task was sent");
+    let id = host.session_of(&own_key).unwrap();
+    assert!(rn.stop(Duration::from_secs(5)).await);
+    host.interrupt(&id).await.unwrap();
+    // Fifteen minutes with nothing running: the lease is long out.
+    clock.advance(15 * 60 * 1000);
+
+    let again = Runner::new(engine.clone(), host.clone(), RunnerConfig { lease_ms: 60_000, tick_ms: 1000, ..Default::default() });
+    again.start().await;
+    let done = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            let rec = engine.record(&run).await.unwrap();
+            let t = rec.stations["a"].task("a").unwrap();
+            assert_ne!(t.status, TaskStatus::Failed, "failed: {:?}", t.error);
+            if rec.stations["a"].status == StationStatus::Passed {
+                return rec;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the task passed after the restart");
+    assert_eq!(done.stations["a"].task("a").unwrap().output, Some(json!({"n": 1})));
+    assert!(again.stop(Duration::from_secs(5)).await);
 }

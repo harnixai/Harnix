@@ -1111,6 +1111,48 @@ impl Engine {
         })
     }
 
+    /// At a start: the claims the dispatcher held when the last process stopped, whose leases ran
+    /// out while nothing was running (a machine off or asleep), are its own still — renewed, so the
+    /// next tick does not fail the work they stand for. Run before the first [`Engine::tick`].
+    pub async fn reclaim_own(&self) -> Result<()> {
+        let now = self.clock.now_ms();
+        let dispatcher = Actor::flow("dispatch");
+        let stale: Vec<String> = self
+            .store
+            .list(&RunQuery { status: Some(RunStatus::Active), ..Default::default() })
+            .await?
+            .into_iter()
+            .filter(|s| s.next_expiry.is_some_and(|u| u <= now))
+            .map(|s| s.id)
+            .collect();
+        for run in stale {
+            let until = now.saturating_add(self.lease_ms.clamp(1, MAX_LEASE_MS));
+            let renewed = transact!(self, dispatcher.clone(), |t| {
+                t.load(&run).await?;
+                let mut n = 0;
+                if t.get(&run).is_active() {
+                    let mut m = t.m(&run);
+                    for st in m.rec.stations.values_mut() {
+                        for task in &mut st.tasks {
+                            if task.status != TaskStatus::Claimed || task.checking() {
+                                continue;
+                            }
+                            if let Some(l) = task.lease.as_mut().filter(|l| l.by == dispatcher && l.until <= now) {
+                                l.until = until;
+                                n += 1;
+                            }
+                        }
+                    }
+                }
+                Ok(json!({"run": run, "renewed": n}))
+            });
+            if let Err(e) = renewed {
+                tracing::warn!(run, error = %e, "claims of the last process not taken up");
+            }
+        }
+        Ok(())
+    }
+
     /// Lease expiry over every active run whose earliest lease has run out. A run that fails
     /// is skipped (its error is in `Err` only when listing the runs fails); the others go on.
     pub async fn tick(&self) -> Result<Vec<Outcome>> {
