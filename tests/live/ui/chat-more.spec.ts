@@ -3,8 +3,8 @@
  * attach menu, the context ring, copying a reply, the thinking row, markdown in a reply, an image
  * sent along, a banner and its dismissal.
  *
- * Replayed: `says-ready`, `says-markdown` (a reply with a code block, a table and a link),
- * `asks-permission`.
+ * Replayed: `says-ready`, `many-turns` (regenerating asks again), `says-markdown` (a reply with a
+ * code block, a table and a link), `asks-permission`.
  */
 
 import { readFileSync } from "node:fs";
@@ -75,13 +75,21 @@ test("the context ring says how full the context is, and opens to the numbers", 
   await expect(menu.getByTestId("conv-context-note")).toContainText(/\d+%/);
 });
 
-test("a reply is copied whole; regenerating is shown but not offered", TAGS, async ({ page, context }) => {
+test("a reply is copied whole; the last answer is regenerated: the turn rewound and asked again", TAGS, async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page, URL);
-  await oneTurn(page);
+  // `many-turns`: the asking again is a second call, answered as the first.
+  await oneTurn(page, "many-turns");
   await page.getByTestId("conv-copy").last().click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/fixture ready/i);
-  await expect(page.getByTestId("conv-retry").last()).toBeDisabled();
+  // Regenerating is offered on the last answer only: rewound to before that turn, then sent again.
+  const retry = page.getByTestId("conv-retry");
+  await expect(retry).toHaveCount(1);
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(reply(page)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("conv-retry")).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByTestId("conv-message").filter({ hasText: "Say exactly: fixture ready" })).toHaveCount(1);
 });
 
 test("what the model thought is a row of its own, opened on a click", TAGS, async ({ page }) => {
@@ -146,8 +154,8 @@ test("a call that fails says so in a banner, which goes when dismissed", TAGS, a
 test("what the model was sent apart from the messages is a row of its own, read at length beside the conversation", TAGS, async ({ page }) => {
   const errors = watchConsole(page);
   // A replayed session records nothing: the envelope is read from a recording, on a backend whose
-  // sessions record (`recorded`).
-  const recorder = await startHarnix(launchFor("none"));
+  // sessions record (`recorded`). The envelope is the engine's business: shown in developer mode only.
+  const recorder = await startHarnix(launchFor("none", { profile: "\n[dev]\ndevtools = true\n" }));
   try {
     const id = await recorded(page, recorder, { fixture: "calls-a-tool" });
     await page.reload();
