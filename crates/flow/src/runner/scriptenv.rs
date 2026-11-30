@@ -112,21 +112,6 @@ impl Loader for PinnedLoader {
     }
 }
 
-/// For the syntax check on save: every import resolves to an empty module.
-pub(crate) struct AnyImport;
-
-impl Resolver for AnyImport {
-    fn resolve<'js>(&mut self, _: &Ctx<'js>, _: &str, name: &str, _: Option<ImportAttributes<'js>>) -> rquickjs::Result<String> {
-        Ok(name.to_string())
-    }
-}
-
-impl Loader for AnyImport {
-    fn load<'js>(&mut self, ctx: &Ctx<'js>, name: &str, _: Option<ImportAttributes<'js>>) -> rquickjs::Result<Module<'js, Declared>> {
-        Module::declare(ctx.clone(), name, "export default 0;")
-    }
-}
-
 impl Modules {
     /// Hand the loader to a runtime.
     pub fn attach(&self, rt: &rquickjs::Runtime) {

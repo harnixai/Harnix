@@ -468,6 +468,8 @@ fn station_problems(c: &mut Ctx, s: &Station, cyclic: bool) {
         Some(super::def::Foreach::Script(f)) => {
             if f.script.trim().is_empty() {
                 c.at(id, "foreach names its script: {script: <name>}");
+            } else if let Some(no) = super::script_syntax::NO_RUNTIME {
+                c.at(id, format!("foreach: {no}"));
             } else if c.packs.part(PartKind::Script, &f.script).is_none() {
                 c.at(id, format!("foreach: there is no script {} (scripts/<name>.js)", f.script));
             }
@@ -1334,7 +1336,7 @@ pub fn part_problems(kind: PartKind, name: &str, text: &str, packs: &dyn Packs) 
                 out.push("it is empty".to_string());
             }
             #[cfg(feature = "script")]
-            out.extend(crate::runner::script::problems(text));
+            out.extend(super::script_syntax::problems(text));
         }
     }
     out
@@ -1474,6 +1476,7 @@ fn gate_problems(g: &GateDef, packs: &dyn Packs) -> Vec<String> {
                 (Some(_), Some(_)) => out.push("a script gate runs a script or a function, not both".to_string()),
                 (None, None) => out.push("a script gate names its script (or a function of the application)".to_string()),
                 (Some(sc), None) => {
+                    out.extend(super::script_syntax::NO_RUNTIME.map(str::to_string));
                     if packs.part(PartKind::Script, sc).is_none() {
                         out.push(format!("there is no script {sc} (scripts/{sc}.js)"));
                     }

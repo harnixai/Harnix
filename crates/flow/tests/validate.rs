@@ -672,3 +672,10 @@ fn a_session_may_say_how_hard_its_model_reasons() {
     let shared = "name: f\nstations:\n  - {id: a, executor: {kind: session, scene: harnix, session: per_run, effort: low}, skill: analyze, output: {type: object}, exit: [{kind: output}]}\n  - {id: b, executor: {kind: session, scene: harnix, session: per_run, effort: high}, skill: analyze, output: {type: object}, exit: [{kind: output}]}";
     assert!(says(shared.to_string()).contains("effort"), "{}", says(shared.to_string()));
 }
+
+#[test]
+fn a_script_gate_says_so_when_this_build_cannot_run_scripts() {
+    let p = packs().part(PartKind::Script, "s", "export default function () { return { verdict: 'pass' }; }");
+    let problems = part_problems(PartKind::Gate, "g", "{name: g, kind: script, script: s}", &p).join("; ");
+    assert_eq!(problems.contains("no script runtime"), !cfg!(feature = "script"), "{problems}");
+}

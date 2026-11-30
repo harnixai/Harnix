@@ -303,25 +303,6 @@ fn split_frontmatter(text: &str) -> Result<Value, String> {
     Err("the front matter is not closed with `---`".into())
 }
 
-/// What is wrong with a script's text as a module (its syntax); empty when it may be saved.
-pub(crate) fn problems(source: &str) -> Vec<String> {
-    let Ok(runtime) = rquickjs::Runtime::new() else { return vec![] };
-    // Declaring a module loads what it imports; whether those files exist is the loader's to say
-    // when it runs (a run pins them), so here any import is given an empty module.
-    runtime.set_loader(super::scriptenv::AnyImport, super::scriptenv::AnyImport);
-    let Ok(context) = rquickjs::Context::full(&runtime) else { return vec![] };
-    context.with(|ctx| match Module::declare(ctx.clone(), "gate.js", source) {
-        Ok(_) => {
-            if source.contains("export default") {
-                vec![]
-            } else {
-                vec!["a gate script exports its function as default (`export default function (input, flow) { … }`)".into()]
-            }
-        }
-        Err(e) => vec![format!("not a module: {}", message(&ctx, e))],
-    })
-}
-
 fn message(ctx: &Ctx<'_>, e: rquickjs::Error) -> String {
     if let rquickjs::Error::Exception = e {
         let caught = ctx.catch();
@@ -854,12 +835,5 @@ export default function (input, flow) {
         let src = "export default function () { return { verdict: typeof require === 'undefined' && typeof fetch === 'undefined' && typeof __flow === 'undefined' ? 'pass' : 'fail' }; }";
         let (r, _) = judge(src, &[], 5).await;
         assert_eq!(r.verdict, GateVerdict::Pass, "{r:?}");
-    }
-
-    #[test]
-    fn a_script_is_checked_as_a_module_before_it_is_saved() {
-        assert!(problems("export default function () { return {verdict: 'pass'}; }").is_empty());
-        assert!(!problems("export default function ( {").is_empty());
-        assert!(!problems("function check() {}").is_empty());
     }
 }

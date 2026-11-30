@@ -17,6 +17,7 @@ pub mod refs;
 pub mod route;
 pub mod run;
 pub mod schema;
+pub(crate) mod script_syntax;
 pub(crate) mod txn;
 pub(crate) mod work;
 pub mod validate;
