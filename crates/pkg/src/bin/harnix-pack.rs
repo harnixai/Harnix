@@ -471,13 +471,19 @@ fn keygen(args: &[String]) -> Result<()> {
         bail!("{} exists; a key is not overwritten", path.display());
     }
     let (key, seed) = SecretKey::generate().map_err(anyhow::Error::msg)?;
-    std::fs::write(path, format!("{seed}\n"))
-        .with_context(|| format!("writing {}", path.display()))?;
+    // Created private: there is no moment when the key is readable by others.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("creating {}", path.display()))?;
+    std::io::Write::write_all(&mut file, format!("{seed}\n").as_bytes())
+        .with_context(|| format!("writing {}", path.display()))?;
     println!("{}", key.public().hex());
     Ok(())
 }

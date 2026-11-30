@@ -221,7 +221,9 @@ impl Signatures {
             let sha = self.files.get(path).ok_or_else(|| {
                 format!("the publisher signed `{path}`, which the package does not list")
             })?;
-            covered.insert(path, sha);
+            if covered.insert(path, sha).is_some() {
+                return Err(format!("the publisher signed `{path}` twice"));
+            }
         }
         Ok(payload(
             "publisher",
@@ -280,6 +282,12 @@ impl Signatures {
         let publisher_key = PublicKey::parse(&self.publisher.key)?;
         if !publisher_key.verifies(&self.publisher_payload(package)?, &self.publisher.signature) {
             return Err("the publisher's signature does not verify".into());
+        }
+        // Compiled code is the store's to make: nothing the publisher built is vouched for.
+        if let Some(path) = self.publisher.files.iter().find(|p| p.ends_with(".cwasm")) {
+            return Err(format!(
+                "the publisher signed `{path}` (a cwasm); a store compiles from the signed .wasm itself"
+            ));
         }
         let mut next = Signatures {
             files,
@@ -394,7 +402,8 @@ pub fn verify(
             s.publisher.id, s.publisher.key
         ));
     }
-    let covers_all = s.publisher.files.len() == s.files.len();
+    let signed: BTreeSet<&String> = s.publisher.files.iter().collect();
+    let covers_all = signed == s.files.keys().collect::<BTreeSet<_>>();
     let verified = |trust| Verified {
         trust,
         publisher_key: Some(publisher_key),
@@ -414,6 +423,15 @@ pub fn verify(
                     "the store's countersignature does not verify (store key {})",
                     store.key
                 ));
+            }
+            // The store compiles components itself: one the publisher signed is its own native
+            // code, which the store's countersignature does not vouch for.
+            if !trusted_publisher {
+                if let Some(path) = s.publisher.files.iter().find(|p| p.ends_with(".cwasm")) {
+                    return Err(format!(
+                        "the publisher signed `{path}` (a cwasm), which a store does not vouch for"
+                    ));
+                }
             }
             // A publisher the profile trusts is trusted however its package came: through the
             // store, every file but the compiled components the store added is the publisher's
@@ -457,6 +475,7 @@ pub fn of_zip(path: &Path) -> Result<(BTreeMap<String, String>, Option<Signature
         zip::ZipArchive::new(file).map_err(|e| format!("reading the package: {e}"))?;
     let mut files = BTreeMap::new();
     let mut signatures = None;
+    let mut seen = std::collections::BTreeMap::new();
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
@@ -472,6 +491,7 @@ pub fn of_zip(path: &Path) -> Result<(BTreeMap<String, String>, Option<Signature
                 "the package's entry {name:?} has a control character in its name"
             ));
         }
+        crate::package::check_distinct(&mut seen, &name)?;
         let declared = entry.size();
         let bytes = crate::package::read_entry(&mut entry, declared, &name)?;
         if name == FILE {
@@ -487,7 +507,7 @@ pub fn of_zip(path: &Path) -> Result<(BTreeMap<String, String>, Option<Signature
 /// The same of a package unpacked at `root`.
 pub fn of_dir(root: &Path) -> Result<(BTreeMap<String, String>, Option<Signatures>), String> {
     let mut walked = Vec::new();
-    crate::package::walk(root, root, &mut walked)
+    crate::package::walk_strict(root, root, &mut walked)
         .map_err(|e| format!("{}: {e}", root.display()))?;
     let mut files = BTreeMap::new();
     let mut signatures = None;
@@ -648,6 +668,58 @@ mod tests {
         // A key of the publisher's name that is not its key.
         let impostor = keys(&[], &[("acme", &key(9))]);
         assert!(verify(Some(&signed), &files(true), PACKAGE, "acme", &impostor).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_an_installed_package_is_an_error_not_a_skipped_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("harnix-ext.toml"), b"m").unwrap();
+        std::os::unix::fs::symlink("/etc/hosts", dir.path().join("ui.js")).unwrap();
+        assert!(of_dir(dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_repeated_signed_path_cannot_hide_an_unsigned_file() {
+        let publisher = key(1);
+        let trusted = keys(&[], &[("acme", &publisher)]);
+        let mut signed = Signatures::sign(PACKAGE, "acme", &publisher, files(false));
+        // A file nobody signed, listed beside a path the publisher did sign, twice.
+        let mut present = files(false);
+        present.insert("wasm/tools.engine-1+x+abc.cwasm".into(), sha256(b"evil"));
+        signed.files = present.clone();
+        let again = signed.publisher.files[0].clone();
+        signed.publisher.files.push(again);
+        let err = verify(Some(&signed), &present, PACKAGE, "acme", &trusted).unwrap_err();
+        assert!(err.contains("twice"), "{err}");
+
+        // Without the repeat, the file is not covered and the package is refused too.
+        let mut plain = Signatures::sign(PACKAGE, "acme", &publisher, files(false));
+        plain.files = present.clone();
+        assert!(verify(Some(&plain), &present, PACKAGE, "acme", &trusted).is_err());
+    }
+
+    #[test]
+    fn a_store_does_not_vouch_for_compiled_code_the_publisher_made() {
+        let (publisher, store) = (key(1), key(2));
+        let err = Signatures::sign(PACKAGE, "acme", &publisher, files(true))
+            .countersign(PACKAGE, &store, files(true))
+            .unwrap_err();
+        assert!(err.contains("cwasm"), "{err}");
+
+        // A package that got there anyway is not store-trusted for a publisher nobody trusts.
+        let mut forged = Signatures::sign(PACKAGE, "acme", &publisher, files(true));
+        let message = {
+            forged.store = None;
+            forged.store_payload(PACKAGE)
+        };
+        forged.store = Some(StoreSignature {
+            key: store.public().hex(),
+            signature: store.sign(&message),
+        });
+        let k = keys(&[&store], &[]);
+        let err = verify(Some(&forged), &files(true), PACKAGE, "acme", &k).unwrap_err();
+        assert!(err.contains("cwasm"), "{err}");
     }
 
     #[test]

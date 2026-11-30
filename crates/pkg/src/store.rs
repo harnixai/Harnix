@@ -336,9 +336,11 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
 }
 
-/// `x.y.z[-pre]`, compared as numbers, a pre-release before its release.
+/// `x.y.z[-pre][+build]`, compared by semver: the numbers as numbers, a pre-release before its
+/// release, pre-release identifiers one by one (numbers as numbers, below words), build ignored.
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
     let split = |v: &str| -> (Vec<u64>, Option<String>) {
+        let v = v.split_once('+').map_or(v, |(v, _)| v);
         let (core, pre) = match v.split_once('-') {
             Some((core, pre)) => (core, Some(pre.to_string())),
             None => (v, None),
@@ -354,8 +356,30 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(x), Some(y)) => x.cmp(&y),
+        (Some(x), Some(y)) => compare_pre(&x, &y),
     })
+}
+
+fn compare_pre(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
+    }
 }
 
 /// One version of one package, chosen, and its artifact for this engine.
@@ -607,14 +631,24 @@ async fn get(url: &Url, limit: u64) -> Result<Vec<u8>, String> {
     if response.content_length().is_some_and(|n| n > limit) {
         return Err(format!("{url} is larger than {} MiB", limit >> 20));
     }
-    let bytes = response
-        .bytes()
+    read_body(response, limit, url).await
+}
+
+/// The body, read as it arrives and given up on past `limit`: a response without a
+/// Content-Length is not held whole in memory before its size is looked at.
+async fn read_body(mut response: reqwest::Response, limit: u64, url: &Url) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|e| format!("reading {url}: {e}"))?;
-    if bytes.len() as u64 > limit {
-        return Err(format!("{url} is larger than {} MiB", limit >> 20));
+        .map_err(|e| format!("reading {url}: {e}"))?
+    {
+        if bytes.len() as u64 + chunk.len() as u64 > limit {
+            return Err(format!("{url} is larger than {} MiB", limit >> 20));
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    Ok(bytes.to_vec())
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -640,6 +674,39 @@ mod tests {
             .as_bytes(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn pre_releases_compare_by_semver() {
+        assert_eq!(compare_versions("1.0.0-rc.10", "1.0.0-rc.2"), Ordering::Greater);
+        assert_eq!(compare_versions("1.0.0-alpha", "1.0.0-alpha.1"), Ordering::Less);
+        assert_eq!(compare_versions("1.0.0-alpha.1", "1.0.0-alpha.beta"), Ordering::Less);
+        assert_eq!(compare_versions("1.0.0-beta.11", "1.0.0-rc.1"), Ordering::Less);
+        assert_eq!(compare_versions("1.0.0+a", "1.0.0+b"), Ordering::Equal);
+    }
+
+    #[tokio::test]
+    async fn a_body_without_a_length_is_given_up_on_past_the_limit() {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut request).await;
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").await;
+            let block = vec![b'x'; 64 * 1024];
+            for _ in 0..64 {
+                let framed = [b"10000\r\n".as_slice(), &block, b"\r\n"].concat();
+                if socket.write_all(&framed).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/p")).unwrap();
+        let response = reqwest::Client::builder().no_proxy().build().unwrap().get(url.clone()).send().await.unwrap();
+        let err = read_body(response, 1 << 20, &url).await.unwrap_err();
+        assert!(err.contains("is larger than 1 MiB"), "{err}");
     }
 
     #[test]

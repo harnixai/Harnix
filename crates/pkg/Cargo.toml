@@ -23,6 +23,8 @@ serde       = { workspace = true }
 serde_json  = { workspace = true }
 sha2        = { workspace = true }
 toml        = { workspace = true }
+# Package entry names are compared after Unicode normalization.
+unicode-normalization = "0.1"
 url         = { workspace = true }
 zip         = { workspace = true }
 # The packing tool alone: it builds the component and compiles it for this engine. Never part of

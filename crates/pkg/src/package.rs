@@ -313,6 +313,7 @@ pub fn extract(path: &Path, dest: &Path) -> Result<(), String> {
     let mut archive =
         zip::ZipArchive::new(file).map_err(|e| format!("reading the package: {e}"))?;
     std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let mut seen = std::collections::BTreeMap::new();
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
@@ -323,6 +324,9 @@ pub fn extract(path: &Path, dest: &Path) -> Result<(), String> {
         }
         if !safe_relative(&name) || entry.is_symlink() {
             return Err(format!("the package's entry `{name}` is refused"));
+        }
+        if !entry.is_dir() {
+            check_distinct(&mut seen, &name)?;
         }
         let out = dest.join(&name);
         if entry.is_dir() {
@@ -341,6 +345,26 @@ pub fn extract(path: &Path, dest: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A name as a case-insensitive or normalizing file system sees it.
+fn folded(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.nfc().collect::<String>().to_lowercase().nfc().collect()
+}
+
+/// Record `name` in `seen`; refuse it when another entry is the same name once case and Unicode
+/// normalization are put aside: on some machines they would be one file.
+pub(crate) fn check_distinct(
+    seen: &mut std::collections::BTreeMap<String, String>,
+    name: &str,
+) -> Result<(), String> {
+    match seen.insert(folded(name), name.to_string()) {
+        Some(other) if other != name => Err(format!(
+            "the package has `{other}` and `{name}`, which are one name on a file system that ignores case or Unicode form"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Zip the directory `dir` into `out` with its files at the zip's root: an Agix package from an
@@ -368,6 +392,25 @@ pub fn walk(
     dir: &Path,
     out: &mut Vec<(String, PathBuf)>,
 ) -> std::io::Result<()> {
+    walk_with(root, dir, out, false)
+}
+
+/// [`walk`], but a symbolic link or a special file is an error, not skipped: what is verified is
+/// everything that is there.
+pub fn walk_strict(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, PathBuf)>,
+) -> std::io::Result<()> {
+    walk_with(root, dir, out, true)
+}
+
+fn walk_with(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, PathBuf)>,
+    strict: bool,
+) -> std::io::Result<()> {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)?
         .map(|e| e.map(|e| e.path()))
         .collect::<Result<_, _>>()?;
@@ -375,8 +418,15 @@ pub fn walk(
     for path in entries {
         let meta = std::fs::symlink_metadata(&path)?;
         if meta.is_dir() {
-            walk(root, &path, out)?;
-        } else if meta.is_file() {
+            walk_with(root, &path, out, strict)?;
+        } else if !meta.is_file() {
+            if strict {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{} is a symbolic link or a special file", path.display()),
+                ));
+            }
+        } else {
             let relative = path
                 .strip_prefix(root)
                 .expect("under root")
@@ -458,6 +508,30 @@ pub fn pack(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn names_that_differ_only_in_case_or_unicode_form_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for (a, b) in [("ui/Card.js", "ui/card.js"), ("ui/caf\u{e9}.js", "ui/cafe\u{301}.js")] {
+            let zip = zip_of(dir.path(), "dup", &[("harnix-ext.toml", b"x"), (a, b"1"), (b, b"2")]);
+            let err = extract(&zip, &dir.path().join("out")).unwrap_err();
+            assert!(err.contains("one name"), "{err}");
+            let _ = std::fs::remove_dir_all(dir.path().join("out"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_strict_walk_refuses_a_link_where_the_lenient_one_skips_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), b"a").unwrap();
+        std::os::unix::fs::symlink("/etc/hosts", dir.path().join("link")).unwrap();
+        let mut seen = Vec::new();
+        walk(dir.path(), dir.path(), &mut seen).unwrap();
+        assert_eq!(seen.len(), 1);
+        let err = walk_strict(dir.path(), dir.path(), &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("symbolic link"), "{err}");
+    }
 
     pub const FP: &str = "engine-0.0.0+test+000000000000";
 
