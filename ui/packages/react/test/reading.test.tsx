@@ -314,4 +314,33 @@ describe("a sub-agent's tab", () => {
     expect(screen.getByTestId("conv-readonly")).toBeTruthy();
     expect(screen.queryByTestId("conv-agent-stop")).toBeNull();
   });
+
+  it("reads a sub-agent that has ended from its history, when attach is refused", async () => {
+    server.handlers["harnix.session.attach"] = () => {
+      throw { code: -32014, message: "sidechain session already ran to completion" };
+    };
+    server.handlers["engine.session.history"] = (p) => ({
+      total: 2,
+      messages: [
+        { seq: 0, role: "user", content: [{ type: "text", text: "find the bug" }], origin: "user" },
+        { seq: 1, role: "assistant", content: [{ type: "text", text: "it is in parse()" }] },
+      ].slice(Number(p.offset ?? 0), Number(p.offset ?? 0) + Number(p.limit ?? 2)),
+    });
+    const h = { spaces: { current: () => "sessions" }, subscribe: () => () => undefined } as unknown as HostApi;
+    const info = { tab: { id: "t", kind: "subagent", address: "harnix-resource://subagent/main/S1/A1", session: { instance: "main", sessionId: "S1" }, visible: true, navigation: { params: {}, revision: 1 }, signal: new AbortController().signal, actions: {} } } as unknown as TabInfo;
+    render(
+      <HarnixUiProvider client={server.asClient()}>
+        <HostProvider host={h}>
+          <TabInfoProvider value={info}>{SUBAGENT_TAB.render()}</TabInfoProvider>
+        </HostProvider>
+      </HarnixUiProvider>,
+    );
+    await settle();
+    expect(server.called("engine.session.history").some((c) => c.params.session_id === "A1")).toBe(true);
+    const tab = screen.getByTestId("subagent-tab");
+    expect(tab.textContent).toContain("it is in parse()");
+    expect(tab.textContent).not.toContain("Could not open");
+    expect(screen.getByTestId("subagent-status").textContent).toBe("Finished");
+    expect(screen.getByTestId("conv-readonly")).toBeTruthy();
+  });
 });

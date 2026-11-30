@@ -168,6 +168,14 @@ test("a sub-agent draws as a block of its own", TAGS, async ({ page }) => {
   );
   await expect(page.getByTestId("conv-agent").first()).toBeVisible({ timeout: 60_000 });
   await expect(reply(page)).toBeVisible({ timeout: 60_000 });
+  // The sub-agent has finished by now: its tab reads the history instead of attaching.
+  await page.getByTestId("conv-agent-open").first().click();
+  const tab = page.getByTestId("subagent-tab");
+  await expect(tab).toBeVisible();
+  await expect(page.getByTestId("subagent-status")).toHaveText("Finished");
+  await expect(tab.getByTestId("conv-readonly")).toBeVisible();
+  await expect(tab).toContainText("Run ls in the current directory");
+  await expect(tab).not.toContainText("sidechain session already ran to completion");
 });
 
 test("/ offers the engine's commands, and choosing one fills the composer", TAGS, async ({ page }) => {
