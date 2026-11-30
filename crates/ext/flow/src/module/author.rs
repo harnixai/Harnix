@@ -307,12 +307,19 @@ impl AuthorTool {
     }
 }
 
+/// The longest a command gate runs (1800 s) with a margin.
+const GATE_TRY_TIMEOUT_SECS: u64 = 1830;
+
 impl AuthorTool {
     /// What changes nothing is read-only and may run beside other calls.
     fn new(spec: FlowToolSpec, sh: Arc<Shared>) -> Self {
         let mut told = Spec::new(&spec.name, &spec.description, spec.input_schema);
         if spec.read_only {
             told = told.read_only().concurrency_safe();
+        }
+        // A command gate it tries may run its full 1800 s; the engine waits a little longer.
+        if spec.name == TOOL_GATE_TRY {
+            told = told.timeout(std::time::Duration::from_secs(GATE_TRY_TIMEOUT_SECS));
         }
         Self { told, name: spec.name, read_only: spec.read_only, sh }
     }
@@ -448,6 +455,8 @@ mod tests {
         let p = layer.parts();
         let told: Vec<(&str, bool)> = p.tools.iter().map(|t| (t.spec().name(), t.spec().is_read_only())).collect();
         assert_eq!(told, AUTHOR_TOOLS, "the library's tools, in its order");
+        let timeout = |n: &str| p.tools.iter().find(|t| t.spec().name() == n).unwrap().spec().call_timeout().map(|d| d.as_secs());
+        assert_eq!(timeout(TOOL_GATE_TRY), Some(1830), "a command gate runs up to 1800 s");
         let library: Vec<String> = crate::author::tool_specs().into_iter().map(|t| t.name).collect();
         let offered: Vec<&String> = library.iter().filter(|n| AUTHOR_TOOLS.iter().any(|(a, _)| a == n)).collect();
         assert_eq!(offered.len(), AUTHOR_TOOLS.len(), "each one the library's");
