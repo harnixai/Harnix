@@ -19,7 +19,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agix"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-assembly",
  "agix-base",
@@ -35,11 +35,12 @@ dependencies = [
 
 [[package]]
 name = "agix-agents"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-history",
  "agix-hooks",
+ "agix-permissions",
  "agix-runtime",
  "agix-scene",
  "agix-settings",
@@ -61,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "agix-assembly"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-agents",
  "agix-base",
@@ -106,12 +107,12 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
 name = "agix-base"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -133,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "agix-compaction"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "async-trait",
@@ -145,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "agix-history"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "async-trait",
@@ -162,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "agix-hooks"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-permissions",
@@ -179,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "agix-js-lib"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "globset",
@@ -195,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "agix-mcp"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-platform",
@@ -227,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "agix-memory"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "async-trait",
@@ -241,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "agix-model"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-platform",
@@ -263,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "agix-packages"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-platform",
@@ -281,12 +282,12 @@ dependencies = [
  "toml",
  "tracing",
  "uuid",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
 name = "agix-permissions"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "async-trait",
@@ -301,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "agix-platform"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "async-trait",
@@ -321,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "agix-prompt-files"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "tokio",
@@ -330,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "agix-ptc"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-js-lib",
@@ -350,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "agix-runtime"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-compaction",
@@ -383,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "agix-scene"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "serde",
@@ -393,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "agix-script-host"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-js-lib",
@@ -408,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "agix-session"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-history",
@@ -420,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "agix-session-state"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "serde",
@@ -431,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "agix-settings"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "globset",
@@ -447,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "agix-skills"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-permissions",
@@ -464,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "agix-team"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-memory",
@@ -483,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "agix-telemetry"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "async-trait",
@@ -504,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "agix-tools"
-version = "0.4.6-2026112802"
+version = "0.4.7-2026113001"
 dependencies = [
  "agix-base",
  "agix-permissions",
@@ -1052,6 +1053,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1532,6 +1542,7 @@ checksum = "843fba2746e448b37e26a819579957415c8cef339bf08564fe8b7ddbd959573c"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -1896,7 +1907,7 @@ dependencies = [
  "toml",
  "tracing",
  "uuid",
- "zip",
+ "zip 2.4.2",
 ]
 
 [[package]]
@@ -2335,7 +2346,7 @@ dependencies = [
  "ts-rs",
  "unicode-normalization",
  "url",
- "zip",
+ "zip 2.4.2",
 ]
 
 [[package]]
@@ -5299,6 +5310,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6267,6 +6284,20 @@ name = "zeroize"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e"
+dependencies = [
+ "zeroize_derive",
+]
+
+[[package]]
+name = "zeroize_derive"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "zerotrie"
@@ -6317,6 +6348,32 @@ dependencies = [
  "thiserror 2.0.20",
  "zopfli",
 ]
+
+[[package]]
+name = "zip"
+version = "9.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+dependencies = [
+ "constant_time_eq",
+ "crc32fast",
+ "flate2",
+ "getrandom 0.4.3",
+ "indexmap 2.14.0",
+ "libc",
+ "memchr",
+ "nix",
+ "typed-path",
+ "windows-sys 0.61.2",
+ "zeroize",
+ "zopfli",
+]
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
 
 [[package]]
 name = "zmij"
