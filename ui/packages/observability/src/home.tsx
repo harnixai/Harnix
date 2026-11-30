@@ -6,8 +6,9 @@
  *   connected (`observability.process`, pushed every few seconds while watched); the instances
  *   (`harnix.instances`); the main Agents of every instance, active and all, and the background
  *   tasks they run (each instance's `harnix.instances.sessions`); the sessions running a turn
- *   (`harnix.sessions.status`); and what waits on a person — the count the home page hands its
- *   blocks, opening the whole list.
+ *   (`harnix.sessions.status`). The page's last block, folded: operator figures after what a person
+ *   came for. What waits on a person is the inbox block's, once; the instance count shows only
+ *   where there is more than one.
  * - **用量**: the usage summary of the system space's 用量 tab, the same component (`summary.tsx`).
  *
  * Every read is a device's own and claims no space: the lists are the whole of them, as a process's
@@ -70,7 +71,7 @@ function clientKind(agent: string | undefined): "desktop" | "mobile" | "browser"
 }
 
 /** The process, its instances and Agents, and what waits, in one row of figures. */
-export function GlobalStats({ host, context }: { host: HostApi; context: HomeContext }) {
+export function GlobalStats({ host }: { host: HostApi; context?: HomeContext }) {
   const tr = useT();
   const process = useTopicValue<ProcessFigures>(host, "observability.process");
   // When the figures were last heard: the uptime counts on from there by the second.
@@ -96,38 +97,37 @@ export function GlobalStats({ host, context }: { host: HostApi; context: HomeCon
   );
   const version = (v: string | null | undefined) => (v ? v.split("-")[0]! : "—");
   return (
-    <div className="obs-kpis" data-testid="home-stats">
-      {cell("harnix", version(process?.harnix), "Harnix")}
-      {cell("agix", version(process?.agix), "Agix")}
-      {cell("uptime", process?.uptime_secs != null ? <Uptime secs={process.uptime_secs} heard={heard.current.at} /> : "—", tr("home.stats.uptime"))}
-      {cell("memory", process?.peak_rss_bytes ? `${Math.round(process.peak_rss_bytes / 1048576)} MB` : "—", tr("home.stats.memory"))}
-      {cell("threads", process?.threads != null ? String(process.threads) : "—", tr("home.stats.threads"))}
-      {cell(
-        "users",
-        process ? String(users.length) : "—",
-        tr("home.stats.users"),
-        users.length ? (
-          <div className="obs-kpi-tip" data-testid="home-connections">
-            {users.map((c) => (
-              <div key={c.client} className="row" data-device={c.device}>
-                <span className="dev">{c.device}</span>
-                <span>{tr(`process.kind.${clientKind(c.user_agent)}`)}</span>
-                <span>{c.topology}</span>
-                <span className="since">{c.since_ms ? since(c.since_ms) : ""}</span>
-              </div>
-            ))}
-          </div>
-        ) : undefined,
-      )}
-      {cell("instances", String(instances.length), tr("home.stats.instances"))}
-      {cell("agents", `${active}/${rows.length}`, tr("home.stats.agents"))}
-      {cell("sessions", String(turns.size), tr("home.stats.sessions"))}
-      {cell("tasks", String(tasks), tr("home.stats.tasks"))}
-      <button type="button" key="waiting" className={`obs-kpi link${context.waiting ? " hot" : ""}`} data-kpi="waiting" data-testid="home-stats-waiting" title={tr("inbox.title")} onClick={() => context.openWaiting()}>
-        <div className="v">{String(context.waiting)}</div>
-        <div className="l">{tr("home.stats.waiting")}</div>
-      </button>
-    </div>
+    <details className="obs-system" data-testid="home-system">
+      <summary>{tr("home.stats.show")}</summary>
+      <div className="obs-kpis" data-testid="home-stats">
+        {cell("harnix", version(process?.harnix), "Harnix")}
+        {cell("agix", version(process?.agix), "Agix")}
+        {cell("uptime", process?.uptime_secs != null ? <Uptime secs={process.uptime_secs} heard={heard.current.at} /> : "—", tr("home.stats.uptime"))}
+        {cell("memory", process?.peak_rss_bytes ? `${Math.round(process.peak_rss_bytes / 1048576)} MB` : "—", tr("home.stats.memory"))}
+        {cell("threads", process?.threads != null ? String(process.threads) : "—", tr("home.stats.threads"))}
+        {cell(
+          "users",
+          process ? String(users.length) : "—",
+          tr("home.stats.users"),
+          users.length ? (
+            <div className="obs-kpi-tip" data-testid="home-connections">
+              {users.map((c) => (
+                <div key={c.client} className="row" data-device={c.device}>
+                  <span className="dev">{c.device}</span>
+                  <span>{tr(`process.kind.${clientKind(c.user_agent)}`)}</span>
+                  <span>{c.topology}</span>
+                  <span className="since">{c.since_ms ? since(c.since_ms) : ""}</span>
+                </div>
+              ))}
+            </div>
+          ) : undefined,
+        )}
+        {instances.length > 1 ? cell("instances", String(instances.length), tr("home.stats.instances")) : null}
+        {cell("agents", `${active}/${rows.length}`, tr("home.stats.agents"))}
+        {cell("sessions", String(turns.size), tr("home.stats.sessions"))}
+        {cell("tasks", String(tasks), tr("home.stats.tasks"))}
+      </div>
+    </details>
   );
 }
 

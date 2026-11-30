@@ -1533,7 +1533,8 @@ const zhCN: Record<string, string> = {
   "space.home": "首页",
   "space.home.subtitle": "这里在跑什么、等你处理什么、最近做了什么",
   "home.none": "这个产品没有往首页放任何东西。",
-  "home.stats.title": "全局统计",
+  "home.stats.title": "系统",
+  "home.stats.show": "展开进程数字",
   "home.stats.uptime": "运行时长",
   "home.stats.memory": "内存（峰值）",
   "home.stats.threads": "系统线程",
@@ -1640,5 +1641,8 @@ const zhCN: Record<string, string> = {
   "devtools.rerun.step.same": "相同",
   "devtools.rerun.step.args_differ": "参数不同",
   "devtools.rerun.step.name_differs": "换了工具",
+  "primitives.pinned": "已钉住",
+  "primitives.toastWaiting": "还有 {count} 条",
+  "primitives.dismiss": "关闭",
 };
 export default zhCN;

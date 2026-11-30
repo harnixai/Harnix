@@ -742,7 +742,18 @@
   height: calc(100vh - 220px);
 }
 
-/* The home page's 全局统计: the process, its instances and Agents, and what waits, as a row of figures. */
+/* The home page's 系统: the process, its instances and Agents as a row of figures, folded. */
+.obs-system > summary {
+  width: fit-content;
+  color: var(--label-tertiary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.obs-system[open] > summary {
+  margin-bottom: 8px;
+}
+
 .obs-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
@@ -768,33 +779,12 @@
 }
 
 .obs-kpi .l {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   color: var(--label-tertiary);
   font-size: 12px;
-}
-
-/* A count that opens the list it counts. */
-.obs-kpi.link {
-  display: block;
-  width: 100%;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.obs-kpi.link .l {
-  text-decoration: underline dotted;
-}
-
-.obs-kpi.link:hover {
-  border-color: var(--accent-line);
-  background: var(--interactive-hover);
-}
-
-.obs-kpi.link.hot .v {
-  color: var(--accent);
 }
 
 .obs-kpi-tip {

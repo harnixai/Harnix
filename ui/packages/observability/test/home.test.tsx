@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { Registry } from "@harnix/react";
 
 import { GlobalStats, register } from "../src/index";
@@ -42,7 +42,7 @@ function hosted() {
 }
 
 describe("the home page's blocks", () => {
-  it("are there only where the Harnix app defines the point: the figures first and wide, the usage after the lists", () => {
+  it("are there only where the Harnix app defines the point: the usage after the lists, the folded figures last", () => {
     const alone = new Registry();
     alone.activate("observability", () => register(alone, scripted(() => ({})).host));
     alone.settle();
@@ -52,23 +52,33 @@ describe("the home page's blocks", () => {
     r.activate("harnix-app", () => r.definePoint(HOME_PANELS, { kind: "render" }));
     r.activate("observability", () => register(r, scripted(() => ({})).host));
     r.settle();
-    const blocks = r.list<{ id: string; order: number; wide?: boolean }>(HOME_PANELS).map((b) => [b.id, b.order, b.wide]);
+    const blocks = r.list<{ id: string; order: number; wide?: boolean }>(HOME_PANELS).sort((a, b) => a.order - b.order).map((b) => [b.id, b.order, b.wide]);
     expect(blocks).toEqual([
-      ["observability.stats", 10, true],
       ["observability.summary", 60, true],
+      ["observability.stats", 90, true],
     ]);
   });
 
-  it("the process at a glance: versions, instances, Agents active and all, running sessions and tasks, and what waits opening the list", async () => {
+  it("the process figures sit in a folded system block: versions, Agents active and all, running sessions and tasks, the instance count only beyond one, no second count of what waits", async () => {
     const s = hosted();
-    let opened = 0;
-    const page = render(<GlobalStats host={s.host} context={{ waiting: 3, openWaiting: () => (opened += 1) }} />);
+    const page = render(<GlobalStats host={s.host} />);
     await act(async () => {});
     await act(async () => {});
     const value = (id: string) => page.container.querySelector(`[data-kpi="${id}"] .v`)?.textContent;
     expect([value("harnix"), value("agix"), value("memory"), value("threads"), value("users")]).toEqual(["0.4.5", "0.3.16", "80 MB", "12", "1"]);
-    expect([value("instances"), value("agents"), value("sessions"), value("tasks"), value("waiting")]).toEqual(["2", "3/4", "1", "3", "3"]);
-    fireEvent.click(page.getByTestId("home-stats-waiting"));
-    expect(opened).toBe(1);
+    expect([value("instances"), value("agents"), value("sessions"), value("tasks")]).toEqual(["2", "3/4", "1", "3"]);
+    expect(page.container.querySelector('[data-kpi="waiting"]')).toBeNull();
+    expect((page.getByTestId("home-system") as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it("leaves out the instance count while there is one instance", async () => {
+    const s = hosted();
+    const subscribe = s.host.subscribe;
+    s.host.subscribe = (topic: string, params: Record<string, unknown> | undefined, fn: (value: unknown) => void) =>
+      topic === "harnix.instances" ? subscribe(topic, params, () => fn({ instances: [{ id: "main" }] })) : subscribe(topic, params, fn);
+    const page = render(<GlobalStats host={s.host} />);
+    await act(async () => {});
+    await act(async () => {});
+    expect(page.container.querySelector('[data-kpi="instances"]')).toBeNull();
   });
 });

@@ -118,11 +118,11 @@ export function register(r: Registry, host: HostApi): void {
     },
     extension,
   );
-  // The home page: the process at a glance first, the usage of the last days after the lists.
+  // The home page: the usage of the last days after the lists, the process's figures folded at the end.
   // Where there is no Harnix app there is no home page, and neither block.
   r.register(
     HOME_PANELS,
-    { id: "observability.stats", order: 10, wide: true, title: () => t("home.stats.title"), render: (context: HomeContext) => <GlobalStats host={host} context={context} /> },
+    { id: "observability.stats", order: 90, wide: true, title: () => t("home.stats.title"), render: (context: HomeContext) => <GlobalStats host={host} context={context} /> },
     extension,
     { orElse: () => undefined },
   );

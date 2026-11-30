@@ -295,7 +295,7 @@ r.register("harnix-app.project.items", {
 中枢不认识流程：它只给会话的提问，流程的部分由流程的界面包从它自己的主题来，页面把两者合在一起。
 
 **在哪里**：项目概况的第一块（只列这个项目的）；首页的一块（全部的，至多 8 行，§10）；首页、会话 space 与项目 space 左栏最上面，有等人的事时出「待我处理 N」（`inbox-open`），
-点了在对话框里打开整张列表（`inbox-list`，每行 `inbox-item`，`data-kind`、`data-source`）；首页全局统计的「待我处理」那一格（§10.1）也打开它。
+点了在对话框里打开整张列表（`inbox-list`，每行 `inbox-item`，`data-kind`、`data-source`）；首页的「待我处理」块列出它（至多 8 行，其余写「还有 N 条」），待我处理只在这一处出现。
 
 ## 4. 新建会话
 
@@ -834,12 +834,12 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 | `order` | 区块 | id（谁的） | 内容 |
 |---|---|---|---|
 | 5 | 开始使用 | `harnix-app.setup`（`@harnix/harnix-app`），`wide` | 首次运行，只在还有没做完的时候有（见下） |
-| 10 | 全局统计 | `observability.stats`（`@harnix/observability`），`wide` | 一行数字（§10.1） |
 | 20 | 待我处理 | `harnix-app.inbox` | §3.3 的列表，全部项目的，至多 8 行 |
 | 30 | 最近会话 | `harnix-app.sessions` | 会话 space 最近活动的 8 个（归档的不列），在跑的带点，有项目的写项目名；点了到所属 space 打开（`host.session.open(…, {switchSpace: true})`）；「全部会话」到会话 space |
 | 40 | 最近任务 | `flow.tasks`（`@harnix/flow`） | 全部项目的任务（试运行不算）：运行中、等待、已结束各几个；最近活动的 8 个，同项目概况的任务行（§3.2），后面写项目名；点了照 §3.2 打开 |
 | 50 | 定时 | `schedule.all`（`@harnix/schedule`），`wide` | 这个进程里全部的定时（§10.2） |
 | 60 | 用量 | `observability.summary`（`@harnix/observability`），`wide` | 最近 30 天的用量汇总：有用量记账时是实际用了多少，否则是录像里的（§10.3） |
+| 90 | 系统 | `observability.stats`（`@harnix/observability`），`wide` | 末尾的可折叠块，缺省收起：一行运维数字（§10.1） |
 
 产品没链某个扩展，它那一块就不在；没有 `harnix-app` 就没有首页，别的包往这个点里注册时给的 `orElse` 什么都不做。
 
@@ -851,7 +851,9 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
   做完、关掉的一样不画；关掉的记在同一个 `harnix.setup.dismissed` 里，两处一起不再画。
 - **做完了就没有**：卡片什么都没画时不占位置（`:empty`）；提示不在、卡片全空时，整块不显示。
 
-### 10.1 全局统计
+### 10.1 系统（全局统计）
+
+首页最后一块，折叠着，点「展开进程数字」才看到；这些是给运维看的，不抢「开始使用、待我处理、最近会话」的位置。
 
 | 项 | 值 | 来源 |
 |---|---|---|
@@ -860,11 +862,10 @@ Harnix app 是原生扩展最小的例子：一个后端扩展、一个界面包
 | 内存（峰值） | `peak_rss_bytes` | `observability.process` |
 | 系统线程 | `threads` | `observability.process` |
 | 已连接用户 | `connections` 的条数；悬停列出设备、客户端种类（桌面、手机、浏览器、脚本）、拓扑、连上多久 | `observability.process` |
-| 实例 | 实例数 | 主题 `harnix.instances` |
+| 实例 | 实例数，多于 1 台才显示 | 主题 `harnix.instances` |
 | Agent（活动/全部） | 主 Agent 的数：活动的是在跑、在排队、在等人、有后台任务在跑或已加载的 | 每台实例的主题 `harnix.instances.sessions {instance}` |
 | 运行中会话 | 有一轮在跑的会话 | 主题 `harnix.sessions.status` |
 | 运行中的后台任务 | 各行 `tasks` 的和 | `harnix.instances.sessions` |
-| 待我处理 | `context.waiting`；点了打开待我处理（`context.openWaiting()`），有等的事时标亮 | 首页 |
 
 每个读都是设备自己的、不声称 space：这些是整个进程的数。`observability.process` 是 `observability` 的方法，也是同名的主题，有人订阅时每 5 秒重算一次推出；
 数据是 `observability` 凭 `process.observe` 从宿主拿的进程信息，值里还有产品名与版本（`app`）、`started_ms`。`process.observe` 是 `observability` 的可选能力：

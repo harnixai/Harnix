@@ -1535,7 +1535,8 @@ const en: Record<string, string> = {
   "space.home": "Home",
   "space.home.subtitle": "What runs here, what waits on you, what was done lately",
   "home.none": "Nothing is put on the home page in this product.",
-  "home.stats.title": "At a glance",
+  "home.stats.title": "System",
+  "home.stats.show": "Show process figures",
   "home.stats.uptime": "Uptime",
   "home.stats.memory": "Memory (peak)",
   "home.stats.threads": "Threads",
@@ -1642,5 +1643,8 @@ const en: Record<string, string> = {
   "devtools.rerun.step.same": "same",
   "devtools.rerun.step.args_differ": "arguments differ",
   "devtools.rerun.step.name_differs": "another tool",
+  "primitives.pinned": "Pinned",
+  "primitives.toastWaiting": "{count} more waiting",
+  "primitives.dismiss": "Dismiss",
 };
 export default en;
