@@ -39,6 +39,7 @@
 
 mod bindings;
 mod engine;
+mod fs;
 mod health;
 mod host;
 mod kv;

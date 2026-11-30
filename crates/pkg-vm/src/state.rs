@@ -13,9 +13,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use wasmtime::ResourceLimiter;
-use wasmtime_wasi::{
-    DirPerms, FilePerms, ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView,
-};
+use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 /// Which kind of instance a store is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +38,8 @@ pub(crate) struct PackageState {
     /// `host.call` made from inside names as the call it was made for. None between calls, and
     /// for what the backend does on its own (a timer, a topic value).
     pub serving: Option<String>,
+    /// Made over the storage quota: the writable preopens' files are not written (`fs.rs`).
+    files_frozen: bool,
     wasi: WasiCtx,
     table: ResourceTable,
 }
@@ -54,7 +54,7 @@ impl PackageState {
         project: Option<&Path>,
     ) -> anyhow::Result<Self> {
         let full = shared.storage_full();
-        let wasi = wasi_for(&shared.caps, project, full)?;
+        let wasi = wasi_for(&shared.caps, project)?;
         let limiter = StoreLimiter::new(shared.memory.clone());
         let over_quota = shared.caps.preopens.iter().any(|p| p.writable).then_some(full);
         Ok(Self {
@@ -64,18 +64,23 @@ impl PackageState {
             limiter,
             over_quota,
             serving: None,
+            files_frozen: full,
             wasi,
             table: ResourceTable::new(),
         })
+    }
+
+    pub fn files_frozen(&self) -> bool {
+        self.files_frozen
     }
 }
 
 /// The WASI context: preopens for the declared directories, and nothing else.
 /// No inherited environment, arguments or stdio, and no sockets — the
-/// network is `host.http-request`, whose lender checks `net`. `full`: the
-/// package is over its storage quota, so `/data`'s files are offered
-/// read-only (and may still be removed, which is how it gets under again).
-fn wasi_for(caps: &Resolved, project: Option<&Path>, full: bool) -> anyhow::Result<WasiCtx> {
+/// network is `host.http-request`, whose lender checks `net`. A writable
+/// grant is read-write here even over the storage quota: what is refused then
+/// (writing, not removing) is `fs.rs`'s, since wasmtime-wasi has no such mode.
+fn wasi_for(caps: &Resolved, project: Option<&Path>) -> anyhow::Result<WasiCtx> {
     let mut builder = WasiCtxBuilder::new();
     builder
         .allow_tcp(false)
@@ -85,16 +90,9 @@ fn wasi_for(caps: &Resolved, project: Option<&Path>, full: bool) -> anyhow::Resu
         .map(|p| caps.project_preopens(p))
         .unwrap_or_default();
     for p in caps.preopens.iter().chain(&placed) {
-        let (dirs, files) = if p.writable && !full {
-            (DirPerms::all(), FilePerms::all())
-        } else if p.writable {
-            // Over the quota: nothing written, but it may still delete to make room.
-            (DirPerms::all(), FilePerms::READ)
-        } else {
-            (DirPerms::READ, FilePerms::READ)
-        };
+        let perms = if p.writable { FsPerms::ReadWrite } else { FsPerms::ReadOnly };
         builder
-            .preopened_dir(&p.host, &p.guest, dirs, files)
+            .preopened_dir(&p.host, &p.guest, perms)
             .map_err(|e| anyhow::anyhow!("preopening {} as {}: {e}", p.host.display(), p.guest))?;
     }
     Ok(builder.build())

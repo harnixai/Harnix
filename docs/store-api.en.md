@@ -112,12 +112,12 @@ The sample is signed with the sample key of §4.3 and its `expires` is 2026-12-1
             "store": "2222222222222222222222222222222222222222222222222222222222222222"
           },
           "artifacts": {
-            "wasmtime-47.0.3+aarch64-apple-darwin+de8707e6a349": {
+            "wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835": {
               "url": "packages/acme.notes-1.2.0.hxext",
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "size": 412345
             },
-            "wasmtime-47.0.3+x86_64-unknown-linux-gnu+de8707e6a349": {
+            "wasmtime-50.0.3+x86_64-unknown-linux-gnu+bcbed0091835": {
               "url": "packages/acme.notes-1.2.0.hxext",
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "size": 412345
@@ -176,7 +176,7 @@ An artifact (a value of `artifacts`):
 | `sha256` | string, 64 hex digits | yes | The sha256 of the whole `.hxext` file; the client compares it case-insensitively |
 | `size` | integer, bytes | no | The file's size, for people to read only; the client does not decide on it (the limit is §2's) |
 
-An engine fingerprint identifies the client's WebAssembly engine and target, like `wasmtime-47.0.3+aarch64-apple-darwin+de8707e6a349`; `harnix-pack fingerprint` prints this machine's.
+An engine fingerprint identifies the client's WebAssembly engine and target, like `wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835`; `harnix-pack fingerprint` prints this machine's.
 One `.hxext` may hold the compiled components of several engines, in which case the catalog lists those engines' artifacts with the same `url`. The client looks for its own engine's fingerprint, then for `"*"`, and if neither is there it fails and lists the engines the store has (§9).
 
 ### 3.4 Where things are
@@ -494,7 +494,7 @@ The format of a package's `SIGNATURES` (signed by the publisher, countersigned b
     "harnix-ext.toml": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "ui/card.js": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "wasm/tools.wasm": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-    "wasm/tools.wasmtime-47.0.3+aarch64-apple-darwin+de8707e6a349.cwasm": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    "wasm/tools.wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835.cwasm": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   },
   "publisher": {
     "id": "acme",

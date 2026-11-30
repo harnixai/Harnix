@@ -42,7 +42,7 @@ use wasmtime::{Config, Engine, Precompiled};
 /// Part of the fingerprint: an artifact is bound to the exact version that
 /// compiled it, and a patch release that fixes the compiler should not keep
 /// running code the broken one produced.
-pub const WASMTIME_VERSION: &str = "47.0.3";
+pub const WASMTIME_VERSION: &str = "50.0.3";
 
 /// The CPU an artifact is compiled for: the target triple's baseline, with no
 /// feature of the compiling machine assumed (see the module's docs). Part of

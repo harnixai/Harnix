@@ -112,12 +112,12 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
             "store": "2222222222222222222222222222222222222222222222222222222222222222"
           },
           "artifacts": {
-            "wasmtime-47.0.3+aarch64-apple-darwin+de8707e6a349": {
+            "wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835": {
               "url": "packages/acme.notes-1.2.0.hxext",
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "size": 412345
             },
-            "wasmtime-47.0.3+x86_64-unknown-linux-gnu+de8707e6a349": {
+            "wasmtime-50.0.3+x86_64-unknown-linux-gnu+bcbed0091835": {
               "url": "packages/acme.notes-1.2.0.hxext",
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "size": 412345
@@ -176,7 +176,7 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
 | `sha256` | 字符串，64 位十六进制 | 是 | 整个 `.hxext` 文件的 sha256，客户端比对时不分大小写 |
 | `size` | 整数，字节 | 否 | 文件大小，只给人看，客户端不据此判断（上限另按 §2） |
 
-引擎指纹是客户端的 WebAssembly 引擎与目标的标识，形如 `wasmtime-47.0.3+aarch64-apple-darwin+de8707e6a349`，`harnix-pack fingerprint` 打印本机的。
+引擎指纹是客户端的 WebAssembly 引擎与目标的标识，形如 `wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835`，`harnix-pack fingerprint` 打印本机的。
 一个 `.hxext` 可以装着多个引擎的编译产物，这时目录里这些引擎的产物指向同一个 `url`。客户端先找自己引擎的指纹，没有再找 `"*"`，都没有就报错并列出商店有的引擎（§9）。
 
 ### 3.4 地址的布局
@@ -494,7 +494,7 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
     "harnix-ext.toml": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "ui/card.js": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "wasm/tools.wasm": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-    "wasm/tools.wasmtime-47.0.3+aarch64-apple-darwin+de8707e6a349.cwasm": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    "wasm/tools.wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835.cwasm": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   },
   "publisher": {
     "id": "acme",

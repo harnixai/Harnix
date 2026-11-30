@@ -31,8 +31,8 @@ tracing     = { workspace = true }
 # No `gc`, no `threads`, no pooling allocator: a package component is a
 # Rust (or similar) program in linear memory, and every feature here is one
 # more thing in the binary and one more input to the fingerprint.
-wasmtime      = { version = "=47.0.3", default-features = false, features = ["runtime", "component-model", "async", "std", "anyhow"] }
-wasmtime-wasi = { version = "=47.0.3", default-features = false, features = ["p2"] }
+wasmtime      = { version = "=50.0.3", default-features = false, features = ["runtime", "component-model", "async", "std", "anyhow"] }
+wasmtime-wasi = { version = "=50.0.3", default-features = false, features = ["p2"] }
 
 [features]
 default = []

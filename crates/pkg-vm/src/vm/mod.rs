@@ -275,6 +275,9 @@ impl PackageVm {
         wasmtime_wasi::p2::add_to_linker_async(&mut linker)
             .map_err(wasm_err)
             .context("adding WASI to the linker")?;
+        crate::fs::shadow_filesystem_types(&mut linker)
+            .map_err(wasm_err)
+            .context("adding the quota's filesystem layer to the linker")?;
         crate::bindings::BackendExtEvents::add_to_linker::<_, HasSelf<PackageState>>(&mut linker, |s| s)
             .map_err(wasm_err)
             .context("adding the harnix:ext host interface to the linker")?;
