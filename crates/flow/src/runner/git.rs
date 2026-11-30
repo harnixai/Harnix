@@ -88,13 +88,31 @@ impl std::fmt::Display for MergeFailed {
     }
 }
 
+/// What a parent git leaves in the environment that would make `git -C` act on another repository.
+const INHERITED: [&str; 8] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+];
+
 fn git(dir: &Path) -> Command {
     let mut c = Command::new("git");
     // The repository's own config is the project's: `core.fsmonitor` there names a program git
     // starts for any command that looks at the tree, which would let a checkout run code on this
     // machine whether the project is trusted or not. No pager either, though nothing here has a
     // terminal: a pager configured to be some program is a program all the same.
-    c.arg("--no-pager").args(["-c", "core.fsmonitor=false"]).arg("-C").arg(dir);
+    // Nor the project's hooks: a clone's `pre-commit` is not for the host's own commits and merges.
+    c.arg("--no-pager").args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]).arg("-C").arg(dir);
+    // Started from a git hook or an editor, this process may have been given a repository by the
+    // environment; `-C` must be the one that names it.
+    for k in INHERITED {
+        c.env_remove(k);
+    }
     c.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").env("LANG", "C");
     c
 }
@@ -441,6 +459,16 @@ pub(crate) mod tests {
     /// Whether `git` can be run here: the tests that need it pass quietly without.
     pub(crate) fn have_git() -> bool {
         Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success())
+    }
+
+    /// What a parent git hands down is taken out, and the project's hooks are not run.
+    #[test]
+    fn git_runs_in_the_directory_it_is_given_with_no_hooks() {
+        let c = git(Path::new("/x"));
+        for k in INHERITED {
+            assert!(c.get_envs().any(|(name, v)| name == k && v.is_none()), "{k} is removed");
+        }
+        assert!(c.get_args().any(|a| a == "core.hooksPath=/dev/null"));
     }
 
     /// A repository with one commit (`a.txt`), its own identity, on `main`.

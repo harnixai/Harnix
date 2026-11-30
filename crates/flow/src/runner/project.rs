@@ -462,11 +462,28 @@ pub(crate) fn project_run(engine: &Engine, rec: &RunRecord) -> Option<crate::ker
     super::archive::archive(engine, rec, &dir)
 }
 
+/// A project can come from a clone that planted a link where the host writes: the directories the
+/// run's own (`<run>`, `runs`, the host's data directory) and the files in them are written only
+/// where they are not links.
+fn refuse_links(dir: &Path) -> std::io::Result<()> {
+    for d in dir.ancestors().take(3) {
+        if std::fs::symlink_metadata(d).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{} is a symbolic link: the run is not projected through it", d.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn write_projection(dir: &Path, rec: &RunRecord) -> std::io::Result<()> {
+    refuse_links(dir)?;
     std::fs::create_dir_all(dir)?;
+    refuse_links(dir)?;
     write_if_changed(&dir.join("task.json"), &pretty(&task_json(rec)))?;
     let pinned = dir.join("flow.yaml");
-    if !pinned.exists() {
+    if !pinned.exists() && !is_link(&pinned) {
         std::fs::write(&pinned, flow_yaml(rec))?;
     }
     for s in &rec.def.stations {
@@ -475,6 +492,9 @@ fn write_projection(dir: &Path, rec: &RunRecord) -> std::io::Result<()> {
         for t in &r.tasks {
             let (TaskStatus::Submitted, Some(output)) = (t.status, &t.output) else { continue };
             let sdir = dir.join("stations").join(file_name(&s.id));
+            if is_link(&dir.join("stations")) || is_link(&sdir) {
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} is a symbolic link", sdir.display())));
+            }
             std::fs::create_dir_all(&sdir)?;
             let name = if one { "output.json".to_string() } else { format!("{}.json", file_name(&t.id)) };
             write_if_changed(&sdir.join(name), &pretty(output))?;
@@ -545,7 +565,14 @@ fn pretty(v: &Value) -> String {
 }
 
 /// A file written only when what it holds would change.
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
+    if is_link(path) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} is a symbolic link", path.display())));
+    }
     if std::fs::read_to_string(path).is_ok_and(|had| had == text) {
         return Ok(());
     }
@@ -588,6 +615,25 @@ mod tests {
 
     fn vars<'a>(inputs: &'a Value) -> OutputVars<'a> {
         OutputVars { flow: "review", date: "20261116", title: "", inputs }
+    }
+
+    #[test]
+    fn a_link_planted_where_the_host_writes_is_not_written_through() {
+        let p = tempfile::tempdir().unwrap();
+        let victim = p.path().join("victim.txt");
+        std::fs::write(&victim, "mine").unwrap();
+        let runs = p.path().join(".harnix/runs");
+        std::fs::create_dir_all(&runs).unwrap();
+        // The run's directory is a link elsewhere.
+        std::os::unix::fs::symlink(p.path(), runs.join("r-1")).unwrap();
+        assert!(refuse_links(&runs.join("r-1")).is_err());
+        // A file in it is a link to a file of the user's.
+        let dir = runs.join("r-2");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(refuse_links(&dir).is_ok());
+        std::os::unix::fs::symlink(&victim, dir.join("task.json")).unwrap();
+        assert!(write_if_changed(&dir.join("task.json"), "{}").is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine");
     }
 
     #[test]
