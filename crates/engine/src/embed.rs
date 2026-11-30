@@ -17,6 +17,10 @@ use std::sync::{Arc, Mutex as StdMutex};
 use agix::embed::{EmbedConfig, EmbedError, Embedded};
 /// A provider entry of the settings, as Agix reads it: the one place this crate names it.
 pub use agix::settings::ProviderConfig;
+/// Whether a value can stand as an engine's managed layer, and which entries of a `providers`
+/// list the engine reads (and why not the rest): the engine's own checks, so a layer the product
+/// writes is judged as the engine will read it.
+pub use agix::settings::{check_managed, check_providers};
 use harnix_contract::sync::lock;
 use harnix_contract::RpcError;
 use harnix_engine_link::link::{EngineControl, EngineIdentity, InstanceCarrier, LinkStatus};

@@ -311,10 +311,6 @@ pub const HELD_MANAGED: &str = "managed.json";
 /// And what goes over its settings files, as the `cli` layer carries it.
 pub const HELD_OVER: &str = "settings.json";
 
-/// The keys a `providers` entry may hold, as the engine reads one: an entry with any other is one
-/// it ignores, and in a managed layer one it ignores would void the whole layer.
-const PROVIDER_KEYS: &[&str] = &["id", "vendor", "api", "base_url", "api_key_env", "models", "tiers", "quota"];
-
 /// The global tier's file of an engine on `data_root`.
 pub fn global_settings(data_root: &Path) -> PathBuf {
     data_root.join("settings.json")
@@ -354,21 +350,24 @@ pub fn hold(held: &Path, main_root: Option<&Path>, sandboxed: bool) -> std::io::
 /// layer of the extension's engine held at `held`: every settings file and session of that engine
 /// is held to them, so a provider it defines under one of their ids is never the one used, and its
 /// key goes only where `main`'s definition sends it. An entry the engine would not read is left
-/// out, with a warning. The engine reads the layer as it starts. `Ok(true)` when it changed.
+/// out, with a warning — in a managed layer it would void the whole layer — and a layer the engine
+/// would refuse is not written. The engine reads the layer as it starts. `Ok(true)` when it changed.
 pub fn hold_providers(held: &Path, main_root: Option<&Path>) -> std::io::Result<bool> {
     let upstream = match main_root {
         Some(root) => read(&root.join("settings.json"))?,
         None => json!({}),
     };
-    let mut providers = Vec::new();
-    for entry in upstream.get("providers").and_then(Value::as_array).into_iter().flatten() {
-        if readable_provider(entry) {
-            providers.push(entry.clone());
-        } else {
-            let id = entry.get("id").cloned().unwrap_or_default();
-            tracing::warn!(provider = %id, "a provider of `main`'s the engine does not read is not given to an extension's engine");
-        }
+    let listed: Vec<Value> = upstream.get("providers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let (readable, unread) = crate::embed::check_providers(Value::Array(listed.clone()));
+    for (key, why) in &unread {
+        tracing::warn!(%key, %why, "a provider of `main`'s the engine does not read is not given to an extension's engine");
     }
+    let providers: Vec<Value> = listed
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| readable.contains(&format!("providers[{at}]")))
+        .map(|(_, entry)| entry)
+        .collect();
     let ids: Vec<&str> = providers.iter().filter_map(|p| p.get("id").and_then(Value::as_str)).collect();
     let mut layer = Map::new();
     let order = upstream.pointer("/model/order").and_then(Value::as_array);
@@ -379,6 +378,7 @@ pub fn hold_providers(held: &Path, main_root: Option<&Path>) -> std::io::Result<
         layer.insert("providers".into(), Value::Array(providers));
     }
     let layer = Value::Object(layer);
+    crate::embed::check_managed(&layer).map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("the managed layer for an extension's engine: {why}")))?;
     let path = held.join(HELD_MANAGED);
     let before = if path.is_file() { read(&path).ok() } else { None };
     if before.as_ref() == Some(&layer) {
@@ -386,13 +386,6 @@ pub fn hold_providers(held: &Path, main_root: Option<&Path>) -> std::io::Result<
     }
     write_private(&path, &layer)?;
     Ok(before.is_some())
-}
-
-fn readable_provider(entry: &Value) -> bool {
-    let Some(fields) = entry.as_object() else { return false };
-    fields.keys().all(|k| PROVIDER_KEYS.contains(&k.as_str()))
-        && serde_json::from_value::<crate::embed::ProviderConfig>(entry.clone())
-            .is_ok_and(|p| crate::embed::ProviderConfig::id_problem(&p.id).is_none())
 }
 
 /// Where the extension's engine held at `held` sends `provider`'s key: the endpoint of the
@@ -849,12 +842,14 @@ mod tests {
         assert_eq!(held, dir.path().join("ext/acme.a/engine-held"));
         assert_eq!(held_dir(Path::new("run/engine")), None);
         let good = json!({"id": "a", "api": "anthropic", "base_url": "https://a.example", "tiers": {"strong": "m"}});
+        // Every key the engine reads in an entry is kept, whichever this build of it reads.
+        let keyed = json!({"id": "c", "api": "anthropic", "base_url": "https://c.example", "auth": "key", "tiers": {"strong": "m"}});
         write(&main.join("settings.json"), json!({
-            "providers": [good, {"id": "b", "base_url": "https://b.example", "api_key": "x"}, {"id": "Not An Id"}],
+            "providers": [good, {"id": "b", "base_url": "https://b.example", "api_key": "x"}, {"id": "Not An Id"}, keyed],
             "model": {"order": ["a", "b"]},
         }));
         assert!(!hold(&held, Some(&main), true).unwrap(), "a first write is no change");
-        assert_eq!(read(&held.join(HELD_MANAGED)).unwrap(), json!({"providers": [good]}), "an order naming a provider left out is left out");
+        assert_eq!(read(&held.join(HELD_MANAGED)).unwrap(), json!({"providers": [good, keyed]}), "an order naming a provider left out is left out");
         assert_eq!(read(&held.join(HELD_OVER)).unwrap(), json!({"sandbox": {"enabled": false}}));
         assert!(!data_root.exists(), "written into the engine's data root");
         assert!(held_provider(&main, &held, "a").unwrap());
