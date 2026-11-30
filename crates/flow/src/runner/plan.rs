@@ -222,10 +222,15 @@ pub(crate) fn inside(root: &Path, rel: &str, what: &str) -> Result<PathBuf, Stri
 /// [`inside`], making the directory when it is not there yet: the host creates nothing before it
 /// has seen that the path stays inside `root`.
 pub(crate) fn inside_making(root: &Path, rel: &str, what: &str) -> Result<PathBuf, String> {
-    let p = relative_only(rel, what)?;
     // The workspace is the host's own, and may not be made yet.
     std::fs::create_dir_all(root).map_err(|e| format!("cwd {rel}: {e}"))?;
+    let named = root;
     let root = std::fs::canonicalize(root).map_err(|e| format!("cwd {rel}: {e}"))?;
+    // A reference such as `${output_dir}` resolves to an absolute path in the workspace: that is a
+    // path in it, written relative here; any other absolute path is refused.
+    let given = Path::new(rel.trim());
+    let rel_in = if given.is_absolute() { given.strip_prefix(&root).or_else(|_| given.strip_prefix(named)).ok().map(|r| r.to_string_lossy().into_owned()) } else { None };
+    let p = relative_only(rel_in.as_deref().unwrap_or(rel), what)?;
     let mut at = root.clone();
     for c in p.components() {
         let Component::Normal(name) = c else { continue };

@@ -375,6 +375,7 @@ const BUILDERS: &[(&str, &str)] = &[
     ("MemStore::new", "fnnew()->Self"),
     ("FileStore::new", "fnnew(dir:implInto<PathBuf>)->Self"),
     ("FileStore::dir", "fndir(&self)->&Path"),
+    ("FileStore::unreadable", "asyncfnunreadable(&self)->Result<Vec<(String,String)>,StoreError>"),
     ("Hooked::new", "fnnew(inner:S)->Self"),
     ("Hooked::ids", "fnids(mutself,ids:implFn(&str)->String+Send+Sync+'static)->Self"),
     ("Hooked::check_commits", "fncheck_commits(mutself,check:implFn(&ChangeSet)->Result<(),StoreError>+Send+Sync+'static,)->Self"),

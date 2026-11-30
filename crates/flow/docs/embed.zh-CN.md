@@ -618,7 +618,7 @@ cargo run -p harnix-flow --features plain-exec --example flowctl -- show <state-
 **新增**（都在 `tests/surface.rs` 的表里）：
 
 - `ToolReply::end_turn`（§4）：它为真时结束发起调用的那一轮。
-- `author::gate_try_runs_code`（一次 `flow_gate_try` 会不会跑命令或脚本：宿主先问用户）、`runner::env_denied`（拒绝表点没点某个变量，不分大小写）、`TaskRec::manual_retries`、`bundle::MIN_ENV_PREFIX`。
+- `author::gate_try_runs_code`（一次 `flow_gate_try` 会不会跑命令或脚本：宿主先问用户）、`runner::env_denied`（拒绝表点没点某个变量，不分大小写）、`TaskRec::manual_retries`、`bundle::MIN_ENV_PREFIX`、`GateDef::trust_exit`（`result: json` 的命令门禁打印的 pass 也要退出码为 0，写 `false` 则放开）、`FileStore::unreadable`（列表里漏掉的记录，按运行 id 与原因列出）。
 - 一人审批（§2）：`Engine::with_one_approver`、`Engine::one_approver`、`Engine::view`、`RunView::one_approver`。缺省关着：照旧计票。
 - `Actor::person`、`Actor::is_person`、`PERSON_KIND`、`PERSON_KINDS`。
 - `Exec`、`ExecRequest`、`ExecOutcome`、`ExecProfile`、`ExecError`、`Enforcement`、`OutputKeep`；`RunnerConfig.exec`、

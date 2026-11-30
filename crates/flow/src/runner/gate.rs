@@ -1074,6 +1074,9 @@ mod tests {
             assert!(!outside.path().join("made").exists(), "{cwd}: nothing made outside");
         }
         assert!(super::super::plan::inside_making(&root, "a/b", "w").unwrap().ends_with("a/b"));
+        // An absolute path that is in the workspace (what `${output_dir}` resolves to) is a path in it.
+        let inner = root.join("x/y").to_string_lossy().into_owned();
+        assert!(super::super::plan::inside_making(&root, &inner, "w").unwrap().ends_with("x/y"));
     }
 
     /// A bundle's `exec.network: false` is the most a gate or a plan's run may have.

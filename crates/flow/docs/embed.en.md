@@ -857,7 +857,7 @@ bundle's run works in its output directory as any run), no bundles in its packs.
 - One approver (§2): `Engine::with_one_approver`, `Engine::one_approver`, `Engine::view`,
   `RunView::one_approver`. Off by default: votes count as before.
 - `Actor::person`, `Actor::is_person`, `PERSON_KIND`, `PERSON_KINDS`.
-- `author::gate_try_runs_code` (whether a `flow_gate_try` call would run a command or a script: a host asks the user first), `runner::env_denied` (whether a deny list names a variable, in any case), `TaskRec::manual_retries`, `bundle::MIN_ENV_PREFIX`.
+- `author::gate_try_runs_code` (whether a `flow_gate_try` call would run a command or a script: a host asks the user first), `runner::env_denied` (whether a deny list names a variable, in any case), `TaskRec::manual_retries`, `bundle::MIN_ENV_PREFIX`, `GateDef::trust_exit` (a `result: json` command gate's printed pass also needs exit 0, unless `false`), `FileStore::unreadable` (the records a list leaves out, by run id and why).
 - `Exec`, `ExecRequest`, `ExecOutcome`, `ExecProfile`, `ExecError`, `Enforcement`, `OutputKeep`;
   `RunnerConfig.exec`, `RunnerConfig.env_deny`, `Runner::exec`; `PlainExec`, `run_plain`
   (`plain-exec`); `runner::exec_record`; `Engine::note_exec`.

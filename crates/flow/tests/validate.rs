@@ -682,7 +682,7 @@ fn a_script_gate_says_so_when_this_build_cannot_run_scripts() {
 
 #[test]
 fn a_command_gates_cwd_is_relative_and_stays_inside() {
-    let gate = |cwd: &str| part_problems(PartKind::Gate, "g", &format!("{{name: g, kind: command, command: 'true', cwd: '{cwd}'}}"), &packs()).join("; ");
+    let gate = |cwd: &str| part_problems(PartKind::Gate, "g", &format!("{{name: g, kind: command, command: 'true', cwd: '{cwd}'}}"), &packs().command_gates()).join("; ");
     for bad in ["..", "a/../..", "/tmp"] {
         assert!(gate(bad).contains("leaves the run's workspace"), "{bad}: {}", gate(bad));
     }
