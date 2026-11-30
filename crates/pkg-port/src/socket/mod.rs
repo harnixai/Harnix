@@ -61,6 +61,8 @@ pub use answer::{ControlAnswer, KernelAnswer};
 
 /// A line longer than this closes the wire.
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+/// A method name longer than this is refused, before the call is admitted or the notification read.
+pub const MAX_METHOD_BYTES: usize = 256;
 /// Calls running at once, each way.
 pub const MAX_IN_FLIGHT: usize = 256;
 /// The latest deadline the product gives a call from the process.
@@ -573,7 +575,17 @@ impl Inner {
         };
         let params = frame.remove("params").unwrap_or(Value::Null);
         let id = frame.remove("id").filter(|id| !id.is_null());
-        match (frame.get("method").and_then(Value::as_str), id) {
+        let method = frame.get("method").and_then(Value::as_str);
+        if method.is_some_and(|m| m.len() > MAX_METHOD_BYTES) {
+            // A call is told; a notification has no one to tell, and is counted.
+            bump(&self.counts.malformed);
+            if let Some(id) = id {
+                let refused = RpcError::new(codes::INVALID_REQUEST, format!("a method name is at most {MAX_METHOD_BYTES} bytes"));
+                self.respond(id, Err(refused));
+            }
+            return;
+        }
+        match (method, id) {
             (Some(CANCEL), _) => self.cancel(params.get("call_id").and_then(Value::as_str)),
             (Some(method), None) => self.answer.notify(method, params),
             (Some(method), Some(id)) => self.admit(method.to_string(), id, params),

@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use harnix_pkg_port::rpc::{ControlClient, KernelClient};
 use harnix_pkg_port::socket::{
     now_ms, Answer, CallMeta, CancellationToken, ChainLink, ControlAnswer, Inbound, KernelAnswer, Options, SocketWire,
-    MAX_FRAME_BYTES, MAX_IN_FLIGHT,
+    MAX_FRAME_BYTES, MAX_IN_FLIGHT, MAX_METHOD_BYTES,
 };
 use harnix_pkg_port::*;
 use serde_json::{json, Value};
@@ -589,6 +589,26 @@ async fn a_tool_call_dropped_by_the_product_is_cancelled_by_its_own_id() {
         assert!(tokio::time::Instant::now() < deadline, "the host never heard: {:?}", kept.log());
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+#[tokio::test]
+async fn a_method_name_past_the_limit_is_refused_before_it_is_admitted_or_read() {
+    let echo = Arc::new(Echo::default());
+    let (a, b) = UnixStream::pair().unwrap();
+    let product = SocketWire::serve(a, EXT, echo.clone(), options());
+    let mut process = Raw::new(b);
+    let long = format!("proc.{}", "x".repeat(MAX_METHOD_BYTES));
+    process.send(request(1, &long, json!({"call_id": "1"}), Value::Null)).await;
+    let refused = process.recv().await;
+    assert_eq!((refused["id"].clone(), code(&refused)), (json!(1), codes::INVALID_REQUEST as i64));
+    process.send(json!({"jsonrpc": "2.0", "method": long, "params": {}})).await;
+    // The name at the limit is still a name.
+    let exact = format!("proc.{}", "y".repeat(MAX_METHOD_BYTES - "proc.".len()));
+    process.send(json!({"jsonrpc": "2.0", "method": exact, "params": {}})).await;
+    process.send(request(2, "proc.x", json!({"call_id": "2"}), Value::Null)).await;
+    assert_eq!(process.recv().await["id"], json!(2), "the wire goes on");
+    assert_eq!(product.counts().malformed, 2, "the call's and the notification's");
+    assert_eq!(*echo.notes.lock().unwrap(), [exact], "only the name within the limit was read");
 }
 
 #[tokio::test]
