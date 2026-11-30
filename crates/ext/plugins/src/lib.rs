@@ -259,7 +259,8 @@ fn publish(cx: &ExtensionContext, served: &Served, contributions: Vec<packages::
                         &format!("/ext/{id}/ui/{}/{}", c.plugin, entry.module),
                         entry.api_version.unwrap_or(1),
                     )
-                    .owner(&c.plugin)
+                    // Namespaced: a plugin named like a native extension must not withdraw its contributions.
+                    .owner(&format!("plugin:{}", c.plugin))
                 })
             })
             .collect(),

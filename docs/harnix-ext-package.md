@@ -95,7 +95,8 @@ B 给 Agent 工具与事件钩子，**不碰提示词**（那是 A 的）。方�
 | 它 space 里的会话跑在哪 | 产品的实例（清单的 `instance`，缺省 `main`） | 它自己的引擎 `proc.<id>` |
 | 产品的引擎策略（`PromptGate`、工具钩子、原生工具、场景层） | **生效** | **不生效**（有意：它的 Agent 是它自己的） |
 | `install_into` | 装 agent 包，会话直接用它的工具；工具到所有进程内实例 | 工具同样到所有进程内实例（过线）；`install_into` 只在安装时校验，之后没有别的作用 |
-| 披露 | 安装前给人看 | 同（两种载体一样） |
+| 披露 | 安装前给人看，`agent/` 的权力逐行列出（§5） | 同（两种载体一样） |
+| `agent/` 的信任闸门（§5） | 对 `store` 与未签名的包：`[[mcp]]`、改写结果的钩子、`[[x-harnix-ui]]` 拒装 | 同；`[[x-harnix-ui]]` 在模式 3 不生效（它是进页面的模块，模式 3 没有页面） |
 | `fs:project` | 有 | **没有**：项目在沙箱外；工具调用里没有 `/project`，披露写明 |
 | 它自己会话的项目目录 | 产品的项目 | 只能在它的 `run/work/` 下 |
 | 它的会话内容在外壳里 | 受信内容 | 不受信内容：会话里的链接变文字、HTML 只显示为文本、图片只许 `data:` |
@@ -459,13 +460,21 @@ export!(Ext);
   替换而不换目录本身（引擎监视的是这个目录）；模式 3 的沙箱放行它的读。引擎拒绝的位置（项目里、可写目录里）会被略去，会话照建。
   包的 skill 的信任同 Agix 插件包（来源是包的签名），`allowed-tools` 只认收窄的写法；会话自己的同名 skill 优先——用户层与受信项目里的同名 skill 把它遮住。
 - **QuickJS 脚本**挂在 Agix 的扩展点上，没有 I/O，和包的虚拟机之间**没有通道**：要有逻辑的钩子，写成 WASM 的 `events`。QuickJS 只限资源，
-  不是隔离边界：它的信任来自签名（§7），不来自沙箱。
+  不是隔离边界：它的信任来自签名（§7），不来自沙箱；下载来的包里能改写工具结果的钩子因此只给 `trusted`（见下面的信任闸门）。
 - **`[[function]]`** 是只给宿主用的函数（Agix 的 `docs/runext.md` §12）：包的后端、工具、事件用 `host.call-function`（§4）按名字调，传 JSON、拿回 JSON；
   不进模型的工具表。Agent 部分对包**没有**通道：它的代码调不到包，只有这一个方向（Harnix → Agix）。模型也要用的逻辑另声明 `[[command]]`。
   包给 Agent 的东西分三份：A = Agent 部分（提示词、skill、命令、函数……，Agix 的插件），B = 后端（WASM：给 Agent 的工具、事件钩子，**不碰提示词**），
   C = 前端（界面）。
 - **`agent/` 里还能有什么**：`[[command]]`（`RunExt`，模型与人都能用）、`[[mcp]]`（外部系统）、脚本与钩子（`tool.around`、`prompt.block`……），
   以及宿主的段 `x-harnix-*`（`[[x-harnix-ui]]`、`[x-harnix-flows]`：Harnix 读，引擎不管）。用哪种机制见 [原生扩展](harnix-ext.md) §6.4；工具调用上几个钩子的先后见 §6.5。
+- **名字。** `[plugin] name` 必须是包 id 里的 `.` 换成 `-`（`acme.notes` 的插件叫 `acme-notes`），不符的包装不上，消息里写着应该叫什么：
+  这样两个包、或包与用户自己装的插件不会撞同一个名字，外壳里这个插件的界面贡献也记在 `plugin:<名字>` 名下，不会和原生扩展 id 相撞。
+- **信任闸门。** 同意之前，Harnix 读 `plugin.toml` 里的权力（`[[mcp]]`、各个脚本钩子点、`prompt.block`、`[[command]]`、`[[agent]]`、`[skills]`、
+  `[[function]]`、场景、`[[x-harnix-ui]]`、`[x-harnix-flows]`；读不懂的段落也列出来）。其中**只有 `trusted` 发布者的包**能带 `[[mcp]]`（起原生进程）、
+  `tool.around` 与 `tool.result` 的脚本（能拒绝工具调用、伪造或改写它的结果）、`[[x-harnix-ui]]`（进页面的模块）和不认识的 `x-*` 段；
+  `store` 与未签名的包带了就拒装，消息逐项列出。其余的（`prompt.block`、`[[command]]`、`[[agent]]`、skill、`[x-harnix-flows]` ……）各档都允许，
+  但都是披露里的一行；更新时多出来的一行算「新增」，要重新同意。启动时对盘上的文件再验一次，同样的闸门。
+  这些权力在模式 2 里作用于整个实例的每个会话，所以收窄要等 Agix#100。
 - **范围。** 模式 2 里 `agent/` 作用于它装进的实例的每个会话；收窄到包自己的 space 要等 harnixai/Agix#100（skill 已经按 space 给）。
 - **工具名**：会话里叫 `ext__<id>__<tool>`，只把 id 里的 `.` 换成 `_`，`-` 与工具名照原样（引擎的工具名收字母、数字、`_` 与 `-`，且以字母开头），
   例如 `ext__acme_notes__search`、`ext__acme_my-notes__do-it`；全名至多 64 个字符。id 里没有 `_`，所以两个包的名字碰不到一起，装包时照样查：
@@ -975,7 +984,7 @@ greeting = "hi"
 | `onEnv(fn)`、`onParams(fn)` | — | 外观变了；模态框、二级栏、详情面板拿到新的参数 |
 | `call(method, params?)` | `call` | 方法的结果 |
 | `subscribe(topic, params, fn)` | `subscribe` / `unsubscribe` | 返回取消函数，带 `.ready`（被拒时 reject） |
-| `session.current() / open(ref) / create({scene?, options?}) / onChange(fn)` | `session.*` | 它的 space 打开的会话；`SessionRef = {instance, sessionId}` |
+| `session.current() / open(ref) / create({scene?, options?}) / onChange(fn)` | `session.*` | 它的 space 打开的会话；`SessionRef = {instance, sessionId}`；`create` 对应桥方法 `harnix.session.create`，要在 `[interface] calls` 里声明，`options` 只放行 `model` 与 `effort` |
 | `spaces.switch(space)` | `spaces.switch` | |
 | `sidebar.openTab(kind, options?)`、`sidebar.openResource(address, options?)` | `sidebar.*` | 右栏：`kind` 是它自己的 `<id>.<名字>`（它 `[[surface]] point = "sidebar.tab"` 的页签，或它 space 的页签）；`openResource` 的 `kind` 也只能是它自己的 |
 | `secondary.open(params?, title?)`、`secondary.close()` | `secondary.*` | |

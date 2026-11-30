@@ -97,7 +97,7 @@ function LineText({ line }: { line: Line }) {
     value = rest.join(" ");
   }
   const from = line.from !== undefined ? ` (${t("packages.from", { value: t("packages.megabytes", { size: String(line.from) }) })})` : "";
-  const why = ["net", "net_local", "env", "calls", "ui", "ui_calls", "events", "frames", "agent"].includes(line.capability) ? t(`packages.cap.why.${line.capability}`) : "";
+  const why = ["net", "net_local", "env", "calls", "ui", "ui_calls", "events", "frames", "agent", "agent_mcp", "agent_hook", "agent_ui"].includes(line.capability) ? t(`packages.cap.why.${line.capability}`) : "";
   return (
     <li data-capability={line.capability}>
       <span className="packages-cap">{t(key)}</span>

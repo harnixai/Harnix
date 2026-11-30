@@ -119,12 +119,18 @@ impl Admission {
     /// unpacked.
     pub fn admit_zip(&self, path: &Path, manifest: &Manifest) -> Result<Verified, RpcError> {
         let verified = self.verify(signature::of_zip(path), manifest)?;
+        if let Some(agent) = package::agent_of(path).map_err(refused)? {
+            disclosure::check_agent(&manifest.package.id, &agent, verified.trust).map_err(refused)?;
+        }
         self.admit(verified, manifest)
     }
 
     /// An installed version's signatures, over its files as they are on disk: before it starts.
     pub fn admit_root(&self, root: &Path, manifest: &Manifest) -> Result<Verified, RpcError> {
         let verified = self.verify(signature::of_dir(root), manifest)?;
+        if let Some(agent) = package::inspect_dir(root).ok().and_then(|i| i.agent) {
+            disclosure::check_agent(&manifest.package.id, &agent, verified.trust).map_err(refused)?;
+        }
         self.admit(verified, manifest)
     }
 
@@ -138,6 +144,9 @@ impl Admission {
     ) -> Result<Disclosure, RpcError> {
         let inspected = package::inspect(path, fingerprint).map_err(refused)?;
         let verified = self.verify(signature::of_zip(path), &inspected.manifest)?;
+        if let Some(agent) = &inspected.agent {
+            disclosure::check_agent(&inspected.manifest.package.id, agent, verified.trust).map_err(refused)?;
+        }
         let previous = match installed {
             Some((version, package_dir)) => Some(
                 package::inspect_dir(&package_dir.join(version)).map_err(|e| {
@@ -149,7 +158,7 @@ impl Admission {
         let disclosure = disclosure::disclose(
             &inspected,
             &verified,
-            previous.as_ref().map(|p| (&p.manifest, p.agent.is_some())),
+            previous.as_ref().map(|p| (&p.manifest, p.agent.as_ref())),
         );
         let bytes = std::fs::read(path).map_err(|e| refused(format!("{}: {e}", path.display())))?;
         let needs_consent =
@@ -234,9 +243,50 @@ pub fn describe(root: &Path) -> Value {
             "net": caps.net, "env": caps.env, "storage_mb": caps.storage_mb, "calls": caps.calls, "fs": caps.fs,
         },
         "events": manifest.events.tools,
-        "lines": disclosure::lines(manifest, inspected.agent.is_some()),
+        "lines": disclosure::lines(manifest, inspected.agent.as_ref()),
         "component": manifest.component.as_ref().map(|c| json!({"world": c.world, "memory_mb": c.memory_mb})),
         "ui": manifest.ui.iter().map(|u| json!({"point": u.point, "module": u.module})).collect::<Vec<_>>(),
         "inline": manifest.inline,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::tests::{zip_of, FP, MANIFEST_TEXT};
+
+    fn package(dir: &Path, name: &str, agent_extra: &str) -> PathBuf {
+        let plugin = format!("[plugin]\nname = \"acme-probe\"\nversion = \"1.0.0\"\n{agent_extra}");
+        zip_of(
+            dir,
+            name,
+            &[
+                (MANIFEST, MANIFEST_TEXT.as_bytes()),
+                (&format!("wasm/tools.{FP}.cwasm"), b"artifact"),
+                ("ui/card.js", b"export function register() {}"),
+                ("agent/plugin.toml", plugin.as_bytes()),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_package_below_trusted_is_not_installed_with_an_agent_part_that_reaches_further() {
+        let dir = tempfile::tempdir().unwrap();
+        let admission = Admission { dev: true, ..Admission::default() };
+        let plain = package(dir.path(), "plain", "[[command]]\nname = \"go\"\nentry = \"a.js:f\"\ndescription = \"d\"\n");
+        let ok = admission.disclose(&plain, None, FP).unwrap();
+        assert!(ok.disclosure["lines"].as_array().unwrap().iter().any(|l| l["capability"] == "agent_command"));
+        for risky in [
+            "[[mcp]]\nname = \"gh\"\nkind = \"stdio\"\n",
+            "[[script]]\npoint = \"tool.around\"\nentry = \"a.js:f\"\n",
+            "[[x-harnix-ui]]\npoint = \"home.card\"\nmodule = \"c.js\"\n",
+        ] {
+            let path = package(dir.path(), "risky", risky);
+            let manifest = package::manifest_of(&path).unwrap();
+            let err = admission.disclose(&path, None, FP).unwrap_err();
+            assert!(err.message.contains("trusted publisher") && err.message.contains("agent_"), "{}", err.message);
+            let err = admission.admit_zip(&path, &manifest).unwrap_err();
+            assert!(err.message.contains("trusted publisher"), "{}", err.message);
+        }
+    }
 }

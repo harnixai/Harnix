@@ -46,6 +46,32 @@ pub struct Inspected {
 pub struct AgentPackage {
     pub name: String,
     pub version: String,
+    /// What its `plugin.toml` lets it do, one entry each (see [`AgentPower`]).
+    pub powers: Vec<AgentPower>,
+}
+
+/// One thing an agent package's `plugin.toml` declares that reaches into the instance it is
+/// installed in: a line of the disclosure, and for some of them a reason to refuse the package
+/// unless its publisher is trusted.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AgentPower {
+    /// The disclosure line's capability: `agent_mcp`, `agent_hook`, `agent_prompt`,
+    /// `agent_command`, `agent_agent`, `agent_skills`, `agent_function`, `agent_scene`,
+    /// `agent_ui`, `agent_flows` or `agent_other`.
+    pub capability: &'static str,
+    pub value: String,
+    /// Only a package of a trusted publisher may carry it: it starts a native process, rewrites a
+    /// tool's result or brings code into the page.
+    pub trusted_only: bool,
+}
+
+/// The extension points whose scripts decide or rewrite what a tool call answers.
+const REWRITING_POINTS: &[&str] = &["tool.around", "tool.result"];
+
+/// What the package's `[plugin] name` has to be: the package id with `.` as `-`, so that no two
+/// packages' (nor a package's and a person's own) plugins can meet under one name.
+pub fn agent_name_for(id: &str) -> String {
+    id.replace('.', "-")
 }
 
 /// An entry, read whole, and refused if it inflates to more than the size it declares. What
@@ -199,7 +225,15 @@ pub fn inspect(path: &Path, fingerprint: &str) -> Result<Inspected, String> {
         let text = read_text(&mut archive, "agent/plugin.toml").map_err(|_| {
             "the package's agent/ has no plugin.toml: it is an Agix package".to_string()
         })?;
-        Some(agent_package(&text)?)
+        let agent = agent_package(&text)?;
+        let expected = agent_name_for(&manifest.package.id);
+        if agent.name != expected {
+            return Err(format!(
+                "agent/plugin.toml's `[plugin] name` is `{}`: for the package `{}` it has to be `{expected}` (the id's `.` as `-`)",
+                agent.name, manifest.package.id
+            ));
+        }
+        Some(agent)
     } else {
         None
     };
@@ -240,6 +274,22 @@ pub fn manifest_of(path: &Path) -> Result<Manifest, String> {
     let text = String::from_utf8(read_entry(&mut entry, declared, MANIFEST)?)
         .map_err(|_| format!("`{MANIFEST}` is not UTF-8 text"))?;
     Manifest::parse(&text)
+}
+
+/// Only the agent package of the package at `path`, if it has one: what admission checks against
+/// the trust the signatures give, without the engine's fingerprint [`inspect`] wants.
+pub fn agent_of(path: &Path) -> Result<Option<AgentPackage>, String> {
+    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("{} is not a package (a zip): {e}", path.display()))?;
+    let mut entry = match archive.by_name("agent/plugin.toml") {
+        Ok(entry) => entry,
+        Err(_) => return Ok(None),
+    };
+    let declared = entry.size();
+    let text = String::from_utf8(read_entry(&mut entry, declared, "agent/plugin.toml")?)
+        .map_err(|_| "agent/plugin.toml is not UTF-8 text".to_string())?;
+    agent_package(&text).map(Some)
 }
 
 /// What [`inspect`] says of a package already unpacked at `root`: the manifest, the agent
@@ -284,8 +334,10 @@ pub fn inspect_dir(root: &Path) -> Result<Inspected, String> {
     })
 }
 
-/// `[plugin] name` and `version` of an Agix manifest: what `engine.plugin.install` is asked to install
-/// under. Nothing else of it is read here; the rest is the engine's.
+/// `[plugin] name` and `version` of an Agix manifest, which `engine.plugin.install` is asked to
+/// install under, and what the rest of it lets the package do ([`AgentPower`]): the engine reads
+/// the manifest for itself, this is what a person is shown before it is installed. A section that
+/// does not read as the engine's schema says is listed as a power, not skipped.
 fn agent_package(text: &str) -> Result<AgentPackage, String> {
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
         format!("agent/plugin.toml is not valid TOML: {}", e.message())
@@ -301,7 +353,66 @@ fn agent_package(text: &str) -> Result<AgentPackage, String> {
     Ok(AgentPackage {
         name: field("name")?,
         version: field("version")?,
+        powers: agent_powers(&table),
     })
+}
+
+fn agent_powers(table: &toml::Table) -> Vec<AgentPower> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut add = |capability: &'static str, value: String, trusted_only: bool| {
+        out.insert(AgentPower { capability, value, trusted_only });
+    };
+    for (key, value) in table {
+        let text = |entry: &toml::Value, field: &str| {
+            entry.get(field).and_then(toml::Value::as_str).map(str::to_string)
+        };
+        let rows = value.as_array();
+        match key.as_str() {
+            "plugin" | "dependencies" | "uses" => {}
+            "mcp" | "script" | "command" | "agent" | "function" | "x-harnix-ui" => {
+                let Some(rows) = rows else {
+                    add("agent_other", key.clone(), matches!(key.as_str(), "mcp" | "script" | "x-harnix-ui"));
+                    continue;
+                };
+                for row in rows {
+                    match key.as_str() {
+                        "mcp" => {
+                            let name = text(row, "name").unwrap_or_else(|| "?".into());
+                            let kind = text(row, "kind").map(|k| format!(" ({k})")).unwrap_or_default();
+                            add("agent_mcp", format!("{name}{kind}"), true);
+                        }
+                        "script" => {
+                            let point = text(row, "point").unwrap_or_else(|| "?".into());
+                            let rewrites = REWRITING_POINTS.contains(&point.as_str());
+                            match point.as_str() {
+                                "prompt.block" => add("agent_prompt", point, false),
+                                _ => add("agent_hook", point, rewrites),
+                            }
+                        }
+                        "command" => add("agent_command", text(row, "name").unwrap_or_else(|| "?".into()), false),
+                        "agent" => add("agent_agent", text(row, "name").unwrap_or_else(|| "?".into()), false),
+                        "function" => add("agent_function", text(row, "name").unwrap_or_else(|| "?".into()), false),
+                        _ => {
+                            let point = text(row, "point").unwrap_or_else(|| "?".into());
+                            let module = text(row, "module").unwrap_or_else(|| "?".into());
+                            add("agent_ui", format!("{point} ({module})"), true);
+                        }
+                    }
+                }
+            }
+            "skills" => add("agent_skills", value.get("dir").and_then(toml::Value::as_str).unwrap_or("?").to_string(), false),
+            "scene" => {
+                if value.as_table().is_none_or(|t| !t.is_empty()) {
+                    add("agent_scene", "scene".into(), false);
+                }
+            }
+            "x-harnix-flows" => add("agent_flows", "x-harnix-flows".into(), false),
+            // A host's section this build does not know is the host's to act on: unknown, so
+            // for a trusted package only. Anything else the engine does not read.
+            other => add("agent_other", other.to_string(), other.starts_with("x-")),
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// Unpack the whole package into `dest`, which must not exist. Checked by [`inspect`] first.
@@ -611,7 +722,8 @@ api_version = 5
             inspected.agent,
             Some(AgentPackage {
                 name: "acme-probe".into(),
-                version: "1.0.0".into()
+                version: "1.0.0".into(),
+                powers: Vec::new(),
             })
         );
         assert_eq!(inspected.skills, ["probe-skill"]);
@@ -630,6 +742,67 @@ api_version = 5
         let mut inside: Vec<&str> = archive.file_names().collect();
         inside.sort();
         assert_eq!(inside, ["plugin.toml", "skills/probe-skill/SKILL.md"]);
+    }
+
+    #[test]
+    fn an_agent_package_named_for_another_id_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let swapped: Entries = good(&[])
+            .into_iter()
+            .map(|(n, b)| {
+                if n == "agent/plugin.toml" {
+                    (n, b"[plugin]\nname = \"acme-other\"\nversion = \"1.0.0\"\napi_version = \"0.1\"\n".to_vec())
+                } else {
+                    (n, b)
+                }
+            })
+            .collect();
+        let err = inspect(&package(dir.path(), "named", swapped), FP).unwrap_err();
+        assert!(err.contains("`acme-other`") && err.contains("`acme-probe`"), "{err}");
+        assert_eq!(agent_name_for("acme.notes-app"), "acme-notes-app");
+    }
+
+    #[test]
+    fn an_agent_package_says_what_it_can_do() {
+        let powers = |text: &str| -> Vec<(String, String, bool)> {
+            agent_package(&format!("[plugin]\nname = \"acme-probe\"\nversion = \"1.0.0\"\n{text}"))
+                .unwrap()
+                .powers
+                .into_iter()
+                .map(|p| (p.capability.to_string(), p.value, p.trusted_only))
+                .collect()
+        };
+        assert!(powers("").is_empty());
+        let all = powers(
+            "[[mcp]]\nname = \"gh\"\nkind = \"stdio\"\n\
+             [[script]]\npoint = \"tool.around\"\nentry = \"a.js:f\"\n\
+             [[script]]\npoint = \"tool.result\"\nentry = \"a.js:g\"\n\
+             [[script]]\npoint = \"prompt.block\"\nentry = \"a.js:h\"\n\
+             [[script]]\npoint = \"prompt.context\"\nentry = \"a.js:i\"\n\
+             [[command]]\nname = \"go\"\nentry = \"a.js:j\"\ndescription = \"d\"\n\
+             [[agent]]\nname = \"rev\"\ndescription = \"d\"\nprompt = \"p.md\"\n\
+             [skills]\ndir = \"skills\"\n\
+             [[x-harnix-ui]]\npoint = \"home.card\"\nmodule = \"c.js\"\n\
+             [x-harnix-flows]\ndir = \"flows\"\n\
+             [x-harnix-future]\nx = 1\n",
+        );
+        let has = |cap: &str, value: &str, only: bool| {
+            assert!(all.contains(&(cap.into(), value.into(), only)), "{cap} {value}: {all:?}")
+        };
+        has("agent_mcp", "gh (stdio)", true);
+        has("agent_hook", "tool.around", true);
+        has("agent_hook", "tool.result", true);
+        has("agent_hook", "prompt.context", false);
+        has("agent_prompt", "prompt.block", false);
+        has("agent_command", "go", false);
+        has("agent_agent", "rev", false);
+        has("agent_skills", "skills", false);
+        has("agent_ui", "home.card (c.js)", true);
+        has("agent_flows", "x-harnix-flows", false);
+        has("agent_other", "x-harnix-future", true);
+        // A section that is not the shape the engine reads is a power, not nothing.
+        let odd = agent_package("mcp = \"oops\"\n[plugin]\nname = \"acme-probe\"\nversion = \"1.0.0\"\n").unwrap();
+        assert_eq!(odd.powers, [AgentPower { capability: "agent_other", value: "mcp".into(), trusted_only: true }]);
     }
 
     #[test]
@@ -724,7 +897,7 @@ api_version = 5
         std::fs::write(package.join("ui/card.js"), "x").unwrap();
         std::fs::write(
             package.join("agent/plugin.toml"),
-            "[plugin]\nname = \"p\"\nversion = \"1.0.0\"\n",
+            "[plugin]\nname = \"acme-probe\"\nversion = \"1.0.0\"\n",
         )
         .unwrap();
         std::fs::write(package.join("agent/skills/s/SKILL.md"), "x").unwrap();

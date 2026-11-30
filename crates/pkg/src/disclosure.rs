@@ -18,16 +18,16 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use crate::manifest::Manifest;
-use crate::package::Inspected;
-use crate::signature::{sha256, Verified};
+use crate::package::{AgentPackage, Inspected};
+use crate::signature::{sha256, Trust, Verified};
 
 /// One capability line: `{capability, value}`, with `from` when a ceiling grew.
 fn line(capability: &str, value: impl Into<Value>) -> Value {
     json!({"capability": capability, "value": value.into()})
 }
 
-/// Every line a manifest asks for, in a fixed order; `agent`, whether the package has an agent
-/// package (the instances it goes into are a line each).
+/// Every line a manifest asks for, in a fixed order; `agent`, the package's agent package if it
+/// has one (the instances it goes into are a line each, then what its `plugin.toml` lets it do).
 ///
 /// A `net` host on this machine or its network is `net_local`, not `net`: "it can reach the
 /// services on this machine" is what that line means, and it reads nothing like "it can reach
@@ -35,7 +35,7 @@ fn line(capability: &str, value: impl Into<Value>) -> Value {
 /// the process's environment. `events` is there when it is offered every tool call, not only its
 /// own tools'; `frames` when it has pages of its own, which run isolated: no network, and a page
 /// that navigates itself is kept to this origin (the shell's `frame-src 'self'`) and taken down.
-pub fn lines(manifest: &Manifest, agent: bool) -> Vec<Value> {
+pub fn lines(manifest: &Manifest, agent: Option<&AgentPackage>) -> Vec<Value> {
     let caps = &manifest.capabilities;
     let mut out = Vec::new();
     out.extend(caps.net.iter().map(|h| {
@@ -81,7 +81,7 @@ pub fn lines(manifest: &Manifest, agent: bool) -> Vec<Value> {
     if manifest.surfaces.iter().any(|s| s.page.is_some()) {
         out.push(line("frames", true));
     }
-    if agent {
+    if let Some(agent) = agent {
         out.extend(
             manifest
                 .agent
@@ -89,13 +89,36 @@ pub fn lines(manifest: &Manifest, agent: bool) -> Vec<Value> {
                 .iter()
                 .map(|i| line("agent", i.as_str())),
         );
+        out.extend(agent.powers.iter().map(|p| line(p.capability, p.value.as_str())));
     }
     out
 }
 
+/// Refuse an agent package that carries what only a trusted publisher's may: a native process
+/// (`[[mcp]]`), a script that decides or rewrites a tool's answer, a module for the page. Every
+/// such power is named, so the author knows what to take out or whom to ask to sign.
+pub fn check_agent(id: &str, agent: &AgentPackage, trust: Trust) -> Result<(), String> {
+    if trust == Trust::Trusted {
+        return Ok(());
+    }
+    let asked: Vec<String> = agent
+        .powers
+        .iter()
+        .filter(|p| p.trusted_only)
+        .map(|p| format!("`{}` {}", p.capability, p.value))
+        .collect();
+    if asked.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "`{id}`'s agent package asks for what only a package of a trusted publisher may carry, and this one is {trust}: {}",
+        asked.join("; ")
+    ))
+}
+
 /// The lines `next` asks for that `previous` did not: a host, a variable, a method, a path, an
 /// interface module or an instance more; a storage ceiling that grew.
-pub fn added(previous: (&Manifest, bool), next: (&Manifest, bool)) -> Vec<Value> {
+pub fn added(previous: (&Manifest, Option<&AgentPackage>), next: (&Manifest, Option<&AgentPackage>)) -> Vec<Value> {
     let key = |v: &Value| format!("{}={}", v["capability"], v["value"]);
     let before: BTreeSet<String> = lines(previous.0, previous.1)
         .iter()
@@ -117,14 +140,14 @@ pub fn added(previous: (&Manifest, bool), next: (&Manifest, bool)) -> Vec<Value>
 }
 
 /// The disclosure of a package that read and verified; `previous`, the manifest of the version it
-/// would replace, and whether that one had an agent package.
+/// would replace, and that one's agent package if it had one.
 pub fn disclose(
     inspected: &Inspected,
     verified: &Verified,
-    previous: Option<(&Manifest, bool)>,
+    previous: Option<(&Manifest, Option<&AgentPackage>)>,
 ) -> Value {
     let manifest = &inspected.manifest;
-    let agent = inspected.agent.is_some();
+    let agent = inspected.agent.as_ref();
     let package = &manifest.package;
     let caps = &manifest.capabilities;
     let mut disclosure = json!({
@@ -146,13 +169,17 @@ pub fn disclose(
         "ui": manifest.ui.iter().map(|u| json!({"point": u.point, "module": u.module})).collect::<Vec<_>>(),
         // In the page only for a trusted publisher that did not ask for frames; everyone else's
         // interface runs in its isolated frames, and its modules not at all.
-        "ui_in_page": !manifest.ui.is_empty()
-            && !crate::surface::runs_in_frames(verified.trust, &manifest.interface, true),
+        // The agent package's `[[x-harnix-ui]]` modules are in the page too, for a trusted one.
+        "ui_in_page": (!manifest.ui.is_empty()
+            && !crate::surface::runs_in_frames(verified.trust, &manifest.interface, true))
+            || (verified.trust == Trust::Trusted
+                && agent.is_some_and(|a| a.powers.iter().any(|p| p.capability == "agent_ui"))),
         "surfaces": manifest.surfaces.iter().map(|s| json!({"point": s.point, "id": s.id(), "page": s.page})).collect::<Vec<_>>(),
         // Drawn by the shell from the manifest: no code of the package's runs for these.
         "inline": manifest.inline,
-        "agent": inspected.agent.as_ref().map(|a| json!({
+        "agent": agent.map(|a| json!({
             "package": a.name, "version": a.version, "install_into": manifest.agent.install_into,
+            "powers": a.powers.iter().map(|p| json!({"capability": p.capability, "value": p.value})).collect::<Vec<_>>(),
         })),
         "skills": inspected.skills,
     });
@@ -186,6 +213,10 @@ pub fn digest(package: &[u8], verified: &Verified, replaces: Option<&str>) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn probe() -> AgentPackage {
+        AgentPackage { name: "acme-notes".into(), version: "1.0.0".into(), powers: Vec::new() }
+    }
 
     fn manifest(caps: &str, ui: bool) -> Manifest {
         Manifest::parse(&format!(
@@ -227,11 +258,11 @@ publisher = "acme"
             files: Default::default(),
         };
         let installed = at("1.10.0").manifest;
-        let older = disclose(&at("1.9.0"), &verified, Some((&installed, false)));
+        let older = disclose(&at("1.9.0"), &verified, Some((&installed, None)));
         assert_eq!(older["update"]["added"], json!([]));
         assert_eq!(older["update"]["downgrade"], json!(true));
         assert_eq!(older["update"]["needs_consent"], json!(true));
-        let newer = disclose(&at("1.11.0"), &verified, Some((&installed, false)));
+        let newer = disclose(&at("1.11.0"), &verified, Some((&installed, None)));
         assert_eq!(newer["update"]["downgrade"], json!(false));
         assert_eq!(newer["update"]["needs_consent"], json!(false));
     }
@@ -246,17 +277,17 @@ publisher = "acme"
             "fs = [\"${data}\"]\nnet = [\"a.example.com\"]\nstorage_mb = 2",
             false,
         );
-        assert!(added((&before, false), (&same, false)).is_empty());
+        assert!(added((&before, None), (&same, None)).is_empty());
         // Asking for less is not asking.
         let less = manifest("storage_mb = 1", false);
-        assert!(added((&before, false), (&less, false)).is_empty());
+        assert!(added((&before, None), (&less, None)).is_empty());
 
         let more = manifest(
             "net = [\"a.example.com\", \"b.example.com\"]\nenv = [\"TOKEN\"]\nstorage_mb = 8\nfs = [\"${data}\"]",
             true,
         );
         assert_eq!(
-            added((&before, false), (&more, true)),
+            added((&before, None), (&more, Some(&probe()))),
             [
                 json!({"capability": "net", "value": "b.example.com"}),
                 json!({"capability": "env", "value": "TOKEN"}),
@@ -266,13 +297,13 @@ publisher = "acme"
             ]
         );
         // An agent package that was there before is not asked for again.
-        assert!(added((&more, true), (&more, true)).is_empty());
+        assert!(added((&more, Some(&probe())), (&more, Some(&probe()))).is_empty());
     }
 
     #[test]
     fn a_host_on_this_machine_and_every_tool_call_are_said_as_such() {
         let local = manifest("net = [\"127.0.0.1\", \"api.example.com\", \"printer.local\"]", false);
-        let kinds: Vec<(String, String)> = lines(&local, false)
+        let kinds: Vec<(String, String)> = lines(&local, None)
             .iter()
             .map(|l| (l["capability"].as_str().unwrap().into(), l["value"].as_str().unwrap().into()))
             .collect();
@@ -292,16 +323,88 @@ publisher = "acme"
             .unwrap()
         };
         let own = tools("");
-        assert!(lines(&own, false).is_empty(), "its own tools' calls are not a capability");
+        assert!(lines(&own, None).is_empty(), "its own tools' calls are not a capability");
         let all = tools("\n[events]\ntools = \"all\"\n");
-        assert_eq!(lines(&all, false), [json!({"capability": "events", "value": "all"})]);
-        assert_eq!(added((&own, false), (&all, false)), [json!({"capability": "events", "value": "all"})]);
+        assert_eq!(lines(&all, None), [json!({"capability": "events", "value": "all"})]);
+        assert_eq!(added((&own, None), (&all, None)), [json!({"capability": "events", "value": "all"})]);
+    }
+
+    fn agent_with(toml: &str) -> AgentPackage {
+        let text = format!("[plugin]\nname = \"acme-notes\"\nversion = \"1.0.0\"\n{toml}");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("agent")).unwrap();
+        std::fs::write(dir.path().join("agent/plugin.toml"), text).unwrap();
+        std::fs::write(
+            dir.path().join("harnix-ext.toml"),
+            "[extension]\nid = \"acme.notes\"\nversion = \"1.0.0\"\nharnix_api = 3\npublisher = \"acme\"\n",
+        )
+        .unwrap();
+        crate::package::inspect_dir(dir.path()).unwrap().agent.unwrap()
+    }
+
+    #[test]
+    fn only_a_trusted_publishers_agent_package_may_carry_what_reaches_further() {
+        for risky in [
+            "[[mcp]]\nname = \"gh\"\nkind = \"stdio\"\n",
+            "[[script]]\npoint = \"tool.around\"\nentry = \"a.js:f\"\n",
+            "[[script]]\npoint = \"tool.result\"\nentry = \"a.js:f\"\n",
+            "[[x-harnix-ui]]\npoint = \"home.card\"\nmodule = \"c.js\"\n",
+        ] {
+            let agent = agent_with(risky);
+            for trust in [Trust::Store, Trust::Unsigned] {
+                let err = check_agent("acme.notes", &agent, trust).unwrap_err();
+                assert!(err.contains("acme.notes") && err.contains("agent_"), "{err}");
+            }
+            assert!(check_agent("acme.notes", &agent, Trust::Trusted).is_ok());
+        }
+        // Everything else is allowed at every level, and disclosed.
+        let mild = agent_with(
+            "[[script]]\npoint = \"prompt.block\"\nentry = \"a.js:f\"\n[[command]]\nname = \"go\"\nentry = \"a.js:g\"\ndescription = \"d\"\n\
+             [skills]\ndir = \"skills\"\n[x-harnix-flows]\ndir = \"flows\"\n",
+        );
+        for trust in [Trust::Store, Trust::Unsigned, Trust::Trusted] {
+            assert!(check_agent("acme.notes", &mild, trust).is_ok());
+        }
+        let kinds: Vec<String> = lines(&manifest("", false), Some(&mild))
+            .iter()
+            .map(|l| l["capability"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(kinds, ["agent", "agent_command", "agent_flows", "agent_prompt", "agent_skills"]);
+        // Several are all named in one refusal.
+        let both = agent_with("[[mcp]]\nname = \"gh\"\nkind = \"stdio\"\n[[x-harnix-ui]]\npoint = \"home.card\"\nmodule = \"c.js\"\n");
+        let err = check_agent("acme.notes", &both, Trust::Store).unwrap_err();
+        assert!(err.contains("`agent_mcp` gh") && err.contains("`agent_ui` home.card (c.js)"), "{err}");
+    }
+
+    #[test]
+    fn an_update_that_brings_a_command_asks_again_and_a_trusted_page_module_is_in_the_page() {
+        let before = agent_with("");
+        let after = agent_with("[[command]]\nname = \"go\"\nentry = \"a.js:g\"\ndescription = \"d\"\n");
+        let installed = manifest("", false);
+        let inspected = |agent: &AgentPackage| Inspected {
+            manifest: manifest("", false),
+            artifact: None,
+            agent: Some(agent.clone()),
+            skills: Vec::new(),
+        };
+        let verified = |trust| Verified { trust, publisher_key: None, files: Default::default() };
+        let d = disclose(&inspected(&after), &verified(Trust::Store), Some((&installed, Some(&before))));
+        assert_eq!(d["update"]["added"], json!([{"capability": "agent_command", "value": "go"}]));
+        assert_eq!(d["update"]["needs_consent"], json!(true));
+        let same = disclose(&inspected(&before), &verified(Trust::Store), Some((&installed, Some(&before))));
+        assert_eq!(same["update"]["needs_consent"], json!(false));
+
+        let ui = agent_with("[[x-harnix-ui]]\npoint = \"home.card\"\nmodule = \"c.js\"\n");
+        let trusted = disclose(&inspected(&ui), &verified(Trust::Trusted), None);
+        assert_eq!(trusted["ui_in_page"], json!(true));
+        assert!(trusted["lines"].as_array().unwrap().contains(&json!({"capability": "agent_ui", "value": "home.card (c.js)"})));
+        assert_eq!(disclose(&inspected(&before), &verified(Trust::Trusted), None)["ui_in_page"], json!(false));
     }
 
     #[test]
     fn every_capability_is_a_line() {
         let m = manifest("net = [\"h\"]\nenv = [\"E\"]\nstorage_mb = 3\ncalls = [\"harnix.sessions.list\"]\nfs = [\"${project}\"]\n\n[interface]\ncalls = [\"harnix.sessions.list\"]\nlinks = true\n\n[[surface]]\npoint = \"home.card\"\npage = \"card.html\"", true);
-        let kinds: Vec<String> = lines(&m, true)
+        let kinds: Vec<String> = lines(&m, Some(&probe()))
             .iter()
             .map(|l| l["capability"].as_str().unwrap().to_string())
             .collect();

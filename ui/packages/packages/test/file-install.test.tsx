@@ -66,6 +66,36 @@ describe("installing a .hxext from a file", () => {
     expect(installers.map((i) => [i.id, i.owner, i.accepts])).toEqual([["packages", "packages", [".hxext"]]]);
   });
 
+  it("shows what the agent part of the package can do, line by line", async () => {
+    uploaded();
+    const asked = {
+      ...ASKED,
+      disclosure: {
+        ...ASKED.disclosure,
+        lines: [
+          { capability: "agent", value: "main" },
+          { capability: "agent_mcp", value: "gh (stdio)" },
+          { capability: "agent_hook", value: "tool.around" },
+          { capability: "agent_command", value: "go" },
+        ],
+      },
+    };
+    const fake = fakeHost({
+      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxext" }),
+      "packages.installFile": () => asked,
+    });
+    render(wrap(<FileInstaller host={fake.host} file={file()} />));
+    await settle();
+    render(wrap(fake.dialog()));
+    const rows = [...screen.getByTestId("package-disclosure").querySelectorAll("li[data-capability]")];
+    expect(rows.map((r) => [r.getAttribute("data-capability"), r.querySelector("code")?.textContent])).toEqual([
+      ["agent", "main"],
+      ["agent_mcp", "gh (stdio)"],
+      ["agent_hook", "tool.around"],
+      ["agent_command", "go"],
+    ]);
+  });
+
   it("uploads it, shows the disclosure, and installs on consent to its digest", async () => {
     uploaded();
     const fake = fakeHost({
