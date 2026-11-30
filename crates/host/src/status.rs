@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 /// One extension, as the diagnostics page lists it.
 #[derive(Debug, Clone, Serialize)]
+#[non_exhaustive]
 pub struct ExtensionStatus {
     pub id: String,
     pub version: String,
@@ -47,6 +48,7 @@ pub struct ExtensionStatus {
 
 /// One method, as the diagnostics page lists it.
 #[derive(Debug, Clone, Serialize)]
+#[non_exhaustive]
 pub struct MethodStatus {
     pub name: String,
     /// Who may call it: `device`, `kernel`, `module:<id>`, `module:*`.

@@ -1891,6 +1891,7 @@ dependencies = [
  "harnix-authz",
  "harnix-contract",
  "harnix-engine",
+ "harnix-engine-api",
  "harnix-engine-link",
  "harnix-ext",
  "harnix-ext-devices",
@@ -2164,6 +2165,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -2280,7 +2282,6 @@ dependencies = [
  "axum 0.8.9",
  "harnix-authz",
  "harnix-contract",
- "harnix-engine",
  "harnix-engine-api",
  "harnix-ext",
  "harnix-host-api",

@@ -63,8 +63,8 @@ members = [
 # `docs/concept_and_architecture.md` §3 gives each its number.
 #
 # layering:begin
-#   assembly   -> authz contract engine engine-link ext host host-api hub instance kernel router transport
-#   host       -> authz contract engine engine-api ext host-api hub instance kernel router supervise transport
+#   assembly   -> authz contract engine engine-api engine-link ext host host-api hub instance kernel router transport
+#   host       -> authz contract engine-api ext host-api hub instance kernel router supervise transport
 #   router     -> authz contract kernel
 #   transport  -> authz contract kernel
 #   authz      -> contract kernel

@@ -5,6 +5,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use harnix_contract::s1::ExtId;
 use harnix_contract::sync::lock;
@@ -116,17 +117,44 @@ impl InstanceService for InstanceViews {
 /// The extensions' upload grants: one use each, claimed by the upload route.
 pub struct HostUploads {
     dir: PathBuf,
-    grants: Mutex<HashMap<String, (PathBuf, usize)>>,
+    /// How long a grant stays claimable.
+    ttl: Duration,
+    grants: Mutex<HashMap<String, Grant>>,
+}
+
+/// One issued grant: where it lands, how much, and until when it can be claimed.
+struct Grant {
+    path: PathBuf,
+    max_bytes: usize,
+    until: Instant,
 }
 
 impl HostUploads {
+    /// How long a grant that nobody claims is kept.
+    pub const TTL: Duration = Duration::from_secs(600);
+
     /// Grants landing under `dir`, made when the first one is issued.
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, grants: Mutex::new(HashMap::new()) }
+        Self::with_ttl(dir, Self::TTL)
     }
 
+    /// Grants that can be claimed for `ttl` after they are issued.
+    pub fn with_ttl(dir: PathBuf, ttl: Duration) -> Self {
+        Self { dir, ttl, grants: Mutex::new(HashMap::new()) }
+    }
+
+    /// A grant, once, if it is still within its time.
     pub fn claim(&self, token: &str) -> Option<(PathBuf, usize)> {
-        lock(&self.grants).remove(token)
+        let grant = lock(&self.grants).remove(token)?;
+        (Instant::now() <= grant.until).then_some((grant.path, grant.max_bytes))
+    }
+
+    /// Keep a grant, dropping the ones whose time has passed so unclaimed ones do not pile up.
+    fn keep(&self, token: String, path: PathBuf, max_bytes: usize) {
+        let now = Instant::now();
+        let mut grants = lock(&self.grants);
+        grants.retain(|_, g| now <= g.until);
+        grants.insert(token, Grant { path, max_bytes, until: now + self.ttl });
     }
 
     /// A grant a device asked for (`harnix.bulk.upload`), as `<token>-<name>`, the name made safe.
@@ -136,7 +164,7 @@ impl HostUploads {
             .map_err(|e| RpcError::new(harnix_contract::codes::INTERNAL_ERROR, format!("{}: {e}", dir.display())))?;
         let token = format!("u-{}", uuid::Uuid::new_v4().simple());
         let path = dir.join(format!("{token}-{}", safe_name(name)));
-        lock(&self.grants).insert(token.clone(), (path.clone(), max_bytes));
+        self.keep(token.clone(), path.clone(), max_bytes);
         Ok((token, path))
     }
 }
@@ -157,7 +185,7 @@ impl BulkGrants for HostUploads {
             Some(name) => dir.join(format!("{token}-{}", safe_name(name))),
             None => dir.join(&token),
         };
-        lock(&self.grants).insert(token.clone(), (path.clone(), max_bytes));
+        self.keep(token.clone(), path.clone(), max_bytes);
         Ok((token, path))
     }
 }
@@ -195,12 +223,15 @@ impl CredentialLookup for Secrets {
 pub struct HostServicesRegistry {
     grants: Arc<dyn GrantBook>,
     host: OnceLock<Weak<crate::dynamic::DynamicHost>>,
-    instances: Arc<InstanceRegistry>,
+    /// The product's key store, when it runs one; the engine's (not this crate's) to implement.
+    keys: Option<Arc<dyn ProviderKeyring>>,
+    /// Where each instance's engine keeps its settings tiers: the engine's layout, given by the assembly.
+    settings: Arc<dyn SettingsFiles>,
 }
 
 impl HostServicesRegistry {
-    pub fn new(grants: Arc<dyn GrantBook>, instances: Arc<InstanceRegistry>) -> Self {
-        Self { grants, host: OnceLock::new(), instances }
+    pub fn new(grants: Arc<dyn GrantBook>, keys: Option<Arc<dyn ProviderKeyring>>, settings: Arc<dyn SettingsFiles>) -> Self {
+        Self { grants, host: OnceLock::new(), keys, settings }
     }
 
     pub fn set(&self, host: &Arc<crate::dynamic::DynamicHost>) {
@@ -226,37 +257,38 @@ impl ServiceRegistry for HostServicesRegistry {
             return Ok(Arc::new(api));
         }
         if name == ProviderKeyStore::NAME {
-            let keys = self.instances.keys().ok_or(Unserved::Unknown)?;
-            let ring: Arc<dyn ProviderKeyring> = Arc::new(KeysOf(keys));
+            let ring = self.keys.clone().ok_or(Unserved::Unknown)?;
             return Ok(Arc::new(ring));
         }
-        let files: Arc<dyn SettingsFiles> = Arc::new(TiersOf(self.instances.clone()));
-        Ok(Arc::new(files))
+        Ok(Arc::new(self.settings.clone()))
     }
 }
 
-/// The product's key store, the one every engine this process runs asks.
-struct KeysOf(Arc<harnix_engine::ProviderKeys>);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl ProviderKeyring for KeysOf {
-    fn set(&self, provider: &str, key: Option<&str>) -> Result<(), String> {
-        self.0.set(provider, key)
+    #[test]
+    fn a_grant_is_claimed_once_and_only_within_its_time() {
+        let dir = std::env::temp_dir().join(format!("harnix-uploads-{}", uuid::Uuid::new_v4().simple()));
+        let uploads = HostUploads::with_ttl(dir.clone(), Duration::from_millis(40));
+        let (fresh, path) = uploads.issue_named("a.txt", 10).unwrap();
+        assert_eq!(uploads.claim(&fresh), Some((path, 10)));
+        assert_eq!(uploads.claim(&fresh), None, "one use");
+        let (late, _) = uploads.issue_named("b.txt", 10).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(uploads.claim(&late), None, "past its time");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
-    fn present(&self, provider: &str) -> bool {
-        self.0.present(provider)
-    }
-}
-
-/// The settings tiers of each instance's engine, under its data root: the engine's own layout.
-struct TiersOf(Arc<InstanceRegistry>);
-
-impl SettingsFiles for TiersOf {
-    fn global(&self, instance: &str) -> Option<PathBuf> {
-        Some(self.0.facts(instance)?.engine.data_root.join("settings.json"))
-    }
-
-    fn scene(&self, instance: &str, scene: &str) -> Option<PathBuf> {
-        Some(self.0.facts(instance)?.engine.data_root.join("scenes").join(scene).join("settings.json"))
+    #[test]
+    fn issuing_drops_the_grants_whose_time_has_passed() {
+        let dir = std::env::temp_dir().join(format!("harnix-uploads-{}", uuid::Uuid::new_v4().simple()));
+        let uploads = HostUploads::with_ttl(dir.clone(), Duration::from_millis(40));
+        uploads.issue_named("a.txt", 10).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        uploads.issue_named("b.txt", 10).unwrap();
+        assert_eq!(lock(&uploads.grants).len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

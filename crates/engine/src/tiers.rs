@@ -315,6 +315,16 @@ pub const HELD_OVER: &str = "settings.json";
 /// it ignores, and in a managed layer one it ignores would void the whole layer.
 const PROVIDER_KEYS: &[&str] = &["id", "vendor", "api", "base_url", "api_key_env", "models", "tiers", "quota"];
 
+/// The global tier's file of an engine on `data_root`.
+pub fn global_settings(data_root: &Path) -> PathBuf {
+    data_root.join("settings.json")
+}
+
+/// One scene's tier's file of an engine on `data_root`.
+pub fn scene_settings(data_root: &Path, scene: &str) -> PathBuf {
+    data_root.join("scenes").join(scene).join("settings.json")
+}
+
 /// Where the product writes what it holds an extension's own engine on `data_root` (its process's
 /// `run/engine/`) to: beside the run directory, which that process reads and writes, so in nothing
 /// it can change; read-only to it. `None` for a data root with no run directory above it.
@@ -381,8 +391,8 @@ pub fn hold_providers(held: &Path, main_root: Option<&Path>) -> std::io::Result<
 fn readable_provider(entry: &Value) -> bool {
     let Some(fields) = entry.as_object() else { return false };
     fields.keys().all(|k| PROVIDER_KEYS.contains(&k.as_str()))
-        && serde_json::from_value::<agix::settings::ProviderConfig>(entry.clone())
-            .is_ok_and(|p| agix::settings::ProviderConfig::id_problem(&p.id).is_none())
+        && serde_json::from_value::<crate::embed::ProviderConfig>(entry.clone())
+            .is_ok_and(|p| crate::embed::ProviderConfig::id_problem(&p.id).is_none())
 }
 
 /// Where the extension's engine held at `held` sends `provider`'s key: the endpoint of the
@@ -824,6 +834,13 @@ mod tests {
     /// engine reads — an entry it would ignore would void the whole managed layer, and is left out
     /// — with `main`'s order when every provider in it is there; a key goes with one of them only
     /// while `main` has it at the same endpoint.
+    #[test]
+    fn the_tiers_files_are_under_the_data_root() {
+        let root = Path::new("/d");
+        assert_eq!(global_settings(root), Path::new("/d/settings.json"));
+        assert_eq!(scene_settings(root, "code"), Path::new("/d/scenes/code/settings.json"));
+    }
+
     #[test]
     fn an_extensions_engine_is_held_to_mains_providers() {
         let dir = tempfile::tempdir().unwrap();

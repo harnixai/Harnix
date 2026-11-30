@@ -25,7 +25,7 @@
 use std::collections::BTreeSet;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -99,6 +99,15 @@ pub fn sandboxing(off: bool) -> ChildSandbox {
     }
 }
 
+/// Where the product holds an extension's own engine on `data_root` (its process's `run/engine/`)
+/// to what it writes beside the run directory. The engine writes there (`tiers::held_dir`); the
+/// assembly's tests hold this copy to it, since this crate does not link the engine.
+pub fn held_dir(data_root: &Path) -> Option<PathBuf> {
+    let run = data_root.parent()?;
+    run.parent().filter(|p| !p.as_os_str().is_empty())?;
+    Some(run.with_file_name("engine-held"))
+}
+
 /// Start the extension process `req` asks for, as `id`, kept by a supervisor; in its sandbox
 /// unless `unsandboxed`. `replay`: where this process plays recordings back from, if it does.
 pub fn spawn(children: &Arc<ChildBindings>, id: &ExtId, req: ChildRequest, unsandboxed: bool, replay: Option<&Path>) -> Rpc<ChildHandle> {
@@ -118,7 +127,7 @@ pub fn spawn(children: &Arc<ChildBindings>, id: &ExtId, req: ChildRequest, unsan
         })?;
     }
     // Written by the adoption of its engine, before this.
-    let held = req.has_engine().then(|| harnix_engine::tiers::held_dir(&run.join("engine"))).flatten().filter(|dir| dir.is_dir());
+    let held = req.has_engine().then(|| held_dir(&run.join("engine"))).flatten().filter(|dir| dir.is_dir());
     let jail = match sandboxing(unsandboxed) {
         ChildSandbox::Unavailable(why) => return Err(refused(format!("it cannot be sandboxed here: {why}"))),
         ChildSandbox::Off => {
@@ -402,7 +411,7 @@ mod tests {
         assert_eq!(spec.read_write, [Path::new("/s/ext/acme.notes/run")]);
         assert_eq!(spec.read_only, [Path::new("/s/ext/acme.notes/1.0.0"), Path::new("/fixtures/recordings")]);
         // What its engine is held to, beside the run directory: read, never written.
-        let held = harnix_engine::tiers::held_dir(Path::new("/s/ext/acme.notes/run/engine")).unwrap();
+        let held = held_dir(Path::new("/s/ext/acme.notes/run/engine")).unwrap();
         assert_eq!(held, Path::new("/s/ext/acme.notes/engine-held"));
         let spec = sandbox_spec(Path::new("/s/ext/acme.notes/1.0.0"), Path::new("/s/ext/acme.notes/run"), Some(&held), None);
         assert_eq!(spec.read_write, [Path::new("/s/ext/acme.notes/run")]);

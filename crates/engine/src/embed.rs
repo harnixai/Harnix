@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use agix::embed::{EmbedConfig, EmbedError, Embedded};
+/// A provider entry of the settings, as Agix reads it: the one place this crate names it.
+pub use agix::settings::ProviderConfig;
 use harnix_contract::sync::lock;
 use harnix_contract::RpcError;
 use harnix_engine_link::link::{EngineControl, EngineIdentity, InstanceCarrier, LinkStatus};

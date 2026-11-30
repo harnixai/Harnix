@@ -14,9 +14,23 @@ pub fn valid_id(id: &str) -> bool {
         })
 }
 
+/// The name a session sees one of a package's tools by: `ext__<id>__<tool>`, the id's `.` as `_`:
+/// the engine's tool names are letters, digits, `_` and `-`, starting with a letter, at most 64.
+/// An id has no `_` of its own, so no two packages' names meet. The one copy of the rule: the
+/// host's check of a descriptor and the packages' crates both name tools by it.
+pub fn session_tool_name(id: &str, tool: &str) -> String {
+    format!("ext__{}__{tool}", id.replace('.', "_"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::valid_id;
+    use super::{session_tool_name, valid_id};
+
+    #[test]
+    fn a_tool_is_named_by_its_packages_id_and_its_own_name() {
+        assert_eq!(session_tool_name("acme.notes", "search"), "ext__acme_notes__search");
+        assert_eq!(session_tool_name("flow", "do-it"), "ext__flow__do-it");
+    }
 
     #[test]
     fn an_id_is_dotted_lowercase_segments() {

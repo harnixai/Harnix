@@ -33,15 +33,9 @@ pub use harnix_contract::ext_id::valid_id;
 /// The most tools one process's sessions are offered from packages.
 pub const MAX_TOOLS: usize = 64;
 
-/// The name a session sees one of a package's tools by: `ext__<id>__<tool>`, the id's `.` as `_`:
-/// the engine's tool names are letters, digits, `_` and `-`, starting with a letter, at most 64.
-/// An id has no `_` of its own, so no two packages' names meet; a package whose names would meet
-/// another's is still refused at install ([`tool_clashes`]). The host's check of a package's
-/// descriptor has a copy of this rule (`harnix-assembly`, `host/dynamic.rs`), which does not
-/// depend on this crate.
-pub fn tool_name(package: &str, tool: &str) -> String {
-    format!("ext__{}__{tool}", package.replace('.', "_"))
-}
+/// The name a session sees one of a package's tools by (`ext__<id>__<tool>`): the contract's rule,
+/// the one copy, which the host's check of a package's descriptor holds to as well.
+pub use harnix_contract::ext_id::session_tool_name as tool_name;
 
 /// Whether `name` is one the engine takes for a tool: `^[A-Za-z][A-Za-z0-9_-]{0,63}$`.
 pub fn engine_tool_name(name: &str) -> bool {

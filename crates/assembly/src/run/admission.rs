@@ -98,7 +98,8 @@ pub(super) fn admit(
     let (listen, listening) = tokio::sync::watch::channel(None);
     let listen = Arc::new(listen);
     let mut dynamic = None;
-    let services = Arc::new(HostServicesRegistry::new(grants.clone(), instances.clone()));
+    let keys = instances.keys().map(|k| Arc::new(super::engine_layout::KeysOf(k)) as Arc<dyn harnix_host_api::ProviderKeyring>);
+    let services = Arc::new(HostServicesRegistry::new(grants.clone(), keys, Arc::new(super::engine_layout::TiersOf(instances.clone()))));
     // This process's uploads: a device's (`harnix.bulk.upload`) and each extension's.
     let uploads = Arc::new(HostUploads::new(parts.state_root.join("uploads").join(std::process::id().to_string())));
     let _ = behind.uploads.set(uploads.clone());

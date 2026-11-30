@@ -129,12 +129,6 @@ pub mod testing {
         }
     }
 
-    /// The name a session sees a package's tool by, as the host's check of a descriptor spells it:
-    /// a test holds it to `harnix_pkg::tool_name`.
-    pub fn session_tool_name(id: &str, tool: &str) -> String {
-        harnix_host::dynamic::session_tool_name(id, tool)
-    }
-
     /// The route table a product would serve, without starting anything: every row, in the shape
     /// the method-table snapshot pins.
     pub fn describe(app: crate::AppBuilder) -> anyhow::Result<Value> {
@@ -238,7 +232,7 @@ pub struct AppBuilder {
     pub(crate) args: Option<Vec<OsString>>,
     pub(crate) child_entries: Vec<(String, ChildEntry)>,
     /// The `[engine]` of the profile used when the command line names none.
-    pub(crate) default_engine: Option<harnix_instance::EngineProfile>,
+    pub(crate) default_engine: Option<harnix_engine_api::EngineProfile>,
     /// `[shell] model_switch` where the profile does not write it.
     pub(crate) model_switch: bool,
 }
@@ -262,7 +256,7 @@ impl AppBuilder {
     /// product's own defaults in place of the library's (`EngineProfile::default()`). A profile
     /// given with `--profile` is read as written; `--scene`, `--scenes` and `--model` go on top
     /// of either.
-    pub fn default_engine(mut self, engine: harnix_instance::EngineProfile) -> Self {
+    pub fn default_engine(mut self, engine: harnix_engine_api::EngineProfile) -> Self {
         self.default_engine = Some(engine);
         self
     }

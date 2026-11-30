@@ -7,8 +7,9 @@
 //! event streams. [`launch_link`] mints a one-time link that opens the interface in a browser.
 //!
 //! Blocking, on `std::net`: no runtime, no TLS, one dependency besides the contract. It is for a
-//! process on this machine or the local network; a client across the internet goes through a
-//! proxy with TLS and wants a real HTTP stack. With the `tokio` feature, [`AsyncClient`] makes
+//! process on this machine, which is all it reaches: a listener off the loopback address is not
+//! bound without TLS, and this client speaks plain HTTP. A client of any other machine wants a
+//! real HTTP stack with TLS. With the `tokio` feature, [`AsyncClient`] makes
 //! the same calls from async code.
 
 mod http;

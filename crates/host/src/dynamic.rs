@@ -270,18 +270,11 @@ pub fn check(d: &ExtensionDescriptor, caps: &[Capability], router: &Router) -> R
     }
     let mut tools = BTreeSet::new();
     for tool in d.tools() {
-        if !tools.insert(session_tool_name(id, tool.name())) {
+        if !tools.insert(harnix_contract::ext_id::session_tool_name(id, tool.name())) {
             return Err(structure(&format!("two tools are called `{}`", tool.name())));
         }
     }
     Ok(())
-}
-
-/// A package's tool, as a session names it: the id's `.` made `_`. The same rule as
-/// `harnix_pkg::tool_name`, which the carriers name tools by; a second copy because this layer
-/// does not depend on the packages' crates (`layering.rs`, l11).
-pub fn session_tool_name(id: &str, tool: &str) -> String {
-    format!("ext__{}__{tool}", id.replace('.', "_"))
 }
 
 #[async_trait::async_trait]

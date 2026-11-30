@@ -126,12 +126,12 @@ impl ProviderEndpoint {
     /// A `providers` entry of a settings file, read as the engine reads one; `None` for one it
     /// does not read.
     pub fn of(entry: &serde_json::Value) -> Option<Self> {
-        let config: agix::settings::ProviderConfig = serde_json::from_value(entry.clone()).ok()?;
+        let config: crate::embed::ProviderConfig = serde_json::from_value(entry.clone()).ok()?;
         Some(Self::of_config(&config))
     }
 
     /// A provider as the engine has it.
-    pub fn of_config(config: &agix::settings::ProviderConfig) -> Self {
+    pub fn of_config(config: &crate::embed::ProviderConfig) -> Self {
         let vendor = serde_json::to_value(config.vendor).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
         // The engine's default protocol, as its settings say: no `api` is Anthropic's.
         let api = config.api.clone().unwrap_or_else(|| "anthropic".to_string());

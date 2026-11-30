@@ -9,6 +9,7 @@ description  = "App::builder(): a Harnix process assembled from extensions"
 
 [dependencies]
 harnix-instance  = { workspace = true }
+harnix-engine-api = { workspace = true }
 harnix-engine-link = { workspace = true }
 harnix-engine    = { workspace = true }
 harnix-authz     = { workspace = true }

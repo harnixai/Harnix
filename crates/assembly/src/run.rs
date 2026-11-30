@@ -18,6 +18,7 @@
 //! extension's, and reaches the process the way any extension does.
 
 mod admission;
+mod engine_layout;
 mod hub;
 mod instances;
 mod register;

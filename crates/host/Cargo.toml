@@ -10,7 +10,6 @@ description  = "The extension host: seats, lifecycle, dynamic registration, the 
 [dependencies]
 harnix-instance  = { workspace = true }
 harnix-engine-api = { workspace = true }
-harnix-engine    = { workspace = true }
 harnix-authz     = { workspace = true }
 harnix-kernel    = { workspace = true }
 harnix-router    = { workspace = true }
