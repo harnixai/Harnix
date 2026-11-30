@@ -5,7 +5,7 @@
  */
 
 import { errorText, type CallSummary, type RecordingRun, type TurnSummary } from "@harnix/core";
-import { CONVERSATION_VIEW, compact, t, useT, type HostApi, type HostSessionRef as SessionKey, type Registry, explainError } from "@harnix/react";
+import { CONVERSATION_VIEW, compact, developerMode, t, useT, type HostApi, type HostSessionRef as SessionKey, type Registry, explainError } from "@harnix/react";
 
 /** The view this package registers for the centre: the session's trajectory. */
 export const TRAJECTORY_VIEW = "observability.trajectory";
@@ -119,10 +119,10 @@ export async function locateInConversation(host: HostApi, session: SessionKey, t
 }
 
 
-/** Developer mode: the devtools extension is on (`[dev] devtools = true`); the request envelope's row in the flow shows only then. */
-export function developerMode(host: HostApi): boolean {
+/** Developer mode on this host (see `@harnix/react`'s `developerMode`). */
+export function hostDeveloperMode(host: HostApi): boolean {
   try {
-    return Boolean(host.extensions?.list().some((e) => e.id === "devtools" && e.enabled));
+    return developerMode(host.extensions?.list());
   } catch {
     return false;
   }

@@ -27,7 +27,7 @@ import {
 import { errorText, type SessionReasoning } from "@harnix/core";
 import type { PermissionModeSet } from "@harnix/core/protocol";
 import type { BlockOf, SessionController, SessionState } from "@harnix/core/state";
-import { CONVERSATION_VIEW, ChatComposer, ChatPanel, ContextRing, Contributed, listenForLayers, modalUp, ringValue, t, useLayer, useRegistry, useT, ComposerNote, ModelSetupNote, askedTool, rowTitle, toolAsks, type Attached, type ChatIds, type ComposerApi, type FollowHandle, type MentionItem, type ModelOption, type ReasoningChange, type SpaceContribution, type SpaceSecondary, type ToolRowContribution, Glyph, useDisplay, useStrings, explainError } from "@harnix/react";
+import { CONVERSATION_VIEW, ChatComposer, developerMode, ChatPanel, ContextRing, Contributed, listenForLayers, modalUp, ringValue, t, useLayer, useRegistry, useT, ComposerNote, ModelSetupNote, askedTool, rowTitle, toolAsks, type Attached, type ChatIds, type ComposerApi, type FollowHandle, type MentionItem, type ModelOption, type ReasoningChange, type SpaceContribution, type SpaceSecondary, type ToolRowContribution, Glyph, useDisplay, useStrings, explainError } from "@harnix/react";
 
 import { ask, detailsWidthOf, keyOf, later, secondaryWidthOf, type App, type OpenModal, type ShellState, type Widths } from "./app.ts";
 import { useBrand } from "./brand.ts";
@@ -670,7 +670,8 @@ function Hero({ app }: { app: App }) {
           <Glyph name="brand" className="logo" />
           <span>{t("hero.greeting", { greeting: greeting(t) })}</span>
         </div>
-        <div className="hero-sub">{space?.conversation?.subtitle?.() ?? space?.title() ?? t("hero.body")}</div>
+        {/* The header's pill already says what the space is; under the greeting, what to do. */}
+        <div className="hero-sub">{space?.conversation?.newSession === false ? (space.conversation?.subtitle?.() ?? space.title()) : t("hero.hint")}</div>
       </div>
       {space?.conversation?.newSession === false ? (
         <div className="hero-sub" data-testid="no-new-session">
@@ -728,28 +729,10 @@ function HomeCards({ app }: { app: App }) {
   );
 }
 
-/** Developer mode: the devtools extension is on (`[dev] devtools = true`); rows that are the engine's own business show only then. */
-export function developerMode(s: Pick<ShellState, "extensions">): boolean {
-  return s.extensions.some((e) => e.id === "devtools" && e.enabled);
-}
-
-/** The `@` menu's answer in a session with no project: why there are no files to reference, and the way to a project. */
-function NoProjectNote({ app }: { app: App }) {
+/** The `@` menu's answer in a session with no project: why there are no files to reference. */
+function NoProjectNote() {
   const t = useT();
-  const projects = spacesOf(app).find((c) => c.id === "projects");
-  return (
-    <span data-testid="mention-no-project">
-      {t("mention.noProject")}
-      {projects ? (
-        <>
-          {" "}
-          <button type="button" className="link" onMouseDown={(e) => e.preventDefault()} onClick={() => void app.switchSpace(projects.id)}>
-            {t("mention.chooseProject")}
-          </button>
-        </>
-      ) : null}
-    </span>
-  );
+  return <span data-testid="mention-no-project">{t("mention.noProject")}</span>;
 }
 
 /** The header's pills, said in the title's menu instead when the header is too narrow to draw them. */
@@ -1099,7 +1082,7 @@ function Conversation({ app, s, onController, hidden = false }: { app: App; s: S
         draftKey={keyOf(current.instance, current.sessionId)}
         commands={commands}
         mention={mention}
-        mentionEmpty={sessionHasProject ? undefined : <NoProjectNote app={app} />}
+        mentionEmpty={sessionHasProject ? undefined : <NoProjectNote />}
         upload={upload}
         composer={bindComposer}
         notice={notice}
@@ -1145,7 +1128,7 @@ function Conversation({ app, s, onController, hidden = false }: { app: App; s: S
         onPermissionMode={modeMethod && !readOnly ? onPermissionMode : undefined}
         permissionNote={clamped ? strings.permissionClamped(clamped.mode, clamped.requested) : undefined}
         features={{ voice: false, contextRing: true, options: false }}
-        renderers={{ flowBlocks, toolRows, userExtras, hideInjected: !developerMode(s) }}
+        renderers={{ flowBlocks, toolRows, userExtras, hideInjected: !developerMode(s.extensions) }}
       />
       <AskAnnouncer state={sessionState} toolRows={toolRows} />
     </>

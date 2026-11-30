@@ -60,6 +60,7 @@ const zhCN: Record<string, string> = {
 
   // ── 对话流 ───────────────────────────────────────────────────────────
   "hero.body": "引擎跑在这个进程里，不经过 socket。新建一个会话开始，或从左侧打开一段历史对话。",
+  "hero.hint": "在下面输入就能开始，或从左边打开以前的会话。",
   "flow.tool": "工具",
   "flow.input": "输入",
   "flow.result": "结果",
@@ -1136,8 +1137,7 @@ const zhCN: Record<string, string> = {
   "chat.noCommands": "没有匹配的命令",
   "chat.mentions": "引用条目",
   "chat.noMentions": "没有匹配的条目",
-  "mention.noProject": "这个会话没有项目，引用不了文件。",
-  "mention.chooseProject": "选项目",
+  "mention.noProject": "这个会话没有项目，引用不了文件。从项目里新建会话就能用 @。",
   // ── descriptions the engine writes in one language; shown in the page's own when they are the built-in ones ──
   "desc.command.help": "列出所有可用的斜杠命令",
   "desc.command.skills": "列出所有可用的技能",

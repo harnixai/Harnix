@@ -62,6 +62,7 @@ const en: Record<string, string> = {
 
   // ── conversation ──────────────────────────────────────────────────────
   "hero.body": "The engine runs in this process, not over a socket. Start a session, or open a past one from the left.",
+  "hero.hint": "Type below to start, or open a past session from the left.",
   "flow.tool": "tool",
   "flow.input": "Input",
   "flow.result": "Result",
@@ -1138,8 +1139,7 @@ const en: Record<string, string> = {
   "chat.noCommands": "No matching commands",
   "chat.mentions": "Reference an item",
   "chat.noMentions": "No matching items",
-  "mention.noProject": "This session has no project, so files cannot be referenced.",
-  "mention.chooseProject": "Choose a project",
+  "mention.noProject": "This session has no project, so files cannot be referenced. Start a session from a project to use @.",
   // ── descriptions the engine writes in one language; shown in the page's own when they are the built-in ones ──
   "desc.command.help": "List all available slash commands",
   "desc.command.skills": "List all available skills",

@@ -11,7 +11,7 @@
 import type { Block, BlockOf } from "@harnix/core";
 import { Disclosure, clip, t, Glyph, Button, type DetailItem, type FollowHandle, type HostApi, type Registry } from "@harnix/react";
 
-import { developerMode, sessionParams, type Observed } from "./shared.tsx";
+import { hostDeveloperMode, sessionParams, type Observed } from "./shared.tsx";
 
 export interface SystemPart {
   role?: string;
@@ -280,7 +280,7 @@ export function registerEnvelope(r: Registry, observed: Observed, owner: string)
     "flow.block",
     {
       id: "observability.request",
-      match: (block: Block) => block.kind === "custom" && block.type === "request" && developerMode(observed.host),
+      match: (block: Block) => block.kind === "custom" && block.type === "request" && hostDeveloperMode(observed.host),
       render: (block: Block) => <RequestRow host={observed.host} block={(block as BlockOf<"custom">).data as RequestBlock} />,
     },
     owner,

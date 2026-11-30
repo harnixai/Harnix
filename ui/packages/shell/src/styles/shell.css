@@ -794,14 +794,3 @@
 #main .hx-tool-arg.arg-link:hover {
   text-decoration: underline;
 }
-
-/* A link-looking button inside a line of text (the `@` offer's way to a project). */
-.hx-pop-f .link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
-}

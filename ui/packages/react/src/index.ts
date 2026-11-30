@@ -176,6 +176,7 @@ export { t, translate, useT, useLocale, setLocale, onLocaleChoice, currentLocale
 export type { FlowBlockContribution } from "./chat/types";
 export {
   CONVERSATION_VIEW,
+export { developerMode } from "./developer";
   HostProvider,
   useCurrentSession,
   useHost,
