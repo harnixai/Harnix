@@ -48,7 +48,7 @@ Harnix 自己发布的二进制 `harnix`（`crates/cli`）链进全部第一方�
 **左栏**：
 
 - **待我处理**：有等人处理的事时，最上面一行「待我处理 N」，点了打开整张列表（§3.3）。
-- **搜索**：打字按名字筛；回车经 `harnix-app.search {query}` 搜对话内容（只搜最近的会话时会说），Esc 清掉。
+- **搜索**：打字按名字筛；回车经 `harnix-app.search {query, instance?, space?}` 搜对话内容（搜声称的实例与 space 里 `engine.session.list` 列出的会话，缺省是 main 与缺省 space；只搜最近的会话时会说），Esc 清掉。
 - **分组**：问 `sidebar.group` 的注册，最后注册的那个生效。`@harnix/harnix-app` 注册的是 `harnix-app.time`（「按时间」）：今天、近 7 天、更早，按最近活动排，
   空的组不画。应用注册自己的 `sidebar.group` 就换掉它。
 - 每组先列 16 条，「显示更多 N」。归档的默认不列，「已归档 N」切换，记在偏好里（`harnix-app.prefs.set {key: "showArchived"}`）。

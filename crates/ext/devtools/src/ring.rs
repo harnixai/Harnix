@@ -34,12 +34,26 @@ pub struct Read {
 pub struct Ring {
     items: VecDeque<Kept>,
     capacity: usize,
+    /// Written bytes of all items kept, and the most it keeps (the newest always stays).
+    total: usize,
+    byte_cap: usize,
     last: u64,
 }
 
 impl Ring {
     pub fn new(capacity: usize) -> Self {
-        Self { items: VecDeque::new(), capacity: capacity.max(1), last: 0 }
+        Self { items: VecDeque::new(), capacity: capacity.max(1), total: 0, byte_cap: usize::MAX, last: 0 }
+    }
+
+    /// Keep at most about `cap` bytes as well: the oldest go first, however few items that leaves.
+    pub fn with_byte_cap(mut self, cap: usize) -> Self {
+        self.byte_cap = cap;
+        self
+    }
+
+    /// Bytes of the items kept.
+    pub fn bytes(&self) -> usize {
+        self.total
     }
 
     /// Keep `value` as the next item, with `n` set on it when it is an object; answers its `n`.
@@ -51,8 +65,11 @@ impl Ring {
         }
         let bytes = serde_json::to_vec(&value).map(|v| v.len()).unwrap_or(0);
         self.items.push_back(Kept { n, bytes, value });
-        while self.items.len() > self.capacity {
-            self.items.pop_front();
+        self.total += bytes;
+        while self.items.len() > self.capacity || (self.total > self.byte_cap && self.items.len() > 1) {
+            if let Some(gone) = self.items.pop_front() {
+                self.total -= gone.bytes;
+            }
         }
         n
     }
@@ -134,6 +151,22 @@ mod tests {
         assert_eq!((ns(&cut), cut.next, cut.more), (vec![3], 3, true));
         let none = ring.read(Some(5), 10, usize::MAX, all);
         assert_eq!((none.items.len(), none.next, none.skipped), (0, 5, 0));
+    }
+
+    #[test]
+    fn a_byte_cap_drops_the_oldest_even_when_the_count_allows_more() {
+        let mut ring = Ring::new(100).with_byte_cap(1000);
+        for _ in 0..10 {
+            ring.push(json!({"pad": "x".repeat(300)}));
+        }
+        assert!(ring.bytes() <= 1000 && ring.len() < 10, "{} bytes in {}", ring.bytes(), ring.len());
+        assert_eq!(ring.last(), 10);
+        let newest = ring.read(None, 1, usize::MAX, |_| true);
+        assert_eq!(newest.next, 10, "the newest stays");
+        // One item larger than the cap is still kept.
+        let mut big = Ring::new(100).with_byte_cap(10);
+        big.push(json!({"pad": "x".repeat(300)}));
+        assert_eq!(big.len(), 1);
     }
 
     #[test]

@@ -10,7 +10,7 @@
 //! the caller's `project_root` when one is given, no project otherwise (the hub says so in the
 //! answer's `warnings`).
 
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -23,24 +23,27 @@ use crate::{require_str, App};
 /// for the one that carries a long recording.
 pub(crate) const MAX_BUNDLE_BYTES: usize = 256 * 1024 * 1024;
 
-/// Grants handed out and not yet spent: token → the file the upload lands at.
+/// Grants handed out and not yet spent, oldest first: token and the file the upload lands at.
 #[derive(Default)]
-pub(crate) struct Grants(Mutex<HashMap<String, PathBuf>>);
+pub(crate) struct Grants(Mutex<VecDeque<(String, PathBuf)>>);
 
 impl Grants {
     fn note(&self, token: String, path: PathBuf) {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        // A grant nobody used is not kept for ever: the table holds the latest few.
-        if all.len() >= 16 {
-            if let Some(oldest) = all.keys().next().cloned() {
-                all.remove(&oldest);
+        // A grant nobody used is not kept for ever: the table holds the latest few, and the
+        // file an evicted grant may have received goes with it.
+        while all.len() >= 16 {
+            if let Some((_, old)) = all.pop_front() {
+                let _ = std::fs::remove_file(old);
             }
         }
-        all.insert(token, path);
+        all.push_back((token, path));
     }
 
     fn take(&self, token: &str) -> Option<PathBuf> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(token)
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let at = all.iter().position(|(t, _)| t == token)?;
+        all.remove(at).map(|(_, path)| path)
     }
 }
 
@@ -95,5 +98,22 @@ mod tests {
             grants.note(format!("t{i}"), PathBuf::from(format!("/x/{i}.zip")));
         }
         assert!(grants.0.lock().unwrap().len() <= 16);
+    }
+
+    #[test]
+    fn the_oldest_grant_is_evicted_and_its_file_deleted() {
+        let dir = std::env::temp_dir().join(format!("harnix-grants-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let grants = Grants::default();
+        for i in 0..17 {
+            let path = dir.join(format!("{i}.zip"));
+            std::fs::write(&path, b"x").unwrap();
+            grants.note(format!("t{i}"), path);
+        }
+        assert!(!dir.join("0.zip").exists(), "the oldest upload is removed");
+        assert!(dir.join("1.zip").exists());
+        assert_eq!(grants.take("t0"), None, "the oldest grant is gone");
+        assert!(grants.take("t16").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

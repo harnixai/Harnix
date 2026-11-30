@@ -67,6 +67,8 @@ pub(crate) struct App {
     projects_root: PathBuf,
     /// Bundle uploads granted and not yet imported.
     grants: import::Grants,
+    /// The overlay's notes have been checked against the engine once since start.
+    swept: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait::async_trait]
@@ -88,13 +90,19 @@ impl Extension for HarnixApp {
         r.space(SpaceDecl::new(HOME_SPACE).no_sessions());
         let open = || Access::device();
         let session = || Access::device().scoped(RowScope::Session);
-        r.method("workspaces.list").access(open()).raw(|c, _| with(c, |a, _| async move { a.workspaces_list().await }));
-        r.method("workspaces.create").access(open()).raw(|c, p| with(c, |a, _| async move { a.workspaces_create(p).await }));
-        r.method("workspaces.update").access(open()).raw(|c, p| with(c, |a, _| async move { a.workspaces_update(p).await }));
-        r.method("workspaces.reorder").access(open()).raw(|c, p| with(c, |a, _| async move { a.workspaces_reorder(p).await }));
-        r.method("workspaces.remove").access(open()).raw(|c, p| with(c, |a, _| async move { a.workspaces_remove(p).await }));
-        r.method("sessions.archive").access(session()).raw(|c, p| with(c, |a, c| async move { a.session_archive(&c, p).await }));
-        r.method("sessions.export").access(session()).raw(export::session_export);
+        r.method("workspaces.list").access(open()).describe("the workspaces, the view preferences and the sessions' notes (archived), keyed by id on the main instance and `<instance>/<id>` elsewhere").raw(|c, _| with(c, |a, c| async move { a.workspaces_list(&c).await }));
+        r.method("workspaces.create").access(open()).describe("add a workspace for a project directory {path?, title?}; one that exists is answered as it is").raw(|c, p| with(c, |a, _| async move { a.workspaces_create(p).await }));
+        r.method("workspaces.update").access(open()).describe("change a workspace {id, title?, collapsed?, session_order?}").raw(|c, p| with(c, |a, _| async move { a.workspaces_update(p).await }));
+        r.method("workspaces.reorder").access(open()).describe("move a workspace before another, or to the end {id, before_id?}").raw(|c, p| with(c, |a, _| async move { a.workspaces_reorder(p).await }));
+        r.method("workspaces.remove").access(open()).describe("forget a workspace {id}: its sessions stay and show ungrouped").raw(|c, p| with(c, |a, _| async move { a.workspaces_remove(p).await }));
+        r.method("sessions.archive")
+            .access(session())
+            .describe("archive or unarchive a session {session_id, instance?, space?, archived?}: a note of this product's, not the engine's")
+            .raw(|c, p| with(c, |a, c| async move { a.session_archive(&c, p).await }));
+        r.method("sessions.export")
+            .access(session())
+            .describe("a session as markdown, bundle or archive {session_id, format, recording?}: the answer must fit one frame")
+            .raw(export::session_export);
         let space = || Access::device().scoped(RowScope::Space);
         r.method("sessions.importUpload")
             .access(space())
@@ -104,8 +112,8 @@ impl Extension for HarnixApp {
             .access(space())
             .describe("install the uploaded session bundle as new sessions in the space")
             .raw(|c, p| with(c, |a, c| async move { a.import(&c, p).await }));
-        r.method("prefs.set").access(open()).raw(|c, p| with(c, |a, _| async move { a.prefs_set(p).await }));
-        r.method("search").access(open()).raw(|c, p| with(c, |a, c| async move { a.search(&c, p).await }));
+        r.method("prefs.set").access(open()).describe("keep one view preference {key, value}; a null value forgets it").raw(|c, p| with(c, |a, _| async move { a.prefs_set(p).await }));
+        r.method("search").access(open()).describe("search the transcripts of the claimed instance and space (main and the default space when none is named) {query, limit?, instance?, space?}").raw(|c, p| with(c, |a, c| async move { a.search(&c, p).await }));
         r.method("files")
             .access(session())
             .describe("files for the `@` menu {session_id | project_root, query?, limit?}: a session's project, or a project here")
@@ -118,9 +126,9 @@ impl Extension for HarnixApp {
             .access(session())
             .describe("one file of a session's project {session_id, path}: text, an image, or why neither")
             .raw(|c, p| with(c, |a, c| async move { a.files_read(&c, p).await }));
-        r.method("listDirectory").access(open()).raw(|c, p| with(c, |a, _| async move { a.list_directory(p).await }));
-        r.method("recentProjects").access(open()).raw(|c, _| with(c, |a, c| async move { a.recent_projects(&c).await }));
-        r.method("projects.create").access(open()).raw(|c, p| with(c, |a, _| async move { a.projects_create(p).await }));
+        r.method("listDirectory").access(open()).describe("the directories under a path, for the project picker; fenced to $HOME or the projects root").raw(|c, p| with(c, |a, _| async move { a.list_directory(p).await }));
+        r.method("recentProjects").access(open()).describe("the project roots recent sessions ran in").raw(|c, _| with(c, |a, c| async move { a.recent_projects(&c).await }));
+        r.method("projects.create").access(open()).describe("create a project directory under the projects root and add it as a workspace {name}").raw(|c, p| with(c, |a, _| async move { a.projects_create(p).await }));
         r.method("projects.status")
             .access(open())
             .describe("a project's trust: what waits on it, what is withheld now; only a project added here or a listed session's")
@@ -154,6 +162,7 @@ impl Extension for HarnixApp {
             trust: Mutex::new(BTreeMap::new()),
             projects_root: cx.projects_dir().to_path_buf(),
             grants: Default::default(),
+            swept: Default::default(),
         });
         Ok(())
     }

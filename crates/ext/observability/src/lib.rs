@@ -93,10 +93,10 @@ impl Extension for Observability {
         let session = || Access::device().scoped(RowScope::Session).consequential();
         r.method("trace")
             .access(session())
-            .describe("every model call of a session's current run, oldest first, with the tool calls each asked for")
+            .describe("the model calls of a session's current run, oldest first, with the tool calls each asked for; {after_index?} only those after it, {from_turn?, to_turn?} only those turns, {last_turns?} only the last turns; the answer says `total`, `last_index` and `max_turn` of the whole run")
             .raw(|call, params| async move {
                 let (reader, session) = recording_of(&call, &params).await?;
-                answer(reader.calls(&session).await)
+                window(answer(reader.calls(&session).await)?, &params)
             });
         r.method("trace.call")
             .access(session())
@@ -389,17 +389,11 @@ fn origin_of(source: &str) -> Value {
     }
 }
 
-/// What `engine.session.get` says of the session that the context's reader wants beside it, each
-/// as the engine gave it: `scripts` (what its scripts did), `health` (its plugins' checks) and
-/// `usage` (what it has spent since it was created, its sub-agents' calls in, across restarts).
-/// A key the engine left out is left out — no scripts is not scripts that never ran — and with
-/// none of the three there is no `engine_session` at all.
+/// What `engine.session.get` says of the session that the context's reader wants beside it
+/// ([`harnix_ext::engine::session_parts`]); with none of the three there is no `engine_session`.
 fn engine_session(info: &Value) -> Option<Value> {
-    let kept: serde_json::Map<String, Value> = ["scripts", "health", "usage"]
-        .into_iter()
-        .filter_map(|key| info.get(key).filter(|v| v.is_object()).map(|v| (key.to_string(), v.clone())))
-        .collect();
-    (!kept.is_empty()).then_some(Value::Object(kept))
+    let parts = harnix_ext::engine::session_parts(info);
+    parts.as_object().is_some_and(|o| !o.is_empty()).then_some(parts)
 }
 
 /// The reader and the session of `{instance?, session_id, space?}`, once the engine has answered
@@ -413,6 +407,44 @@ async fn recording_of(call: &Call, params: &Value) -> Rpc<(Arc<dyn Recordings>, 
 }
 
 /// A reader's answer as the method's: what it read, or the error a client is told.
+/// A trace narrowed to what the caller asked for (`trace`): the calls after `after_index`, in the
+/// turns `from_turn..=to_turn`, among the last `last_turns` turns the run has. What the whole run
+/// holds is said beside: `total`, `last_index` and `max_turn`.
+fn window(mut trace: Value, params: &Value) -> Rpc<Value> {
+    let number = |key: &str| -> Rpc<Option<u64>> {
+        match params.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_u64().map(Some).ok_or_else(|| RpcError::invalid_params(format!("`{key}` is a non-negative integer"))),
+        }
+    };
+    let (after, from, to, last) = (number("after_index")?, number("from_turn")?, number("to_turn")?, number("last_turns")?);
+    let Some(calls) = trace.get_mut("calls").and_then(Value::as_array_mut) else {
+        return Ok(trace);
+    };
+    let field = |c: &Value, key: &str| c.get(key).and_then(Value::as_u64);
+    let total = calls.len();
+    let last_index = calls.iter().filter_map(|c| field(c, "index")).max();
+    let mut turns: Vec<u64> = calls.iter().filter_map(|c| field(c, "turn")).collect();
+    turns.sort_unstable();
+    turns.dedup();
+    let max_turn = turns.last().copied();
+    // The first turn the last `last_turns` begin at.
+    let floor = last.filter(|&n| n > 0).and_then(|n| turns.len().checked_sub(n as usize).map(|at| turns[at]));
+    if after.is_some() || from.is_some() || to.is_some() || floor.is_some() {
+        calls.retain(|c| {
+            let (index, turn) = (field(c, "index").unwrap_or(0), field(c, "turn").unwrap_or(0));
+            after.is_none_or(|a| index > a)
+                && from.is_none_or(|f| turn >= f)
+                && to.is_none_or(|t| turn <= t)
+                && floor.is_none_or(|f| turn >= f)
+        });
+    }
+    trace["total"] = json!(total);
+    trace["last_index"] = json!(last_index);
+    trace["max_turn"] = json!(max_turn);
+    Ok(trace)
+}
+
 fn answer<T: Serialize>(read: Result<T, ReadError>) -> Rpc<Value> {
     let read = read.map_err(read_error)?;
     serde_json::to_value(read).map_err(|e| RpcError::new(codes::INTERNAL_ERROR, e.to_string()))
@@ -431,6 +463,35 @@ fn read_error(e: ReadError) -> RpcError {
 mod tests {
     use super::*;
     use harnix_ext::{ErasedExtension, ExtId};
+
+    fn trace_of(turns: &[u64]) -> Value {
+        let calls: Vec<Value> = turns.iter().enumerate().map(|(i, t)| json!({"index": i, "turn": t})).collect();
+        json!({"recording": true, "calls": calls, "run": null})
+    }
+
+    fn indexes(v: &Value) -> Vec<u64> {
+        v["calls"].as_array().unwrap().iter().map(|c| c["index"].as_u64().unwrap()).collect()
+    }
+
+    /// A trace is read whole, from an index on, by turn range or as its last turns; the run's
+    /// size is said whichever.
+    #[test]
+    fn a_trace_is_read_in_part_and_says_how_big_the_run_is() {
+        let whole = trace_of(&[1, 1, 2, 2, 3, 4]);
+        let all = window(whole.clone(), &json!({})).unwrap();
+        assert_eq!(indexes(&all), vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!((all["total"].clone(), all["last_index"].clone(), all["max_turn"].clone()), (json!(6), json!(5), json!(4)));
+        let after = window(whole.clone(), &json!({"after_index": 3})).unwrap();
+        assert_eq!(indexes(&after), vec![4, 5]);
+        assert_eq!(after["total"], json!(6), "the whole run's, not the window's");
+        assert_eq!(indexes(&window(whole.clone(), &json!({"from_turn": 2, "to_turn": 3})).unwrap()), vec![2, 3, 4]);
+        assert_eq!(indexes(&window(whole.clone(), &json!({"last_turns": 2})).unwrap()), vec![4, 5]);
+        assert_eq!(indexes(&window(whole.clone(), &json!({"last_turns": 99})).unwrap()), vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(indexes(&window(whole.clone(), &json!({"last_turns": 3, "after_index": 4})).unwrap()), vec![5]);
+        assert!(window(whole, &json!({"after_index": "x"})).is_err());
+        let none = window(json!({"recording": false, "calls": []}), &json!({"after_index": 1})).unwrap();
+        assert_eq!((none["total"].clone(), none["last_index"].clone()), (json!(0), Value::Null));
+    }
 
     /// The rows about one session — reads and changes alike — are a device's, narrowed to the
     /// sessions of the space it claims;

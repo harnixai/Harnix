@@ -50,6 +50,9 @@ pub const ID: &str = "devtools";
 pub const SPACE: &str = "devtools";
 /// The frames kept of each session watched.
 pub const FRAMES_KEPT: usize = 2000;
+/// And the most they hold, written: a frame can carry a whole tool result, so the count alone is
+/// no bound on memory. The oldest go first.
+pub const FRAME_BYTES_KEPT: usize = 32 * 1024 * 1024;
 /// The sessions watched at once.
 pub const WATCHED_MAX: usize = 8;
 /// The turn and task records kept.
@@ -231,15 +234,7 @@ pub fn frame_entry(frame: Value, at_ms: u64) -> Value {
     entry
 }
 
-/// What `engine.session.get` says of the session that a developer reads beside its frames, each
-/// only when the engine gave it.
-pub fn session_parts(info: &Value) -> Value {
-    let kept: serde_json::Map<String, Value> = ["scripts", "health", "usage"]
-        .into_iter()
-        .filter_map(|key| info.get(key).filter(|v| v.is_object()).map(|v| (key.to_string(), v.clone())))
-        .collect();
-    Value::Object(kept)
-}
+pub use harnix_ext::engine::session_parts;
 
 /// A session watched: its frames, and the task that reads its tap.
 struct Watch {
@@ -300,7 +295,7 @@ impl State {
             }
         }
         let tap = cx.sessions().tap(session).await?;
-        let frames = Arc::new(Mutex::new(Ring::new(FRAMES_KEPT)));
+        let frames = Arc::new(Mutex::new(Ring::new(FRAMES_KEPT).with_byte_cap(FRAME_BYTES_KEPT)));
         let turns = Arc::new(Mutex::new(Vec::new()));
         let lagged = Arc::new(AtomicU64::new(0));
         let task = tokio::spawn(read_tap(tap, frames.clone(), turns.clone(), lagged.clone())).abort_handle();

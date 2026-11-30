@@ -85,8 +85,7 @@ pub(crate) async fn session_export(call: Call, params: Value) -> Result<Value, R
             });
             json!({"format": "bundle", "file": format!("{stem}.json"), "content": bundle})
         };
-        // Leave room for the frame's envelope around the answer.
-        if serde_json::to_vec(&answer).map_or(0, |b| b.len()) > MAX_FRAME_BYTES - 64 * 1024 {
+        if !fits_frame(serde_json::to_vec(&answer).map_or(0, |b| b.len())) {
             return Err(RpcError::new(
                 codes::REFUSED,
                 "this export is larger than one frame; export it without the recording, or as markdown",
@@ -147,6 +146,16 @@ async fn archive(call: &Call, target: &Value, stem: &str, with_recording: bool) 
                 format!("the engine wrote the archive where this process cannot read it: {e}"),
             )
         })?;
+        // Refuse before the base64 copy is made: an archive travels in one frame.
+        if !fits_frame(base64_len(bytes.len())) {
+            return Err(RpcError::new(
+                codes::REFUSED,
+                format!(
+                    "this archive is {} MiB, more than one frame carries; export it without the recording, or as markdown",
+                    bytes.len() >> 20
+                ),
+            ));
+        }
         use base64::Engine as _;
         Ok(json!({
             "format": "archive",
@@ -160,6 +169,19 @@ async fn archive(call: &Call, target: &Value, stem: &str, with_recording: bool) 
             "warnings": made.get("warnings").cloned().unwrap_or(json!([])),
         }))
     }
+
+/// Room left in a frame for the envelope around an answer.
+const FRAME_ENVELOPE: usize = 64 * 1024;
+
+/// An answer of `len` serialized bytes fits one frame.
+fn fits_frame(len: usize) -> bool {
+    len <= MAX_FRAME_BYTES - FRAME_ENVELOPE
+}
+
+/// What `len` bytes come to in base64.
+fn base64_len(len: usize) -> usize {
+    len.div_ceil(3) * 4
+}
 
 /// The session's title: the engine's name for it.
 fn title_of(info: &Value) -> Option<String> {
@@ -357,6 +379,16 @@ mod tests {
         assert!(md.contains("**Assistant**\n\none\n\n> **Feedback**: down (inaccurate) — the wrong file\n\n**User**\n\nsecond"), "{md}");
         assert_eq!(md.matches("**Feedback**").count(), 2, "{md}");
         assert!(md.ends_with("> turn `t0`\n>\n> **Feedback**: up\n\n"), "{md}");
+    }
+
+    #[test]
+    fn an_archive_too_big_for_a_frame_is_refused_before_it_is_encoded() {
+        assert!(fits_frame(base64_len(1024)));
+        // Raw bytes under the frame, base64 over it.
+        let raw = MAX_FRAME_BYTES - FRAME_ENVELOPE - 1024;
+        assert!(raw < MAX_FRAME_BYTES);
+        assert!(!fits_frame(base64_len(raw)));
+        assert_eq!(base64_len(4), 8);
     }
 
     #[test]

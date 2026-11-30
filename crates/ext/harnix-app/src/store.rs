@@ -43,6 +43,27 @@ pub struct Workspace {
 pub struct SessionMeta {
     #[serde(default)]
     pub archived: bool,
+    /// The space the session was archived in, to look it up again under the same claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+}
+
+/// The key a session's note is kept under: its id on the main instance (what the file has always
+/// held), `<instance>/<id>` on any other, so two instances' sessions never share a note.
+pub fn session_key(instance: &str, session_id: &str) -> String {
+    if instance == harnix_ext::MAIN_INSTANCE {
+        session_id.to_string()
+    } else {
+        format!("{instance}/{session_id}")
+    }
+}
+
+/// The instance and session id a [`session_key`] names.
+pub fn split_key(key: &str) -> (&str, &str) {
+    match key.split_once('/') {
+        Some((instance, id)) => (instance, id),
+        None => (harnix_ext::MAIN_INSTANCE, key),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,6 +161,15 @@ pub fn new_workspace_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_is_keyed_by_instance_and_main_keeps_the_plain_id() {
+        assert_eq!(session_key("main", "abc"), "abc");
+        assert_eq!(session_key("lab", "abc"), "lab/abc");
+        assert_eq!(split_key("abc"), ("main", "abc"));
+        assert_eq!(split_key("lab/abc"), ("lab", "abc"));
+        assert_ne!(session_key("main", "abc"), session_key("lab", "abc"));
+    }
 
     /// A state file that cannot be read stops the open, and is not replaced.
     #[test]

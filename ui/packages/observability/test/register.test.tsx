@@ -169,6 +169,10 @@ describe("the trajectory", () => {
     act(() => s.settle("s1"));
     await act(tick);
     expect(reads()).toBe(2);
+    // The second read asks only for what came after the calls already settled.
+    const traces = s.calls.filter((c) => c.method === "observability.trace").map((c) => c.params);
+    expect(traces[0]).not.toHaveProperty("after_index");
+    expect(traces[1]).toMatchObject({ after_index: 2 });
 
     const failing = scripted((method, params) => (method === "observability.trace" ? Object.assign(new Error("busy"), { code: -32015 }) : answering(method, params)));
     const failed = drawn(failing.host);

@@ -136,3 +136,11 @@ describe("@harnix/harnix-app", () => {
     expect(snapshot().search).toMatchObject({ query: "", hits: null });
   });
 });
+
+describe("a session's note key", () => {
+  it("is its id on the main instance and instance/id elsewhere", async () => {
+    const { noteKey } = await import("../src/store.ts");
+    expect(noteKey("main", "abc")).toBe("abc");
+    expect(noteKey("lab", "abc")).toBe("lab/abc");
+  });
+});

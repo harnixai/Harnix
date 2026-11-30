@@ -87,6 +87,30 @@ pub type Rpc<T> = Result<T, RpcError>;
 /// engine interface (`harnix-engine-api`) whole, one list.
 pub mod engine {
     pub use harnix_engine_api::*;
+
+    /// What `engine.session.get` says of a session beside its transcript — `scripts` (what its
+    /// scripts did), `health` (its plugins' checks) and `usage` (what it has spent) — each as the
+    /// engine gave it, and only when it did: no scripts is not scripts that never ran. An object
+    /// that is empty when the engine gave none of the three.
+    pub fn session_parts(info: &serde_json::Value) -> serde_json::Value {
+        let kept: serde_json::Map<String, serde_json::Value> = ["scripts", "health", "usage"]
+            .into_iter()
+            .filter_map(|key| info.get(key).filter(|v| v.is_object()).map(|v| (key.to_string(), v.clone())))
+            .collect();
+        serde_json::Value::Object(kept)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use serde_json::json;
+
+        #[test]
+        fn the_session_parts_are_the_engines_when_it_gave_them() {
+            let info = json!({"session_id": "S", "scripts": {"calls": 2}, "usage": {"input_tokens": 3}, "context": {"tokens": 1}});
+            assert_eq!(super::session_parts(&info), json!({"scripts": {"calls": 2}, "usage": {"input_tokens": 3}}));
+            assert_eq!(super::session_parts(&json!({"scripts": null})), json!({}));
+        }
+    }
 }
 
 /// An internal error, with what went wrong.

@@ -81,14 +81,37 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
   useEffect(() => {
     let alive = true;
     const params = sessionParams(observed, session);
-    const readTrace = () =>
-      Promise.all([
-        host.call<{ calls?: TraceCall[]; run?: Run | null }>("observability.trace", params),
+    // The calls read so far: while the session streams, only what came after the settled ones is
+    // asked for, and replaces the tail; a run that began again, or a count that does not add up,
+    // is read whole.
+    let held: TraceCall[] = [];
+    let generation: number | undefined;
+    const readTrace = (whole = false): Promise<void> => {
+      const settled = (c: TraceCall) => c.status !== "in_flight" && c.status !== "unfinished";
+      const firstOpen = held.find((c) => !settled(c))?.index ?? (held.length ? held[held.length - 1]!.index + 1 : 0);
+      const incremental = !whole && held.length > 0 && firstOpen > 0;
+      return Promise.all([
+        host.call<{ calls?: TraceCall[]; run?: Run | null; total?: number }>("observability.trace", incremental ? { ...params, after_index: firstOpen - 1 } : params),
         // The turns' sums: a run without a recording has none, which is no failure of the trace.
         host.call<{ turns?: TurnSummary[] }>("observability.turns", params).catch(() => ({ turns: [] })),
       ])
-        .then(([r, t]) => alive && (setCalls(r.calls ?? []), setRun(r.run ?? null), setTurns(t.turns ?? []), setError(null)))
-        .catch((e) => alive && setError(e ?? "error"));
+        .then(([r, t]) => {
+          if (!alive) return;
+          const got = r.calls ?? [];
+          const merged = incremental ? [...held.filter((c) => c.index < firstOpen), ...got.filter((c) => c.index >= firstOpen)] : got;
+          const again = incremental && ((r.run?.generation ?? generation) !== generation || (r.total !== undefined && r.total !== merged.length));
+          if (again) return readTrace(true);
+          held = merged;
+          generation = r.run?.generation;
+          setCalls(merged);
+          setRun(r.run ?? null);
+          setTurns(t.turns ?? []);
+          setError(null);
+        })
+        .catch((e) => {
+          if (alive) setError(e ?? "error");
+        });
+    };
     // A session with no transcript (a fresh one) is no failure of the trajectory: the recording says.
     const readOutline = () =>
       host

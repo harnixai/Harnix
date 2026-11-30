@@ -21,6 +21,11 @@ const PROJECT_KEY = "harnix.project";
 /** The projects whose "not trusted" banner was closed, on this page: closed once, it stays closed. */
 const TRUST_DISMISSED_KEY = "harnix.trust.dismissed";
 
+/** The key a session's note is kept under (`harnix-app.workspaces.list`'s `sessions`): its id on the main instance, `<instance>/<id>` elsewhere. */
+export function noteKey(instance: string, sessionId: string): string {
+  return instance === "main" ? sessionId : `${instance}/${sessionId}`;
+}
+
 export interface Workspace {
   id: string;
   path: string;
@@ -265,7 +270,7 @@ export class AppStore {
         return {
           ...row,
           instance: typeof row.instance === "string" ? row.instance : fallback,
-          archived: Boolean(notes[row.session_id]?.archived),
+          archived: Boolean(notes[noteKey(typeof row.instance === "string" ? row.instance : fallback, row.session_id)]?.archived),
           workspace_id: workspace?.id ?? null,
         };
       });

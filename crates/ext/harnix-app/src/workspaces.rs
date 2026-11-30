@@ -6,36 +6,18 @@ use harnix_ext::engine::readers::{ReadError, SearchLimits};
 use harnix_ext::{codes, Call, RpcError, MAIN_INSTANCE};
 use serde_json::{json, Value};
 
-use crate::store::{new_workspace_id, Workspace};
+use crate::store::{new_workspace_id, session_key, split_key, SessionMeta, Workspace};
 use crate::{default_title, require_session_id, require_str, App};
 
 impl App {
-    /// Workspaces are Harnix's own idea. The engine knows a session's
-    /// `project_root` and nothing else, so grouping, ordering, collapse and
-    /// archival live in `store` and are joined onto the session list here.
-    /// The groups, the view preferences, and **the per-session overlay**.
-    ///
-    /// The overlay is here rather than folded into `harnix.sessions.list` because
-    /// the hub does not know what a workspace is and must not learn: it holds
-    /// sessions, and a title someone typed is not a property of a session,
-    /// it is a note this product keeps about one.
-    ///
-    /// It was briefly nowhere at all. `harnix.sessions.list` used to fold it in;
-    /// splitting the layers moved the store out of the hub and the fold went
-    /// with it, so renaming a session wrote to disk and nothing ever read it
-    /// back — along with archiving, grouping and every view preference. The
-    /// interface tests did not notice because their fake backend still
-    /// returned the old shape, which is the one way a fake earns its risk and
-    /// then loses it.
-    pub(crate) async fn workspaces_list(&self) -> Result<Value, RpcError> {
+    /// The groups, the view preferences and the per-session overlay. Which workspace a session
+    /// belongs to is the client's join (a session's project root against a workspace's path): the
+    /// store knows the paths, the hub the roots. The overlay is a note this product keeps about a
+    /// session, not a property the hub holds.
+    pub(crate) async fn workspaces_list(&self, call: &Call) -> Result<Value, RpcError> {
+        self.sweep_notes(call).await;
         let store = self.store.lock().await;
         let state = store.state();
-        // Which workspace a session belongs to is **not** here, and cannot
-        // be: it is a session's project root matched against a workspace's
-        // path, and the store knows the paths while the hub knows the roots.
-        // Reaching across for it would mean one of the two layers learning
-        // about the other. The client holds both halves already, so the join
-        // is its to make.
         let sessions: serde_json::Map<String, Value> = state
             .sessions
             .iter()
@@ -157,17 +139,49 @@ impl App {
 
     pub(crate) async fn session_archive(&self, call: &Call, params: Value) -> Result<Value, RpcError> {
         let session_id = require_session_id(&params)?;
-        session_must_exist(call, &session_id).await?;
+        let instance = claimed_instance(&params);
+        let space = claimed_space(&params);
+        session_must_exist(call, &instance, space.as_deref(), &session_id).await?;
         let archived = params
             .get("archived")
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        let key = session_key(&instance, &session_id);
         let mut store = self.store.lock().await;
         store.update(|state| {
-            let meta = state.sessions.entry(session_id.clone()).or_default();
-            meta.archived = archived;
+            // A session that is not archived needs no note: the table only holds what is set.
+            if archived {
+                state.sessions.insert(key, SessionMeta { archived, space });
+            } else {
+                state.sessions.remove(&key);
+            }
         });
         Ok(json!({"session_id": session_id, "archived": archived}))
+    }
+
+    /// Once per start, forget the notes of sessions the engine no longer has: a note is never
+    /// cleaned otherwise, and joins to nothing. Only a plain "no such session" removes one.
+    async fn sweep_notes(&self, call: &Call) {
+        if self.swept.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let keys: Vec<(String, Option<String>)> = {
+            let store = self.store.lock().await;
+            store.state().sessions.iter().map(|(k, m)| (k.clone(), m.space.clone())).collect()
+        };
+        let mut gone = Vec::new();
+        for (key, space) in keys {
+            let (instance, id) = split_key(&key);
+            if let Err(e) = session_must_exist(call, instance, space.as_deref(), id).await {
+                if e.code == SESSION_NOT_FOUND {
+                    gone.push(key);
+                }
+            }
+        }
+        if !gone.is_empty() {
+            let mut store = self.store.lock().await;
+            store.update(|state| state.sessions.retain(|k, _| !gone.contains(k)));
+        }
     }
 
     pub(crate) async fn prefs_set(&self, params: Value) -> Result<Value, RpcError> {
@@ -185,19 +199,19 @@ impl App {
         Ok(json!({"prefs": prefs}))
     }
 
-    /// Content search across sessions.
-    ///
-    /// Ordering comes from `engine.session.list` (most recent first); the scan itself
-    /// is the engine's `session.search`.
+    /// Content search across the sessions of the claimed instance (the main one when none is
+    /// named) and space (the default one when none is): the ones `engine.session.list` shows
+    /// for that claim, most recent first; the scan itself is the engine's `session.search`.
     pub(crate) async fn search(&self, call: &Call, params: Value) -> Result<Value, RpcError> {
         let query = require_str(&params, "query")?;
+        let instance = claimed_instance(&params);
         let transcripts = call
             .ext()
-            .engine(MAIN_INSTANCE)
-            .ok_or_else(|| RpcError::new(codes::INSTANCE_NOT_FOUND, "there is no main instance to search"))?
+            .engine(&instance)
+            .ok_or_else(|| RpcError::new(codes::INSTANCE_NOT_FOUND, format!("there is no instance `{instance}` to search")))?
             .transcripts()?;
 
-        let listed = call.call("engine.session.list", json!({})).await?;
+        let listed = call.call("engine.session.list", list_params(&params)).await?;
         let sessions: Vec<String> = listed
             .get("sessions")
             .and_then(Value::as_array)
@@ -251,11 +265,49 @@ impl App {
     }
 }
 
-/// Refuse to write an overlay row for a session the engine does not have.
-///
-/// This writes into a map keyed by session id with `entry(id).or_default()`, so any id at all
-/// grew a row — and the file it lives in is never cleaned. A mistyped id left a row behind that
-/// joined to nothing, forever, and the caller was told it worked.
-async fn session_must_exist(call: &Call, session_id: &str) -> Result<(), RpcError> {
-    call.call("engine.session.get", json!({"session_id": session_id})).await.map(|_| ())
+/// Agix's code for a session that does not exist.
+const SESSION_NOT_FOUND: i32 = -32000;
+
+/// The instance a call claims: the main one when it names none.
+fn claimed_instance(params: &Value) -> String {
+    params.get("instance").and_then(Value::as_str).unwrap_or(MAIN_INSTANCE).to_string()
+}
+
+fn claimed_space(params: &Value) -> Option<String> {
+    params.get("space").and_then(Value::as_str).map(str::to_string)
+}
+
+/// What `engine.session.list` is asked for a search: the claimed instance and space.
+fn list_params(params: &Value) -> Value {
+    let mut ask = json!({"instance": claimed_instance(params)});
+    if let Some(space) = claimed_space(params) {
+        ask["space"] = json!(space);
+    }
+    ask
+}
+
+/// Refuse to write a note for a session the engine does not have, as claimed: a mistyped id
+/// would leave a note that joins to nothing.
+async fn session_must_exist(call: &Call, instance: &str, space: Option<&str>, session_id: &str) -> Result<(), RpcError> {
+    let mut ask = json!({"instance": instance, "session_id": session_id});
+    if let Some(space) = space {
+        ask["space"] = json!(space);
+    }
+    call.call("engine.session.get", ask).await.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claim_names_the_instance_and_space_a_session_is_looked_up_in() {
+        assert_eq!(claimed_instance(&json!({})), "main");
+        assert_eq!(claimed_instance(&json!({"instance": "lab"})), "lab");
+        assert_eq!(list_params(&json!({"query": "x"})), json!({"instance": "main"}));
+        assert_eq!(
+            list_params(&json!({"instance": "lab", "space": "flow"})),
+            json!({"instance": "lab", "space": "flow"})
+        );
+    }
 }
