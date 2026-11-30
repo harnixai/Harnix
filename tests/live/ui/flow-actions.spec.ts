@@ -42,6 +42,10 @@ test.beforeAll(async () => {
   backend = await startHarnix(launchFor("replay"));
 });
 test.afterAll(async () => { await backend?.dispose(); });
+// Handing an external task in from the panel is one of the flow space's advanced features (off by default).
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { try { localStorage.setItem("harnix.pref.flow.advanced", "true"); } catch { /* about:blank */ } });
+});
 
 /** A run of `ui-actions` started, entered from the flow space's runs list: its details beside the conversation. */
 async function startRun(page: Page): Promise<string> {
@@ -68,6 +72,13 @@ async function station(page: Page, id: string): Promise<void> {
   if ((await runTab.getAttribute("aria-selected")) !== "true") await runTab.click();
 }
 
+/** Click one of the station's actions kept under 更多 (release, rework, force), opening it first. */
+async function more(page: Page, action: string): Promise<void> {
+  const menu = panel(page).getByTestId("flow-more");
+  if (!(await menu.evaluate((d) => (d as HTMLDetailsElement).open))) await menu.locator("summary").click();
+  await panel(page).getByTestId(action).click();
+}
+
 /** Hand the external `draft` task in with `text`, from its form (already open after a refusal). */
 async function handIn(page: Page, text: string): Promise<void> {
   await station(page, "draft");
@@ -88,7 +99,7 @@ test("held, released, handed in, rejected, sent back, handed in again and confir
   await expect(node(page, "draft")).toHaveAttribute("data-status", "held", { timeout: 15_000 });
   await station(page, "draft");
   await expect(panel(page).getByTestId("flow-hand-in-draft")).toHaveCount(0);
-  await panel(page).getByTestId("flow-release").click();
+  await more(page, "flow-release");
   await expect(node(page, "draft")).toHaveAttribute("data-status", "working");
 
   // An output that breaks the station's contract is refused, and says so.
@@ -111,14 +122,14 @@ test("held, released, handed in, rejected, sent back, handed in again and confir
   await expect(node(page, "approve")).not.toHaveAttribute("data-status", "passed");
 
   // Sent back to the draft: it is working again, in a new round.
-  await panel(page).getByTestId("flow-rework").click();
+  await more(page, "flow-rework");
   await panel(page).getByTestId("flow-rework-target").selectOption("draft");
   await panel(page).getByTestId("flow-reason").fill("needs a second pass");
   await panel(page).getByTestId("flow-action-submit").click();
   await expect(node(page, "draft")).toHaveAttribute("data-status", /^(held|working)$/, { timeout: 15_000 });
   if ((await node(page, "draft").getAttribute("data-status")) === "held") {
     await station(page, "draft");
-    await panel(page).getByTestId("flow-release").click();
+    await more(page, "flow-release");
   }
   await handIn(page, "v2");
   await expect(node(page, "approve")).toHaveAttribute("data-status", "working", { timeout: 15_000 });
@@ -181,7 +192,8 @@ test("a station's panel says its state and, on its definition tab, its work, con
   const meta = page.getByTestId("flow-run-meta");
   await expect(meta).toContainText("ui-actions");
   await expect(meta).toContainText("the page");
-  // No session station: the run has its sessions section, with no main session in it.
+  // No session station: the run has its sessions section, with no main session in it, folded under its details.
+  await page.getByTestId("flow-run-details").locator("summary").click();
   await expect(page.getByTestId("flow-run-sessions")).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -197,7 +209,7 @@ test("an action the module refuses says why, in the panel", TAGS, async ({ page 
     client.call = (method: string, params: unknown) =>
       method === "flow.release" ? Promise.reject(new Error("the station is not held any more")) : call(method, params);
   });
-  await panel(page).getByTestId("flow-release").click();
+  await more(page, "flow-release");
   await expect(panel(page).getByTestId("flow-error")).toContainText("not held any more");
   await expect(node(page, "draft")).toHaveAttribute("data-status", "held");
 });
@@ -226,7 +238,7 @@ test("work sent back to a station of two tasks names which of them go again", TA
   await expect(node(page, "check")).toHaveAttribute("data-status", "working", { timeout: 15_000 });
 
   await station(page, "check");
-  await panel(page).getByTestId("flow-rework").click();
+  await more(page, "flow-rework");
   await panel(page).getByTestId("flow-rework-target").selectOption("pair");
   const pick = panel(page).getByTestId("flow-rework-tasks");
   await expect(pick.locator("input[type=checkbox]")).toHaveCount(2);
@@ -379,7 +391,7 @@ test("marks on the diagrams: a guarded station on the flow's; a forced one on th
   await handIn(page, "done");
   await expect(node(page, "approve")).toHaveAttribute("data-status", "working", { timeout: 15_000 });
   await station(page, "approve");
-  await panel(page).getByTestId("flow-force").click();
+  await more(page, "flow-force");
   await expect(panel(page).getByTestId("flow-action-submit"), "forcing needs a reason").toBeDisabled();
   await panel(page).getByTestId("flow-reason").fill("nobody to confirm today");
   await panel(page).getByTestId("flow-action-submit").click();
