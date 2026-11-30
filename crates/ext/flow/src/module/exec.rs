@@ -53,6 +53,9 @@ pub const ENV_DENY: &[&str] = &[
 /// The engine's limits (`exec.run`): at most half an hour, at most 4 MiB of each stream.
 const MAX_TIMEOUT_MS: u128 = 1_800_000;
 const MAX_OUTPUT: usize = 4 << 20;
+
+/// What stands in for the end of an output the engine cut after its first `MAX_OUTPUT` bytes.
+const TAIL_UNAVAILABLE: &str = "[the output went past 4 MiB and the engine keeps only its start: the end is not available]";
 /// The engine's code for a command it would not start: a confinement it cannot give, a managed
 /// rule that names it.
 const EXEC_REFUSED: i32 = -32030;
@@ -262,6 +265,12 @@ fn outcome(v: &Value, keep: OutputKeep) -> Result<ExecOutcome, ExecError> {
     let (mut stdout, mut stderr) = (bytes("stdout"), bytes("stderr"));
     let mut truncated = v["truncated"].as_bool().unwrap_or(false);
     if let OutputKeep::Tail(n) = keep {
+        // The engine cut the head of what it kept; what is left is the start of the output, not its
+        // end, so it is not passed off as the end.
+        if truncated {
+            stdout.clear();
+            stderr = TAIL_UNAVAILABLE.as_bytes().to_vec();
+        }
         for s in [&mut stdout, &mut stderr] {
             if s.len() > n {
                 s.drain(..s.len() - n);
@@ -361,6 +370,18 @@ mod tests {
         assert_eq!(p["max_output_bytes"], json!(MAX_OUTPUT));
         assert!(p["run_id"].as_str().unwrap().starts_with("flow.exec-"), "the extension's own on a shared connection");
         assert!(p.get("stdin").is_none());
+    }
+
+    /// When the engine cut the output and the end was asked for, the start it kept is not handed
+    /// over as the end: the note says the end is not available.
+    #[tokio::test]
+    async fn a_cut_output_does_not_pass_its_start_for_its_end() {
+        let e = fake(Ok(json!({"code": 0, "stdout": "head of it", "stderr": "", "truncated": true, "ms": 1, "enforcement": "full", "unmet": []})));
+        let mut r = req(ExecProfile::Read);
+        r.keep = OutputKeep::Tail(64 * 1024);
+        let o = HarnixExec::over(e, false).run(r).await.unwrap();
+        assert!(o.truncated && o.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&o.stderr).contains("end is not available"));
     }
 
     /// `Read` names no writable directory; the head of the output is the engine's to keep; full
