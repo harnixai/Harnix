@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useHost, useT, Button } from "@harnix/react";
 
 import { CheckList } from "./checks";
+import { useAdvanced } from "./advanced";
 import { errorText, useMethod } from "./hooks";
 import { formatTime, methodName, partDir, partTitle, permissionScope, problemText, PART_KINDS } from "./model";
 import type { CheckRec, CheckStatus, DefInfo, GateTryAnswer, Granted, HookInfo, PartKind } from "./types";
@@ -62,9 +63,10 @@ export function RuleChips({ rules, info }: { rules: string[]; info?: DefInfo | n
 /** The kinds a flow's 配套 lists, in order. */
 const USED: PartKind[] = PART_KINDS.filter((k) => k !== "hook");
 
-/** A flow's parts: each kind, each part openable to its text; then the hooks over the flow. */
+/** A flow's parts: each kind, each part openable to its text; then, with the advanced features on, the hooks over the flow. */
 export function FlowParts({ module, info, flow }: { module: string; info: DefInfo | null; flow: string }) {
   const t = useT();
+  const advanced = useAdvanced();
   const parts = info?.parts ?? {};
   const any = USED.some((k) => Object.keys((parts as Record<string, Record<string, unknown>>)[partDir(k)] ?? {}).length);
   return (
@@ -89,7 +91,7 @@ export function FlowParts({ module, info, flow }: { module: string; info: DefInf
           </div>
         );
       })}
-      <FlowHooks module={module} info={info} flow={flow} />
+      {advanced ? <FlowHooks module={module} info={info} flow={flow} /> : null}
     </div>
   );
 }

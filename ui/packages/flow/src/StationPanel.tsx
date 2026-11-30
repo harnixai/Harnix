@@ -20,13 +20,14 @@
  */
 
 import { useEffect, useState, type ReactNode } from "react";
-import { useHost, useT, Button, Select, Textarea, Tabs } from "@harnix/react";
+import { t as translate, useHost, useT, Button, Select, Textarea, Tabs } from "@harnix/react";
+
+import { useAdvanced } from "./advanced";
 
 import { CheckList } from "./checks";
 import { errorText } from "./hooks";
 import {
   actorLabel,
-  barredVoters,
   byModelLine,
   checkTone,
   confirmExits,
@@ -34,7 +35,6 @@ import {
   digestLines,
   externalLink,
   isPersonConfirm,
-  votesFor,
   whenSource,
   formatDuration,
   formatTime,
@@ -130,29 +130,27 @@ function Code({ value, testid }: { value: unknown; testid?: string }) {
   );
 }
 
-export function executorText(e: Executor): string {
+export function executorText(e: Executor, t: (key: string, vars?: Record<string, unknown>) => string = translate): string {
   switch (e.kind) {
     case "session": {
-      if (!e.scene && (e.session ?? "main") === "main") {
-        return "session · main session";
-      }
+      if (!e.scene && (e.session ?? "main") === "main") return t("flowui.executor.mainSession");
       const alloc = e.session ?? "new";
       const where = [
-        e.instance ? `instance ${e.instance}` : "",
-        e.template ? `template ${e.template}` : "",
-        e.space ? `space ${e.space}` : "",
-        e.model ? `model ${e.provider ? `${e.provider}/` : ""}${e.model}` : e.provider ? `provider ${e.provider}` : "",
+        e.instance ? t("flowui.executor.instance", { v: e.instance }) : "",
+        e.template ? t("flowui.executor.template", { v: e.template }) : "",
+        e.space ? t("flowui.executor.space", { v: e.space }) : "",
+        e.model ? t("flowui.executor.model", { v: `${e.provider ? `${e.provider}/` : ""}${e.model}` }) : e.provider ? t("flowui.executor.provider", { v: e.provider }) : "",
       ].filter(Boolean);
-      return [`session · scene ${e.scene}`, ...where, typeof alloc === "string" ? alloc : `key ${alloc.key}`].join(" · ");
+      return [t("flowui.executor.session", { scene: e.scene }), ...where, typeof alloc === "string" ? alloc : t("flowui.executor.key", { v: alloc.key })].join(" · ");
     }
     case "agent":
-      return ["agent · sub-agent of the main session", e.agent_type ? `type ${e.agent_type}` : "", e.model ? `model ${e.model}` : ""].filter(Boolean).join(" · ");
+      return [t("flowui.executor.agent"), e.agent_type ? t("flowui.executor.agentType", { v: e.agent_type }) : "", e.model ? t("flowui.executor.model", { v: e.model }) : ""].filter(Boolean).join(" · ");
     case "program":
-      return `program · step ${e.step}`;
+      return t("flowui.executor.program", { step: e.step });
     case "external":
-      return `external${e.who ? ` · ${e.who}` : ""}`;
+      return `${t("flowui.executor.external")}${e.who ? ` · ${e.who}` : ""}`;
     case "subflow":
-      return `subflow · ${e.flow}`;
+      return t("flowui.executor.subflow", { flow: e.flow });
     default:
       return pretty(e);
   }
@@ -172,8 +170,6 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
   const specs: TaskSpec[] = s.tasks?.length ? s.tasks : s.executor ? [{ id: s.id, executor: s.executor, skill: s.skill ?? null }] : [];
   const skills = [...new Set(specs.map((x) => x.skill).filter((x): x is string => !!x))];
   const protocol = info?.protocol?.[s.id];
-  // One confirmation by the user passes: the run's view says so, else the definition's answer.
-  const oneApprover = !!(view?.one_approver ?? info?.one_approver);
   return (
     <div className="hx-flow-tab" data-testid="flow-definition">
       {s.description ? <p className="hx-flow-desc">{s.description}</p> : null}
@@ -196,7 +192,7 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
             ) : null}
             {specs.map((x) => (
               <li key={x.id}>
-                {s.tasks?.length ? <code>{x.id}</code> : null} {executorText(x.executor)}
+                {s.tasks?.length ? <code>{x.id}</code> : null} {executorText(x.executor, t)}
                 {x.skill ? ` · skill ${x.skill}` : ""}
               </li>
             ))}
@@ -233,7 +229,7 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
               {c.kind === "confirm" ? (
                 <div className="hx-flow-faint hx-flow-rules" data-testid={`flow-confirm-rules-${i}`}>
                   {/* Lines, not a list: the exits are the list's items. */}
-                  {confirmRules(c, oneApprover).map((r) => (
+                  {confirmRules(c).map((r) => (
                     <div key={r.key} data-rule={r.key}>
                       {t("flowui.confirm.rule." + r.key, r.vars)}
                     </div>
@@ -270,6 +266,7 @@ function DefinitionTab({ station: s, def, info, view }: { station: Station; def:
 
 function RunTab({ station: s, view, module }: { station: Station; view: RunView; module: string }) {
   const t = useT();
+  const advanced = useAdvanced();
   const nest = useHost();
   const run = view.record;
   const rec = run.stations[s.id];
@@ -381,32 +378,37 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
             </Button>
           </>
         )}
-        <Button size="sm" data-testid="flow-force" disabled={busy || !actions.force} title={run.governed ? t("flowui.act.governed") : undefined} onClick={() => open("force")}>
-          {t("flowui.act.force")}
-        </Button>
-        <Button size="sm" data-testid="flow-rework" disabled={busy || !actions.rework.length} onClick={() => open("rework")}>
-          {t("flowui.act.rework")}
-        </Button>
-        <Button size="sm" data-testid="flow-release" disabled={busy || !actions.release} onClick={() => void act("release", { station: s.id })}>
-          {t("flowui.act.release")}
-        </Button>
-        {actions.rerunGates ? (
-          <Button size="sm" data-testid="flow-rerun-gates" disabled={busy} title={t("flowui.act.rerunGatesHint")} onClick={() => void act("retry", { station: s.id })}>
-            {t("flowui.act.rerunGates")}
-          </Button>
-        ) : null}
         {actions.goto ? (
           <Button variant="ghost" size="sm" data-testid="flow-goto" disabled={busy} title={t("flowui.act.gotoHint")} onClick={() => open("goto")}>
             {t("flowui.act.goto")}
           </Button>
         ) : null}
+        <details className="hx-flow-more" data-testid="flow-more">
+          <summary>{t("flowui.act.more")}</summary>
+          <div className="hx-flow-actions">
+            <Button size="sm" data-testid="flow-force" disabled={busy || !actions.force} title={run.governed ? t("flowui.act.governed") : undefined} onClick={() => open("force")}>
+              {t("flowui.act.force")}
+            </Button>
+            <Button size="sm" data-testid="flow-rework" disabled={busy || !actions.rework.length} onClick={() => open("rework")}>
+              {t("flowui.act.rework")}
+            </Button>
+            <Button size="sm" data-testid="flow-release" disabled={busy || !actions.release} onClick={() => void act("release", { station: s.id })}>
+              {t("flowui.act.release")}
+            </Button>
+            {actions.rerunGates ? (
+              <Button size="sm" data-testid="flow-rerun-gates" disabled={busy} title={t("flowui.act.rerunGatesHint")} onClick={() => void act("retry", { station: s.id })}>
+                {t("flowui.act.rerunGates")}
+              </Button>
+            ) : null}
+          </div>
+        </details>
       </div>
       {went ? (
         <div className={`hx-flow-faint${went.did === "nothing" ? "" : " hx-flow-tone-ok"}`} data-testid="flow-goto-said" data-did={went.did}>
           {went.text}
         </div>
       ) : null}
-      {voted ? <VoteAnswer answer={voted} station={s} oneApprover={!!view.one_approver} /> : null}
+      {voted ? <VoteAnswer answer={voted} /> : null}
       {outsideOnly && entered ? (
         <div className="hx-flow-faint" data-testid="flow-outside-only">
           {t("flowui.approval.outsideOnly")}
@@ -496,6 +498,11 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
               <span className="hx-flow-faint" data-testid="flow-station-spent" data-tokens={tokensOf(stationUsage(rec))} title={byModelLine(stationUsage(rec)) || undefined}>
                 {[` · ${formatDuration(stationElapsed(rec, Date.now()))}`, tokensOf(stationUsage(rec)) ? t("flowui.tokens", { n: formatTokens(tokensOf(stationUsage(rec))) }) : ""].filter(Boolean).join(" · ")}
               </span>
+              {byModelLine(stationUsage(rec)) ? (
+                <div className="hx-flow-faint" data-testid="flow-station-models">
+                  {t("flowui.station.byModel")}: {byModelLine(stationUsage(rec))}
+                </div>
+              ) : null}
             </Field>
           ) : null}
           {digestLines(rec.skill_digest).length ? (
@@ -562,7 +569,7 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
                         </div>
                       ) : null}
                       {task.item !== undefined && task.item !== null ? <div className="hx-flow-faint">{t("flowui.run.item")}: {clipped(task.item)}</div> : null}
-                      {task.lease ? (
+                      {advanced && task.lease ? (
                         <div className="hx-flow-faint" data-testid={`flow-lease-${task.id}`}>
                           {leaseUntil(task.lease.until) === null
                             ? t("flowui.run.leaseChild", { by: actorLabel(task.lease.by) })
@@ -595,7 +602,7 @@ function RunTab({ station: s, view, module }: { station: Station; view: RunView;
                         </details>
                       ) : null}
                       {/* A held station's tasks are ready but cannot be claimed until it is let in. */}
-                      {executorOf(s, task.id)?.kind === "external" && rec.status !== "held" && (task.status === "ready" || (task.status === "claimed" && (held[task.id] || handing[task.id]))) ? (
+                      {advanced && executorOf(s, task.id)?.kind === "external" && rec.status !== "held" && (task.status === "ready" || (task.status === "claimed" && (held[task.id] || handing[task.id]))) ? (
                         <HandIn
                           module={module}
                           run={run.id}
@@ -869,15 +876,11 @@ function NotRequired({ rec }: { rec: StationRec }) {
 }
 
 /**
- * How each `confirm` exit stands this round: a person-decided one's votes ("1 of 2 approvals,
- * 1 rejection") and who it keeps from voting, as far as the record says — or, with one approver,
- * no count: who decided this round, else that one confirmation by the user passes; an outside
- * approval's request — when it was sent, when last asked, its link — which nobody here decides.
+ * How each `confirm` exit stands this round: a person-decided one has no count — who decided this
+ * round, else that one confirmation by the user passes; an outside approval's request — when it was sent, when last asked, its link — which nobody here decides.
  */
 function Votes({ station: s, rec, view }: { station: Station; rec: StationRec; view: RunView }) {
   const t = useT();
-  const run = view.record;
-  const one = !!view.one_approver;
   return (
     <Field label={t("flowui.run.votes")} testid="flow-votes">
       <ul className="hx-flow-list">
@@ -907,38 +910,15 @@ function Votes({ station: s, rec, view }: { station: Station; rec: StationRec; v
               </li>
             );
           }
-          if (one) {
-            const voters = (rec.confirms ?? []).filter((c) => c.round === rec.round && c.via !== "mcp" && (c.cond === undefined || c.cond === null || c.cond === cond));
-            return (
-              <li key={cond} data-testid={`flow-votes-${cond}`} data-one-approver="true" data-voters={voters.length}>
-                <strong>{name}</strong>{" "}
-                <span className="hx-flow-faint">
-                  {voters.length
-                    ? t("flowui.votes.voters", { list: voters.map((c) => voterText(t, c.by, c.pass, c.reason)).join(", ") })
-                    : t("flowui.confirm.rule.oneApprover")}
-                </span>
-              </li>
-            );
-          }
-          const v = votesFor(view, s.id, cond);
-          const barred = barredVoters(run, exit);
-          const who = barred
-            ? [...barred.actors.map((a) => t(a.why === "started" ? "flowui.votes.started" : "flowui.votes.delivered", { who: actorLabel(a.actor) })), ...barred.words].join(", ")
-            : "";
+          const voters = (rec.confirms ?? []).filter((c) => c.round === rec.round && c.via !== "mcp" && (c.cond === undefined || c.cond === null || c.cond === cond));
           return (
-            <li key={cond} data-testid={`flow-votes-${cond}`} data-approvals={v?.approvals} data-rejections={v?.rejections} data-min={v?.min}>
+            <li key={cond} data-testid={`flow-votes-${cond}`} data-voters={voters.length}>
               <strong>{name}</strong>{" "}
-              {v ? (
-                <span className={v.rejections ? "hx-flow-tone-error" : v.approvals >= v.min ? "hx-flow-tone-ok" : undefined}>
-                  {t("flowui.votes.count", { n: v.approvals, min: v.min })}
-                  {v.rejections ? `, ${t("flowui.votes.rejections", { n: v.rejections })}` : ""}
-                </span>
-              ) : null}
-              {who ? (
-                <div className="hx-flow-faint" data-testid={`flow-barred-${cond}`}>
-                  {t("flowui.votes.barred", { list: who })}
-                </div>
-              ) : null}
+              <span className="hx-flow-faint">
+                {voters.length
+                  ? t("flowui.votes.voters", { list: voters.map((c) => voterText(t, c.by, c.pass, c.reason)).join(", ") })
+                  : t("flowui.confirm.rule.oneApprover")}
+              </span>
             </li>
           );
         })}
@@ -947,23 +927,12 @@ function Votes({ station: s, rec, view }: { station: Station; rec: StationRec; v
   );
 }
 
-/**
- * What the module answered a vote, right after it: each confirm exit's approvals against what it
- * needs, and who has voted this round — the run's record follows a moment later.
- */
-function VoteAnswer({ answer, station: s, oneApprover }: { answer: ConfirmAnswer; station: Station; oneApprover: boolean }) {
+/** What the module answered a vote, right after it: who has voted this round — the run's record follows a moment later. */
+function VoteAnswer({ answer }: { answer: ConfirmAnswer }) {
   const t = useT();
-  // With one approver nothing is counted: who decided says it all.
-  const votes = oneApprover ? [] : (answer.votes ?? []);
   const voters = answer.voters ?? [];
   return (
     <div className="hx-flow-faint" data-testid="flow-vote-answer" data-voters={voters.length}>
-      {votes.map((v) => (
-        <div key={v.cond} data-testid={`flow-vote-answer-${v.cond}`}>
-          <strong>{exitName(t, s.exit?.[v.cond], v.cond)}</strong> {t("flowui.votes.count", { n: v.approvals, min: v.min })}
-          {v.rejections ? `, ${t("flowui.votes.rejections", { n: v.rejections })}` : ""}
-        </div>
-      ))}
       {voters.length ? (
         <div>
           {t("flowui.votes.voters", {

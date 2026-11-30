@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostProvider, Registry, setLocale, type HostApi } from "@harnix/react";
 
 import { FlowGraph } from "../src/FlowGraph";
-import { RunHead, RunPanel } from "../src/RunPanel";
+import { RunHead, RunNotes, RunPanel } from "../src/RunPanel";
 import { StationPanel } from "../src/StationPanel";
 import { UsageByFlow } from "../src/UsageByFlow";
 import { registerFlowStrings } from "../src/strings";
@@ -141,7 +141,7 @@ describe("a gate's verdict in the station panel", () => {
 });
 
 describe("votes and approvals", () => {
-  it("each confirm exit's votes, and who may not cast them as far as the record says", () => {
+  it("a confirm exit has no count and bars no one, whatever it declares (min 2) or the view carries", () => {
     const v = view(
       { draft: st("passed", { tasks: [{ id: "draft", status: "submitted", attempt: 1, delivery: { by: { kind: "session", id: "s1" }, at: 0, executor: "session" } }] }), sign: st("working") },
       {},
@@ -149,19 +149,18 @@ describe("votes and approvals", () => {
     );
     panel(v, "sign");
     const votes = screen.getByTestId("flow-votes-0");
-    expect(votes.textContent).toContain("1 of 2 approvals, 1 rejected");
-    expect(screen.getByTestId("flow-barred-0").textContent).toBe("May not vote: device:me (started the run), session:s1 (handed work in)");
-    expect((screen.getByTestId("flow-confirm") as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it("with one approver no count and no one barred: who decided this round, else that one confirmation passes", () => {
-    const v = view({ sign: st("working") }, {}, { one_approver: true, votes: { sign: [{ cond: 0, approvals: 0, rejections: 0, min: 1 }] } });
-    panel(v, "sign");
-    const votes = screen.getByTestId("flow-votes-0");
-    expect(votes.dataset.oneApprover).toBe("true");
     expect(votes.textContent).toContain("One confirmation by the user passes");
     expect(votes.textContent).not.toContain("approvals");
     expect(screen.queryByTestId("flow-barred-0")).toBeNull();
+    expect((screen.getByTestId("flow-confirm") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("who decided this round, else that one confirmation passes", () => {
+    const v = view({ sign: st("working") }, {}, { one_approver: true, votes: { sign: [{ cond: 0, approvals: 0, rejections: 0, min: 1 }] } });
+    panel(v, "sign");
+    const votes = screen.getByTestId("flow-votes-0");
+    expect(votes.textContent).toContain("One confirmation by the user passes");
+    expect(votes.textContent).not.toContain("approvals");
     cleanup();
     const decided = view(
       { sign: st("unmet", { confirms: [{ by: { kind: "person", id: "user" }, at: 0, round: 1, pass: false, reason: "not yet" }] }) },
@@ -208,8 +207,9 @@ describe("votes and approvals", () => {
 
   it("the definition page writes a confirm's rules and an exit's when", () => {
     panel(view({}), "sign", "definition");
-    expect([...screen.getByTestId("flow-confirm-rules-0").querySelectorAll("[data-rule]")].map((x) => (x as HTMLElement).dataset.rule)).toEqual(["min", "not", "bindsDeliverables"]);
-    expect(screen.getByTestId("flow-confirm-rules-0").textContent).toContain("At least 2 approvals");
+    expect([...screen.getByTestId("flow-confirm-rules-0").querySelectorAll("[data-rule]")].map((x) => (x as HTMLElement).dataset.rule)).toEqual(["oneApprover", "bindsDeliverables"]);
+    expect(screen.getByTestId("flow-confirm-rules-0").textContent).toContain("One confirmation by the user passes");
+    expect(screen.getByTestId("flow-confirm-rules-0").textContent).not.toContain("At least");
     // The exits stay the list's only items.
     expect(screen.getByTestId("flow-exit").querySelectorAll("li")).toHaveLength(1);
     cleanup();
@@ -266,6 +266,7 @@ describe("the run head", () => {
     render(
       <HostProvider host={fake.host}>
         <RunHead view={v} module="flow" />
+        <RunNotes view={v} module="flow" />
       </HostProvider>,
     );
     expect(screen.getByTestId("flow-run-pace").textContent).toBe("step by step");

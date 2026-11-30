@@ -274,7 +274,7 @@ struct ReasonIn {
     reason: String,
 }
 
-/// A session's `proposal` entry a person is accepting.
+/// An older session `proposal` entry, whose acceptance is looked up.
 #[derive(Deserialize, Clone)]
 struct ProposalRef {
     instance: String,
@@ -289,9 +289,6 @@ struct ReworkIn {
     #[serde(default)]
     tasks: Option<Vec<String>>,
     reason: String,
-    /// Accepting this proposal: done once, and recorded in its session.
-    #[serde(default)]
-    proposal: Option<ProposalRef>,
 }
 
 #[derive(Deserialize)]
@@ -304,8 +301,6 @@ struct StationIn {
 struct CancelIn {
     run: String,
     reason: String,
-    #[serde(default)]
-    proposal: Option<ProposalRef>,
 }
 
 /// The lease an external claimant gets when it names none: five minutes.
@@ -1097,17 +1092,11 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         "cancel",
         "cancel a run, its tasks and its child runs: {run, reason}",
         |sh, _, cx, p: CancelIn| async move {
-            let accepting = accept_once(&sh, &cx, p.proposal.as_ref()).await?;
-            if let Accept::Already(done) = &accepting {
-                return Ok(json!({"run": p.run, "already": done}));
-            }
             let r = engine_of(&sh, &p.run)
                 .await?
                 .cancel(&p.run, &p.reason, device(&cx))
                 .await;
-            let value = change(&sh, Some(&p.run), r).await?;
-            accepted(&cx, accepting, "cancel").await;
-            Ok(value)
+            change(&sh, Some(&p.run), r).await
         },
     );
     method(
@@ -1270,17 +1259,11 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         "rework",
         "send work back to a station: {run, to, tasks?, reason}",
         |sh, _, cx, p: ReworkIn| async move {
-            let accepting = accept_once(&sh, &cx, p.proposal.as_ref()).await?;
-            if let Accept::Already(done) = &accepting {
-                return Ok(json!({"run": p.run, "already": done}));
-            }
             let r = engine_of(&sh, &p.run)
                 .await?
                 .rework(&p.run, &p.to, p.tasks, &p.reason, device(&cx))
                 .await;
-            let value = change(&sh, Some(&p.run), r).await?;
-            accepted(&cx, accepting, "rework").await;
-            Ok(value)
+            change(&sh, Some(&p.run), r).await
         },
     );
     method(
@@ -1520,20 +1503,10 @@ async fn goto(sh: &Arc<Shared>, cx: &Call, p: GotoIn) -> Answer {
     })
 }
 
-/// The entry a proposal's acceptance is recorded as, in the proposal's own session.
+/// The entry an older proposal's acceptance was recorded as, in the proposal's own session; read only now.
 pub const PROPOSAL_HANDLED: &str = "proposal_handled";
 
-/// What accepting a proposal found.
-enum Accept {
-    /// No proposal named: an ordinary call.
-    Plain,
-    /// Not accepted before; the lock is held until it is recorded.
-    First(ProposalRef, Actor, tokio::sync::OwnedMutexGuard<()>),
-    /// Accepted already: what was recorded then.
-    Already(Value),
-}
-
-/// The record of a proposal's acceptance, if there is one.
+/// The record of an older proposal's acceptance, if there is one.
 async fn handled(cx: &Call, p: &ProposalRef) -> Result<Option<Value>, RpcError> {
     let session = harnix_ext::SessionRef::new(p.instance.clone(), p.session_id.clone());
     let entries = cx.ext().sessions().entries(&session).await?;
@@ -1542,36 +1515,6 @@ async fn handled(cx: &Call, p: &ProposalRef) -> Result<Option<Value>, RpcError> 
             && e.pointer("/payload/entry").and_then(Value::as_str) == Some(p.entry.as_str()))
         .then(|| e.get("payload").cloned().unwrap_or(Value::Null))
     }))
-}
-
-async fn accept_once(
-    sh: &Arc<Shared>,
-    cx: &Call,
-    p: Option<&ProposalRef>,
-) -> Result<Accept, RpcError> {
-    let Some(p) = p else {
-        return Ok(Accept::Plain);
-    };
-    let guard = sh.proposals.clone().lock_owned().await;
-    match handled(cx, p).await? {
-        Some(done) => Ok(Accept::Already(done)),
-        None => Ok(Accept::First(p.clone(), device(cx), guard)),
-    }
-}
-
-/// Record the acceptance in the proposal's session (the card reads it from there).
-async fn accepted(cx: &Call, a: Accept, action: &str) {
-    let Accept::First(p, by, _guard) = a else {
-        return;
-    };
-    let session = harnix_ext::SessionRef::new(p.instance.clone(), p.session_id.clone());
-    let entry = harnix_ext::Entry::new(
-        PROPOSAL_HANDLED,
-        json!({"entry": p.entry, "action": action, "by": by}),
-    );
-    if let Err(e) = cx.ext().sessions().append_entry(&session, entry).await {
-        tracing::warn!(entry = p.entry, error = %e, "a proposal's acceptance not recorded");
-    }
 }
 
 /// `def`: the definition as parsed and as written, where it comes from and whether it is valid,

@@ -23,6 +23,7 @@
 
 import { t, type HostApi, type Registry } from "@harnix/react";
 
+import { getAdvanced, setAdvanced } from "./advanced";
 import { DoctorSection } from "./bundles";
 import { START_ACTION, TASK_BADGE } from "./points";
 import { registerFlowSpace, type FlowSpace } from "./space";
@@ -72,6 +73,16 @@ export function register(r: Registry, host: HostApi): void {
   );
   // 设置 → 诊断: a project's checkup for its bundles (`doctor`).
   r.register("settings.section", { id: "flow.doctor", within: "diagnostics", label: () => t("flowui.doctor.section"), render: () => <DoctorSection module={MODULE} /> }, extension);
+  // 设置: whether the flow space shows authoring and the advanced parts (off by default; this browser's).
+  r.register(
+    "settings.section",
+    {
+      id: "flow.advanced",
+      label: () => t("flowui.space"),
+      fields: [{ key: "advanced", type: "toggle", label: "flowui.advanced.label", hint: "flowui.advanced.hint", default: false, get: getAdvanced, set: (v: unknown) => setAdvanced(v === true) }],
+    },
+    extension,
+  );
   // The usage summary (the observability package's) lists what the runs spent, by flow; without it, nothing.
   r.register(
     USAGE_SECTION,

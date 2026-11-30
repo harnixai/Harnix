@@ -8,31 +8,16 @@
  * does the rework or the cancel and marks it accepted), 不采纳 is `proposal.dismiss {run, id}`,
  * recorded for every page.
  *
- * An older entry, written before the run kept proposals, has no id: accept calls `rework` or
- * `cancel` with the proposal itself, the module acting once and recording `proposal_handled` in
- * the session (read back with `proposal`); dismiss only hides it on this page.
+ * An older entry, written before the run kept proposals, has no id: it is shown read only, with
+ * whether it was accepted (`proposal_handled` in the session, read back with `proposal`).
  */
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { useHost, useT, Button } from "@harnix/react";
 
 import { errorText, useRunView } from "./hooks";
 import { methodName } from "./model";
 import type { Proposal, ProposalHandled } from "./types";
-
-/** Older cards dismissed on this page, by entry id: a redraw of the conversation does not bring them back. */
-const dismissed = new Set<string>();
-const listeners = new Set<() => void>();
-let version = 0;
-function dismiss(id: string): void {
-  dismissed.add(id);
-  version += 1;
-  for (const fn of [...listeners]) fn();
-}
-function subscribe(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
 
 export interface ProposalCardProps {
   /** The entry's id. */
@@ -71,47 +56,24 @@ function RecordedCard({ entry, pid, proposal, module }: { entry: string; pid: st
   return <Card entry={entry} proposal={proposal} state={state} error={error} canAccept={active && (proposal.kind === "cancel" || !!proposal.to)} onAccept={() => void decide("proposal.accept")} onDismiss={() => void decide("proposal.dismiss")} />;
 }
 
-/** An older entry with no id: accepted once through the session's record, dismissed on this page. */
+/** An older entry with no id, from before the run kept its proposals: read only, with whether it was accepted as the session recorded it. */
 function EntryCard({ id, proposal, module }: { id: string; proposal: Proposal; module: string }) {
   const nest = useHost();
-  useSyncExternalStore(subscribe, () => version);
-  const [state, setState] = useState<"open" | "busy" | "accepted">("open");
-  const [error, setError] = useState<string | null>(null);
+  const [accepted, setAccepted] = useState(false);
   const ref = proposal.session ? { instance: proposal.session.instance, session_id: proposal.session.session_id, entry: id } : null;
   const refKey = ref ? JSON.stringify(ref) : null;
-
-  // Whether it was accepted already, as the module recorded it.
   useEffect(() => {
     if (!refKey) return undefined;
     let live = true;
     nest
       .call<{ handled?: ProposalHandled | null }>(methodName(module, "proposal"), JSON.parse(refKey))
-      .then((v) => live && v?.handled && setState("accepted"))
+      .then((v) => live && v?.handled && setAccepted(true))
       .catch(() => {});
     return () => {
       live = false;
     };
   }, [nest, module, refKey]);
-
-  if (dismissed.has(id)) return null;
-
-  const accept = async () => {
-    setState("busy");
-    setError(null);
-    try {
-      const marked = ref ? { proposal: ref } : {};
-      if (proposal.kind === "rework") {
-        await nest.call(methodName(module, "rework"), { run: proposal.run, to: proposal.to, reason: proposal.reason, ...marked });
-      } else {
-        await nest.call(methodName(module, "cancel"), { run: proposal.run, reason: proposal.reason, ...marked });
-      }
-      setState("accepted");
-    } catch (e) {
-      setError(errorText(e));
-      setState("open");
-    }
-  };
-  return <Card entry={id} proposal={proposal} state={state} error={error} canAccept={proposal.kind === "cancel" || !!proposal.to} onAccept={() => void accept()} onDismiss={() => dismiss(id)} />;
+  return <Card entry={id} proposal={proposal} state={accepted ? "accepted" : "open"} error={null} canAccept={false} readOnly onAccept={() => {}} onDismiss={() => {}} />;
 }
 
 function Card({
@@ -120,6 +82,7 @@ function Card({
   state,
   error,
   canAccept,
+  readOnly = false,
   onAccept,
   onDismiss,
 }: {
@@ -128,6 +91,8 @@ function Card({
   state: CardState;
   error: string | null;
   canAccept: boolean;
+  /** An older card: it says what it proposed and what became of it, and offers nothing. */
+  readOnly?: boolean;
   onAccept(): void;
   onDismiss(): void;
 }) {
@@ -147,6 +112,10 @@ function Card({
       ) : state === "dismissed" ? (
         <div className="hx-flow-faint" data-testid="flow-proposal-dismissed">
           {t("flowui.proposal.dismissed")}
+        </div>
+      ) : readOnly ? (
+        <div className="hx-flow-faint" data-testid="flow-proposal-legacy">
+          {t("flowui.proposal.legacy")}
         </div>
       ) : (
         <div className="hx-flow-actions">

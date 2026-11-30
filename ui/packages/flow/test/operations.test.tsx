@@ -32,7 +32,7 @@ import { BundleCommands, BundleDetail, BundleDoctor, BundleJobs } from "../src/b
 import { stationActions, toolTarget } from "../src/model";
 import { GateTry } from "../src/parts";
 import { ProposalCard } from "../src/ProposalCard";
-import { RunHead } from "../src/RunPanel";
+import { RunHead, RunNotes } from "../src/RunPanel";
 import { StationPanel } from "../src/StationPanel";
 import { registerFlowStrings } from "../src/strings";
 import type { BundleRow, DefSummary, FlowDef, RunRecord, RunSummary, RunView, StationRec } from "../src/types";
@@ -272,17 +272,6 @@ describe("the station's other hands", () => {
     expect(screen.queryByTestId("flow-rerun-gates")).toBeNull();
     await act(async () => fireEvent.click(screen.getByTestId("flow-confirm")));
     expect(screen.getByTestId("flow-vote-answer").dataset.voters).toBe("1");
-    expect(screen.getByTestId("flow-vote-answer-0").textContent).toContain("1");
-    expect(screen.getByTestId("flow-vote-answer").textContent).toContain("ann");
-    cleanup();
-
-    // With one approver the answer counts nothing: who decided.
-    render(
-      <HostProvider host={fake.host}>
-        <StationPanel station="sign" def={DEF} view={{ ...v, one_approver: true }} module="flow" />
-      </HostProvider>,
-    );
-    await act(async () => fireEvent.click(screen.getByTestId("flow-confirm")));
     expect(screen.queryByTestId("flow-vote-answer-0")).toBeNull();
     expect(screen.getByTestId("flow-vote-answer").textContent).toContain("ann");
   });
@@ -331,6 +320,7 @@ describe("the run head's other hands", () => {
     render(
       <HostProvider host={fake.host}>
         <RunHead view={over} module="flow" onRun={(run, flow) => void started.push([run, flow])} />
+        <RunNotes view={over} module="flow" />
       </HostProvider>,
     );
     await settle();

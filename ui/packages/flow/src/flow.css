@@ -1024,3 +1024,19 @@
 
 .hx-flow-execs td { overflow-wrap: anywhere; }
 .hx-flow-exec-argv { font-size: 11.5px; }
+
+/* The run's folded details, and the station actions beyond the three a person mostly takes. */
+.hx-flow-run-details > summary,
+.hx-flow-more > summary {
+  cursor: pointer;
+  color: var(--label-secondary);
+  font-size: 0.9em;
+  padding: 4px 0;
+}
+.hx-flow-more {
+  display: inline-block;
+}
+.hx-flow-more[open] {
+  display: block;
+  width: 100%;
+}

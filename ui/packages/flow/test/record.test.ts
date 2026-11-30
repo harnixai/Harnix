@@ -11,7 +11,6 @@ import {
   PART_KINDS,
   addUsage,
   argvText,
-  barredVoters,
   byModel,
   byModelLine,
   checkMark,
@@ -35,7 +34,6 @@ import {
   runUsage,
   runWarnings,
   stationActions,
-  votesFor,
   whenSource,
   whenState,
   type ConfirmExit,
@@ -122,52 +120,21 @@ describe("confirmations", () => {
     ]);
   });
 
-  it("puts the rules in words: how many, who may not vote, what an approval binds; an outside one is decided there", () => {
-    expect(confirmRules(person!).map((r) => [r.key, r.vars])).toEqual([
-      ["min", { n: "2" }],
-      ["not", { list: "author" }],
-      ["bindsDeliverables", undefined],
-    ]);
-    expect(confirmRules(outside!).map((r) => r.key)).toEqual(["mcp"]);
-    const settings: ConfirmExit = { kind: "confirm", min: "${settings.review.min}", reject: "majority", distinct: false, separate: "${settings.review.separate}", binds: [], timeout: "3d" };
-    expect(confirmRules(settings).map((r) => r.key)).toEqual(["min", "notDistinct", "rejectMajority", "separateSetting", "bindsNone", "timeout"]);
-    expect(confirmRules({ kind: "confirm", binds: ["${data_dir}/specs/*.md"], reject: "${settings.r}" }).map((r) => [r.key, r.vars])).toEqual([
-      ["rejectSetting", { v: "${settings.r}" }],
+  it("puts the rules in words: one confirmation by the user passes (the counting fields do not apply), what an approval binds; an outside one is decided there", () => {
+    expect(confirmRules(person!).map((r) => r.key)).toEqual(["oneApprover", "bindsDeliverables"]);
+    const settings: ConfirmExit = { kind: "confirm", min: 3, reject: "majority", distinct: false, separate: true, not: ["author"], binds: [], timeout: "3d" };
+    expect(confirmRules(settings).map((r) => r.key)).toEqual(["oneApprover", "bindsNone", "timeout"]);
+    expect(confirmRules({ kind: "confirm", binds: ["${data_dir}/specs/*.md"] }).map((r) => [r.key, r.vars])).toEqual([
+      ["oneApprover", undefined],
       ["binds", { list: "${data_dir}/specs/*.md" }],
     ]);
+    expect(confirmRules(outside!).map((r) => r.key)).toEqual(["mcp"]);
   });
 
-  it("with one approver a person's exit says one confirmation passes in place of its counting, and bars no one", () => {
-    expect(confirmRules(person!, true).map((r) => r.key)).toEqual(["oneApprover", "bindsDeliverables"]);
-    const settings: ConfirmExit = { kind: "confirm", min: 3, reject: "majority", distinct: false, separate: true, not: ["author"], binds: [], timeout: "3d" };
-    expect(confirmRules(settings, true).map((r) => r.key)).toEqual(["oneApprover", "bindsNone", "timeout"]);
-    expect(confirmRules(outside!, true).map((r) => r.key)).toEqual(["mcp"]);
-    expect(barredVoters(record({}), settings, true)).toBeNull();
-    expect(barredVoters(record({}), { ...outside!, not: ["author"] }, true)).not.toBeNull();
-  });
-
-  it("with the author barred: whoever started the run and every actor that handed work in, once each", () => {
-    const rec = record({
-      draft: st("passed", { tasks: [{ id: "draft", status: "submitted", attempt: 1, delivery: { by: { kind: "session", id: "s1" }, at: 0, executor: "session" } }] }),
-      lint: st("passed", { tasks: [{ id: "x", status: "submitted", attempt: 1, delivery: { by: { kind: "device", id: "me" }, at: 0, executor: "external" } }] }),
-    });
-    expect(barredVoters(rec, person!)).toEqual({
-      actors: [
-        { actor: { kind: "device", id: "me" }, why: "started" },
-        { actor: { kind: "session", id: "s1" }, why: "delivered" },
-      ],
-      words: [],
-    });
-    expect(barredVoters(rec, { kind: "confirm" })).toBeNull();
-    expect(barredVoters(rec, { kind: "confirm", not: ["legal"] })).toEqual({ actors: [], words: ["legal"] });
-    expect(barredVoters(rec, { kind: "confirm", separate: true })?.actors).toHaveLength(2);
-  });
-
-  it("reads one exit's votes off the view", () => {
-    const view = { votes: { sign: [{ cond: 0, approvals: 1, rejections: 1, min: 2 }] } };
-    expect(votesFor(view, "sign", 0)).toEqual({ cond: 0, approvals: 1, rejections: 1, min: 2 });
-    expect(votesFor(view, "sign", 1)).toBeNull();
-    expect(votesFor(null, "sign", 0)).toBeNull();
+  it("has no vote counting or author-barring in the interface", async () => {
+    const model = (await import("../src/model")) as Record<string, unknown>;
+    expect(model.votesFor).toBeUndefined();
+    expect(model.barredVoters).toBeUndefined();
   });
 
   it("a station whose confirms are all outside takes none here; a governed run forces nothing", () => {

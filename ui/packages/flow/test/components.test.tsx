@@ -270,27 +270,21 @@ describe("FlowFramework", () => {
 });
 
 describe("ProposalCard", () => {
-  it("accepts a rework through the module and dismisses", async () => {
+  it("an older card (no id in the run's record) is read only: nothing to accept or dismiss, nothing called", async () => {
     const { host, calls } = fakeHost();
     render(
       <HostProvider host={host}>
         <ProposalCard id="e1" proposal={{ run: "r1", station: "review", kind: "rework", to: "analyze", reason: "thin" }} />
       </HostProvider>,
     );
-    await act(async () => fireEvent.click(screen.getByTestId("flow-proposal-accept")));
-    expect(calls).toEqual([["flow.rework", { run: "r1", to: "analyze", reason: "thin" }]]);
-    expect(screen.getByTestId("flow-proposal-accepted")).toBeTruthy();
-    cleanup();
-    render(
-      <HostProvider host={host}>
-        <ProposalCard id="e2" proposal={{ run: "r1", station: "review", kind: "cancel", reason: "wrong subject" }} />
-      </HostProvider>,
-    );
-    act(() => fireEvent.click(screen.getByTestId("flow-proposal-dismiss")));
-    expect(screen.queryByTestId("flow-proposal")).toBeNull();
+    await act(async () => {});
+    expect(screen.getByTestId("flow-proposal-legacy")).toBeTruthy();
+    expect(screen.queryByTestId("flow-proposal-accept")).toBeNull();
+    expect(screen.queryByTestId("flow-proposal-dismiss")).toBeNull();
+    expect(calls).toEqual([]);
   });
 
-  it("names itself when accepted, and reads as accepted from the module's record after a reload", async () => {
+  it("an older card reads as accepted from the module's record after a reload", async () => {
     const session = { instance: "main", session_id: "s1" };
     const proposal = { run: "r1", station: "review", kind: "rework" as const, to: "analyze", reason: "thin", session };
     const fresh = fakeHost({ "flow.proposal": { handled: null } });
@@ -301,11 +295,7 @@ describe("ProposalCard", () => {
     );
     await act(async () => {});
     expect(screen.getByTestId("flow-proposal").dataset.state).toBe("open");
-    await act(async () => fireEvent.click(screen.getByTestId("flow-proposal-accept")));
-    expect(fresh.calls).toContainEqual([
-      "flow.rework",
-      { run: "r1", to: "analyze", reason: "thin", proposal: { ...session, entry: "e3" } },
-    ]);
+    expect(screen.queryByTestId("flow-proposal-accept")).toBeNull();
     cleanup();
     const after = fakeHost({ "flow.proposal": { handled: { entry: "e3", action: "rework", by: { kind: "device", id: "d" } } } });
     render(

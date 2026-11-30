@@ -16,7 +16,6 @@ import type {
   History,
   ProposalRec,
   Tokens,
-  Votes,
   WhenRec,
   DefSummary,
   DryRunSummary,
@@ -595,7 +594,7 @@ export function formatBytes(n: number | null | undefined): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/* ── confirmations: votes and who may cast them (guide `confirm`) ────── */
+/* ── confirmations (guide `confirm`) ─────────────────────────────────── */
 
 export type ConfirmExit = Extract<ExitCond, { kind: "confirm" }>;
 
@@ -609,87 +608,30 @@ export function isPersonConfirm(c: Pick<ConfirmExit, "via">): boolean {
   return c.via !== "mcp";
 }
 
-/** How the votes of one `confirm` exit stand this round, as the run view counts them. */
-export function votesFor(view: { votes?: Record<string, Votes[]> | null } | null | undefined, station: string, cond: number): Votes | null {
-  return view?.votes?.[station]?.find((v) => v.cond === cond) ?? null;
-}
-
 /** One rule of a `confirm` exit, as a string key under `flowui.confirm.rule.` and its values. */
 export interface RuleLine {
   key: string;
   vars?: Record<string, string>;
 }
 
-/** A value of a counting field: itself, or the `${settings.<path>}` it is read from. */
-function settingText(v: unknown): string {
-  return typeof v === "string" ? v : String(v);
-}
-
 /**
- * A `confirm` exit's rules in words: who decides, how many, how a rejection counts, who may not
- * vote, what an approval binds. With one approver (`oneApprover`: the module counts one
- * confirmation by the user as passing) a person-decided exit says that in place of its counting
- * fields, which do not apply.
+ * A `confirm` exit's rules in words: who decides, what an approval binds. A person-decided exit
+ * is one confirmation by the user (Harnix has one approver, and the counting fields do not apply);
+ * an outside approval (`via: mcp`) is decided there.
  */
-export function confirmRules(c: ConfirmExit, oneApprover = false): RuleLine[] {
+export function confirmRules(c: ConfirmExit): RuleLine[] {
   const out: RuleLine[] = [];
   if (c.via === "mcp") {
     out.push({ key: "mcp", vars: { server: c.mcp?.server ?? "" } });
     if (c.timeout) out.push({ key: "timeout", vars: { d: c.timeout } });
     return out;
   }
-  if (oneApprover) out.push({ key: "oneApprover" });
-  else countingRules(c, out);
+  out.push({ key: "oneApprover" });
   if (c.binds === undefined || c.binds === null || c.binds === "deliverables") out.push({ key: "bindsDeliverables" });
   else if (Array.isArray(c.binds) && !c.binds.length) out.push({ key: "bindsNone" });
   else if (Array.isArray(c.binds)) out.push({ key: "binds", vars: { list: c.binds.join(", ") } });
   if (c.timeout) out.push({ key: "timeout", vars: { d: c.timeout } });
   return out;
-}
-
-/** How many approvals a person-decided exit needs, how a rejection counts, who may not vote. */
-function countingRules(c: ConfirmExit, out: RuleLine[]): void {
-  if (c.min !== undefined && c.min !== null && c.min !== 1) out.push({ key: "min", vars: { n: settingText(c.min) } });
-  if (c.distinct === false) out.push({ key: "notDistinct" });
-  if (c.reject === "majority") out.push({ key: "rejectMajority" });
-  else if (typeof c.reject === "string" && c.reject !== "any") out.push({ key: "rejectSetting", vars: { v: c.reject } });
-  if (c.not?.length) out.push({ key: "not", vars: { list: c.not.join(", ") } });
-  if (c.separate === true) out.push({ key: "separate" });
-  else if (typeof c.separate === "string") out.push({ key: "separateSetting", vars: { v: c.separate } });
-}
-
-/** Whether a `confirm` exit keeps the author from voting: `not: [author]`, or `separate: true`. */
-export function barsAuthor(c: ConfirmExit): boolean {
-  return c.separate === true || (c.not ?? []).includes("author");
-}
-
-/**
- * Who a `confirm` exit keeps from voting in this run, as far as the record says: with the author
- * barred, whoever started the run and every actor that handed work in; and the other words of its
- * `not` (a role, a `${settings.…}`), as written. Null when it bars no one — always, with one
- * approver (`oneApprover`), for a person-decided exit.
- */
-export function barredVoters(
-  record: Pick<RunRecord, "created_by" | "stations">,
-  c: ConfirmExit,
-  oneApprover = false,
-): { actors: { actor: Actor; why: "started" | "delivered" }[]; words: string[] } | null {
-  if (oneApprover && isPersonConfirm(c)) return null;
-  const words = (c.not ?? []).filter((w) => w !== "author");
-  if (typeof c.separate === "string") words.push(c.separate);
-  if (!barsAuthor(c)) return words.length ? { actors: [], words } : null;
-  const seen = new Set<string>();
-  const actors: { actor: Actor; why: "started" | "delivered" }[] = [];
-  const add = (actor: Actor | null | undefined, why: "started" | "delivered") => {
-    if (!actor) return;
-    const key = `${actor.kind}:${actor.id}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    actors.push({ actor, why });
-  };
-  add(record.created_by, "started");
-  for (const rec of Object.values(record.stations ?? {})) for (const task of rec.tasks ?? []) add(task.delivery?.by, "delivered");
-  return { actors, words };
 }
 
 /** Which `confirm` exit a decision counts for: its own (an outside approval's), else every person-decided one. */

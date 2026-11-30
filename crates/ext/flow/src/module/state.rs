@@ -45,8 +45,6 @@ pub(crate) struct Shared {
     pub cx: OnceLock<ExtensionContext>,
     /// Topic publishes in order: each reads the newest snapshot under it.
     pub publish: tokio::sync::Mutex<()>,
-    /// Accepting proposals one at a time, so one is never accepted twice.
-    pub proposals: Arc<tokio::sync::Mutex<()>>,
     /// Dry runs.
     pub sandbox: OnceLock<Arc<Sandbox>>,
     /// The flow each authoring conversation works on: `(instance, session_id)` → (flow, when
@@ -101,7 +99,6 @@ impl Shared {
             author: OnceLock::new(),
             cx: OnceLock::new(),
             publish: tokio::sync::Mutex::new(()),
-            proposals: Arc::default(),
             sandbox: OnceLock::new(),
             focus: Mutex::new(HashMap::new()),
             focus_seq: std::sync::atomic::AtomicU64::new(0),

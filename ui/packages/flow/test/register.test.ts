@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { Registry, type HostApi } from "@harnix/react";
 
+import { getAdvanced, setAdvanced } from "../src/advanced";
 import { extension, register } from "../src/register";
 
 const off = () => () => undefined;
@@ -34,6 +35,19 @@ describe("the flow package", () => {
     expect(flow).toMatchObject({ place: "bottom", order: 90, center: { mode: "chat" } });
     expect(typeof flow?.sidebar?.render).toBe("function");
     expect((flow?.details?.tabs as { id: string }[]).map((x) => x.id)).toEqual(["flow.flows", "flow.runs", "flow.reference"]);
+    expect(r.refusals()).toEqual([]);
+  });
+
+  it("a settings section with one toggle, the advanced features, in this browser's preferences and off at first", () => {
+    const r = new Registry();
+    r.activate("flow", () => register(r, host));
+    r.settle();
+    const section = r.list<{ id: string; fields?: { key: string; type: string; default: unknown; get(): unknown; set(v: unknown): void }[] }>("settings.section").find((c) => c.id === "flow.advanced");
+    expect(section?.fields?.map((f) => [f.key, f.type, f.default])).toEqual([["advanced", "toggle", false]]);
+    expect(section!.fields![0]!.get()).toBe(false);
+    section!.fields![0]!.set(true);
+    expect(getAdvanced()).toBe(true);
+    setAdvanced(false);
     expect(r.refusals()).toEqual([]);
   });
 

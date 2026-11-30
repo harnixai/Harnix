@@ -45,7 +45,6 @@ import {
   newWarnings,
   proposalsOf,
   runWarnings,
-  votesFor,
   formatDuration,
   formatTime,
   formatTokens,
@@ -272,7 +271,6 @@ export function RunHead({ view, module, onRun }: RunHeadProps) {
         ) : null}
       </div>
       {run.status !== "active" && run.def_digest && !isDryRun(run.id) ? <DefStateLine view={view} module={module} /> : null}
-      <RunNotes view={view} module={module} />
       <RunWarnings warnings={warnings} />
       <RunProposals view={view} module={module} />
       {form === "cancel" ? (
@@ -375,7 +373,7 @@ export function RunDeleteReport({ answer }: { answer: DeleteAnswer }) {
  * worktree of its own a child forked, where it was archived, the child runs its tasks started, and
  * what each model its calls went to spent.
  */
-export function RunNotes({ view, module }: { view: RunView; module: string }) {
+export function RunNotes({ view, module, onOpenRun }: { view: RunView; module: string; onOpenRun?: ((run: string, flow: string) => void) | null }) {
   const t = useT();
   const run = view.record;
   const routed = run.routed && run.routed.by !== "named" ? run.routed : null;
@@ -410,15 +408,35 @@ export function RunNotes({ view, module }: { view: RunView; module: string }) {
       {run.archive ? <ArchiveLine view={view} module={module} /> : null}
       {children.length ? (
         <div data-testid="flow-run-children" data-count={children.length}>
-          {t("flowui.overview.children", { n: children.length })}{" "}
-          {children.map((c) => (
-            <code key={c.run} className="hx-flow-id" title={`${c.station}/${c.task}`}>
-              {c.run}
-            </code>
-          ))}
+          {t("flowui.overview.children", { n: children.length })}
+          <ul className="hx-flow-list">
+            {children.map((c) => (
+              <ChildRunLine key={c.run} child={c} module={module} onOpen={onOpenRun ?? null} />
+            ))}
+          </ul>
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** A child run on a line: its state, and a button to open it where the page can. */
+function ChildRunLine({ child, module, onOpen }: { child: { station: string; task: string; run: string }; module: string; onOpen: ((run: string, flow: string) => void) | null }) {
+  const t = useT();
+  const view = useRunView(module, child.run);
+  const phase = view ? phaseOf({ phase: view.phase, status: view.record.status }) : null;
+  return (
+    <li data-testid={`flow-run-child-${child.run}`} data-phase={phase?.state ?? undefined}>
+      <code className="hx-flow-id" title={`${child.station}/${child.task}`}>
+        {child.run}
+      </code>{" "}
+      {phase ? <PhaseBadge phase={phase} testid={`flow-run-child-phase-${child.run}`} /> : null}
+      {onOpen && view ? (
+        <Button variant="ghost" size="sm" data-testid={`flow-run-child-open-${child.run}`} onClick={() => onOpen(child.run, view.record.flow)}>
+          {t("flowui.overview.childOpen")}
+        </Button>
+      ) : null}
+    </li>
   );
 }
 
@@ -724,21 +742,18 @@ function outputLine(rec: StationRec | undefined): string {
   return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }
 
-/** A station's condition results as chips: each with what its gate found and, for a confirm, how its votes stand. */
-function GateResults({ checks, view, station }: { checks: CheckRec[]; view: RunView; station: string }) {
+/** A station's condition results as chips: each with what its gate found. */
+function GateResults({ checks }: { checks: CheckRec[] }) {
   const t = useT();
   if (!checks.length) return null;
   return (
     <span className="hx-flow-task-gates">
       {checks.map((c, i) => {
-        // With one approver nothing is counted: the chip's status says it.
-        const votes = c.kind === "confirm" && typeof c.cond === "number" && !view.one_approver ? votesFor(view, station, c.cond) : null;
         const tone = c.status === "wait" ? "warn" : checkTone(c.status);
         return (
           <span key={i} className={`hx-flow-chip hx-flow-tone-${tone}`} data-testid="flow-gate-result" data-status={c.status} title={c.detail ?? undefined}>
             {c.label || t("flowui.exit." + c.kind)}
             {` · ${t("flowui.task.check." + c.status)}`}
-            {votes ? ` · ${t("flowui.votes.count", { n: votes.approvals, min: votes.min })}${votes.rejections ? `, ${t("flowui.votes.rejections", { n: votes.rejections })}` : ""}` : ""}
             <FindingCounts check={c} />
           </span>
         );
@@ -783,7 +798,7 @@ export function RunStations({ view, selected, onPick }: { view: RunView; selecte
               <td title={byModelLine(stationUsage(rec)) || undefined}>{tokens ? formatTokens(tokens) : ""}</td>
               <td className="hx-flow-task-output">
                 {outputLine(rec)}
-                <GateResults checks={rec?.checks ?? []} view={view} station={s.id} />
+                <GateResults checks={rec?.checks ?? []} />
               </td>
             </tr>
           );
@@ -1108,6 +1123,48 @@ export interface RunPanelProps {
   run: string;
   /** Given: the output directory line offers to open the files tab; answers whether it could. */
   onOpenFiles?: (() => boolean) | null;
+  /** Given: a child run has a button that opens it. */
+  onOpenRun?: ((run: string, flow: string) => void) | null;
+}
+
+/**
+ * What a person looks at only when digging in, folded under the run's status, graph and warnings:
+ * routing, sub-runs and the model split, the output directory, the worktree, the sessions, the
+ * bundle's commands and the processes the run started.
+ */
+export function RunDetails({
+  view,
+  module,
+  history,
+  workspace = false,
+  onOpenFiles,
+  onOpenRun,
+}: {
+  view: RunView;
+  module: string;
+  history: History[] | null;
+  /** Also the output directory and the worktree (a task's page; the flow space has them elsewhere). */
+  workspace?: boolean;
+  onOpenFiles?: (() => boolean) | null;
+  onOpenRun?: ((run: string, flow: string) => void) | null;
+}) {
+  const t = useT();
+  const run = view.record.id;
+  return (
+    <details className="hx-flow-run-details" data-testid="flow-run-details">
+      <summary>{t("flowui.run.details")}</summary>
+      <RunNotes view={view} module={module} onOpenRun={onOpenRun} />
+      {workspace ? (
+        <>
+          <OutputDirLine view={view} onOpenFiles={onOpenFiles} />
+          <WorktreeLine view={view} module={module} />
+        </>
+      ) : null}
+      {isDryRun(run) ? null : <RunSessionsList module={module} run={run} rev={view.record.rev} />}
+      <RunCommands view={view} module={module} />
+      <RunExecs history={history} />
+    </details>
+  );
 }
 
 /**
@@ -1115,7 +1172,7 @@ export interface RunPanelProps {
  * (confirm, release, rework… where the station allows), every station on a row, the output
  * directory, the sub-agents and tasks. The station at work is picked until a person picks one.
  */
-export function RunPanel({ module, run, onOpenFiles }: RunPanelProps) {
+export function RunPanel({ module, run, onOpenFiles, onOpenRun }: RunPanelProps) {
   const t = useT();
   const view = useRunView(module, run);
   const history = useRunHistory(module, run, view?.record.rev);
@@ -1135,11 +1192,7 @@ export function RunPanel({ module, run, onOpenFiles }: RunPanelProps) {
       {def ? <FlowGraph def={def} view={view} selected={station} onSelect={pick} history={history} /> : null}
       {def && station ? <StationPanel key={`${run}/${station}`} station={station} def={def} view={view} module={module} initialTab="run" /> : null}
       <RunStations view={view} selected={station} onPick={pick} />
-      <OutputDirLine view={view} onOpenFiles={onOpenFiles} />
-      <WorktreeLine view={view} module={module} />
-      {isDryRun(run) ? null : <RunSessionsList module={module} run={run} rev={view.record.rev} />}
-      <RunCommands view={view} module={module} />
-      <RunExecs history={history} />
+      <RunDetails view={view} module={module} history={history} workspace onOpenFiles={onOpenFiles} onOpenRun={onOpenRun} />
     </section>
   );
 }

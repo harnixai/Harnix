@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostProvider, Registry, setLocale, type HostSessionRef, type HostApi } from "@harnix/react";
 
+import { getAdvanced, setAdvanced } from "../src/advanced";
 import { toolTarget } from "../src/model";
 import { FlowSidebar } from "../src/sidebar";
 import { registerFlowSpace } from "../src/space";
@@ -20,7 +21,10 @@ import { registerFlowStrings } from "../src/strings";
 import { DryControls, EmptyConversation, FlowSecondary, FlowsTab, FocusNotice, ReferenceTab, RunsTab, type FlowTabs } from "../src/tabs";
 import type { DefInfo, DefSummary, FlowDef, RunView, TaskRec } from "../src/types";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setAdvanced(false);
+});
 setLocale("en");
 registerFlowStrings(new Registry());
 
@@ -268,6 +272,23 @@ describe("what is selected on the right is what the middle talks to", () => {
   });
 });
 
+describe("the general conversation's name", () => {
+  it("is named in the page's language, once, when it is opened", async () => {
+    setLocale("zh-CN");
+    try {
+      const fake = fakeHost({ "flow.session": conversations });
+      const state = new FlowSpaceState();
+      state.attach(fake.host);
+      await state.openGeneral();
+      await state.openGeneral();
+      await settle();
+      expect(fake.calls.filter(([m]) => m === "engine.session.rename")).toEqual([["engine.session.rename", { instance: "main", session_id: "general", name: "流程 · 通用会话" }]]);
+    } finally {
+      setLocale("en");
+    }
+  });
+});
+
 describe("the line over the composer", () => {
   it("names the conversation's flow, or says it is the general one", async () => {
     const fake = fakeHost();
@@ -354,6 +375,7 @@ const TABS: FlowTabs = { flows: "flow.flows", runs: "flow.runs", reference: "flo
 
 describe("流程", () => {
   it("lists the flows with their origin and validity, filtered and sorted; adds in the general conversation", async () => {
+    setAdvanced(true);
     const fake = fakeHost({ "flow.session": conversations });
     fake.push("flow.defs", {}, [...DEFS, { name: "alpha", title: "Zed", digest: "z", origin: "override", valid: true }]);
     const state = new FlowSpaceState();
@@ -397,6 +419,7 @@ describe("流程", () => {
   });
 
   it("draws the selected one beside: diagram, definition, parts and hooks, read-only YAML; a dry run started here is shown in the runs tab", async () => {
+    setAdvanced(true);
     const fake = fakeHost({
       "flow.def": INFO,
       "flow.session": conversations,
@@ -706,6 +729,7 @@ describe("参考", () => {
   const GUIDE = "# Flow guide\n\nA flow is a **graph**.\n\n| Object | Meaning |\n|---|---|\n| **Flow** | A `name` |\n\n- one\n- two\n\n```yaml\nname: like-this\nstations: []\n```\n\n```yaml\n  - id: part\n```\n";
 
   it("the guide in the page's language, then the catalog and the fields; an example starts a flow like it", async () => {
+    setAdvanced(true);
     const fake = fakeHost({ "flow.guide": (p: { lang: string }) => ({ text: GUIDE, lang: p.lang }), "flow.session": conversations, "flow.catalog": {}, "flow.schema": {} });
     const state = new FlowSpaceState();
     state.attach(fake.host);
@@ -777,6 +801,7 @@ describe("a station in a dry run", () => {
   });
 
   it("hands in an external task: claimed, then submitted with the token", async () => {
+    setAdvanced(true);
     const ready: RunView = {
       record: { ...DRY.record, stations: { ...DRY.record.stations, sign: { status: "working", round: 1, rounds_total: 1, auto_reworks: 0, tasks: [{ id: "sign", status: "ready", attempt: 1 }] } } },
       unmet: {},
@@ -828,6 +853,7 @@ describe("a hand-in the module refuses", () => {
   });
 
   it("keeps the claim: the error is shown, the same token hands in again, and it can be given up", async () => {
+    setAdvanced(true);
     let refuse = true;
     const fake = fakeHost({
       "flow.claim": { token: "tok", until: Date.now() + 60_000 },
@@ -858,6 +884,7 @@ describe("a hand-in the module refuses", () => {
   });
 
   it("gives a held claim up as a failed attempt", async () => {
+    setAdvanced(true);
     const fake = fakeHost({
       "flow.claim": { token: "tok", until: Date.now() + 60_000 },
       "flow.submit": () => Promise.reject(new Error("no")),

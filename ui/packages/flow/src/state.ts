@@ -31,7 +31,7 @@
  * is given one, and every part of the space does it when it is drawn.
  */
 
-import type { HostSessionRef as SessionRef, HostApi, Registry } from "@harnix/react";
+import { t as translate, type HostSessionRef as SessionRef, type HostApi, type Registry } from "@harnix/react";
 
 import { focusTopic, isDryRun, mainSessionOf, methodName } from "./model";
 import type { FlowConversation, Focus, RunView } from "./types";
@@ -317,10 +317,22 @@ export class FlowSpaceState {
     if (!host) return null;
     try {
       const c = await host.call<FlowConversation>(methodName(this.module, "session"), flow ? { flow } : {});
-      return c && typeof c.instance === "string" && typeof c.session_id === "string" ? { instance: c.instance, sessionId: c.session_id } : null;
+      if (!c || typeof c.instance !== "string" || typeof c.session_id !== "string") return null;
+      if (!flow) this.nameGeneral(host, c.instance, c.session_id);
+      return { instance: c.instance, sessionId: c.session_id };
     } catch {
       return null;
     }
+  }
+
+  /** The general conversation is named by the module in English; named in the language of the page, once per language. */
+  private named = new Set<string>();
+  private nameGeneral(host: HostApi, instance: string, sessionId: string): void {
+    const name = translate("flowui.general.title");
+    const key = `${instance}/${sessionId}/${name}`;
+    if (this.named.has(key)) return;
+    this.named.add(key);
+    host.call("engine.session.rename", { instance, session_id: sessionId, name }).catch(() => this.named.delete(key));
   }
 
   private async mainOf(run: string): Promise<SessionRef | null> {

@@ -26,6 +26,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useHost, useT, Button, Input, Select, type HostSessionRef as SessionRef } from "@harnix/react";
 
+import { useAdvanced } from "./advanced";
 import { bundleGroups, bundleOf, commandGates } from "./actions";
 import { BundleDetail } from "./bundles";
 import { FlowFramework, type FrameworkPick } from "./FlowFramework";
@@ -67,7 +68,7 @@ import {
 import { FlowParts, PermissionList, RuleChips } from "./parts";
 import { StartActions } from "./points";
 import { StartForm } from "./RunList";
-import { DryControls, PhaseBadge, RunCommands, RunExecs, RunHead, RunSessionsList, useNow } from "./RunPanel";
+import { DryControls, PhaseBadge, RunDetails, RunHead, useNow } from "./RunPanel";
 import type { FlowSelection, FlowSpaceState } from "./state";
 import { executorText, StationPanel, stationPermissions } from "./StationPanel";
 import type { BundleRow, Catalog, DefInfo, DefSummary, FlowDef, Guide, Phase, Station } from "./types";
@@ -148,6 +149,7 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
   const nest = useHost();
   const sel = useSelection(state);
   const defs = useDefs(state.module);
+  const advanced = useAdvanced();
   // The bundles, read again whenever the flows change: the flows are listed under theirs.
   const bundles = useMethod<BundleRow[]>(state.module, "bundles", {}, defs.list.map((d) => d.digest).join(","));
   const [origin, setOrigin] = useState("");
@@ -166,9 +168,11 @@ export function FlowsTab({ state, tabs, onPick }: ListProps) {
     <div className="hx-flow-panel" data-testid="flow-flows">
       <section className="hx-flow-section" data-testid="flow-defs">
         <div className="hx-flow-toolbar" data-testid="flow-flows-toolbar">
-          <Button variant="primary" size="sm" data-testid="flow-add" onClick={() => void startInGeneral(state, nest, t("flowui.add.prompt"))}>
-            {t("flowui.add")}
-          </Button>
+          {advanced ? (
+            <Button variant="primary" size="sm" data-testid="flow-add" onClick={() => void startInGeneral(state, nest, t("flowui.add.prompt"))}>
+              {t("flowui.add")}
+            </Button>
+          ) : null}
           <span className="hx-flow-grow" />
           <Select aria-label={t("flowui.filter.origin")} data-testid="flow-filter-origin" value={origin} onChange={(e) => setOrigin(e.target.value)}>
             <option value="">{t("flowui.filter.allOrigins")}</option>
@@ -313,7 +317,7 @@ function StationSummary({ def, s, info, picked, onPick }: { def: FlowDef; s: Sta
       </button>
       <dl className="hx-flow-dl">
         <dt>{t("flowui.def.who")}</dt>
-        <dd>{specs.length ? specs.map((x) => executorText(x.executor)).join("; ") : t("flowui.graph.gate")}</dd>
+        <dd>{specs.length ? specs.map((x) => executorText(x.executor, t)).join("; ") : t("flowui.graph.gate")}</dd>
         {skills.length ? (
           <>
             <dt>{t("flowui.def.skills")}</dt>
@@ -342,7 +346,7 @@ function StationSummary({ def, s, info, picked, onPick }: { def: FlowDef; s: Sta
               className="hx-flow-chip"
               data-kind={c.kind}
               data-when={c.when ? "true" : undefined}
-              title={c.kind === "confirm" ? confirmRules(c, !!info?.one_approver).map((r) => t("flowui.confirm.rule." + r.key, r.vars)).join("\n") : undefined}
+              title={c.kind === "confirm" ? confirmRules(c).map((r) => t("flowui.confirm.rule." + r.key, r.vars)).join("\n") : undefined}
             >
               {t("flowui.exit." + c.kind)}
               {c.kind === "gate" ? ` ${c.gate}${gateTitle(c.gate, info) ? ` · ${gateTitle(c.gate, info)}` : ""}` : c.kind === "confirm" && c.who ? ` · ${c.who}` : ""}
@@ -679,9 +683,7 @@ export function RunDetail({ state, run, station }: { state: FlowSpaceState; run:
       {isDryRun(run) ? <DryControls module={state.module} run={run} status={view.record.status} /> : null}
       {def ? <FlowGraph def={def} view={view} selected={station} onSelect={(s) => state.pick(station === s ? null : s)} history={history} /> : null}
       {def && station ? <StationPanel key={`${run}/${station}`} station={station} def={def} view={view} module={state.module} initialTab="run" /> : null}
-      {isDryRun(run) ? null : <RunSessionsList module={state.module} run={run} rev={view.record.rev} />}
-      <RunCommands view={view} module={state.module} />
-      <RunExecs history={history} />
+      <RunDetails view={view} module={state.module} history={history} onOpenRun={(id, flow) => state.showRun(id, flow)} />
     </section>
   );
 }
@@ -725,6 +727,7 @@ export function revealInGuide(root: HTMLElement, pick: FrameworkPick): HTMLEleme
 export function GuideView({ state, guide, error }: { state: FlowSpaceState; guide: Guide | null; error?: string | null }) {
   const t = useT();
   const nest = useHost();
+  const advanced = useAdvanced();
   const sections = useMemo(() => (guide ? guideSections(guideBlocks(guide.text)) : []), [guide]);
   let example = 0;
   const part = (b: GuideBlock, i: number, group: GuideGroup | null, overview: boolean) => {
@@ -735,14 +738,11 @@ export function GuideView({ state, guide, error }: { state: FlowSpaceState; guid
           <pre className="hx-flow-code hx-flow-mono">{b.text}</pre>
           <div className="hx-flow-actions">
             <span className="hx-flow-grow" />
-            <Button
-             
-              size="sm"
-              data-testid={`flow-guide-like-${n}`}
-              onClick={() => void startInGeneral(state, nest, t("flowui.guide.likePrompt", { yaml: b.text }))}
-            >
-              {t("flowui.guide.like")}
-            </Button>
+            {advanced ? (
+              <Button size="sm" data-testid={`flow-guide-like-${n}`} onClick={() => void startInGeneral(state, nest, t("flowui.guide.likePrompt", { yaml: b.text }))}>
+                {t("flowui.guide.like")}
+              </Button>
+            ) : null}
           </div>
         </div>
       );
