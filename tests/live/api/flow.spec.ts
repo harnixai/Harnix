@@ -449,7 +449,15 @@ test("a task: a run in a project carries its root, workspace, output directory a
     expect(listed.map((r: any) => r.id)).toEqual([task]);
     expect(listed[0]).toMatchObject({ project_root: project, workspace: "project", trigger: { kind: "manual" } });
     expect(listed[0].output_dir).toBe(rec.output_dir);
-    const rows = (await api.call("harnix.topics.subscribe", { topic: "flow.runs" })).value;
+    // The topic is published after each start, not with it: its value may not have both yet.
+    const both = (v: any) => Array.isArray(v) && [task, plain].every((id) => v.some((r: any) => r.id === id));
+    let rows = (await api.call("harnix.topics.subscribe", { topic: "flow.runs" })).value;
+    if (!both(rows)) {
+      rows = (await api.waitFor(
+        (f) => f.method === "harnix.topic" && f.params.topic === "flow.runs" && both(f.params.value),
+        { describe: "the runs list to carry both runs" },
+      )).params.value;
+    }
     expect(rows.find((r: any) => r.id === task)).toMatchObject({ project_root: project, workspace: "project" });
     expect(rows.find((r: any) => r.id === plain)).toMatchObject({ workspace: "scratch" });
 

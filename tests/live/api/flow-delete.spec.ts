@@ -99,6 +99,9 @@ test("a finished run is deleted with its record, history and process directory; 
   const process = join(project, ".harnix", "runs", run);
   expect(existsSync(join(process, "task.json"))).toBe(true);
   expect(existsSync(out)).toBe(true);
+  // demo-task writes into the project, not its output directory, and an empty one goes with the
+  // run: something delivered there is what is kept.
+  writeFileSync(join(out, "report.md"), "delivered\n");
 
   const deleted: Deleted = await api.call("flow.run.delete", { run });
   const it = mine(deleted, run);
