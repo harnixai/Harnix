@@ -38,6 +38,7 @@ const METHODS = [
   "observability.calls",
   "observability.trace",
   "observability.trace.call",
+  "observability.runs",
   "observability.turns",
   "observability.usage",
   "observability.usage.daily",
@@ -258,6 +259,36 @@ test.describe("on", () => {
     expect((await api.refused("observability.usage", { instance: s.instance }))?.code).toBe(INVALID_PARAMS);
     const many = Array.from({ length: 201 }, (_, i) => `s${i}`);
     expect((await api.refused("observability.usage", { instance: s.instance, session_ids: many }))?.code).toBe(INVALID_PARAMS);
+  });
+
+  test("observability.runs: a session's earlier runs, newest first, one of them read back as rows", TAGS, async () => {
+    // A replayed session records nothing, so it has no earlier run either.
+    const s = await oneTurn(api, "sessions");
+    expect((await api.call("observability.runs", s)).runs).toEqual([]);
+
+    await onRecorder(async (rec) => {
+      const run = (id: string, at: number, model: string) => [
+        { type: "recording", version: 1, name: id, session_id: id, created_at: at, engine_version: "test" },
+        modelCall(1, at, id, model),
+        { type: "end", seq: 2, ts: at + 500, call: 1, outcome: { status: "ok" }, usage: { input_tokens: 10, output_tokens: 1 }, duration_ms: 500 },
+      ];
+      const p = await planted(rec, recorder, (id) => run(id, 3000, "now"));
+      // What a restart moves aside: `<session>.runs/<start ms>/` beside the current recording.
+      for (const [at, model] of [[1000, "first"], [2000, "second"]] as const) {
+        const dir = join(recorder.scratch, "engine", "recordings", `${p.session_id}.runs`, String(at));
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "calls.jsonl"), run(p.session_id, at, model).map((l) => JSON.stringify(l)).join("\n") + "\n");
+      }
+      const { runs } = await rec.call("observability.runs", p);
+      expect(runs.map((r: any) => [r.name, r.started_ms, r.calls])).toEqual([["2000", 2000, 1], ["1000", 1000, 1]]);
+      expect(runs[0].bytes).toBeGreaterThan(0);
+      // `run` names one of them; without it, the current run.
+      expect((await rec.call("observability.trace", { ...p, run: "1000" })).calls.map((c: any) => c.model)).toEqual(["first"]);
+      expect((await rec.call("observability.trace", p)).calls.map((c: any) => c.model)).toEqual(["now"]);
+      expect((await rec.refused("observability.trace", { ...p, run: "4000" }))?.code).toBe(NOT_FOUND);
+      // An earlier run is kept as rows, not call by call.
+      expect((await rec.refused("observability.trace.call", { ...p, run: "1000", index: 0 }))?.code).toBe(NOT_FOUND);
+    });
   });
 
   test("observability.usage.daily: a session's tree per day and model, the days of the window only, at the caller's offset", TAGS, async () => {

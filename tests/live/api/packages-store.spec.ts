@@ -415,6 +415,27 @@ test.describe("the store, on a Harnix with only the store's own key", () => {
     expect((await api.call("packages.list")).packages).toEqual([]);
   });
 
+  test("a publisher trusted from the installer is listed, and untrusting him switches his packages off", TAGS, async () => {
+    api = await connect(backend, { topology: topology() });
+    expect((await api.call("packages.trustedPublishers")).publishers).toEqual([]);
+    // Disclosed with the offer, at a store's tier; consent and the tick together install it.
+    const asked = await api.call("packages.installFile", { path: store.publisherOnly });
+    expect(asked).toMatchObject({ consent: "required", disclosure: { trust: "store", trust_offer: { publisher: "example" } } });
+    const { key } = asked.disclosure.trust_offer;
+    const installed = await api.call("packages.installFile", { path: store.publisherOnly, consent: asked.digest, trust_publisher: true });
+    expect(installed).toMatchObject({ id: SHOWCASE_ID, trust: "store" });
+    expect((await api.call("packages.trustedPublishers")).publishers).toEqual([
+      expect.objectContaining({ publisher: "example", key, packages: [SHOWCASE_ID] }),
+    ]);
+    // A key he was never trusted with is not his to revoke; his own is, and his package goes off.
+    expect((await api.refused("packages.untrustPublisher", { publisher: "example", key: "00".repeat(32) }))?.code).toBe(INVALID_PARAMS);
+    expect(await api.call("packages.untrustPublisher", { publisher: "example", key })).toMatchObject({ switched_off: [SHOWCASE_ID] });
+    expect((await api.call("packages.trustedPublishers")).publishers).toEqual([]);
+    expect((await api.call("packages.list")).packages[0]).toMatchObject({ id: SHOWCASE_ID, enabled: false });
+    await api.call("packages.uninstall", { id: SHOWCASE_ID });
+    expect((await api.call("packages.list")).packages).toEqual([]);
+  });
+
   test("a publisher the profile trusts installs and runs without the store or dev mode", TAGS, async () => {
     api = await connect(trusting, { topology: topology() });
     const installed = await installFile(api, { path: store.publisherOnly });
