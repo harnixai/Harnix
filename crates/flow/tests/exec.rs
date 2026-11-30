@@ -164,6 +164,8 @@ fn a_bundles_exec_is_validated() {
     assert_eq!(ok.exec.as_ref().unwrap().problems(), Vec::<String>::new());
     let bad: bundle::BundleMeta = serde_yaml::from_str("name: x\nexec: {env: ['', '1A', 'A-B', '*']}\n").unwrap();
     assert_eq!(bad.exec.unwrap().problems().len(), 4);
+    let short: bundle::BundleMeta = serde_yaml::from_str("name: x\nexec: {env: ['A*', 'AB*']}\n").unwrap();
+    assert_eq!(short.exec.unwrap().problems().len(), 2, "a prefix of fewer than three characters");
     assert!(serde_yaml::from_str::<bundle::BundleMeta>("name: x\nexec: {shell: true}\n").is_err(), "an unknown field is refused");
 }
 

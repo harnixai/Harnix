@@ -249,8 +249,8 @@ one session, so the main Agent can start its own.
 definitions write, which the catalog offers), `submit_profiles` (those whose sessions hand in with
 `flow_submit`), `main_profile`, `project_profiles` (whose sessions need a project: a run of none
 works in a directory of its own), `guarded` (`DEFAULT_GUARDED`), `command_gates` (whether command
-gates may run at all), `env_deny` (variables no process is given, whatever a gate names; a name may
-end in `*`), `lease_ms`, `tick_ms`, `hook_headers` (the prefix of a delivery's headers; Harnix:
+gates may run at all), `env_deny` (variables no process is given, whatever a gate names; matched in any case; a name may
+start or end in `*`; a gate's or bundle's own `env` prefix has at least 3 characters), `lease_ms`, `tick_ms`, `hook_headers` (the prefix of a delivery's headers; Harnix:
 `X-Harnix`), `recording` and `main_recording` (hosts that replay), `programs`, `gates`,
 `approvals`, `hook_transport`, `exec`, and `trust` (an `Arc<ProjectTrust>` shared with the packs).
 Build it with `..Default::default()`: fields are added. `CatalogPacks::new(&cfg, templates)` wraps

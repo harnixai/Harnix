@@ -1441,6 +1441,8 @@ fn gate_problems(g: &GateDef, packs: &dyn Packs) -> Vec<String> {
                     && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
                 if !ok {
                     out.push(format!("env {e:?}: a variable name, which may end in *"));
+                } else if e.ends_with('*') && name.len() < crate::bundle::MIN_ENV_PREFIX {
+                    out.push(format!("env {e:?}: a prefix ending in * has at least {} characters", crate::bundle::MIN_ENV_PREFIX));
                 }
             }
             match &g.writable {

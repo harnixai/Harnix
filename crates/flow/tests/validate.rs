@@ -503,6 +503,12 @@ fn parts_are_checked_on_their_own() {
     let on = packs().command_gates();
     assert!(part_problems(PartKind::Gate, "t", "{name: t, kind: command, command: make test}", &on).is_empty());
     assert!(problems(PartKind::Gate, "t", "{name: t, kind: command, command: make, tool: count}").contains("go with a tool gate"));
+    // A prefix in `env` of fewer than three characters would hand over most of the environment.
+    let env = |e: &str| part_problems(PartKind::Gate, "t", &format!("{{name: t, kind: command, command: make, env: [{e}]}}"), &on).join("; ");
+    assert_eq!(env("CI_*, GOPATH, GOP*"), "");
+    for short in ["A*", "AB*", "_*"] {
+        assert!(env(short).contains("at least 3"), "{short}: {}", env(short));
+    }
     assert!(problems(PartKind::Gate, "nope", "{name: nope, kind: host}").contains("no check named nope"));
     assert_eq!(problems(PartKind::Gate, "lint", "{name: lint, kind: host}"), "");
     assert!(problems(PartKind::Gate, "g", "{name: g, kind: tool, tool: nope, assert: [{path: x, eq: 1}]}").contains("tool nope is not in the catalog"));

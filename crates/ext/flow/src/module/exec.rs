@@ -23,16 +23,27 @@ use super::{EXTENSION_ID, FLOW_INSTANCE};
 use crate::kernel::host::{Enforcement, Exec, ExecError, ExecOutcome, ExecProfile, ExecRequest, OutputKeep};
 
 /// The variables no process a project or a bundle starts is given, whatever its gate or its
-/// bundle names: model providers' keys, the engine's and the application's own credentials. A
-/// name ending in `*` is a prefix, one starting with `*` a suffix. The application may give its
-/// own list (`FlowBuilder::env_deny`).
+/// bundle names: model providers' keys, cloud and forge credentials, the engine's and the
+/// application's own. Matched in any case; a name ending in `*` is a prefix, one starting with `*`
+/// a suffix, one with both a part. The application's own names come on top of these
+/// (`FlowBuilder::env_deny`), or replace them (`FlowBuilder::env_deny_replace`).
 pub const ENV_DENY: &[&str] = &[
-    "*_API_KEY",
-    "*_AUTH_TOKEN",
+    "*_KEY",
+    "*_TOKEN",
     "*_SECRET",
+    "*_PASSWORD",
+    "*_PASSWD",
+    "*_CREDENTIAL*",
+    "AWS_*",
+    "AZURE_*",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GH_*",
+    "GITHUB_TOKEN",
+    "NPM_TOKEN",
+    "SSH_AUTH_SOCK",
     "ANTHROPIC_*",
-    "CLAUDE_*",
     "OPENAI_*",
+    "CLAUDE_*",
     "DEEPSEEK_*",
     "GEMINI_*",
     "AGIX_*",

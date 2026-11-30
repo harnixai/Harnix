@@ -110,6 +110,24 @@ pub(crate) fn passed_env(wanted: &[String], deny: &[String]) -> Vec<(std::ffi::O
     out
 }
 
+/// Whether the variable `name` matches one pattern: `P*` a prefix, `*S` a suffix, `*M*` a part, else
+/// the name itself; `fold` ignores case.
+fn env_pattern(pattern: &str, name: &str, fold: bool) -> bool {
+    let (p, n) = if fold { (pattern.to_ascii_uppercase(), name.to_ascii_uppercase()) } else { (pattern.to_string(), name.to_string()) };
+    match (p.strip_prefix('*'), p.strip_suffix('*')) {
+        (Some(rest), Some(_)) if p.len() > 1 => n.contains(rest.strip_suffix('*').unwrap_or(rest)),
+        (Some(suffix), _) => n.ends_with(suffix),
+        (None, Some(prefix)) => n.starts_with(prefix),
+        (None, None) => p == n,
+    }
+}
+
+/// Whether the host's deny list names the variable `name`, in whatever case it is spelled: a deny
+/// list that a lowercase name gets round keeps nothing.
+pub fn env_denied(deny: &[String], name: &str) -> bool {
+    deny.iter().any(|d| env_pattern(d, name, true))
+}
+
 /// The variables of `from` that `wanted` names, less those `deny` names. A name ending in `*` is a
 /// prefix, one starting with `*` a suffix: a host denies `*_API_KEY` whoever's key it is.
 pub(crate) fn named_env(
@@ -117,16 +135,11 @@ pub(crate) fn named_env(
     deny: &[String],
     from: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    let named = |list: &[String], k: &str| {
-        list.iter().any(|w| match (w.strip_suffix('*'), w.strip_prefix('*')) {
-            (Some(prefix), _) => k.starts_with(prefix),
-            (None, Some(suffix)) => k.ends_with(suffix),
-            (None, None) => w == k,
-        })
-    };
+    let named = |list: &[String], k: &str| list.iter().any(|w| env_pattern(w, k, false));
+    let denied = |k: &str| env_denied(deny, k);
     from.filter(|(k, _)| {
         let k = k.to_string_lossy();
-        named(wanted, &k) && !named(deny, &k)
+        named(wanted, &k) && !denied(&k)
     })
     .collect()
 }
@@ -180,5 +193,19 @@ mod tests {
         };
         let got = named_env(&["CI_*".into(), "X_API_KEY".into()], &["*_API_KEY".into(), "CI_KEY".into()], from());
         assert_eq!(got, vec![("CI_A".into(), "1".into())]);
+    }
+
+    #[test]
+    fn a_deny_list_matches_in_any_case_and_a_pattern_may_name_a_part() {
+        let deny: Vec<String> = ["*_KEY", "AWS_*", "*_CREDENTIAL*"].iter().map(|s| s.to_string()).collect();
+        for name in ["anthropic_api_key", "MY_Key", "aws_secret_access_key", "AWS_PROFILE", "DB_CREDENTIALS", "x_credential"] {
+            assert!(env_denied(&deny, name), "{name}");
+        }
+        for name in ["PATH", "KEYBOARD", "AWSOME", "CREDENTIAL"] {
+            assert!(!env_denied(&deny, name), "{name}");
+        }
+        let from = [("gh_token", "1"), ("CI_A", "2")].into_iter().map(|(k, v)| (std::ffi::OsString::from(k), std::ffi::OsString::from(v)));
+        let got = named_env(&["gh_token".into(), "CI_*".into()], &["GH_*".into()], from);
+        assert_eq!(got, vec![("CI_A".into(), "2".into())], "a denial comes before a naming");
     }
 }

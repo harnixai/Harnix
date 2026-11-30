@@ -209,6 +209,9 @@ pub struct ExecDecl {
     pub env: Vec<String>,
 }
 
+/// The fewest characters of an `env` prefix (`A*` would name most of the environment).
+pub const MIN_ENV_PREFIX: usize = 3;
+
 impl ExecDecl {
     /// What is wrong with it: each `env` entry a variable's name, or a prefix of one ending in `*`.
     pub fn problems(&self) -> Vec<String> {
@@ -220,6 +223,8 @@ impl ExecDecl {
                 && !name.starts_with(|c: char| c.is_ascii_digit());
             if !ok {
                 out.push(format!("env[{i}] {e:?} is a variable's name ([A-Za-z_][A-Za-z0-9_]*), or a prefix of one ending in `*`"));
+            } else if e.ends_with('*') && name.len() < MIN_ENV_PREFIX {
+                out.push(format!("env[{i}] {e:?}: a prefix ending in `*` has at least {MIN_ENV_PREFIX} characters"));
             }
         }
         out

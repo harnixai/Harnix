@@ -442,10 +442,21 @@ impl FlowBuilder {
         self
     }
 
-    /// The variables no process of a project or a bundle is given, whatever it names: by default
-    /// [`ENV_DENY`] (model providers' keys, the engine's and the application's credentials). A
-    /// name ending in `*` is a prefix, one starting with `*` a suffix.
+    /// Names to deny besides [`ENV_DENY`], which always applies: the variables no process of a
+    /// project or a bundle is given, whatever it names. A name ending in `*` is a prefix, one
+    /// starting with `*` a suffix; matched in any case.
     pub fn env_deny<I, S>(mut self, patterns: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.env_deny.extend(patterns.into_iter().map(Into::into));
+        self
+    }
+
+    /// The deny list as given, [`ENV_DENY`] left out: for an application that knows better than
+    /// the library which of its variables are credentials.
+    pub fn env_deny_replace<I, S>(mut self, patterns: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
@@ -969,7 +980,18 @@ mod tests {
         let default = config(&Flow::builder().build());
         assert!(default.exec.is_some(), "a process is never refused for want of a backend");
         assert_eq!(default.env_deny, ENV_DENY);
-        assert!(["*_API_KEY", "ANTHROPIC_*", "CLAUDE_*", "HARNIX_CREDENTIAL_*"].iter().all(|p| default.env_deny.contains(&p.to_string())));
+        // Every kind of credential the default names, in any case, whoever asks for it.
+        let deny = &default.env_deny;
+        for name in [
+            "MY_API_KEY", "X_KEY", "GH_TOKEN", "GITHUB_TOKEN", "NPM_TOKEN", "MY_SECRET", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE",
+            "AZURE_CLIENT_ID", "DB_PASSWORD", "DB_PASSWD", "GOOGLE_APPLICATION_CREDENTIALS", "SSH_AUTH_SOCK", "ANTHROPIC_BASE_URL",
+            "OPENAI_ORG", "CLAUDE_CONFIG_DIR", "HARNIX_CREDENTIAL_X", "SERVICE_CREDENTIALS", "GH_HOST", "anthropic_api_key", "aws_session_token",
+        ] {
+            assert!(harnix_flow::runner::env_denied(deny, name), "{name} is not denied");
+        }
+        for name in ["PATH", "HOME", "LANG", "RUST_LOG"] {
+            assert!(!harnix_flow::runner::env_denied(deny, name), "{name} is denied");
+        }
         struct Nowhere;
         #[async_trait::async_trait]
         impl Exec for Nowhere {
@@ -980,7 +1002,10 @@ mod tests {
         let mine: Arc<dyn Exec> = Arc::new(Nowhere);
         let given = config(&Flow::builder().exec(mine.clone()).env_deny(["MINE_*"]).build());
         assert!(Arc::ptr_eq(&given.exec.unwrap(), &mine));
-        assert_eq!(given.env_deny, ["MINE_*"]);
+        // Added to the default, never in its place; replaced only when asked.
+        assert!(given.env_deny.iter().any(|d| d == "MINE_*") && given.env_deny.iter().any(|d| d == "ANTHROPIC_*"));
+        let swapped = config(&Flow::builder().env_deny_replace(["MINE_*"]).build());
+        assert_eq!(swapped.env_deny, ["MINE_*"]);
     }
 
     /// In Harnix one confirmation by the user passes a confirm exit, unless the application

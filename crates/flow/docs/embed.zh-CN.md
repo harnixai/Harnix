@@ -193,7 +193,7 @@ network, unmet }` 里说它守住了什么；不隔离的说 `Enforcement::none`
 `RunnerConfig` 是宿主提供给会话的和交进来的东西：`profiles`（定义里写的场景名，目录会列出来）、`submit_profiles`（其中用
 `flow_submit` 交付的）、`main_profile`、`project_profiles`（其会话需要项目的：没有项目的运行在自己的目录里做）、`guarded`
 （`DEFAULT_GUARDED`）、`command_gates`（命令门禁到底能不能跑）、`env_deny`（不论门禁点名什么，都不给任何进程的变量；名字
-可以以 `*` 结尾）、`lease_ms`、`tick_ms`、`hook_headers`（投递头的前缀；Harnix 传 `X-Harnix`）、`recording` 与
+不分大小写，可以以 `*` 开头或结尾；门禁与包自己的 `env` 前缀至少 3 个字符）、`lease_ms`、`tick_ms`、`hook_headers`（投递头的前缀；Harnix 传 `X-Harnix`）、`recording` 与
 `main_recording`（回放的宿主用）、`programs`、`gates`、`approvals`、`hook_transport`、`exec`，以及 `trust`（与流程包共用的
 `Arc<ProjectTrust>`）。用 `..Default::default()` 建它：字段会加。`CatalogPacks::new(&cfg, templates)` 把宿主的流程包包
 一层，加上派工器要往目录里添的东西（场景、守住的工具、命令门禁跑不跑、宿主自己的模板），并给每个项目一个视图（先 `set_layout`）。
