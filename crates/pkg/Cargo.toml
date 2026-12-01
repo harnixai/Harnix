@@ -1,6 +1,6 @@
 [package]
 name = "harnix-pkg"
-version      = "0.4.10-2026113002"
+version      = "0.4.11-2026120101"
 edition      = "2021"
 rust-version = "1.97"
 license      = "Apache-2.0"
