@@ -464,7 +464,8 @@ async fn read_out(mut relaying: Relaying) -> (u16, String) {
 /// root, which its process writes: its own command sandbox off in the host's (macOS refuses one
 /// nested in that one) and back on out of it, and `main`'s providers as its managed layer. Its
 /// model requests are sent with the key of a provider of `main`'s it is held to, at the endpoint
-/// `main` has for it now, whatever its own settings say; the key it put on is taken off.
+/// `main` has for it now, whatever its own settings say; the key it put on is taken off. When
+/// `main`'s providers change, its engine reads them again at once.
 #[tokio::test]
 async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
     let dir = tempfile::tempdir().unwrap();
@@ -504,12 +505,18 @@ async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
     assert!(elsewhere.contains("no model call"), "{elsewhere}");
 
     // `main`'s `a` moves: nothing goes to either place until the engine is held to where it is
-    // now, and the engine is reloaded for it at once.
+    // now, and the engine is reloaded for it at once, its process left running.
+    let (stream, asked) = engine(json!([]));
+    adoption.attach(stream).await.unwrap();
     let moved = local_provider().await;
     main_at(&main, &moved.url);
     assert!(adoption.relay_model(model_call(&provider.url)).await.is_err(), "sent to an endpoint `main` no longer has");
     assert!(adoption.relay_model(model_call(&moved.url)).await.is_err(), "sent to an endpoint the engine is not held to");
-    registry.inherit_providers().await.unwrap();
+    lock(&asked).clear();
+    let reloaded = registry.inherit_providers().await.unwrap();
+    assert_eq!(reloaded["reloaded"], json!(["proc.acme.board"]));
+    assert!(lock(&asked).iter().any(|r| r["method"] == "config.reload"), "{:?}", lock(&asked));
+    assert_eq!(registry.inherit_providers().await.unwrap()["reloaded"], json!([]), "reloaded with nothing changed");
     assert_eq!(read_json(&held.join(harnix_engine::tiers::HELD_MANAGED))["providers"][0]["base_url"], json!(moved.url));
     assert_eq!(read_out(adoption.relay_model(model_call(&moved.url)).await.unwrap()).await.0, 200);
     assert_eq!(provider.seen.lock().unwrap().len(), 1);

@@ -796,29 +796,28 @@ impl InstanceRegistry {
     }
 
     /// Write `main`'s providers into each of `slots`, and reload each one that changed. Its ids.
-    /// An extension's engine is held to them from outside its data root instead, and reads them
-    /// as its process starts again: it is not reloaded.
+    /// An extension's engine is held to them from outside its data root instead, as its managed
+    /// layer, which a reload reads again; one hibernating is not woken for it, and reads the
+    /// layer as its process starts again.
     async fn inherit_into(&self, slots: &[Arc<Slot>]) -> Vec<String> {
         let changed: Vec<&Arc<Slot>> = slots
             .iter()
             .filter(|slot| match &slot.adopted {
                 Some(adoption) if !adoption.inherits => false,
-                Some(adoption) => {
-                    match harnix_engine::tiers::hold_providers(&adoption.held, self.factory.providers_from.as_deref()) {
-                        Ok(true) => tracing::info!(instance = %slot.id, "`main`'s providers changed: its engine has them when its process starts again"),
-                        Ok(false) => {}
-                        Err(e) => tracing::warn!(instance = %slot.id, error = %e, "the providers its engine is held to were not written"),
+                Some(adoption) => match harnix_engine::tiers::hold_providers(&adoption.held, self.factory.providers_from.as_deref()) {
+                    Ok(changed) => changed,
+                    Err(e) => {
+                        tracing::warn!(instance = %slot.id, error = %e, "the providers its engine is held to were not written");
+                        false
                     }
-                    false
-                }
-                None => true,
-            })
-            .filter(|slot| match self.factory.inherit_into(&slot.facts) {
-                Ok(changed) => changed,
-                Err(e) => {
-                    tracing::warn!(instance = %slot.id, error = %e, "the inherited providers were not written");
-                    false
-                }
+                },
+                None => match self.factory.inherit_into(&slot.facts) {
+                    Ok(changed) => changed,
+                    Err(e) => {
+                        tracing::warn!(instance = %slot.id, error = %e, "the inherited providers were not written");
+                        false
+                    }
+                },
             })
             .collect();
         let mut reloaded = Vec::new();

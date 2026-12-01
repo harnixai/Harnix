@@ -56,7 +56,7 @@ pub struct Adopting {
     /// directory ([`harnix_engine::tiers::held_dir`]), read-only to the process.
     pub data_root: PathBuf,
     /// It is held to `main`'s providers, written before it starts and again when they change; its
-    /// engine reads them as its process starts.
+    /// engine reads them as its process starts, and again when they change.
     pub inherit_providers: bool,
     /// Its process runs in the host's sandbox. That is then the one boundary of the commands its
     /// engine runs, and the engine's own command sandbox is turned off: macOS refuses one nested
