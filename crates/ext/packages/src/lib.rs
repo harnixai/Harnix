@@ -239,6 +239,12 @@ impl State {
         self.dir.join(id)
     }
 
+    /// The newest catalog believed from each store, kept in this extension's own data: a store's
+    /// older copy is refused after a restart too (store-api §5).
+    fn store_sequence(&self) -> PathBuf {
+        self.cx.data_dir().join("store-sequence.json")
+    }
+
     /// What its carrier writes for it: its data and key-value store, and more besides
     /// (`records::RUN`).
     fn run_dir(&self, id: &str) -> PathBuf {

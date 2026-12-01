@@ -6,7 +6,7 @@
 写成「已实现」；云服务要提供、客户端还没用到的接口集中在 §11「规划」，每条标「规划」，没有代码，也不由测试核对。
 扩展包的格式、信任等级与安装流程在 [扩展包](harnix-ext-package.md)（§7 信任、§8 签名、§9 商店与同意），这里不重复，只讲商店这一侧的线上格式。
 
-文档里的 JSON 样例由 `crates/pkg/tests/store_api.rs` 核对：标 `json index`、`json signature-block`、`json signed-bytes`、`json signatures-file` 的样例由客户端用的类型读、验、写回；
+文档里的 JSON 样例由 `crates/pkg/tests/store_api.rs` 核对：标 `json index`、`json signature-block`、`json signed-bytes`、`json rotating`、`json signatures-file` 的样例由客户端用的类型读、验、写回；
 标 `json planned` 的只核对是合法 JSON。中英两份的样例必须相同，不同则测试失败。
 
 关键词「必须」「应当」「可以」按 RFC 2119 的意思用：「必须」是不照做客户端就拒或出错，「应当」是照做才能得到文档说的效果。
@@ -22,9 +22,9 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
 
 | 对象 | 是什么 | 谁写 | 谁读 |
 |---|---|---|---|
-| 目录 `index.json`（§3） | 包、版本、每个引擎一份的包、撤销，整份由商店签名 | 商店（`harnix-pack index` / `sign-index`） | 每个 Harnix 客户端，每次问都重读 |
+| 目录 `index.json`（§3） | 包、版本、每个引擎一份的包、撤销、签发时间与序号，整份由商店签名 | 商店（`harnix-pack index` / `sign-index`） | 每个 Harnix 客户端，每次问都重读 |
 | 条目（§3.2–§3.4） | 目录里的包、版本、产物 | 同上，从 `.hxext` 里的清单与签名生成 | 同上 |
-| 签名块（§4） | 商店对整份目录的 ed25519 签名 | 商店 | 同上 |
+| 签名块（§4） | 商店对整份目录的 ed25519 签名（换钥期间几把钥各签一份，§4.1） | 商店 | 同上 |
 | 吊销表（§6） | 版本的 `revoked`、包的 `min_version`，在目录里，被目录的签名盖住 | 商店 | 同上 |
 | 包 `.hxext`（§7） | 一个 zip，带自己的 `SIGNATURES`（发布者签、商店副署） | 发布者、商店 | 客户端下载后再验一遍 |
 
@@ -58,6 +58,8 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
 {
   "format": "harnix-store-index@1",
   "name": "Harnix Store",
+  "issued": "2026-11-29T00:00:00Z",
+  "sequence": 42,
   "expires": "2026-12-13T00:00:00Z",
   "packages": [
     {
@@ -129,7 +131,7 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
   ],
   "signature": {
     "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-    "signature": "22d3c327167f574f98636914e37362aabb7221bc7536a0b63f5bc3d89b2278ef3880feac0522880ebec6efcc5d12d0d519addbcd2eb9271064103aff53b31705"
+    "signature": "4805d73db34113b1b3d56fdfbfe4f12a02be4f79fd28a1f0216a15c3a92e4acce8522310bc81b67c6b8d3ffdd5bf6bd7489286d430383d3e39e54efe72924c0a"
   }
 }
 ```
@@ -140,9 +142,12 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
 |---|---|---|---|
 | `format` | 字符串 | 是 | 必须是 `harnix-store-index@1`，不是就拒（§10） |
 | `name` | 字符串 | 否 | 商店的名字，只给人看 |
+| `issued` | 字符串 | 否 | 签发时间，写法同 `expires`；写了就必须读得了，只给人看（§5） |
+| `sequence` | 整数 | 否 | 商店每签一份目录就加大的序号，不超过 2^53 − 1；客户端拒比见过的小的（§5） |
 | `expires` | 字符串 | **是**（缺了就拒） | 这份目录信到什么时候，`YYYY-MM-DDTHH:MM:SSZ`，UTC，只有这一种写法（§5） |
 | `packages` | 数组，元素是包条目 | 否（缺省空） | 商店上的包 |
-| `signature` | 对象，§4.1 | **是**（缺了就拒） | 商店对其余全部内容的签名 |
+| `signature` | 对象，§4.1 | **是**（缺了就拒；只有 `signatures` 也读） | 商店对其余全部内容的签名 |
+| `signatures` | 数组，元素是 §4.1 的签名块 | 否 | 换钥期间几把商店钥各自的签名（§4.1） |
 
 ### 3.3 包条目与版本条目
 
@@ -190,14 +195,14 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
 
 ## 4. 目录的签名
 
-已实现：`Index::verify`、`sign_catalog`。
+已实现：`Index::verify`、`sign_catalog`、`sign_catalog_with`。
 
 ### 4.1 签名块
 
 ```json signature-block
 {
   "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-  "signature": "22d3c327167f574f98636914e37362aabb7221bc7536a0b63f5bc3d89b2278ef3880feac0522880ebec6efcc5d12d0d519addbcd2eb9271064103aff53b31705"
+  "signature": "4805d73db34113b1b3d56fdfbfe4f12a02be4f79fd28a1f0216a15c3a92e4acce8522310bc81b67c6b8d3ffdd5bf6bd7489286d430383d3e39e54efe72924c0a"
 }
 ```
 
@@ -207,6 +212,35 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
 | `signature` | 字符串，128 位十六进制 | ed25519 签名（64 字节） |
 
 这个对象是封闭的：多一个字段，客户端就读不了（`signature` 不读，目录被拒，§9）。
+
+**几把钥（`signatures`）**：商店换钥期间，目录根上另有 `signatures`，是签名块的数组，每把钥一个，每一个签的都是去掉 `signature` 与 `signatures` 之后的目录（§4.2）。
+`signature` 照写（用第一把钥），它签的是去掉 `signature` 本身、**带着 `signatures`** 的目录，所以只读 `signature` 的客户端照旧验得过。
+客户端在 `signature` 与 `signatures` 里找自己带着的钥，有一把验得过就信（§8.1）。只有一把钥时不写 `signatures`。
+下面的样例由 §4.3 的样例钥匙与第二把样例钥（种子是 32 个字节 `08`）各签一份，带一把就信它：
+
+```json rotating
+{
+  "format": "harnix-store-index@1",
+  "issued": "2026-11-29T00:00:00Z",
+  "sequence": 42,
+  "expires": "2026-12-13T00:00:00Z",
+  "packages": [],
+  "signatures": [
+    {
+      "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+      "signature": "3cce7acd6f612a477d09810a0448255745c583bb09f38b5d765958446b0b4754d93503b677e80a836899bba147c78ec236440a5b1a2988a0982fa5106ec50305"
+    },
+    {
+      "key": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
+      "signature": "b595348a9088969c6e11fe025ad9ff2fddb3309d4cf150935882bc934c05f80fe99fdbc3d54b44e04b0b38da1c8246027effe1bb04d870dddf59bab5f90d4c0a"
+    }
+  ],
+  "signature": {
+    "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+    "signature": "91c3dce2627d96dd5468c5dac3bef5c99362a2247a8d359c8018b756507f0d20229fc9c7093164e87f2a6144cd58de85f755dac7e23b8bfd85e25d9329d42a0f"
+  }
+}
+```
 
 ### 4.2 签名覆盖什么
 
@@ -219,12 +253,12 @@ harnix-store-index@1 catalog⏎
 
 `⏎` 是一个换行（`\n`，0x0A）。规范形式（一种写法，使两端的 JSON 库怎么排键都得到同样的字节）：
 
-1. 取整份目录的 JSON 值，**去掉顶层的 `signature`**，其余全部留着，包括客户端不认识的字段（§10.3）；
+1. 取整份目录的 JSON 值，**去掉顶层的 `signature`**（`signatures` 里的签名另去掉 `signatures`，§4.1），其余全部留着，包括客户端不认识的字段（§10.3）；
 2. 对象的键按 **UTF-8 字节序**升序排；数组保持原序；
 3. 不写任何空白（冒号、逗号前后都没有）；
 4. 字符串按 JSON 写法转义，**只转义**必须转义的：`"` → `\"`，`\` → `\\`，`\b \f \n \r \t`，其余小于 0x20 的控制字符写成 `\u00xx`（小写十六进制）；
    `/`、非 ASCII 字符、0x7F 都**不**转义，原样写 UTF-8；
-5. 数字必须是整数（目录里只有 `harnix_api`、`size`、`storage_mb` 这些），写成不带符号、小数点、指数、前导零的十进制，且不超过 2^53 − 1；
+5. 数字必须是整数（目录里只有 `harnix_api`、`size`、`storage_mb`、`sequence` 这些），写成不带符号、小数点、指数、前导零的十进制，且不超过 2^53 − 1；
    布尔、`null` 照字面写 `true`、`false`、`null`。
 
 对这串字节做 ed25519（RFC 8032，纯 EdDSA，不预哈希），公钥与签名都写成小写十六进制。
@@ -255,9 +289,9 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
 
 ### 4.4 谁的钥匙算数
 
-客户端带着一张商店公钥的表（`harnix_pkg::store::STORE_KEYS`，现在一把），目录的 `signature.key` 必须在这张表里；profile 不能往里加（它只能写受信发布者）。
+客户端带着一张商店公钥的表（`harnix_pkg::store::STORE_KEYS`，现在一把），目录的 `signature.key` 或 `signatures` 里的一把必须在这张表里；profile 不能往里加（它只能写受信发布者）。
 这把钥匙同时是**副署包**的钥匙：包里 `SIGNATURES` 的 `store.key` 也要在同一张表里，包才是 `store` 等级。
-所以换钥、吊销钥目前只能发新版 Harnix（§11.4）。
+换钥分两步：新版 Harnix 先同时带新旧两把钥；过渡期商店用两把钥签目录（`signatures`，旧钥在前，它也是 `signature`），带旧钥的老客户端与带新钥的新客户端都信；老客户端都升级之后再只用新钥。吊销一把钥目前只能发新版 Harnix（§11.4）。
 
 ## 5. 过期与时钟
 
@@ -268,8 +302,11 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
   没有小数秒、没有 `+00:00`、没有只写日期；不存在的日子（2 月 30 日）也拒，不会顺延成别的日期。读不了的 `expires` 与缺了一样（§9）。
 - 缺省的有效期是 **14 天**（`harnix-pack index` 与 `sign-index` 的 `--days`，缺省 `harnix_pkg::publish::CATALOG_VALID`）：够长，手工发布的商店不会一周后被拒；够短，旧目录冒充不了太久。
 - **商店应当**在 `expires` 之前重签、重发（建议过了有效期的一半就重发），即使目录内容没变：目录一过期，所有客户端的商店页签、`install`、`update` 都停。
-- 目录里没有「签发时间」与序号，所以在 `expires` 之前，中间人（CDN、镜像）仍可以把一份**较旧但未过期**的目录当成现在的目录发给客户端，而它不含之后才做的撤销。
-  唯一的界限就是 `expires`：撤销要紧的商店应当用短一点的有效期（`--days`），代价是更勤地重签。客户端防回滚是 §11.5 的规划。
+- **新鲜度**：目录带 `issued`（签发时间）与 `sequence`（商店每签一份就加大的整数；`harnix-pack index`、`sign-index` 写，缺省取上一份加一）。
+  客户端把每个商店见过的最大 `sequence` 按商店地址记在用户的状态目录（`<状态目录>/ext/packages/data/store-sequence.json`），重启后还在；之后读到更小的就拒（`store catalog older than one already seen`），
+  见过带 `sequence` 的目录之后，不带的也拒（它只能是更早的）。一个商店从没给过 `sequence` 时，不带的目录照旧接受。`issued` 只核对读得了、给人看，新旧只看 `sequence`。
+- 所以中间人（CDN、镜像）不能把一份**较旧但未过期**的目录发给**读过更新目录**的客户端；但一个第一次读这个商店的客户端（或清了状态目录的）只有 `expires` 这一道界限：
+  撤销要紧的商店仍应当用短一点的有效期（`--days`），代价是更勤地重签。
 
 ## 6. 吊销表
 
@@ -301,12 +338,14 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
 ### 8.1 验目录（`Index::verify`，顺序固定）
 
 1. 读成 JSON；读不了就拒；
-2. 取出顶层的 `signature`；没有就拒；
-3. `signature` 能读成 §4.1 的签名块；读不了就拒；
-4. `signature.key` 是十六进制的 32 字节公钥，并且在客户端带的商店公钥里；不是就拒；
-5. 用这把钥验 §4.2 的字节；不对就拒；
+2. 取出顶层的 `signature` 与 `signatures`；两个都没有就拒；
+3. 它们能读成 §4.1 的签名块（`signatures` 是签名块的数组）；读不了就拒；
+4. 每个 `key` 是十六进制的 32 字节公钥，并且至少一把在客户端带的商店公钥里；不是就拒；
+5. 用带着的钥验各自签的字节（§4.1、§4.2）；有一个对就过，一个都不对就拒；
 6. 整份读成目录，`format` 必须是 `harnix-store-index@1`；
-7. `expires` 能读，且 `now < expires`；否则拒。
+7. `expires` 能读，且 `now < expires`；否则拒；
+8. 有 `issued` 就要读得了；
+9. （`Store::index`，记着见过的序号时，产品里总是）`sequence` 不小于这个商店见过的最大值，见过之后不能没有；比见过的大就记下来（§5）。
 
 任何一步失败，**整份目录都不用**：不会退回「没验的也先显示」。
 
@@ -331,12 +370,14 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
 | 协议不对 | `` `<url>` is <协议>://, and a store is https:// (or file:// on this machine) `` | — |
 | 目录不是 JSON / 不合结构 | `the store's index does not read: …` | — |
 | 没有签名 | `the store's catalog is not signed, and a catalog is believed only as its store signed it` | 一定要签 |
-| 签名块读不了 | `the store's catalog signature does not read: …` | 签名块只有 `key`、`signature` |
-| 钥不是客户端带的 | `the store's catalog is signed by a key this Harnix does not carry (<钥>)` | 用客户端带的商店钥签（§4.4） |
+| 签名块读不了 | `the store's catalog signature does not read: …` / `the store's catalog signatures do not read: …` | 签名块只有 `key`、`signature`；`signatures` 是它们的数组 |
+| 钥不是客户端带的 | `the store's catalog is signed by a key this Harnix does not carry (<钥>, …)` | 用客户端带的商店钥签（§4.4） |
 | 签名对不上 | `the store's catalog signature does not verify: it is not the catalog the store signed` | 签的字节照 §4.2；目录传输中不被改动 |
 | 格式不是 `@1` | `the store's index is `<format>`, and this Harnix reads `harnix-store-index@1`` | 见 §10.1 |
 | 没有或读不了 `expires` | `the store's catalog has no expiry it can be held to (`expires`: …)` | 写 `YYYY-MM-DDTHH:MM:SSZ` |
 | 过期 | `the store's catalog expired at <时刻>: the store has not published a fresh one, or this is an old copy of it` | 在过期前重签重发 |
+| `issued` 读不了 | ``the store's catalog `issued`: …`` | 写 `YYYY-MM-DDTHH:MM:SSZ` |
+| 比见过的旧 | `store catalog older than one already seen: its sequence is <n>, and <m> has been seen from this store …` / `…: it has no sequence, and <m> has been seen from this store` | `sequence` 只增不减；重新 `harnix-pack index` 也接着上一份加一 |
 | 没有这个包 | `the store has no package `<id>`` | — |
 | 没有这个版本 | `the store has no version <v> of `<id>` (it has …)` | — |
 | `harnix_api` 不在范围 | `` `<id>` <v> is written for extension interface <n> and this Harnix implements <min> to <cur> `` | 见 §10.2 |
@@ -373,7 +414,7 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
 
 ## 11. 规划：云服务要提供而客户端尚未用到的接口
 
-这一节里的每一条都是**规划**：客户端今天不调、不读，代码里没有对应类型，样例（`json planned`）只保证是合法 JSON。
+这一节里的每一条都是**规划**（§11.4 的第一点与 §11.5 的前半已实现，在那里写明并指回正文）：客户端今天不调、不读，代码里没有对应类型，样例（`json planned`）只保证是合法 JSON。
 路径、字段、错误码是建议，真正做的时候以实现为准并回写这份文档。认证、速率限制、审计日志都属于云服务自己的运维，不在这里展开。
 
 通用约定（规划）：云服务的写接口在 `https://store.harnix.app/v1/` 下，JSON 进、JSON 出，发布者用令牌认证（`Authorization: Bearer …`，令牌与签名钥是两回事：令牌证明「谁在提交」，钥证明「谁做的包」）。
@@ -431,11 +472,11 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
 ]}
 ```
 
-### 11.4 商店密钥的轮换与吊销（规划）
+### 11.4 商店密钥的轮换与吊销（第一点已实现，其余规划）
 
-今天的情形：商店钥是 Harnix 里内置的一张表（§4.4），目录只有一个 `signature`，换钥或钥泄露只能发新版 Harnix，老客户端在这期间要么还信旧钥、要么读不了新目录。云服务与客户端需要一起做：
+今天的情形：商店钥是 Harnix 里内置的一张表（§4.4）；目录可以由几把钥各签一份，所以换钥可以有过渡期，但钥泄露仍只能发新版 Harnix。云服务与客户端还要一起做：
 
-- **目录带多个签名**：根上可以有 `signatures: [{key, signature}, …]`，轮换期新旧两把钥各签同一份目录（签的字节相同，§4.2），客户端有一把验得过就信。这需要客户端改（今天只读 `signature`）；
+- **目录带多个签名**（已实现）：根上的 `signatures: [{key, signature}, …]`，新旧两把钥各签同一份目录，客户端有一把验得过就信；`signature` 照写给只读它的客户端。格式与签的字节见 §4.1，换钥的步骤见 §4.4，`harnix-pack sign-index` 给几次 `--key` 就用几把钥签（§12）；
 - **吊销一把商店钥**：客户端内置的表里每把钥带 `not_after`，并能收到「某把钥自某时起不再信」的指示（`revoked_keys`，在签得过的目录里）。吊销只对已经读到这条指示的客户端有效，所以要与「钥被盗，必须发新版 Harnix」并存；
 - **离线根钥**：内置的是一把离线保管的根钥，它只签「当前有效的商店签名钥表」（`keys.json`，带起止时间），日常的目录签名由表里的钥做。根钥自己的更换只能靠新版 Harnix；
 - 包里的副署用的是同一张表（§4.4）：表里去掉一把钥，用它副署的包在下次启动时的验证就不再是 `store` 等级。
@@ -447,10 +488,9 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
 ], "revoked_keys": [{"key": "aa01…9e", "since": "2026-10-01T00:00:00Z", "reason": "compromised"}], "expires": "2027-01-01T00:00:00Z"}
 ```
 
-### 11.5 目录的新鲜度（规划）
+### 11.5 目录的新鲜度（防回滚已实现，条件请求规划）
 
-补上 §5 说的缺口：目录加 `issued`（签发时间）与单调递增的 `sequence`（整数），由商店签进去（旧客户端会忽略，§10.3）；新客户端记住自己见过的最大 `sequence`，
-遇到更小的目录就拒（「store catalog older than one already seen」）。再加条件请求（`ETag` / `If-None-Match`），让客户端少拉没变的目录。
+`issued`、单调递增的 `sequence` 与客户端的防回滚已实现，见 §3.2、§5、§8.1。仍是规划的：条件请求（`ETag` / `If-None-Match`），让客户端少拉没变的目录。
 
 ### 11.6 撤销的接口（规划）
 
@@ -479,9 +519,10 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
 
 1. 发布者 `harnix-pack sign` 后把包交给商店（带外）；
 2. 商店 `harnix-pack countersign <包> --key <商店钥> [--artifact <x.cwasm>]…`：查发布者签名，加自己为各引擎编出的组件，副署；
-3. 把副署过的 `.hxext` 放进商店目录的 `packages/`；`harnix-pack index <商店目录> --key <商店钥> [--name <名字>] [--days <天数>]` 写出并签好 `index.json`
-   （每个包按它有组件的每个引擎各列一个产物，地址是相对的；缺省 14 天后过期）；
-4. 撤一个版本、提高 `min_version`：直接改 `index.json`，再 `harnix-pack sign-index <index.json> --key <商店钥> [--days <天数> | --expires <时间>]` 重签；
+3. 把副署过的 `.hxext` 放进商店目录的 `packages/`；`harnix-pack index <商店目录> --key <商店钥> [--name <名字>] [--days <天数>] [--sequence <n>]` 写出并签好 `index.json`
+   （每个包按它有组件的每个引擎各列一个产物，地址是相对的；缺省 14 天后过期；`issued` 是此刻，`sequence` 接着已有的 `index.json` 加一，没有就是 1）；
+4. 撤一个版本、提高 `min_version`：直接改 `index.json`，再 `harnix-pack sign-index <index.json> --key <商店钥> [--days <天数> | --expires <时间>] [--sequence <n>]` 重签（`sequence` 缺省加一）；
+   换钥的过渡期给两次 `--key`，旧钥在前（§4.4）；
 5. 没改动也要在过期前重复第 4 步（§5）；
 6. 把目录与 `packages/` 放到 `https://store.harnix.app/` 下。
 

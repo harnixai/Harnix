@@ -216,20 +216,28 @@ impl Admission {
     }
 }
 
-fn store_at(url: Option<&str>, keys: &Keys) -> Result<Store, RpcError> {
-    Store::new(url.unwrap_or(store::DEFAULT_STORE), keys.store.clone()).map_err(refused)
+/// The store at `url` (the default store when none); `seen`, the file in the user's state where
+/// the newest catalog believed from each store is remembered ([`Store::remembering`]).
+fn store_at(url: Option<&str>, keys: &Keys, seen: Option<&Path>) -> Result<Store, RpcError> {
+    let store = Store::new(url.unwrap_or(store::DEFAULT_STORE), keys.store.clone()).map_err(refused)?;
+    Ok(match seen {
+        Some(path) => store.remembering(path.to_path_buf()),
+        None => store,
+    })
 }
 
 /// What the store at `url` (the default store when none) offers an engine whose fingerprint is
-/// `fingerprint`, its catalog verified with the store keys of `keys`; `installed`, what is
-/// installed here (id → version), each flagged if the store has withdrawn it.
+/// `fingerprint`, its catalog verified with the store keys of `keys` and, with `seen`, no older
+/// than one already seen; `installed`, what is installed here (id → version), each flagged if the
+/// store has withdrawn it.
 pub async fn catalog(
     url: Option<&str>,
     keys: &Keys,
+    seen: Option<&Path>,
     fingerprint: &str,
     installed: &BTreeMap<String, String>,
 ) -> Result<Value, RpcError> {
-    let store = store_at(url, keys)?;
+    let store = store_at(url, keys, seen)?;
     let index = store.index().await.map_err(refused)?;
     let mut view = store::view(&index, fingerprint, installed);
     view["store"] = json!(store.url());
@@ -238,16 +246,17 @@ pub async fn catalog(
 }
 
 /// Resolve `id` (at `version`, or the newest this engine runs) in the store and download it into
-/// `staging`, checked against what the store's verified catalog lists.
+/// `staging`, checked against what the store's verified catalog lists (`seen` as [`catalog`]).
 pub async fn fetch(
     url: Option<&str>,
     keys: &Keys,
+    seen: Option<&Path>,
     id: &str,
     version: Option<&str>,
     fingerprint: &str,
     staging: &Path,
 ) -> Result<PathBuf, RpcError> {
-    let store = store_at(url, keys)?;
+    let store = store_at(url, keys, seen)?;
     let index = store.index().await.map_err(refused)?;
     let resolved = store
         .resolve(&index, id, version, fingerprint)

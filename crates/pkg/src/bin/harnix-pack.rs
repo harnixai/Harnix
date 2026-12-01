@@ -12,8 +12,8 @@
 //! (`dev` is built with `--features dev`.) and, on the store's side,
 //!
 //!     harnix-pack countersign <package.hxext> --key <store key file> [--artifact <x.cwasm>]… [-o <out>]
-//!     harnix-pack index <store dir> --key <store key file> [--name <name>] [--days <n>]
-//!     harnix-pack sign-index <index.json> --key <store key file> [--days <n> | --expires <time>]
+//!     harnix-pack index <store dir> --key <store key file>… [--name <name>] [--days <n>] [--sequence <n>]
+//!     harnix-pack sign-index <index.json> --key <store key file>… [--days <n> | --expires <time>] [--sequence <n>]
 //!
 //! `new` lays out a package: its manifest, a component with one tool, the WIT it builds
 //! against; `--with agent,ui` lays out the other two parts as well (an agent package with a skill and
@@ -35,7 +35,9 @@
 //! Harnix reads (`[ext.packages] store`), signed with the store's key and believed for `--days` (14
 //! unless said). `sign-index` signs a catalog again after the store edited it — a version
 //! `revoked`, a package's `min_version` raised — or to republish it before it expires;
-//! `--expires` (`YYYY-MM-DDTHH:MM:SSZ`) says when instead.
+//! `--expires` (`YYYY-MM-DDTHH:MM:SSZ`) says when instead. Both write when the catalog was `issued`
+//! and its `sequence`, one more than the catalog's before unless `--sequence` says; a `--key` given
+//! more than once (a store rotating its key) signs with each.
 //!
 //! `dev` is the author's loop: it watches the package directory (polling modification times, no
 //! watcher dependency), and on a change builds the component if there is one, packs, and puts the
@@ -59,8 +61,8 @@ const USAGE: &str =
                      | keygen <key file> | sign <package> --key <key file> [-o <out>] \
                      | verify <package> [--store-key <hex>]… [--trust <publisher>=<hex>]… \
                      | countersign <package> --key <key file> [--artifact <x.cwasm>]… [-o <out>] \
-                     | index <store dir> --key <key file> [--name <name>] [--days <n>] \
-                     | sign-index <index.json> --key <key file> [--days <n> | --expires <time>] \
+                     | index <store dir> --key <key file>… [--name <name>] [--days <n>] [--sequence <n>] \
+                     | sign-index <index.json> --key <key file>… [--days <n> | --expires <time>] [--sequence <n>] \
                      | fingerprint | dev <package dir> --url <addr> [--token-env <var>] [--once] \
                      (built with --features dev)";
 
@@ -479,11 +481,27 @@ fn valid_for(args: &Args) -> Result<std::time::Duration> {
     }
 }
 
+/// `--key <file>`, once or more: the store's keys, the first of them its `signature`.
+fn store_keys(args: &Args) -> Result<Vec<SecretKey>> {
+    let files = args.all("--key");
+    if files.is_empty() {
+        bail!("--key <store key file>");
+    }
+    files.into_iter().map(read_key).collect()
+}
+
+/// `--sequence <n>`: the catalog's sequence, when not one more than before.
+fn sequence(args: &Args) -> Result<Option<u64>> {
+    args.one(&["--sequence"])
+        .map(|n| n.parse().with_context(|| format!("--sequence {n}: a whole number")))
+        .transpose()
+}
+
 fn index(args: &[String]) -> Result<()> {
-    let args = Args::parse(args, &["--name", "--key", "--days"], &[])?;
+    let args = Args::parse(args, &["--name", "--key", "--days", "--sequence"], &[])?;
     let store = args.positional("store directory")?;
-    let key = read_key(args.one(&["--key"]).context("--key <store key file>")?)?;
-    let index = harnix_pkg::publish::index(store, args.one(&["--name"]), &key, valid_for(&args)?)
+    let keys = store_keys(&args)?;
+    let index = harnix_pkg::publish::index(store, args.one(&["--name"]), &keys, valid_for(&args)?, sequence(&args)?)
         .map_err(anyhow::Error::msg)?;
     println!("{}", store.join("index.json").display());
     for package in &index.packages {
@@ -505,9 +523,9 @@ fn index(args: &[String]) -> Result<()> {
 }
 
 fn sign_index(args: &[String]) -> Result<()> {
-    let args = Args::parse(args, &["--key", "--days", "--expires"], &[])?;
+    let args = Args::parse(args, &["--key", "--days", "--expires", "--sequence"], &[])?;
     let path = args.positional("index.json")?;
-    let key = read_key(args.one(&["--key"]).context("--key <store key file>")?)?;
+    let keys = store_keys(&args)?;
     let expires = match args.one(&["--expires"]) {
         Some(at) => {
             let secs = harnix_pkg::store::parse_utc(at).map_err(anyhow::Error::msg)?;
@@ -515,8 +533,8 @@ fn sign_index(args: &[String]) -> Result<()> {
         }
         None => std::time::SystemTime::now() + valid_for(&args)?,
     };
-    let index = harnix_pkg::publish::sign_index(path, &key, expires).map_err(anyhow::Error::msg)?;
-    println!("{} {}", path.display(), index.expires);
+    let index = harnix_pkg::publish::sign_index(path, &keys, expires, sequence(&args)?).map_err(anyhow::Error::msg)?;
+    println!("{} {} {}", path.display(), index.expires, index.sequence.unwrap_or_default());
     Ok(())
 }
 

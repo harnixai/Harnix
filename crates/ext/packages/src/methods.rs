@@ -285,6 +285,7 @@ async fn catalog(state: &State) -> Rpc<Value> {
     let catalog = harnix_pkg::acquire::catalog(
         state.store.as_deref(),
         &state.admission.keys,
+        Some(&state.store_sequence()),
         &state.carrier.fingerprint(),
         &versions,
     )
@@ -357,6 +358,7 @@ async fn from_store(state: &State, params: Value, updating: bool) -> Rpc<Value> 
         let package = harnix_pkg::acquire::fetch(
             state.store.as_deref(),
             &state.admission.keys,
+            Some(&state.store_sequence()),
             &id,
             version,
             &fingerprint,

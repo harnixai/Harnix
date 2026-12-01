@@ -310,6 +310,53 @@ async fn a_file_the_store_has_withdrawn_is_not_installed() {
     kernel.shutdown().await;
 }
 
+/// The newest catalog believed from a store is kept in the user's state: after a restart, an older
+/// copy of the store's catalog is refused.
+#[tokio::test]
+async fn an_older_catalog_is_refused_after_a_restart() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    std::env::set_var("HARNIX_STATE_DIR", dir.path().join("state"));
+    let (key, _seed) = harnix_pkg::signature::SecretKey::generate().unwrap();
+    std::fs::create_dir_all(dir.path().join("store")).unwrap();
+    let serve = |sequence: u64| {
+        let mut index = json!({
+            "format": harnix_pkg::store::INDEX_FORMAT,
+            "sequence": sequence,
+            "expires": "2099-01-01T00:00:00Z",
+            "packages": []
+        });
+        harnix_pkg::store::sign_catalog(&mut index, &key).unwrap();
+        std::fs::write(dir.path().join("store/index.json"), index.to_string()).unwrap();
+    };
+    let profile = format!("[ext.packages]\nstore = \"file://{}/store/index.json\"\n", dir.path().display());
+    let start = || async {
+        let app = harnix::App::builder()
+            .extensions(harnix::first_party::standard_with(harnix::first_party::packages().store_keys([key.public().hex()])));
+        harnix::testing::Kernel::start_with(app, dir.path(), Some(&profile)).await.expect("starts")
+    };
+    let device = Subject::device("d");
+
+    serve(5);
+    let kernel = start().await;
+    kernel.call(device.clone(), "packages.catalog", json!({})).await.unwrap();
+    kernel.shutdown().await;
+    assert!(dir.path().join("state/ext/packages/data/store-sequence.json").exists());
+
+    serve(4);
+    let kernel = start().await;
+    let e = kernel.call(device.clone(), "packages.catalog", json!({})).await.unwrap_err();
+    assert_eq!(e.code, codes::REFUSED);
+    assert!(e.message.contains("store catalog older than one already seen"), "{}", e.message);
+    // Installing from it is refused the same way.
+    let e = kernel.call(device.clone(), "packages.install", json!({"id": "acme.board"})).await.unwrap_err();
+    assert!(e.message.contains("older than one already seen"), "{}", e.message);
+    serve(6);
+    kernel.call(device, "packages.catalog", json!({})).await.unwrap();
+    kernel.shutdown().await;
+}
+
 /// A publisher nobody trusts, whose signature is true: the installer offers to trust it, nothing is
 /// installed or trusted without the person's consent to that disclosure and the tick, what is
 /// installed is a store's tier, and revoking the trust switches it off.

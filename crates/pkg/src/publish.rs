@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::manifest::{Manifest, MANIFEST};
 use crate::signature::{self, sha256, SecretKey, Signatures};
 use crate::store::{
-    compare_versions, format_utc, sign_catalog, Artifact, CatalogPackage, CatalogVersion, Index,
+    compare_versions, format_utc, sign_catalog_with, Artifact, CatalogPackage, CatalogVersion, Index,
     ANY_ENGINE, INDEX_FORMAT,
 };
 
@@ -151,15 +151,24 @@ fn engines(manifest: &Manifest, entries: &[(String, Vec<u8>)]) -> Vec<String> {
 /// for long.
 pub const CATALOG_VALID: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 3600);
 
-/// List every `.hxext` under `store/packages/` as the store's index, signed with `key` and valid
+/// The largest `sequence` a catalog may carry: a number the signed form writes exactly
+/// (store-api §4.2).
+pub const MAX_SEQUENCE: u64 = (1 << 53) - 1;
+
+/// List every `.hxext` under `store/packages/` as the store's index, signed with `keys` and valid
 /// for `valid` from now, written to `store/index.json`. Each package is listed under every engine
-/// it has a component for; the URLs are relative to the index.
+/// it has a component for; the URLs are relative to the index. Its `sequence` is `sequence`, or
+/// one more than the catalog it replaces ([`sign_index`]).
 pub fn index(
     store: &Path,
     name: Option<&str>,
-    key: &SecretKey,
+    keys: &[SecretKey],
     valid: std::time::Duration,
+    sequence: Option<u64>,
 ) -> Result<Index, String> {
+    let out = store.join("index.json");
+    // Listed again, the catalog still goes forward: a Harnix refuses one older than it has seen.
+    let previous = std::fs::read(&out).ok().and_then(|b| Index::parse(&b).ok()).and_then(|i| i.sequence);
     let packages = store.join("packages");
     let mut files: Vec<_> = std::fs::read_dir(&packages)
         .map_err(|e| format!("{}: {e}", packages.display()))?
@@ -241,34 +250,50 @@ pub fn index(
     let index = Index {
         format: INDEX_FORMAT.into(),
         name: name.map(str::to_string),
+        issued: None,
+        sequence: previous,
         expires: String::new(),
         packages,
         signature: None,
+        signatures: Vec::new(),
     };
-    let out = store.join("index.json");
     std::fs::write(&out, serde_json::to_string_pretty(&index).unwrap())
         .map_err(|e| format!("{}: {e}", out.display()))?;
-    sign_index(&out, key, std::time::SystemTime::now() + valid)
+    sign_index(&out, keys, std::time::SystemTime::now() + valid, sequence)
 }
 
 /// Sign the catalog at `path` as the store, valid until `expires`, in place: what a store runs
 /// after it edits its catalog (a version revoked, a `min_version` raised) and each time it
-/// republishes it before it expires. Whatever else is in it is kept as it is.
+/// republishes it before it expires. It is `issued` now, and its `sequence` is `sequence`, or one
+/// more than the one it has (1 when it has none). With more than one key (a store rotating its
+/// key) each signs (`signatures`), and the first also as `signature`. Whatever else is in it is
+/// kept as it is.
 pub fn sign_index(
     path: &Path,
-    key: &SecretKey,
+    keys: &[SecretKey],
     expires: std::time::SystemTime,
+    sequence: Option<u64>,
 ) -> Result<Index, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Index::parse(&bytes)?;
+    let previous = Index::parse(&bytes)?.sequence;
     let mut catalog: Value = serde_json::from_slice(&bytes)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    let secs = expires
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| "an expiry before 1970".to_string())?
-        .as_secs();
-    catalog["expires"] = json!(format_utc(secs));
-    sign_catalog(&mut catalog, key)?;
+    let secs = |at: std::time::SystemTime| {
+        at.duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .map_err(|_| "a time before 1970".to_string())
+    };
+    let sequence = match sequence {
+        Some(n) => n,
+        None => previous.map_or(Some(1), |n| n.checked_add(1)).unwrap_or(u64::MAX),
+    };
+    if sequence > MAX_SEQUENCE {
+        return Err(format!("a catalog's sequence is at most {MAX_SEQUENCE}, and this one would be {sequence}"));
+    }
+    catalog["issued"] = json!(format_utc(secs(std::time::SystemTime::now())?));
+    catalog["sequence"] = json!(sequence);
+    catalog["expires"] = json!(format_utc(secs(expires)?));
+    sign_catalog_with(&mut catalog, keys)?;
     let text = serde_json::to_string_pretty(&catalog).expect("plain data serializes");
     std::fs::write(path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
     Index::parse(text.as_bytes())
@@ -349,7 +374,7 @@ mod tests {
         )
         .is_err());
 
-        let index = index(&store_dir, Some("test"), &store, CATALOG_VALID).unwrap();
+        let index = index(&store_dir, Some("test"), std::slice::from_ref(&store), CATALOG_VALID, None).unwrap();
         let version = &index.packages[0].versions[0];
         assert_eq!(index.packages[0].id, "acme.probe");
         assert_eq!(version.artifacts.keys().collect::<Vec<_>>(), [FP]);
@@ -368,6 +393,35 @@ mod tests {
             written.packages[0].versions[0].artifacts[FP].url,
             "packages/acme.probe-1.0.0.hxext"
         );
+    }
+
+    #[test]
+    fn a_catalog_signed_again_goes_forward_and_may_carry_two_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_dir = dir.path().join("store");
+        std::fs::create_dir_all(store_dir.join("packages")).unwrap();
+        let path = store_dir.join("index.json");
+        let later = std::time::SystemTime::now() + CATALOG_VALID;
+        // A new catalog is the first; listed again, the next.
+        assert_eq!(index(&store_dir, None, &[key(2)], CATALOG_VALID, None).unwrap().sequence, Some(1));
+        let listed = index(&store_dir, None, &[key(2)], CATALOG_VALID, None).unwrap();
+        assert_eq!(listed.sequence, Some(2));
+        assert!(listed.issued.is_some());
+        // Signed again: one more, or what it is told.
+        assert_eq!(sign_index(&path, &[key(2)], later, None).unwrap().sequence, Some(3));
+        assert_eq!(sign_index(&path, &[key(2)], later, Some(40)).unwrap().sequence, Some(40));
+        assert!(sign_index(&path, &[key(2)], later, Some(MAX_SEQUENCE + 1)).unwrap_err().contains("at most"));
+        // Two keys: each signs, and a Harnix carrying either believes it.
+        let both = sign_index(&path, &[key(2), key(3)], later, None).unwrap();
+        assert_eq!(both.sequence, Some(41));
+        assert_eq!(both.signatures.len(), 2);
+        assert_eq!(both.signature.as_ref().unwrap().key, key(2).public().hex());
+        let bytes = std::fs::read(&path).unwrap();
+        let now = std::time::SystemTime::now();
+        Index::verify(&bytes, &[key(3).public()], now).unwrap();
+        Index::verify(&bytes, &[key(2).public()], now).unwrap();
+        // Back to one key: `signatures` goes.
+        assert!(sign_index(&path, &[key(3)], later, None).unwrap().signatures.is_empty());
     }
 
     #[test]

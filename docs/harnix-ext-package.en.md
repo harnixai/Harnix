@@ -768,8 +768,8 @@ The command line for authors and the store (`cargo build --release -p harnix-pkg
 | `sign <package> --key <key file> [-o <out>]` | Signs every file as the publisher |
 | `verify <package> [--store-key <hex>]… [--trust <publisher>=<hex>]…` | Verifies, prints id, version and trust tier |
 | `countersign <package> --key <store key> [--artifact <x.cwasm>]… [-o <out>]` | For the store: checks the publisher's signature, adds compiled artifacts, countersigns |
-| `index <store dir> --key <store key> [--name <name>] [--days <days>]` | For the store: writes `index.json` from `packages/*.hxext`, signs it, expiring after `--days` days (default 14) |
-| `sign-index <index.json> --key <store key> [--days <days> \| --expires <time>]` | For the store: re-signs after the catalog was changed (revoking a version, raising `min_version`); even unchanged it must be re-signed and re-published before it expires |
+| `index <store dir> --key <store key>… [--name <name>] [--days <days>] [--sequence <n>]` | For the store: writes `index.json` from `packages/*.hxext`, signs it, expiring after `--days` days (default 14); writes `issued` and `sequence` (one more than the existing one, `store-api.en.md` §5) |
+| `sign-index <index.json> --key <store key>… [--days <days> \| --expires <time>] [--sequence <n>]` | For the store: re-signs after the catalog was changed (revoking a version, raising `min_version`); even unchanged it must be re-signed and re-published before it expires; `sequence` goes up by one by default; during a key rotation give `--key` twice, the old key first (`store-api.en.md` §4.4) |
 | `fingerprint` | Prints this engine's fingerprint |
 | `dev <package dir> --url <address> [--token-env <variable>] [--once]` (feature `dev`) | Development loop: whenever a file in the directory changes it builds and packs, then `packages.installFile {path, replace: true}` swaps it into the running Harnix (which must have `[ext.packages] dev = true` on), and prints this package's row in `packages.list` and the latest extension log; the token is read from the variable `--token-env` names (default `HARNIX_TOKEN`); `--once` runs one round only (§0) |
 

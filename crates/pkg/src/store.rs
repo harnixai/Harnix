@@ -5,6 +5,8 @@
 //! {
 //!   "format": "harnix-store-index@1",
 //!   "name": "…",
+//!   "issued": "2026-11-17T00:00:00Z",
+//!   "sequence": 42,
 //!   "expires": "2026-12-01T00:00:00Z",
 //!   "packages": [{
 //!     "id": "acme.notes", "title": "Notes", "publisher": "acme", "description": "…",
@@ -18,7 +20,8 @@
 //!       "artifacts": {"<engine fingerprint>": {"url": "packages/acme.notes-1.2.0.<engine>.hxext", "sha256": "…", "size": 12345}}
 //!     }]
 //!   }],
-//!   "signature": {"key": "<store key>", "signature": "<hex>"}
+//!   "signature": {"key": "<store key>", "signature": "<hex>"},
+//!   "signatures": [{"key": "<store key>", "signature": "<hex>"}, …]
 //! }
 //! ```
 //!
@@ -34,6 +37,12 @@
 //! an old copy in which a version the store has since revoked is still the newest, for longer
 //! than the store chose; nor drop a revocation (`revoked`, or a package's `min_version`: the
 //! store supports it from that version on), which a version installed here is flagged by.
+//! Within its expiry, an older copy is refused too where this Harnix keeps what it saw
+//! ([`Store::remembering`]): a catalog's `sequence` only goes up.
+//!
+//! A store rotating its key signs with both (`signatures`), and a Harnix that carries either one
+//! believes it; `signature`, over the rest including `signatures`, is what a Harnix that knows only
+//! the one signature reads.
 //!
 //! The store is `https://`, or `file://` (a directory on this machine: tests, a mirror). Over
 //! `https://` a redirect is followed only to `https://`. The process reads the index afresh for
@@ -41,7 +50,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::Url;
@@ -88,6 +97,13 @@ pub struct Index {
     pub format: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// When the store signed it, `YYYY-MM-DDTHH:MM:SSZ`: shown, and read only to be sure it is a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued: Option<String>,
+    /// Goes up with every catalog the store signs: a smaller one than a Harnix has seen from the
+    /// same store is an old copy ([`Store::remembering`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<u64>,
     /// Until when the catalog is believed: `YYYY-MM-DDTHH:MM:SSZ`, UTC ([`parse_utc`]).
     #[serde(default)]
     pub expires: String,
@@ -96,6 +112,10 @@ pub struct Index {
     /// The store's, over everything else in it ([`sign_catalog`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<CatalogSignature>,
+    /// The store's keys, each over everything but `signature` and `signatures`: one of them
+    /// carried here is enough ([`sign_catalog_with`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signatures: Vec<CatalogSignature>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,25 +205,56 @@ impl Index {
     }
 
     /// Read a catalog a store served, and believe it only if one of `keys` signed it and it has
-    /// not expired at `now`.
+    /// not expired at `now`: its `signature`, or any of its `signatures`.
     pub fn verify(bytes: &[u8], keys: &[PublicKey], now: SystemTime) -> Result<Self, String> {
         let mut value: Value = serde_json::from_slice(bytes)
             .map_err(|e| format!("the store's index does not read: {e}"))?;
-        let signature = value
-            .as_object_mut()
-            .and_then(|o| o.remove("signature"))
-            .ok_or("the store's catalog is not signed, and a catalog is believed only as its store signed it")?;
-        let signature: CatalogSignature = serde_json::from_value(signature)
-            .map_err(|e| format!("the store's catalog signature does not read: {e}"))?;
-        let key = PublicKey::parse(&signature.key)
-            .map_err(|e| format!("the store's catalog signature: {e}"))?;
-        if !keys.contains(&key) {
+        let object = value.as_object_mut();
+        let (single, several) = match object {
+            Some(o) => (o.remove("signature"), o.remove("signatures")),
+            None => (None, None),
+        };
+        if single.is_none() && several.is_none() {
+            return Err(
+                "the store's catalog is not signed, and a catalog is believed only as its store signed it"
+                    .into(),
+            );
+        }
+        // Each of `signatures` is over the catalog without either; `signature` is over the catalog
+        // without itself, `signatures` included — what a Harnix that reads only `signature` checks.
+        let mut candidates: Vec<(CatalogSignature, Vec<u8>)> = Vec::new();
+        if let Some(several) = &several {
+            let list: Vec<CatalogSignature> = serde_json::from_value(several.clone())
+                .map_err(|e| format!("the store's catalog signatures do not read: {e}"))?;
+            let payload = catalog_payload(&value);
+            candidates.extend(list.into_iter().map(|s| (s, payload.clone())));
+        }
+        if let Some(single) = single {
+            let single: CatalogSignature = serde_json::from_value(single)
+                .map_err(|e| format!("the store's catalog signature does not read: {e}"))?;
+            let mut covered = value.clone();
+            if let Some(several) = several {
+                covered["signatures"] = several;
+            }
+            candidates.push((single, catalog_payload(&covered)));
+        }
+        let mut carried = Vec::new();
+        for (signature, payload) in &candidates {
+            let key = PublicKey::parse(&signature.key)
+                .map_err(|e| format!("the store's catalog signature: {e}"))?;
+            if keys.contains(&key) {
+                carried.push((key, signature, payload));
+            }
+        }
+        if carried.is_empty() {
+            let mut named: Vec<&str> = candidates.iter().map(|(s, _)| s.key.as_str()).collect();
+            named.dedup();
             return Err(format!(
                 "the store's catalog is signed by a key this Harnix does not carry ({})",
-                signature.key
+                named.join(", ")
             ));
         }
-        if !key.verifies(&catalog_payload(&value), &signature.signature) {
+        if !carried.iter().any(|(key, s, payload)| key.verifies(payload, &s.signature)) {
             return Err(
                 "the store's catalog signature does not verify: it is not the catalog the store signed"
                     .into(),
@@ -220,20 +271,61 @@ impl Index {
                 index.expires
             ));
         }
+        if let Some(issued) = &index.issued {
+            parse_utc(issued).map_err(|e| format!("the store's catalog `issued`: {e}"))?;
+        }
         Ok(index)
+    }
+
+    /// Whether this catalog may follow `seen`, the largest `sequence` this Harnix has believed
+    /// from the same store: not a smaller one, and not none once there has been one.
+    pub fn follows(&self, seen: Option<u64>) -> Result<(), String> {
+        match (seen, self.sequence) {
+            (Some(seen), Some(sequence)) if sequence < seen => Err(format!(
+                "store catalog older than one already seen: its sequence is {sequence}, and {seen} \
+                 has been seen from this store (an old copy served in its place, or a store that \
+                 went back)"
+            )),
+            (Some(seen), None) => Err(format!(
+                "store catalog older than one already seen: it has no sequence, and {seen} has been \
+                 seen from this store"
+            )),
+            _ => Ok(()),
+        }
     }
 }
 
 /// Sign `catalog` (an index, as JSON) as the store, with `key`: whatever signature it had is
 /// replaced. Its `expires` is the caller's to set first: it is signed with the rest.
 pub fn sign_catalog(catalog: &mut Value, key: &SecretKey) -> Result<(), String> {
+    sign_catalog_with(catalog, std::slice::from_ref(key))
+}
+
+/// Sign `catalog` with every one of `keys`, as a store rotating its key does: each in
+/// `signatures`, over the catalog without its signatures; and the first as `signature` too, over
+/// the rest with `signatures` in it, for a Harnix that reads only that one. With one key there is
+/// only `signature`.
+pub fn sign_catalog_with(catalog: &mut Value, keys: &[SecretKey]) -> Result<(), String> {
     let object = catalog
         .as_object_mut()
         .ok_or("a catalog is a JSON object")?;
     object.remove("signature");
+    object.remove("signatures");
+    let first = keys.first().ok_or("a catalog is signed with at least one key")?;
+    if keys.len() > 1 {
+        let payload = catalog_payload(catalog);
+        let several: Vec<CatalogSignature> = keys
+            .iter()
+            .map(|key| CatalogSignature {
+                key: key.public().hex(),
+                signature: key.sign(&payload),
+            })
+            .collect();
+        catalog["signatures"] = serde_json::to_value(several).expect("plain data serializes");
+    }
     let signature = CatalogSignature {
-        key: key.public().hex(),
-        signature: key.sign(&catalog_payload(catalog)),
+        key: first.public().hex(),
+        signature: first.sign(&catalog_payload(catalog)),
     };
     catalog["signature"] = serde_json::to_value(signature).expect("plain data serializes");
     Ok(())
@@ -396,22 +488,76 @@ pub struct Store {
     url: Url,
     /// What its catalog must be signed with: the store keys this Harnix carries.
     keys: Vec<PublicKey>,
+    /// Where the largest `sequence` believed from each store is kept, when it is.
+    seen: Option<PathBuf>,
+}
+
+/// What [`Store::remembering`] keeps for one store.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Seen {
+    sequence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    issued: Option<String>,
 }
 
 impl Store {
     pub fn new(url: &str, keys: Vec<PublicKey>) -> Result<Self, String> {
         let url = Url::parse(url).map_err(|e| format!("the store `{url}` is not a URL: {e}"))?;
         check_scheme(&url)?;
-        Ok(Self { url, keys })
+        Ok(Self { url, keys, seen: None })
+    }
+
+    /// Keep the largest `sequence` believed from each store in the file `path` (a JSON object by
+    /// store URL, in the user's state), and refuse a catalog older than it ([`Index::follows`]).
+    pub fn remembering(mut self, path: PathBuf) -> Self {
+        self.seen = Some(path);
+        self
     }
 
     pub fn url(&self) -> &str {
         self.url.as_str()
     }
 
-    /// The catalog, as the store signed it ([`Index::verify`]).
+    /// The catalog, as the store signed it ([`Index::verify`]), and no older than one already
+    /// seen from it when this store is [remembering](Store::remembering).
     pub async fn index(&self) -> Result<Index, String> {
-        Index::verify(&get(&self.url, MAX_INDEX).await?, &self.keys, SystemTime::now())
+        let index = Index::verify(&get(&self.url, MAX_INDEX).await?, &self.keys, SystemTime::now())?;
+        if let Some(path) = &self.seen {
+            self.fresh(path, &index)?;
+        }
+        Ok(index)
+    }
+
+    /// Refuse `index` if it is older than the one seen last from this store, and remember it if it
+    /// is newer.
+    fn fresh(&self, path: &Path, index: &Index) -> Result<(), String> {
+        let mut table: BTreeMap<String, Seen> = match std::fs::read(path) {
+            // A file that does not read is no memory: it is written anew below.
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let key = self.url.as_str().to_string();
+        index.follows(table.get(&key).map(|s| s.sequence))?;
+        let Some(sequence) = index.sequence else {
+            return Ok(());
+        };
+        if table.get(&key).is_some_and(|s| s.sequence >= sequence) {
+            return Ok(());
+        }
+        table.insert(key, Seen { sequence, issued: index.issued.clone() });
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        // Whole or not at all: a half-written file would forget every store.
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let partial = path.with_extension(format!("{}-{nanos}.partial", std::process::id()));
+        std::fs::write(&partial, serde_json::to_vec_pretty(&table).expect("plain data serializes"))
+            .and_then(|()| std::fs::rename(&partial, path))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&partial);
+                format!("{}: {e}", path.display())
+            })
     }
 
     /// The version to install: `version`, or the newest one of this Harnix's `harnix_api` that the
@@ -929,6 +1075,113 @@ mod tests {
         sign_catalog(&mut forever, &store).unwrap();
         let err = Index::verify(&serde_json::to_vec(&forever).unwrap(), &keys, now).unwrap_err();
         assert!(err.contains("no expiry"), "{err}");
+    }
+
+    #[test]
+    fn a_store_rotating_its_key_is_believed_by_a_harnix_carrying_either() {
+        let (old, new) = (key(2), key(3));
+        let now = at("2026-11-09T12:00:00Z");
+        let mut catalog = serde_json::to_value(index("fp")).unwrap();
+        catalog["expires"] = json!("2026-11-10T00:00:00Z");
+        sign_catalog_with(&mut catalog, &[key(2), key(3)]).unwrap();
+        let bytes = serde_json::to_vec(&catalog).unwrap();
+        assert_eq!(catalog["signatures"].as_array().unwrap().len(), 2);
+        // Either key alone is enough, and so are both.
+        for keys in [vec![old.public()], vec![new.public()], vec![new.public(), old.public()]] {
+            Index::verify(&bytes, &keys, now).unwrap();
+        }
+        // Neither: refused, naming what it was signed with.
+        let err = Index::verify(&bytes, &[key(9).public()], now).unwrap_err();
+        assert!(err.contains("a key this Harnix does not carry"), "{err}");
+        assert!(err.contains(&old.public().hex()) && err.contains(&new.public().hex()), "{err}");
+        // What a Harnix that reads only `signature` checks: the rest, `signatures` included.
+        let mut rest = catalog.clone();
+        let single: CatalogSignature = serde_json::from_value(rest.as_object_mut().unwrap().remove("signature").unwrap()).unwrap();
+        assert!(old.public().verifies(&catalog_payload(&rest), &single.signature));
+        // Changed after it was signed: no key's signature holds.
+        let mut changed = catalog.clone();
+        changed["packages"][0]["versions"][0]["revoked"] = json!("a hole");
+        let err = Index::verify(&serde_json::to_vec(&changed).unwrap(), &[new.public()], now).unwrap_err();
+        assert!(err.contains("does not verify"), "{err}");
+        // Only `signatures`, no `signature`: still believed by a key in it.
+        let mut only = catalog.clone();
+        only.as_object_mut().unwrap().remove("signature");
+        Index::verify(&serde_json::to_vec(&only).unwrap(), &[new.public()], now).unwrap();
+        // The old form, one key, is unchanged.
+        let single = signed("2026-11-10T00:00:00Z", &old);
+        assert!(!String::from_utf8_lossy(&single).contains("\"signatures\""));
+        Index::verify(&single, &[old.public()], now).unwrap();
+    }
+
+    /// A catalog signed with `key(2)`, with `sequence` when given.
+    fn sequenced(sequence: Option<u64>) -> Vec<u8> {
+        let mut catalog = serde_json::to_value(index("fp")).unwrap();
+        catalog["expires"] = json!("2099-01-01T00:00:00Z");
+        catalog["issued"] = json!("2026-11-09T00:00:00Z");
+        if let Some(n) = sequence {
+            catalog["sequence"] = json!(n);
+        }
+        sign_catalog(&mut catalog, &key(2)).unwrap();
+        serde_json::to_vec(&catalog).unwrap()
+    }
+
+    #[test]
+    fn a_catalog_older_than_one_seen_is_refused() {
+        let parse = |bytes: &[u8]| Index::verify(bytes, &[key(2).public()], SystemTime::now()).unwrap();
+        let five = parse(&sequenced(Some(5)));
+        assert_eq!(five.sequence, Some(5));
+        assert_eq!(five.issued.as_deref(), Some("2026-11-09T00:00:00Z"));
+        assert!(five.follows(None).is_ok());
+        assert!(five.follows(Some(5)).is_ok());
+        assert!(five.follows(Some(4)).is_ok());
+        let err = five.follows(Some(6)).unwrap_err();
+        assert!(err.contains("store catalog older than one already seen"), "{err}");
+        // A catalog from before the store wrote one: believed until it has.
+        let none = parse(&sequenced(None));
+        assert!(none.follows(None).is_ok());
+        assert!(none.follows(Some(1)).unwrap_err().contains("older than one already seen"));
+        // `issued` is a time, or the catalog is not read.
+        let mut bad = serde_json::from_slice::<Value>(&sequenced(Some(1))).unwrap();
+        bad["issued"] = json!("yesterday");
+        sign_catalog(&mut bad, &key(2)).unwrap();
+        let err = Index::verify(&serde_json::to_vec(&bad).unwrap(), &[key(2).public()], SystemTime::now()).unwrap_err();
+        assert!(err.contains("`issued`"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_store_remembers_the_newest_catalog_it_believed() {
+        let dir = tempfile::tempdir().unwrap();
+        let index_path = dir.path().join("store/index.json");
+        std::fs::create_dir_all(index_path.parent().unwrap()).unwrap();
+        let url = Url::from_file_path(&index_path).unwrap();
+        let seen = dir.path().join("state/store-sequence.json");
+        let store = || Store::new(url.as_str(), vec![key(2).public()]).unwrap().remembering(seen.clone());
+        let serve = |sequence| std::fs::write(&index_path, sequenced(sequence)).unwrap();
+
+        // Before the store numbered its catalogs: as before, and nothing to remember.
+        serve(None);
+        store().index().await.unwrap();
+        assert!(!seen.exists());
+        serve(Some(3));
+        assert_eq!(store().index().await.unwrap().sequence, Some(3));
+        // Kept across processes: in the file, by store.
+        let kept: Value = serde_json::from_slice(&std::fs::read(&seen).unwrap()).unwrap();
+        assert_eq!(kept[url.as_str()]["sequence"], json!(3));
+        // Rolled back, or back to before it numbered them: refused.
+        serve(Some(2));
+        let err = store().index().await.unwrap_err();
+        assert!(err.contains("store catalog older than one already seen"), "{err}");
+        serve(None);
+        assert!(store().index().await.unwrap_err().contains("older than one already seen"));
+        // The same one again, and a newer one: believed.
+        serve(Some(3));
+        store().index().await.unwrap();
+        serve(Some(4));
+        store().index().await.unwrap();
+        serve(Some(3));
+        assert!(store().index().await.is_err());
+        // Another store has its own count; a store without a memory reads what it is served.
+        assert!(Store::new(url.as_str(), vec![key(2).public()]).unwrap().index().await.is_ok());
     }
 
     #[test]

@@ -6,13 +6,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use harnix_pkg::signature::{PublicKey, Signatures};
 use harnix_pkg::store::{
-    compare_versions, format_utc, parse_utc, sign_catalog, Index, CatalogSignature, INDEX_FORMAT,
+    compare_versions, format_utc, parse_utc, sign_catalog, sign_catalog_with, Index, CatalogSignature,
+    INDEX_FORMAT,
 };
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{json, Value};
 
 /// The key the documents sign their samples with: a seed of thirty-two bytes `07`.
 const SAMPLE_SEED: [u8; 32] = [7; 32];
+/// The second key of the rotation sample: thirty-two bytes `08`.
+const SECOND_SEED: [u8; 32] = [8; 32];
 
 const DOCS: [&str; 2] = ["store-api.md", "store-api.en.md"];
 
@@ -48,8 +51,16 @@ fn sample_key() -> harnix_pkg::signature::SecretKey {
 }
 
 fn sample_public() -> PublicKey {
-    let pair = Ed25519KeyPair::from_seed_unchecked(&SAMPLE_SEED).unwrap();
+    public_of(&SAMPLE_SEED)
+}
+
+fn public_of(seed: &[u8; 32]) -> PublicKey {
+    let pair = Ed25519KeyPair::from_seed_unchecked(seed).unwrap();
     PublicKey::parse(&hex::encode(pair.public_key().as_ref())).unwrap()
+}
+
+fn secret_of(seed: &[u8; 32]) -> harnix_pkg::signature::SecretKey {
+    harnix_pkg::signature::SecretKey::parse(&hex::encode(seed)).unwrap()
 }
 
 /// The reference form of what a catalog signature is over: written here again, from the
@@ -103,7 +114,7 @@ fn unsigned(text: &str) -> Value {
 #[test]
 fn both_languages_print_the_same_samples() {
     let (zh, en) = (doc(DOCS[0]), doc(DOCS[1]));
-    for kind in ["index", "signature-block", "signed-bytes", "signatures-file", "planned"] {
+    for kind in ["index", "signature-block", "signed-bytes", "rotating", "signatures-file", "planned"] {
         let (a, b) = (blocks(&zh, kind), blocks(&en, kind));
         assert!(!a.is_empty(), "the Chinese document has no `{kind}` sample");
         let values = |blocks: &[String]| -> Vec<Value> {
@@ -182,6 +193,49 @@ fn the_signed_bytes_are_what_the_documents_say() {
         let mut by_code = catalog;
         sign_catalog(&mut by_code, &sample_key()).unwrap();
         assert_eq!(by_code["signature"]["signature"], sample["signature"], "{name}");
+    }
+}
+
+/// Verify `signature` over `bytes` with the key `key` (hex), by the rule alone.
+fn holds(key: &str, bytes: &[u8], signature: &str) -> bool {
+    let key = hex::decode(key).unwrap();
+    let signature = hex::decode(signature).unwrap();
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key).verify(bytes, &signature).is_ok()
+}
+
+#[test]
+fn the_rotation_sample_is_believed_with_either_key_and_by_the_rule() {
+    for name in DOCS {
+        let text = doc(name);
+        let sample = &blocks(&text, "rotating")[0];
+        let catalog: Value = serde_json::from_str(sample).unwrap();
+        let now = at(catalog["expires"].as_str().unwrap()) - Duration::from_secs(1);
+        let (first, second) = (public_of(&SAMPLE_SEED), public_of(&SECOND_SEED));
+        // A Harnix carrying either key believes it; one carrying neither does not.
+        Index::verify(sample.as_bytes(), &[first], now).unwrap();
+        Index::verify(sample.as_bytes(), &[second], now).unwrap();
+        let other = PublicKey::parse(&hex::encode([9u8; 32])).unwrap();
+        let err = Index::verify(sample.as_bytes(), &[other], now).unwrap_err();
+        assert!(err.contains("a key this Harnix does not carry"), "{err}");
+        // By the rule: each of `signatures` over the catalog without either; `signature` over the
+        // catalog without itself, `signatures` included.
+        let mut bare = catalog.clone();
+        let object = bare.as_object_mut().unwrap();
+        let single = object.remove("signature").unwrap();
+        let several = object.remove("signatures").unwrap();
+        let keys: Vec<&str> = several.as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
+        assert_eq!(keys, [first.hex(), second.hex()], "{name}");
+        for s in several.as_array().unwrap() {
+            assert!(holds(s["key"].as_str().unwrap(), &signed_bytes(&bare), s["signature"].as_str().unwrap()), "{name}");
+        }
+        let mut with_several = bare.clone();
+        with_several["signatures"] = several.clone();
+        assert_eq!(single["key"], json!(first.hex()));
+        assert!(holds(single["key"].as_str().unwrap(), &signed_bytes(&with_several), single["signature"].as_str().unwrap()), "{name}");
+        // And the code signs it the same way.
+        let mut by_code = bare;
+        sign_catalog_with(&mut by_code, &[secret_of(&SAMPLE_SEED), secret_of(&SECOND_SEED)]).unwrap();
+        assert_eq!(by_code, catalog, "{name}");
     }
 }
 
@@ -287,4 +341,13 @@ fn print_the_sample_signatures() {
     println!("bytes {:?}", String::from_utf8(bytes.clone()).unwrap());
     let pair = Ed25519KeyPair::from_seed_unchecked(&SAMPLE_SEED).unwrap();
     println!("signed-bytes signature {}", hex::encode(pair.sign(&bytes).as_ref()));
+    let mut rotating = json!({
+        "format": INDEX_FORMAT,
+        "issued": "2026-11-29T00:00:00Z",
+        "sequence": 42,
+        "expires": "2026-12-13T00:00:00Z",
+        "packages": [],
+    });
+    sign_catalog_with(&mut rotating, &[secret_of(&SAMPLE_SEED), secret_of(&SECOND_SEED)]).unwrap();
+    println!("rotating sample\n{}", serde_json::to_string_pretty(&rotating).unwrap());
 }

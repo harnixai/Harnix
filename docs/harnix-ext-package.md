@@ -767,8 +767,8 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 | `sign <包> --key <钥文件> [-o <out>]` | 以发布者签每一个文件 |
 | `verify <包> [--store-key <hex>]… [--trust <发布者>=<hex>]…` | 验，打印 id、版本与信任等级 |
 | `countersign <包> --key <商店钥> [--artifact <x.cwasm>]… [-o <out>]` | 商店用：查发布者的签名，加编译产物，副署 |
-| `index <商店目录> --key <商店钥> [--name <名字>] [--days <天数>]` | 商店用：从 `packages/*.hxext` 写出 `index.json`，签好，`--days` 天后过期（缺省 14） |
-| `sign-index <index.json> --key <商店钥> [--days <天数> \| --expires <时间>]` | 商店用：改过目录（撤一个版本、提高 `min_version`）之后重签；没改也要在过期前重签再发 |
+| `index <商店目录> --key <商店钥>… [--name <名字>] [--days <天数>] [--sequence <n>]` | 商店用：从 `packages/*.hxext` 写出 `index.json`，签好，`--days` 天后过期（缺省 14）；写 `issued` 与 `sequence`（接着已有的加一，`store-api.md` §5） |
+| `sign-index <index.json> --key <商店钥>… [--days <天数> \| --expires <时间>] [--sequence <n>]` | 商店用：改过目录（撤一个版本、提高 `min_version`）之后重签；没改也要在过期前重签再发；`sequence` 缺省加一；换钥期间给两次 `--key`，旧钥在前（`store-api.md` §4.4） |
 | `fingerprint` | 打印这个引擎的指纹 |
 | `dev <包目录> --url <地址> [--token-env <变量>] [--once]`（feature `dev`） | 开发循环：目录里的文件一变就编、打包，再 `packages.installFile {path, replace: true}` 换到在跑的 Harnix 上（要它开着 `[ext.packages] dev = true`），打印这个包在 `packages.list` 的行与最近的扩展日志；令牌从 `--token-env` 指的变量读（缺省 `HARNIX_TOKEN`）；`--once` 只跑一轮（§0） |
 

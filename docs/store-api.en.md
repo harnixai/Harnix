@@ -7,7 +7,7 @@ This document specifies the interface between Harnix and the store's cloud servi
 are collected in §11, "Planned"; each one is marked **planned**, has no code behind it, and is not checked by tests.
 The package format, trust levels and install flow are in [extension packages](harnix-ext-package.en.md) (§7 trust, §8 signatures, §9 store and consent); this document does not repeat them and only covers the store's wire format.
 
-The JSON samples are checked by `crates/pkg/tests/store_api.rs`: samples tagged `json index`, `json signature-block`, `json signed-bytes` and `json signatures-file` are read, verified and written back
+The JSON samples are checked by `crates/pkg/tests/store_api.rs`: samples tagged `json index`, `json signature-block`, `json signed-bytes`, `json rotating` and `json signatures-file` are read, verified and written back
 by the types the client uses; samples tagged `json planned` are only checked to be valid JSON. The samples in the two languages must be identical, or the test fails.
 
 MUST, SHOULD and MAY mean what RFC 2119 says: MUST is what the client refuses or fails without; SHOULD is what gets you the behaviour described.
@@ -23,9 +23,9 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   a package (a r
 
 | Object | What it is | Written by | Read by |
 |---|---|---|---|
-| The catalog `index.json` (§3) | Packages, versions, one package per engine, revocations; signed by the store as a whole | the store (`harnix-pack index` / `sign-index`) | every Harnix client, afresh on every question |
+| The catalog `index.json` (§3) | Packages, versions, one package per engine, revocations, when it was issued and its sequence; signed by the store as a whole | the store (`harnix-pack index` / `sign-index`) | every Harnix client, afresh on every question |
 | Entries (§3.2–§3.4) | The packages, versions and artifacts in the catalog | same, generated from the `.hxext` manifests and signatures | same |
-| The signature block (§4) | The store's ed25519 signature over the whole catalog | the store | same |
+| The signature block (§4) | The store's ed25519 signature over the whole catalog (during a key rotation, one per key, §4.1) | the store | same |
 | The revocation table (§6) | A version's `revoked` and a package's `min_version`, inside the catalog and covered by its signature | the store | same |
 | A package `.hxext` (§7) | A zip with its own `SIGNATURES` (signed by the publisher, countersigned by the store) | publisher, store | the client verifies it again after downloading |
 
@@ -58,6 +58,8 @@ The sample is signed with the sample key of §4.3 and its `expires` is 2026-12-1
 {
   "format": "harnix-store-index@1",
   "name": "Harnix Store",
+  "issued": "2026-11-29T00:00:00Z",
+  "sequence": 42,
   "expires": "2026-12-13T00:00:00Z",
   "packages": [
     {
@@ -129,7 +131,7 @@ The sample is signed with the sample key of §4.3 and its `expires` is 2026-12-1
   ],
   "signature": {
     "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-    "signature": "22d3c327167f574f98636914e37362aabb7221bc7536a0b63f5bc3d89b2278ef3880feac0522880ebec6efcc5d12d0d519addbcd2eb9271064103aff53b31705"
+    "signature": "4805d73db34113b1b3d56fdfbfe4f12a02be4f79fd28a1f0216a15c3a92e4acce8522310bc81b67c6b8d3ffdd5bf6bd7489286d430383d3e39e54efe72924c0a"
   }
 }
 ```
@@ -140,9 +142,12 @@ The sample is signed with the sample key of §4.3 and its `expires` is 2026-12-1
 |---|---|---|---|
 | `format` | string | yes | MUST be `harnix-store-index@1`, or the catalog is refused (§10) |
 | `name` | string | no | The store's name, shown to people only |
+| `issued` | string | no | When it was signed, written as `expires` is; if present it MUST read, and it is only shown (§5) |
+| `sequence` | integer | no | Goes up with every catalog the store signs, at most 2^53 − 1; the client refuses one lower than it has seen (§5) |
 | `expires` | string | **yes** (refused if missing) | Until when the catalog is believed, `YYYY-MM-DDTHH:MM:SSZ`, UTC, in this one form only (§5) |
 | `packages` | array of package entries | no (empty by default) | The packages on the store |
-| `signature` | object, §4.1 | **yes** (refused if missing) | The store's signature over everything else |
+| `signature` | object, §4.1 | **yes** (refused if missing; `signatures` alone is read too) | The store's signature over everything else |
+| `signatures` | array of §4.1 blocks | no | One signature per store key during a key rotation (§4.1) |
 
 ### 3.3 Package and version entries
 
@@ -190,14 +195,14 @@ One `.hxext` may hold the compiled components of several engines, in which case 
 
 ## 4. The catalog's signature
 
-Implemented: `Index::verify`, `sign_catalog`.
+Implemented: `Index::verify`, `sign_catalog`, `sign_catalog_with`.
 
 ### 4.1 The signature block
 
 ```json signature-block
 {
   "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-  "signature": "22d3c327167f574f98636914e37362aabb7221bc7536a0b63f5bc3d89b2278ef3880feac0522880ebec6efcc5d12d0d519addbcd2eb9271064103aff53b31705"
+  "signature": "4805d73db34113b1b3d56fdfbfe4f12a02be4f79fd28a1f0216a15c3a92e4acce8522310bc81b67c6b8d3ffdd5bf6bd7489286d430383d3e39e54efe72924c0a"
 }
 ```
 
@@ -207,6 +212,35 @@ Implemented: `Index::verify`, `sign_catalog`.
 | `signature` | string, 128 hex digits | The ed25519 signature (64 bytes) |
 
 The object is closed: with one more field the client cannot read it (`signature does not read`, and the catalog is refused, §9).
+
+**Several keys (`signatures`)**: while the store rotates its key, the catalog's root also carries `signatures`, an array of signature blocks, one per key; each signs the catalog without `signature` and `signatures` (§4.2).
+`signature` is still written (with the first key), and it signs the catalog without `signature` itself, **with `signatures` in it**, so a client that reads only `signature` still verifies it.
+The client looks for a key it carries among `signature` and `signatures`, and believes the catalog if one of them verifies (§8.1). With a single key there is no `signatures`.
+The sample below is signed by the sample key of §4.3 and by a second sample key (seed: 32 bytes of `08`); a client carrying either one believes it:
+
+```json rotating
+{
+  "format": "harnix-store-index@1",
+  "issued": "2026-11-29T00:00:00Z",
+  "sequence": 42,
+  "expires": "2026-12-13T00:00:00Z",
+  "packages": [],
+  "signatures": [
+    {
+      "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+      "signature": "3cce7acd6f612a477d09810a0448255745c583bb09f38b5d765958446b0b4754d93503b677e80a836899bba147c78ec236440a5b1a2988a0982fa5106ec50305"
+    },
+    {
+      "key": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
+      "signature": "b595348a9088969c6e11fe025ad9ff2fddb3309d4cf150935882bc934c05f80fe99fdbc3d54b44e04b0b38da1c8246027effe1bb04d870dddf59bab5f90d4c0a"
+    }
+  ],
+  "signature": {
+    "key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+    "signature": "91c3dce2627d96dd5468c5dac3bef5c99362a2247a8d359c8018b756507f0d20229fc9c7093164e87f2a6144cd58de85f755dac7e23b8bfd85e25d9329d42a0f"
+  }
+}
+```
 
 ### 4.2 What the signature covers
 
@@ -219,12 +253,12 @@ harnix-store-index@1 catalog⏎
 
 `⏎` is one newline (`\n`, 0x0A). The canonical form (one way to write it, so that the same bytes come out however either side's JSON library orders keys):
 
-1. Take the whole catalog's JSON value, **remove the top-level `signature`**, and keep all the rest, including the fields the client does not know (§10.3);
+1. Take the whole catalog's JSON value, **remove the top-level `signature`** (for a signature in `signatures`, remove `signatures` too, §4.1), and keep all the rest, including the fields the client does not know (§10.3);
 2. Sort every object's keys ascending by their **UTF-8 bytes**; keep arrays in order;
 3. Write no whitespace at all (none around the colons or commas);
 4. Write strings as JSON, escaping **only** what must be: `"` → `\"`, `\` → `\\`, `\b \f \n \r \t`, and every other character below 0x20 as `\u00xx` (lower-case hex);
    `/`, non-ASCII characters and 0x7F are **not** escaped and are written as UTF-8;
-5. Numbers MUST be integers (the catalog only has `harnix_api`, `size`, `storage_mb` and the like), written in decimal with no sign, decimal point, exponent or leading zero, and no larger than 2^53 − 1;
+5. Numbers MUST be integers (the catalog only has `harnix_api`, `size`, `storage_mb`, `sequence` and the like), written in decimal with no sign, decimal point, exponent or leading zero, and no larger than 2^53 − 1;
    booleans and `null` are written literally as `true`, `false`, `null`.
 
 Sign those bytes with ed25519 (RFC 8032, pure EdDSA, no pre-hashing); the public key and the signature are written in lower-case hex.
@@ -255,9 +289,9 @@ When building the cloud service's signing side, check it against the samples fir
 
 ### 4.4 Whose key counts
 
-The client carries a list of store public keys (`harnix_pkg::store::STORE_KEYS`, one key today); the catalog's `signature.key` MUST be in it; a profile cannot add to it (it can only name trusted publishers).
+The client carries a list of store public keys (`harnix_pkg::store::STORE_KEYS`, one key today); the catalog's `signature.key`, or one of the keys in `signatures`, MUST be in it; a profile cannot add to it (it can only name trusted publishers).
 The same key is also the one that **countersigns packages**: a package's `SIGNATURES` `store.key` has to be in the same list for the package to have `store` trust.
-So, today, rotating or revoking the key means a new Harnix release (§11.4).
+Rotating the key takes two steps: a new Harnix release first carries both the old and the new key; during the transition the store signs the catalog with both (`signatures`, the old key first, which is also `signature`), so old clients carrying the old key and new ones carrying the new key both believe it; once the old clients have upgraded, the store signs with the new key alone. Revoking a key still means a new Harnix release (§11.4).
 
 ## 5. Expiry and the clock
 
@@ -268,8 +302,11 @@ Implemented.
   no fractional seconds, no `+00:00`, no date alone; a day the month does not have (30 February) is refused, not rolled over into another date. An `expires` that cannot be read is the same as a missing one (§9).
 - The default validity is **14 days** (`--days` of `harnix-pack index` and `sign-index`, default `harnix_pkg::publish::CATALOG_VALID`): long enough that a store published by hand is not refused after a week, short enough that an old copy cannot pass for the catalog for long.
 - **The store SHOULD** re-sign and re-publish before `expires` (half the validity is suggested), even when the content has not changed: once the catalog expires, every client's store tab, `install` and `update` stop.
-- The catalog carries no issue time and no sequence number, so before `expires` a man in the middle (a CDN, a mirror) can still hand a client **an older, unexpired** catalog as the current one, one without a revocation made since.
-  `expires` is the only bound: a store that needs revocations to bite quickly SHOULD use a shorter validity (`--days`), at the price of re-signing more often. Rollback protection in the client is the plan of §11.5.
+- **Freshness**: the catalog carries `issued` (when it was signed) and `sequence` (an integer that goes up with every catalog the store signs; written by `harnix-pack index` and `sign-index`, one more than the previous one by default).
+  The client keeps the greatest `sequence` it has seen from each store, by the store's address, in the user's state directory (`<state dir>/ext/packages/data/store-sequence.json`), so it survives a restart; afterwards it refuses a lower one (`store catalog older than one already seen`),
+  and, once it has seen a catalog with a `sequence`, one without any (it can only be older). A store that has never given a `sequence` still has its catalogs without one accepted. `issued` is only checked to read and shown; old and new are told by `sequence` alone.
+- So a man in the middle (a CDN, a mirror) cannot hand **an older, unexpired** catalog to a client that **has read a newer one**; but a client reading this store for the first time (or one whose state directory was cleared) has `expires` as its only bound:
+  a store that needs revocations to bite quickly SHOULD still use a shorter validity (`--days`), at the price of re-signing more often.
 
 ## 6. The revocation table
 
@@ -301,12 +338,14 @@ So a CDN or mirror that changes the package's bytes is caught at step 2; and if 
 ### 8.1 Verifying the catalog (`Index::verify`, in this order)
 
 1. Read it as JSON; refuse if it does not read;
-2. take out the top-level `signature`; refuse if there is none;
-3. `signature` reads as the block of §4.1; refuse if it does not;
-4. `signature.key` is a hex 32-byte public key and is one of the store keys the client carries; refuse if not;
-5. verify the bytes of §4.2 with that key; refuse if they do not verify;
+2. take out the top-level `signature` and `signatures`; refuse if there is neither;
+3. they read as the blocks of §4.1 (`signatures` is an array of them); refuse if they do not;
+4. every `key` is a hex 32-byte public key, and at least one of them is a store key the client carries; refuse if not;
+5. verify, with the keys carried, the bytes each one signs (§4.1, §4.2); one that verifies is enough, and if none does, refuse;
 6. read the whole as a catalog; `format` MUST be `harnix-store-index@1`;
-7. `expires` reads and `now < expires`; otherwise refuse.
+7. `expires` reads and `now < expires`; otherwise refuse;
+8. `issued`, if present, reads;
+9. (`Store::index`, when it remembers what it has seen, which the product always does) `sequence` is not lower than the greatest seen from this store, and is not missing once one has been seen; a greater one is remembered (§5).
 
 If any step fails, **the whole catalog goes unused**: there is no falling back to showing what was not verified.
 
@@ -331,12 +370,14 @@ the message shown to the person as it is. When the store **cannot be reached** (
 | Wrong scheme | `` `<url>` is <scheme>://, and a store is https:// (or file:// on this machine) `` | — |
 | Catalog is not JSON / does not fit | `the store's index does not read: …` | — |
 | No signature | `the store's catalog is not signed, and a catalog is believed only as its store signed it` | Always sign |
-| Signature block does not read | `the store's catalog signature does not read: …` | The block has only `key` and `signature` |
-| Key is not one the client carries | `the store's catalog is signed by a key this Harnix does not carry (<key>)` | Sign with a store key the client carries (§4.4) |
+| Signature block does not read | `the store's catalog signature does not read: …` / `the store's catalog signatures do not read: …` | The block has only `key` and `signature`; `signatures` is an array of them |
+| Key is not one the client carries | `the store's catalog is signed by a key this Harnix does not carry (<key>, …)` | Sign with a store key the client carries (§4.4) |
 | Signature does not verify | `the store's catalog signature does not verify: it is not the catalog the store signed` | Sign the bytes of §4.2; do not alter the catalog in transit |
 | Format is not `@1` | `` the store's index is `<format>`, and this Harnix reads `harnix-store-index@1` `` | See §10.1 |
 | `expires` missing or unreadable | `` the store's catalog has no expiry it can be held to (`expires`: …) `` | Write `YYYY-MM-DDTHH:MM:SSZ` |
 | Expired | `the store's catalog expired at <time>: the store has not published a fresh one, or this is an old copy of it` | Re-sign and re-publish before it expires |
+| `issued` does not read | ``the store's catalog `issued`: …`` | Write `YYYY-MM-DDTHH:MM:SSZ` |
+| Older than one seen | `store catalog older than one already seen: its sequence is <n>, and <m> has been seen from this store …` / `…: it has no sequence, and <m> has been seen from this store` | `sequence` only goes up; running `harnix-pack index` again continues from the previous one |
 | No such package | `` the store has no package `<id>` `` | — |
 | No such version | `` the store has no version <v> of `<id>` (it has …) `` | — |
 | `harnix_api` out of range | `` `<id>` <v> is written for extension interface <n> and this Harnix implements <min> to <cur> `` | See §10.2 |
@@ -373,7 +414,7 @@ A version's `harnix_api` is the extension interface number its manifest states. 
 
 ## 11. Planned: what the cloud service provides and the client does not use yet
 
-Everything in this section is **planned**: the client does not call or read it today, the code has no type for it, and the samples (`json planned`) are only guaranteed to be valid JSON.
+Everything in this section is **planned** (the first point of §11.4 and the first half of §11.5 are implemented, which they say, pointing back to the body): the client does not call or read it today, the code has no type for it, and the samples (`json planned`) are only guaranteed to be valid JSON.
 Paths, fields and error codes are suggestions; when one is built, the implementation rules, and this document is updated to match. Authentication, rate limiting and audit logs are the cloud service's own operations and are not expanded here.
 
 Common conventions (planned): the cloud service's write interfaces are under `https://store.harnix.app/v1/`, JSON in and JSON out; publishers authenticate with a token (`Authorization: Bearer …`; a token and a signing key are different things: the token proves who is submitting, the key proves who made the package).
@@ -431,11 +472,11 @@ Today the store has no register of publishers' keys: `harnix-pack countersign` o
 ]}
 ```
 
-### 11.4 Rotating and revoking the store's key (planned)
+### 11.4 Rotating and revoking the store's key (the first point implemented, the rest planned)
 
-Today: the store key is a list built into Harnix (§4.4) and the catalog has a single `signature`, so rotating the key or a leaked key means a new Harnix release, and in the meantime old clients either still trust the old key or cannot read the new catalog. The cloud service and the client need to do this together:
+Today: the store key is a list built into Harnix (§4.4); a catalog can be signed by several keys, so a rotation can have a transition, but a leaked key still means a new Harnix release. The cloud service and the client still need to do this together:
 
-- **Several signatures on a catalog**: the root may carry `signatures: [{key, signature}, …]`; during a rotation the old and the new key each sign the same catalog (the bytes signed are the same, §4.2), and the client trusts it if one of them verifies. This needs a client change (it reads only `signature` today);
+- **Several signatures on a catalog** (implemented): the root's `signatures: [{key, signature}, …]`, the old and the new key each signing the same catalog, believed if one of them verifies; `signature` is still written for a client that reads only it. The format and the bytes signed are in §4.1, the steps of a rotation in §4.4, and `harnix-pack sign-index` signs with as many keys as it is given `--key` (§12);
 - **Revoking a store key**: each key in the client's built-in list carries a `not_after`, and the client can be told "this key is no longer trusted from such a time" (`revoked_keys`, inside a catalog that verifies). A revocation works only for a client that has read it, so it exists alongside "a stolen key means a new Harnix release";
 - **An offline root key**: what is built in is a root key kept offline, which signs only "the list of store signing keys now valid" (`keys.json`, with start and end times), and day-to-day catalog signing is done by the keys in that list. Replacing the root key itself can only be done by a new Harnix release;
 - the countersignature in packages uses the same list (§4.4): remove a key from it and a package it countersigned is no longer verified at `store` level the next time it starts.
@@ -447,10 +488,9 @@ Today: the store key is a list built into Harnix (§4.4) and the catalog has a s
 ], "revoked_keys": [{"key": "aa01…9e", "since": "2026-10-01T00:00:00Z", "reason": "compromised"}], "expires": "2027-01-01T00:00:00Z"}
 ```
 
-### 11.5 The catalog's freshness (planned)
+### 11.5 The catalog's freshness (rollback protection implemented, conditional requests planned)
 
-To close the gap §5 describes: the catalog gets `issued` (the signing time) and a monotonically increasing `sequence` (an integer), signed in by the store (old clients ignore them, §10.3); a new client remembers the greatest `sequence` it has seen
-and refuses a lower one ("store catalog older than one already seen"). Conditional requests (`ETag` / `If-None-Match`) come as well, so a client downloads an unchanged catalog less often.
+`issued`, a monotonically increasing `sequence` and the client's rollback protection are implemented; see §3.2, §5 and §8.1. Still planned: conditional requests (`ETag` / `If-None-Match`), so a client downloads an unchanged catalog less often.
 
 ### 11.6 A revocation interface (planned)
 
@@ -479,9 +519,10 @@ The store publishes with `harnix-pack` (extension packages §10) today; there is
 
 1. The publisher runs `harnix-pack sign` and hands the package to the store (out of band);
 2. the store runs `harnix-pack countersign <package> --key <store key> [--artifact <x.cwasm>]…`: it checks the publisher's signature, adds the components it built for each engine, and countersigns;
-3. the countersigned `.hxext` goes into the store directory's `packages/`; `harnix-pack index <store directory> --key <store key> [--name <name>] [--days <days>]` writes and signs `index.json`
-   (each package gets one artifact per engine it has a component for, with relative addresses; it expires after 14 days by default);
-4. to revoke a version or raise `min_version`: edit `index.json` directly, then `harnix-pack sign-index <index.json> --key <store key> [--days <days> | --expires <time>]` to sign again;
+3. the countersigned `.hxext` goes into the store directory's `packages/`; `harnix-pack index <store directory> --key <store key> [--name <name>] [--days <days>] [--sequence <n>]` writes and signs `index.json`
+   (each package gets one artifact per engine it has a component for, with relative addresses; it expires after 14 days by default; `issued` is now, and `sequence` is one more than the existing `index.json`'s, or 1 without one);
+4. to revoke a version or raise `min_version`: edit `index.json` directly, then `harnix-pack sign-index <index.json> --key <store key> [--days <days> | --expires <time>] [--sequence <n>]` to sign again (`sequence` goes up by one by default);
+   during a key rotation give `--key` twice, the old key first (§4.4);
 5. even without a change, repeat step 4 before it expires (§5);
 6. put the catalog and `packages/` under `https://store.harnix.app/`.
 
