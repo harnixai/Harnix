@@ -82,9 +82,10 @@ impl Frame {
 #[async_trait::async_trait]
 pub trait FrameSink: Send + Sync {
     /// Take one frame. **Must return at once**: queue it, or refuse it, but never wait for room
-    /// or for the far side. The hub sends every frame in one order, one recipient after another,
-    /// so a downstream that waits holds up every frame behind it for every client. A downstream
-    /// that cannot keep up answers `false` (gone), and its client catches up when it comes back.
+    /// or for the far side. The hub sends each client's frames in order on that client's own
+    /// queue (bounded: one that fills is gone), so a downstream that waits holds up its own client
+    /// and the answer to every batch it is in. A downstream that cannot keep up answers `false`
+    /// (gone), and its client catches up when it comes back.
     /// It must not call into the hub either.
     async fn deliver(&self, frame: Frame) -> bool;
 
