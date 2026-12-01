@@ -597,6 +597,7 @@ impl Hub {
     pub async fn remove_client(&self, id: ClientId) {
         lock(&self.described).remove(&id);
         let mut guard = self.inner.lock().await;
+        guard.dispatch.remove(id);
         guard.clients.remove(id);
         guard.topics.forget(id);
         for state in guard.sessions.values_mut() {
@@ -741,9 +742,9 @@ pub(crate) fn new_id(prefix: &str) -> String {
 
 /// Release the hub's lock, then send what was decided under it; return once it is sent.
 ///
-/// Handed to the dispatcher while the lock is still held, so frames leave in the order their
-/// seqs were given, whichever task decided them. The lock is not held while they are sent: a
-/// downstream that takes its time holds up the frames behind it and nothing else of the hub
+/// Handed to the dispatcher while the lock is still held, so each client's frames leave in the
+/// order their seqs were given, whichever task decided them. The lock is not held while they are
+/// sent: a downstream that takes its time holds up its own frames and nothing else of the hub
 /// (and `FrameSink::deliver` must return at once in any case).
 async fn send_after(
     guard: impl Held,
