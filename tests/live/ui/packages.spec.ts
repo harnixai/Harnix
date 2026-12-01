@@ -106,7 +106,9 @@ test("the diagnostics' packages block shows the application's VM, its calls and 
   const row = block.locator(`[data-testid="packages-runtime-row"][data-package="${SHOWCASE_ID}"]`);
   await expect(row).toHaveAttribute("data-state", "running", { timeout: 15_000 });
   await expect(row.locator('[data-field="backend"]')).toHaveText(/Up|运行中/);
-  await expect(row.locator('[data-field="refused"]')).toHaveText("1", { timeout: 10_000 });
+  // A refusal is the VM's to count, and the list is looked at again for what a VM changes
+  // without saying every `RESYNC_EVERY` (10 s): more than one of those.
+  await expect(row.locator('[data-field="refused"]')).toHaveText("1", { timeout: 25_000 });
   await expect(row.locator('[data-field="calls"]')).not.toHaveText("—");
   await row.click();
   const detail = block.locator(`[data-testid="packages-runtime-detail"][data-package="${SHOWCASE_ID}"]`);

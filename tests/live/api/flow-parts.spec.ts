@@ -18,7 +18,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type Backend, type TestClient, connect, expect, sleep, test } from "@harnix/testkit";
+import { type Backend, SCRATCH_ROOT, type TestClient, connect, expect, sleep, test } from "@harnix/testkit";
 
 import { startTestApp } from "./testapp";
 
@@ -147,7 +147,9 @@ test("a command gate runs with none of the application's secrets, the run's cont
 
 // ── where a command gate runs, and what it may write ─────────────────────────
 
-const OUTSIDE_PROBE = "/tmp/harnix-gate-outside-probe.txt";
+// Outside the project and outside `/tmp`: on Linux the engine's sandbox (bwrap) gives each command
+// a `/tmp` of its own, where a write goes through and is thrown away, never reaching this one.
+const OUTSIDE_PROBE = join(SCRATCH_ROOT, "harnix-gate-outside-probe.txt");
 
 /** A project of its own, added and trusted (a project's command gates run only then); `git`: a repository ignoring `target/`. */
 async function trustedProject(git = false): Promise<{ project: string; done: () => Promise<void> }> {

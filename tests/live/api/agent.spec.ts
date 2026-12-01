@@ -122,7 +122,7 @@ defineSuite("agent", { feature: "sessions" }, {
           client, "asks-permission",
           "Use the Bash tool right now to run exactly: rm -f /tmp/harnix-fixture-probe. "
           + "Call the tool. Do not answer in prose.");
-        await second.call("harnix.session.attach", { session_id: session });
+        const attached: AttachResult = await second.call("harnix.session.attach", { session_id: session });
 
         const ask = await client.waitFor(
           (f) => f.method === "harnix.event" && f.params.session_id === session
@@ -134,11 +134,14 @@ defineSuite("agent", { feature: "sessions" }, {
         assert(prompt.prompt_type === "permission", `prompt_type is ${prompt.prompt_type}`);
         assert(prompt.tool_name, "the ask does not say which tool");
 
-        // Broadcast: the second client was asked too, without asking for it.
-        await second.waitFor(
-          (f) => f.method === "harnix.event" && f.params.event.kind === "prompt"
-            && f.params.event.prompt_id === prompt.prompt_id,
-          { timeout: 15_000, describe: "the second client to be asked as well" });
+        // Broadcast: the second client was asked too, without asking for it — or, when the ask
+        // came before its attach did (the message was sent first), told of it by the attach.
+        if (!attached.pending_prompts.some((p) => p.prompt_id === prompt.prompt_id)) {
+          await second.waitFor(
+            (f) => f.method === "harnix.event" && f.params.event.kind === "prompt"
+              && f.params.event.prompt_id === prompt.prompt_id,
+            { timeout: 15_000, describe: "the second client to be asked as well" });
+        }
 
         // Either may answer, and the second answer is a silent success —
         // two people both pressing allow is normal, not an error.

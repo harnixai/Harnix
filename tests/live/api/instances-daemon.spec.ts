@@ -10,7 +10,7 @@
  */
 
 import { createServer, type Server } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -162,7 +162,7 @@ test("a message sent while its daemon is down is told as the instance or the eng
 
 /**
  * A session on `instance` runs the `leaves-a-process` fixture: Bash leaves a `tail -f /dev/null` behind and
- * prints its pid. Answers that pid.
+ * prints its pid. Answers that process's pid here.
  */
 async function leaveAProcess(api: TestClient, instance: string): Promise<number> {
   const created = await api.call("harnix.session.create", {
@@ -180,10 +180,38 @@ async function leaveAProcess(api: TestClient, instance: string): Promise<number>
     { timeout: 60_000, describe: `the turn on ${instance} to settle` },
   );
   const results = JSON.stringify(api.eventsOfKind("tool_result", sessionId));
-  const pid = Number(/PID=(\d+)/.exec(results)?.[1]);
-  expect(pid, `no pid in ${results.slice(0, 300)}`).toBeGreaterThan(1);
-  expect(alive(pid)).toBe(true);
+  const said = Number(/PID=(\d+)/.exec(results)?.[1]);
+  expect(said, `no pid in ${results.slice(0, 300)}`).toBeGreaterThan(1);
+  const pid = hostPid(said);
+  expect(alive(pid), `no process ${said} (here ${pid})`).toBe(true);
   return pid;
+}
+
+/**
+ * The pid this machine knows the fixture's `tail` by, of the one it printed. On Linux the engine's
+ * sandbox (bwrap) runs the command in a pid namespace of its own, so `$!` is that namespace's
+ * number: the process is a `tail` whose `NSpid` ends in it, the latest started if another
+ * namespace's has the same number. Elsewhere it is the same number.
+ */
+function hostPid(said: number): number {
+  if (process.platform !== "linux") return said;
+  let found = { pid: said, started: -1 };
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    let status: string, stat: string;
+    try {
+      status = readFileSync(`/proc/${entry}/status`, "utf8");
+      stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+    } catch {
+      continue;
+    }
+    const ids = /^NSpid:\s*(.+)$/m.exec(status)?.[1].trim().split(/\s+/).map(Number) ?? [];
+    if (!/^Name:\s*tail$/m.test(status) || ids.length < 2 || ids[ids.length - 1] !== said) continue;
+    // `stat`'s fields after the command's closing parenthesis; the start time is the 22nd field.
+    const started = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    if (started > found.started) found = { pid: ids[0], started };
+  }
+  return found.pid;
 }
 
 /** SIGKILL `pid`; a process that is already gone is fine (ESRCH). */

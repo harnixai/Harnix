@@ -15,11 +15,10 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { type Backend, type TestClient, connect, expect, test } from "@harnix/testkit";
+import { type Backend, type TestClient, connect, expect, scratchDir, test } from "@harnix/testkit";
 
 import { startTestApp } from "./testapp";
 
@@ -43,7 +42,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await backend?.dispose(); });
 test.beforeEach(async () => {
   api = await connect(backend);
-  project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-delete-")));
+  // Under the tests' scratch root, not the system's temporary directory: on Linux that is `/tmp`, which
+  // the engine's sandbox (bwrap) gives each command a fresh one of, and a worktree run's gate, working
+  // in the worktree, would not see the run's context in the project's `.harnix/`.
+  project = scratchDir("harnix-delete-");
 });
 test.afterEach(async () => {
   await api?.call("harnix-app.projects.trust", { project_root: project, trusted: false }).catch(() => undefined);
