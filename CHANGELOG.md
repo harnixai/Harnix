@@ -14,7 +14,9 @@ as `harnix_ext_flow` is not counted in it, and those crates carry their own numb
 `FLOW_API_VERSION`). A package's `harnix_api` and its `[[ui]] api_version` are accepted as a range, from the first
 number after the last breaking change up to the current one (`docs/harnix-ext.md` section 16).
 
-## Unreleased
+## Harnix-v0.4.10-2026113002
+
+Agix: Agix-v0.4.7-2026113001
 
 Since `Harnix-v0.4.9-2026113001`.
 
