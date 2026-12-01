@@ -14,6 +14,47 @@ as `harnix_ext_flow` is not counted in it, and those crates carry their own numb
 `FLOW_API_VERSION`). A package's `harnix_api` and its `[[ui]] api_version` are accepted as a range, from the first
 number after the last breaking change up to the current one (`docs/harnix-ext.md` section 16).
 
+## Unreleased
+
+Since `Harnix-v0.4.9-2026113001`.
+
+### Added
+
+- Agix 0.4.7 (Agix-v0.4.6-2026112802 → Agix-v0.4.7-2026113001); the engine link requires its `plugin_call_limits`,
+  `agent_writes`, `host_tool_long`, `builtin_descriptions` and `managed_reload`, since an engine without one ignores
+  the parameter that would tighten.
+- `SkillRow.descriptions`: a built-in skill's description in English and Chinese, as the engine gives it.
+
+### Changed
+
+- A declared tool waits up to 1860 s (was 600 s), so a command gate's try in the flow-author conversation is no longer cut short.
+- A change to `main`'s providers reaches an extension process's own engine at once (`engine.config.reload`), without
+  restarting the process; `reloaded_instances` lists `proc.<id>` again. The providers held for that engine are judged
+  by the engine's own checks (`check_providers`, `check_managed`) instead of a copy of its rules.
+- A sub-agent station's `writes` goes to the engine's `session.startAgent` and is enforced there; an empty `writes` is
+  `writes: []` instead of the write tools being removed.
+- Built-in scenes, commands and skills show the engine's own description in the interface's language; Harnix no
+  longer keeps a copy of those texts. A scene layer with its own description shows only that.
+- `harnix-pkg` reads packages with zip 9, the zip Agix links, so the lock holds one.
+- The engine's automatic session titles follow the session's language (Agix #125); recordings that hold the naming
+  request were made again.
+
+### Breaking
+
+- The minimum Rust version is 1.97 (wasmtime 50), up from 1.88.
+- `localizedDescription` (`@harnix/react`) takes the row (`{description, descriptions}`) instead of a key.
+- The extension wire's `proc.provider_key` is gone; an extension process asks for model calls with `proc.model_open`,
+  `proc.model_read` and `proc.model_close` instead.
+
+### Security
+
+- An extension process's own engine (mode 3) holds no model provider's key: its providers are `"auth": "host"`, and
+  the product sends its model requests, only to the endpoints of the `main` providers it inherits and only their model
+  calls, adds the key itself and streams the answer back.
+- The engine's commands never inherit `HARNIX_CREDENTIAL_*` (Agix's `host_secrets`).
+- A plugin's flow gate runs with `network: false` and the run's `deny_read`, as a command gate does.
+- zip's six advisories are fixed rather than ignored (`deny.toml`).
+
 ## Harnix-v0.4.9-2026113001
 
 Agix: Agix-v0.4.6-2026112802
