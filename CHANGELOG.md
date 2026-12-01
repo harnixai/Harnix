@@ -31,7 +31,8 @@ Since `Harnix-v0.4.10-2026113002`.
 
 - The hub sends each client's frames on that client's own queue: a client that stops reading holds up only itself.
   A queue holds at most 1024 frames; a client that fills it is gone and catches up when it comes back.
-- A bundle whose `requires` this Harnix does not meet is listed but refused at the start, saying what it lacks.
+- A bundle whose `requires` this Harnix does not meet is listed but refused at the start, saying what it lacks; the
+  new-task dialog shows why and does not offer to start it. An archive check lists the digests it could not check.
 - Every commit a flow run makes starts with the host's commit word, merges included (`<word> <run>: merge <branch>`).
 - The shell's banner is the Toast primitive; observability's toggles are `Switch` and `SegmentedControl`.
 - "Create a flow for this project" and `/flow` follow the flow space's advanced switch, off by default.
@@ -59,7 +60,8 @@ Since `Harnix-v0.4.10-2026113002`.
 - A catalog older than one already believed from the same store is refused (`store catalog older than one already
   seen`); a store can rotate its key with both keys signing for a while.
 - The flow library's own git calls start nothing a repository's config names: no pager, fsmonitor, external diff,
-  textconv, repository-defined filter or gpg program.
+  textconv, repository-defined filter or merge driver, or gpg program (a file a repository's merge driver would
+  have merged is a conflict, and the merge stops).
 - A session's write tools may not write a run's process directory or its bundle's data directory (main session,
   task sessions and sub-agents).
 
