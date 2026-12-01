@@ -125,17 +125,19 @@ impl MemoryAccount {
     }
 
     fn try_reserve(&self, bytes: u64) -> bool {
-        let reserved = self
-            .used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(bytes).filter(|&after| after <= self.limit)
-            });
-        match reserved {
-            Ok(before) => {
-                self.peak.fetch_max(before + bytes, Ordering::Relaxed);
-                true
+        // Not `fetch_update`: deprecated on newer toolchains, and its successor is not on older ones.
+        let mut used = self.used.load(Ordering::Acquire);
+        loop {
+            let Some(after) = used.checked_add(bytes).filter(|&after| after <= self.limit) else {
+                return false;
+            };
+            match self.used.compare_exchange_weak(used, after, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => {
+                    self.peak.fetch_max(after, Ordering::Relaxed);
+                    return true;
+                }
+                Err(now) => used = now,
             }
-            Err(_) => false,
         }
     }
 

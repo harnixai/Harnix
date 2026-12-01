@@ -2,6 +2,10 @@
 //! wire's serving end with a product that keeps what it was told. No package: what a package
 //! does behind the wire is `harnix-testapp`'s `ext_proc` test, against the real binary.
 
+// Spawning `run` makes the compiler prove its future `Send`, and on Linux that future nests deeper
+// than the default limit lets it.
+#![recursion_limit = "256"]
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
