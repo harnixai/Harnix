@@ -169,12 +169,19 @@ fn record(rec: &RunRecord, run_dir: &Path, kept: &[String]) -> Value {
         "kept": kept, "stations": stations,
     });
     // Evidence named the run's directory: in the archive the same files are beside the record.
+    // A gate's paths are relative to where the run works — the project, or its place in the
+    // run's worktree — and the worktree's is the run's (the project's own is what it lands as).
     let text = v.to_string();
     let abs = format!("{}/", run_dir.to_string_lossy().trim_end_matches('/'));
     let mut text = text.replace(&abs, "");
-    if let Some(root) = rec.project_root.as_deref() {
-        if let Ok(rel) = run_dir.strip_prefix(root) {
-            text = text.replace(&format!("{}/", rel.to_string_lossy()), "");
+    let worktree = rec.worktree.as_ref().map(|w| w.dir());
+    for root in worktree.into_iter().chain(rec.project_root.iter().map(PathBuf::from)) {
+        if let Ok(rel) = run_dir.strip_prefix(&root) {
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            if !rel.is_empty() {
+                text = text.replace(&format!("{rel}/"), "");
+            }
+            break;
         }
     }
     serde_json::from_str(&text).unwrap_or(v)

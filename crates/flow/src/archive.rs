@@ -39,7 +39,8 @@ pub struct DigestMismatch {
     pub path: String,
     /// What recorded it: `check <station>/<label>` or `confirm <station>`.
     pub by: String,
-    /// `changed` or `missing`.
+    /// `changed` or `missing`; in [`ArchiveReport::unchecked`], `not_archived` (a file the run did
+    /// not keep: a gate read the project too) or `outside` (a path no file of an archive has).
     pub problem: String,
 }
 
@@ -59,8 +60,8 @@ pub enum RecordState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArchiveReport {
     /// Nothing is missing, extra, changed or mismatched, the record is readable and does not
-    /// differ from the ledger. `unlisted` and `no_ledger` are not failures: they say what could not
-    /// be checked.
+    /// differ from the ledger. `unlisted`, `unchecked` and `no_ledger` are not failures: they say
+    /// what could not be checked.
     pub ok: bool,
     /// `record.json` has no `files` (an archive from before it was written): the listing was not
     /// checked, the evidence digests were.
@@ -72,6 +73,9 @@ pub struct ArchiveReport {
     /// Listed and there, with another digest or size.
     pub changed: Vec<String>,
     pub evidence: Vec<DigestMismatch>,
+    /// Digests `record.json` quotes for a path the archive does not hold, so not checked: said, not
+    /// a failure — a gate may have read the project beside the run's directory.
+    pub unchecked: Vec<DigestMismatch>,
     pub record: RecordState,
     /// What could not be read or understood, each a line; any makes `ok` false.
     pub problems: Vec<String>,
@@ -134,6 +138,7 @@ pub fn verify(dir: &Path, ledger: Option<&RunRecord>) -> ArchiveReport {
         extra: vec![],
         changed: vec![],
         evidence: vec![],
+        unchecked: vec![],
         record: RecordState::NoLedger,
         problems: vec![],
         checked: 0,
@@ -183,7 +188,7 @@ pub fn verify(dir: &Path, ledger: Option<&RunRecord>) -> ArchiveReport {
 
     // What the gates read and what a person approved, as `record.json` quotes it. A path that is
     // not a file of the archive was not kept (or is a missing one, named above): no digest to check
-    // here. The digests are sha256 of the bytes, as `files` are.
+    // here, and it is listed as unchecked. The digests are sha256 of the bytes, as `files` are.
     let mut digests: Vec<(&str, &str, String)> = vec![];
     for st in record.get("stations").and_then(Value::as_array).into_iter().flatten() {
         let sid = st["id"].as_str().unwrap_or("?");
@@ -205,18 +210,17 @@ pub fn verify(dir: &Path, ledger: Option<&RunRecord>) -> ArchiveReport {
     }
     let gone: BTreeSet<&str> = rep.missing.iter().map(String::as_str).collect();
     for (path, want, by) in digests {
-        if !inside(path) {
-            continue;
-        }
-        let problem = match actual.get(path) {
+        let (problem, unchecked) = match actual.get(path) {
+            _ if !inside(path) => ("outside", true),
             Some(a) if a.sha256 == want => continue,
-            Some(_) => "changed",
-            None if gone.contains(path) => "missing",
-            None => continue,
+            Some(_) => ("changed", false),
+            None if gone.contains(path) => ("missing", false),
+            None => ("not_archived", true),
         };
         let m = DigestMismatch { path: path.to_string(), by, problem: problem.to_string() };
-        if !rep.evidence.contains(&m) {
-            rep.evidence.push(m);
+        let list = if unchecked { &mut rep.unchecked } else { &mut rep.evidence };
+        if !list.contains(&m) {
+            list.push(m);
         }
     }
 

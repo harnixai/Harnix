@@ -213,7 +213,7 @@ pub(crate) async fn end(engine: &Engine, run: &str, how: WorktreeEnd, by: Actor)
     };
     let word = engine.layout().map_or_else(|| crate::kernel::layout::DEFAULT_COMMIT_WORD.to_string(), |l| l.commit_word.clone());
     let message = work_message(&rec, &word);
-    let merge_message = format!("Merge {} ({word} {})", w.branch, rec.id);
+    let merge_message = format!("{word} {}: merge {}", rec.id, w.branch);
     let (project, path, branch) = (PathBuf::from(&root), PathBuf::from(&w.path), w.branch.clone());
     // The project's data directory in the worktree is the engine's, but for the project's flows.
     let own = engine.layout().map(|l| l.dir.clone());

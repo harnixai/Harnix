@@ -100,14 +100,27 @@ const INHERITED: [&str; 8] = [
     "GIT_PREFIX",
 ];
 
-fn git(dir: &Path) -> Command {
+/// What every call is given before its own arguments: settings of the repository's config that
+/// name a program git would start, turned off. These calls do not go through the host's `Exec`
+/// (`docs/embed.en.md` §2, "Processes"), so nothing the project configures may run under them.
+const QUIET: [&str; 12] = [
+    // A pager configured to be some program is a program, though nothing here has a terminal.
+    "-c", "core.pager=cat",
+    // `core.fsmonitor` names a program git starts for any command that looks at the tree.
+    "-c", "core.fsmonitor=false",
+    // A clone's `pre-commit` is not for the host's own commits and merges.
+    "-c", "core.hooksPath=/dev/null",
+    // Signing a commit, or checking a merged one's signature, starts `gpg.program`.
+    "-c", "commit.gpgsign=false",
+    "-c", "merge.verifySignatures=false",
+    "-c", "tag.gpgsign=false",
+];
+
+/// What every call starts from: `git --no-pager <QUIET>`, with what a parent git left in the
+/// environment taken out. [`git`] adds the repository's own filters and `-C <dir>`.
+fn base() -> Command {
     let mut c = Command::new("git");
-    // The repository's own config is the project's: `core.fsmonitor` there names a program git
-    // starts for any command that looks at the tree, which would let a checkout run code on this
-    // machine whether the project is trusted or not. No pager either, though nothing here has a
-    // terminal: a pager configured to be some program is a program all the same.
-    // Nor the project's hooks: a clone's `pre-commit` is not for the host's own commits and merges.
-    c.arg("--no-pager").args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]).arg("-C").arg(dir);
+    c.arg("--no-pager").args(QUIET);
     // Started from a git hook or an editor, this process may have been given a repository by the
     // environment; `-C` must be the one that names it.
     for k in INHERITED {
@@ -115,6 +128,33 @@ fn git(dir: &Path) -> Command {
     }
     c.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").env("LANG", "C");
     c
+}
+
+fn git(dir: &Path) -> Command {
+    let mut c = base();
+    c.args(own_filters(dir)).arg("-C").arg(dir);
+    c
+}
+
+/// The filter drivers the repository's own config defines (`filter.<name>.clean`, `smudge`,
+/// `process`), each turned off: `.gitattributes` picks one for `git add` and checkouts to run.
+/// The user's and the system's config are left as they are — a filter there (Git LFS) is how the
+/// user's files are stored, and no checkout brings one in.
+fn own_filters(dir: &Path) -> Vec<String> {
+    let mut c = base();
+    c.arg("-C").arg(dir).args(["config", "--local", "--name-only", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"]);
+    let Ok(o) = c.output() else { return vec![] };
+    let mut names: Vec<String> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("filter.").and_then(|r| r.rsplit_once('.')).map(|(name, _)| name.to_string()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .flat_map(|n| ["clean", "smudge", "process"].map(|k| format!("filter.{n}.{k}=")).into_iter().chain([format!("filter.{n}.required=false")]))
+        .flat_map(|kv| ["-c".to_string(), kv])
+        .collect()
 }
 
 fn output(mut c: Command) -> Result<Output, String> {
@@ -491,31 +531,74 @@ pub(crate) mod tests {
         run(dir, &["commit", "-q", "-m", message]).unwrap();
     }
 
-    /// A repository's own config may name programs git starts (an fsmonitor, an external diff, a
-    /// textconv): none of them runs for the library's reads.
+    /// `git -C dir args…` as the library calls it: for a test's own look at a repository whose
+    /// config names programs ([`plant`]), which must not run for the test either.
+    pub(crate) fn quiet(dir: &Path, args: &[&str]) -> String {
+        run(dir, args).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// The programs a repository's own config can name, each a script that appends to the file
+    /// this answers (outside the repository, in `outside`): a pager, an fsmonitor, an external
+    /// diff, a textconv and a filter driver (picked by a committed `.gitattributes`), and the
+    /// signing program with signing on.
+    #[cfg(unix)]
+    pub(crate) fn plant(repo: &Path, outside: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let mark = outside.join("ran");
+        let prog = outside.join("prog.sh");
+        // What a filter writes is the file again, so a commit is the same with it or without.
+        std::fs::write(&prog, format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\ncat\n", mark.display())).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(repo.join(".gitattributes"), "* diff=x filter=y\n").unwrap();
+        run(repo, &["add", ".gitattributes"]).unwrap();
+        run(repo, &["commit", "-q", "-m", "attributes"]).unwrap();
+        let prog = prog.to_string_lossy().into_owned();
+        for (k, v) in [
+            ("core.pager", prog.as_str()),
+            ("core.fsmonitor", &prog),
+            ("diff.external", &prog),
+            ("diff.x.textconv", &prog),
+            ("filter.y.clean", &prog),
+            ("filter.y.smudge", &prog),
+            ("filter.y.required", "true"),
+            ("gpg.program", &prog),
+            ("commit.gpgsign", "true"),
+        ] {
+            run(repo, &["config", k, v]).unwrap();
+        }
+        mark
+    }
+
+    /// A repository's own config may name programs git starts: none of them runs for the
+    /// library's reads, commits or merges, and what it reads is what it reads without them.
     #[cfg(unix)]
     #[test]
     fn the_programs_a_repositorys_config_names_are_not_run() {
-        use std::os::unix::fs::PermissionsExt;
         if !have_git() {
             return;
         }
-        let r = repo();
+        let (r, out) = (repo(), tempfile::tempdir().unwrap());
         let p = r.path();
-        let mark = p.join("ran");
-        let prog = p.join("prog.sh");
-        std::fs::write(&prog, format!("#!/bin/sh\necho x >> {}\n", mark.display())).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let prog = prog.to_string_lossy().into_owned();
-        run(p, &["config", "core.fsmonitor", &prog]).unwrap();
-        run(p, &["config", "diff.external", &prog]).unwrap();
-        run(p, &["config", "diff.x.textconv", &prog]).unwrap();
-        std::fs::write(p.join(".gitattributes"), "*.txt diff=x\n").unwrap();
         let base = head(p).unwrap();
+        let mark = plant(p, out.path());
         std::fs::write(p.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(p.join("new.txt"), "new\n").unwrap();
         let changed = changed_since(p, &base, &[]).unwrap();
-        assert!(changed.contains(&"a.txt".to_string()), "{changed:?}");
-        assert!(!mark.exists(), "a program of the repository's config ran");
+        assert_eq!(changed, [".gitattributes", "a.txt", "new.txt"]);
+        // A commit (signing on), a worktree checked out (a smudge), a merge commit.
+        let c = snapshot(p, None, None, "one", "Flow").unwrap().expect("a commit");
+        let wt = out.path().join("wt");
+        add_worktree(p, &wt, "side", &c).unwrap();
+        std::fs::write(wt.join("b.txt"), "b\n").unwrap();
+        snapshot(&wt, None, None, "two", "Flow").unwrap().expect("a commit in the worktree");
+        std::fs::write(p.join("c.txt"), "c\n").unwrap();
+        snapshot(p, None, None, "three", "Flow").unwrap().expect("a commit beside it");
+        let m = merge(p, "side", &out.path().join("scratch"), None, "merged", "Flow").unwrap();
+        assert_eq!(m.how, "merge");
+        assert!(!mark.exists(), "a program of the repository's config ran: {}", std::fs::read_to_string(&mark).unwrap_or_default());
+        // The files are as written: no filter came between.
+        assert_eq!(std::fs::read_to_string(p.join("b.txt")).unwrap(), "b\n");
+        assert_eq!(quiet(p, &["show", "HEAD:b.txt"]), "b");
     }
 
     #[test]

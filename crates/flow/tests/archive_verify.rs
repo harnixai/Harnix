@@ -14,14 +14,16 @@ use serde_json::{json, Value};
 
 const T0: u64 = 1_794_787_200_000;
 
-/// A bundle `dev` whose flow `work` hands in `report.md` and has it approved.
-fn write_bundle(dir: &Path) {
+/// A bundle `dev` whose flow `work` hands in `report.md` and has it approved; in a worktree of the
+/// project when `worktree`.
+fn write_bundle(dir: &Path, worktree: bool) {
+    let work = format!(
+        "name: work\n{}stations:\n  - id: write\n    executor: {{kind: session}}\n    skill: write\n    output: {{type: object}}\n    deliverables:\n      - {{path: report.md, description: 报告}}\n    exit: [{{kind: output}}]\n",
+        if worktree { "workspace: worktree\n" } else { "" }
+    );
     let files: &[(&str, &str)] = &[
         ("bundle.yaml", "name: dev\ntitle: 开发\n"),
-        (
-            "work.yaml",
-            "name: work\nstations:\n  - id: write\n    executor: {kind: session}\n    skill: write\n    output: {type: object}\n    deliverables:\n      - {path: report.md, description: 报告}\n    exit: [{kind: output}]\n",
-        ),
+        ("work.yaml", &work),
         ("skills/write/SKILL.md", "---\nname: write\n---\n写报告。\n"),
     ];
     for (p, t) in files {
@@ -55,8 +57,16 @@ struct Done {
 
 /// Run `dev/work` to its end and return where it was archived.
 async fn archived_run() -> Done {
+    archived_run_in(None).await
+}
+
+/// [`archived_run`]; with `worktree`, in a worktree of the project (a git repository whose worktrees
+/// are in its ignored `.wkts/`), the host naming its commits `Foo run`. The archive is then where
+/// the run made it, in its worktree.
+async fn archived_run_in(worktree: Option<()>) -> Done {
     let (packs_dir, data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    write_bundle(packs_dir.path());
+    write_bundle(packs_dir.path(), worktree.is_some());
+    let root = project.path().canonicalize().unwrap();
     let host = ScriptedHost::new();
     host.main(vec![Turn::Runs]);
     let cfg = RunnerConfig {
@@ -68,7 +78,19 @@ async fn archived_run() -> Done {
         ..Default::default()
     };
     let packs = CatalogPacks::over(&cfg, vec![], Arc::new(DirPacks::new([packs_dir.path()])));
-    let layout = ProjectLayout::new(".app", data.path().join("worktrees"), "app/flow").with_artifacts_dir("work");
+    let layout = match worktree {
+        None => ProjectLayout::new(".app", data.path().join("worktrees"), "app/flow"),
+        Some(()) => {
+            for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "T"], &["config", "user.email", "t@example.com"], &["config", "commit.gpgsign", "false"]] {
+                git(&root, args);
+            }
+            std::fs::write(root.join(".gitignore"), ".wkts/\n.app/\n").unwrap();
+            git(&root, &["add", "-A"]);
+            git(&root, &["commit", "-q", "-m", "first"]);
+            ProjectLayout::new(".app", root.join(".wkts"), "app/flow").with_commit_word("Foo run")
+        }
+    }
+    .with_artifacts_dir("work");
     packs.set_layout(layout.clone());
     let engine = Arc::new(
         Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
@@ -82,7 +104,6 @@ async fn archived_run() -> Done {
     let rn = Runner::new(engine.clone(), host.clone(), cfg);
     rn.start().await;
 
-    let root = project.path().canonicalize().unwrap();
     let o = rn
         .start_run(CreateIn { flow: "dev/work".into(), subject: "s".into(), project_root: Some(root.to_string_lossy().into()), ..Default::default() }, Actor::device("d"))
         .await
@@ -93,13 +114,13 @@ async fn archived_run() -> Done {
     let sid = eventually("the session got its key", async || host.session_of(&main.key)).await;
     eventually("the task was sent", async || host.sent_to(&sid).into_iter().next()).await;
 
-    let run_dir = root.join("work/runs").join(run.replace('.', "-"));
+    let run_dir = PathBuf::from(engine.record(&run).await.unwrap().output_dir.unwrap());
     std::fs::write(run_dir.join("report.md"), "# 报告\n\n结论：可以发布。\n").unwrap();
     std::fs::create_dir_all(run_dir.join("data")).unwrap();
     let r = rn.tools().call(&sid, TOOL_SUBMIT, json!({"output": {}})).await;
     assert!(!r.is_error, "{}", r.text);
     let archive = eventually("the run was archived", async || {
-        let base = root.join("work/dev/archive");
+        let base = run_dir.parent()?.parent()?.join("dev/archive");
         let a = std::fs::read_dir(&base).ok()?.flatten().map(|e| e.path()).find(|p| p.join("record.json").is_file())?;
         // The ledger is told after the archive is made.
         engine.record(&run).await.ok()?.archive.is_some().then_some(a)
@@ -139,6 +160,74 @@ async fn an_untouched_archive_is_ok_and_the_ledger_knows_it() {
     // Without the ledger the record is only unconfirmed.
     let r = verify(&d.archive, None);
     assert!(r.ok && r.record == RecordState::NoLedger, "{r:?}");
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// A run in a worktree inside the project, archived there and merged in: its record names no
+/// worktree, its evidence is named as the archive holds it, and once merged the archive checks out
+/// whole — files, evidence digests, the ledger's record — where the ledger says it is. Every commit
+/// the run made starts with the host's word.
+#[tokio::test]
+async fn a_worktree_runs_archive_merged_into_the_project_checks_out_there() {
+    if std::process::Command::new("git").arg("--version").output().is_err() {
+        return;
+    }
+    let d = archived_run_in(Some(())).await;
+    let start = git(&d.root, &["rev-parse", "main"]);
+    let rec = d.engine.record(&d.run).await.unwrap();
+    let wt = PathBuf::from(&rec.worktree.as_ref().unwrap().path);
+    assert!(d.archive.starts_with(&wt), "{}", d.archive.display());
+    let text = std::fs::read_to_string(d.archive.join("record.json")).unwrap();
+    assert!(!text.contains(".wkts") && !text.contains("work/runs/"), "{text}");
+    let record = record_json(&d);
+    let evidence: Vec<&str> = record["stations"][0]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["evidence"].as_array().into_iter().flatten())
+        .filter_map(|e| e["path"].as_str())
+        .collect();
+    assert_eq!(evidence, ["report.md"], "{record}");
+
+    // Merged into the project: the archive is where the ledger says, in the project, and whole.
+    d.rn.end_worktree(&d.run, WorktreeEnd::Merged, Actor::device("d")).await.unwrap();
+    let rec = d.engine.record(&d.run).await.unwrap();
+    let merged = d.root.join(&rec.archive.as_ref().unwrap().dir);
+    assert!(merged.join("record.json").is_file(), "{}", merged.display());
+    let ledger = ledger_record(&d.engine, &merged).await;
+    let r = verify(&merged, ledger.as_ref());
+    assert!(r.ok && !r.unlisted && r.record == RecordState::Matches, "{r:?}");
+    assert!(r.evidence.is_empty() && r.unchecked.is_empty(), "every digest checked: {r:?}");
+
+    let subjects = git(&d.root, &["log", "--format=%s", &format!("{start}..main")]);
+    assert!(!subjects.is_empty());
+    for s in subjects.lines() {
+        assert!(s.starts_with("Foo run "), "{s:?}:\n{subjects}");
+    }
+}
+
+/// A digest `record.json` quotes for a file the archive does not hold is said, not passed over: a
+/// gate read the project beside the run's directory, or a path no archive has.
+#[tokio::test]
+async fn a_digest_of_a_file_the_archive_does_not_hold_is_reported_unchecked() {
+    let d = archived_run().await;
+    let mut record = record_json(&d);
+    let checks = record["stations"][0]["checks"].as_array_mut().unwrap();
+    checks.push(json!({"label": "reads", "evidence": [
+        {"path": "src/lib.rs", "sha256": "0".repeat(64), "size": 1},
+        {"path": "/etc/hosts", "sha256": "0".repeat(64), "size": 1},
+    ]}));
+    std::fs::write(d.archive.join("record.json"), serde_json::to_string_pretty(&record).unwrap()).unwrap();
+    let r = verify(&d.archive, None);
+    let unchecked: Vec<(&str, &str)> = r.unchecked.iter().map(|m| (m.path.as_str(), m.problem.as_str())).collect();
+    assert_eq!(unchecked, [("src/lib.rs", "not_archived"), ("/etc/hosts", "outside")], "{r:?}");
+    assert!(r.unchecked.iter().all(|m| m.by == "check write/reads"), "{r:?}");
+    assert!(r.ok && r.evidence.is_empty(), "not a failure: {r:?}");
 }
 
 #[tokio::test]

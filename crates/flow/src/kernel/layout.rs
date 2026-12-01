@@ -56,7 +56,7 @@ pub struct ProjectLayout {
     /// ([`ProjectLayout::with_process_in_artifacts`]); without a directory of artifacts, nothing.
     pub process_in_artifacts: bool,
     /// What the commits the library makes for a run start with: `<word> <run> (<flow>): …`,
-    /// `Merge <branch> (<word> <run>)`. They land in the user's history, so the host names itself
+    /// `<word> <run>: merge <branch>`. They land in the user's history, so the host names itself
     /// there ([`DEFAULT_COMMIT_WORD`] unless it says).
     pub commit_word: String,
 }

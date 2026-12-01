@@ -208,7 +208,7 @@ pub(crate) async fn run_join(rn: &Arc<Runner>, run: String, station: String, tas
         wkts: super::worktree::root_in_repo(Path::new(&root), &w.prefix, &layout.worktrees_root),
         message: super::worktree::work_message(&c, &layout.commit_word),
         parent_message: format!("{} {run}: before merging {}", layout.commit_word, w.branch),
-        merge_message: format!("Merge {} ({} {child})", w.branch, layout.commit_word),
+        merge_message: format!("{} {child}: merge {}", layout.commit_word, w.branch),
         rels: super::worktree::deliverable_rels(engine, &c, &w.dir()),
         parent_dir: if w.prefix.is_empty() { PathBuf::from(&fork.parent_path) } else { PathBuf::from(&fork.parent_path).join(&w.prefix) },
         dir: w.dir(),
@@ -398,12 +398,20 @@ mod tests {
     /// The runs' worktrees flat in the repository's `.wkts/` (ignored), and the runs' directories
     /// in the data directory's `state/`.
     fn setup(p: &Path) -> (Arc<Engine>, Arc<Runner>) {
+        setup_worded(p, None)
+    }
+
+    /// [`setup`], the host naming its commits `word`.
+    fn setup_worded(p: &Path, word: Option<&str>) -> (Arc<Engine>, Arc<Runner>) {
         std::fs::write(p.join(".gitignore"), ".wkts/\n").unwrap();
         std::fs::create_dir_all(p.join(".app")).unwrap();
         std::fs::write(p.join(".app/.gitignore"), "state/\n").unwrap();
         commit_all(p, "ignore the worktrees");
         let packs = MemPacks::new().flow(CHILD).flow(PARENT).flow(OPEN).flow(WAVES);
-        let layout = ProjectLayout::new(".app", p.join(".wkts"), "app/flow").with_runs_dir("state/app/runs");
+        let mut layout = ProjectLayout::new(".app", p.join(".wkts"), "app/flow").with_runs_dir("state/app/runs");
+        if let Some(w) = word {
+            layout = layout.with_commit_word(w);
+        }
         let e = Arc::new(
             Engine::new(Arc::new(MemStore::new()), Arc::new(packs))
                 .with_clock(Arc::new(ManualClock::new(1_794_787_200_000)))
@@ -588,6 +596,65 @@ mod tests {
         assert_eq!(git_out(p, &["rev-parse", "main"]), main, "the project's own branch still untouched");
         // A child's worktree is not a person's to decide.
         assert!(super::super::worktree::end(&e, &one, WorktreeEnd::Merged, by()).await.is_err());
+    }
+
+    /// A whole run in a repository whose own config names programs (a pager, an fsmonitor, an
+    /// external diff, a textconv, a filter, signing): the changes read, the fork commit, two
+    /// children merged back (one with a merge commit), the run merged into the project (with one
+    /// too) — none of the programs ran, and every commit the library made starts with the host's word.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_whole_run_starts_no_program_of_the_repositorys_config_and_signs_each_commit_with_the_hosts_word() {
+        use crate::runner::git::tests::{plant, quiet};
+        if !have_git() {
+            return;
+        }
+        let (r, outside) = (repo(), tempfile::tempdir().unwrap());
+        let p = r.path();
+        let (e, rn) = setup_worded(p, Some("Foo run"));
+        let mark = plant(p, outside.path());
+        let start = quiet(p, &["rev-parse", "main"]);
+        let run = started(&rn, "p", p, None).await;
+        let rec = e.record(&run).await.unwrap();
+        let (wt, out) = (PathBuf::from(&rec.worktree.clone().unwrap().path), PathBuf::from(rec.output_dir.clone().unwrap()));
+        assert_eq!(forked(&e, &rn, &run, &wt, &out).await, 2);
+        // What the run changed since its base, read as `flow.git.changed()` reads it.
+        let changed = super::super::git::changed_since(&wt, rec.base_commit.as_deref().unwrap(), &[]).unwrap();
+        let rel_out = out.strip_prefix(&wt).unwrap().to_string_lossy().into_owned();
+        assert!(changed.contains(&"iface.txt".to_string()) && changed.contains(&format!("{rel_out}/spec.md")), "{changed:?}");
+
+        let rec = e.record(&run).await.unwrap();
+        let (one, two) = (child_of(&rec, "dual", "impl"), child_of(&rec, "dual", "tests"));
+        for (child, file) in [(&one, "src.txt"), (&two, "tests.txt")] {
+            std::fs::write(worktree_of(&e, child).await.join(file), "work\n").unwrap();
+        }
+        std::fs::write(wt.join("notes.txt"), "the parent's\n").unwrap();
+        delivered(&e, &rn, &one).await;
+        delivered(&e, &rn, &two).await;
+        let o = e.record(&two).await.unwrap().worktree.unwrap().outcome.unwrap();
+        assert_eq!((o.kind, o.how.as_deref()), (WorktreeEnd::Merged, Some("merge")));
+
+        // The project moves on meanwhile; the run, over, is merged into it with a merge commit.
+        std::fs::write(p.join("person.txt"), "mine\n").unwrap();
+        commit_all(p, "a person's commit");
+        e.cancel(&run, "done", by()).await.unwrap();
+        super::super::worktree::end(&e, &run, WorktreeEnd::Merged, by()).await.unwrap();
+        let o = e.record(&run).await.unwrap().worktree.unwrap().outcome.unwrap();
+        assert_eq!(o.how.as_deref(), Some("merge"));
+        for f in ["iface.txt", "src.txt", "tests.txt", "notes.txt", "person.txt"] {
+            assert!(p.join(f).is_file(), "{f}");
+        }
+
+        assert!(!mark.exists(), "a program of the repository's config ran: {}", std::fs::read_to_string(&mark).unwrap_or_default());
+        let subjects = quiet(p, &["log", "--format=%s", &format!("{start}..main")]);
+        let made: Vec<&str> = subjects.lines().filter(|s| *s != "a person's commit").collect();
+        // The fork, the parent's own before each merge, each child's work and merge, the run's work and merge.
+        assert!(made.len() >= 6, "{subjects}");
+        for s in &made {
+            assert!(s.starts_with("Foo run "), "{s:?} does not start with the host's word:\n{subjects}");
+        }
+        assert!(made.iter().any(|s| *s == format!("Foo run {run}: merge app/flow/{run}")), "{subjects}");
+        assert!(made.iter().any(|s| *s == format!("Foo run {two}: merge app/flow/{two}")), "{subjects}");
     }
 
     /// Sent back for one of its tasks, the station forks again for that one alone: a new fork commit
