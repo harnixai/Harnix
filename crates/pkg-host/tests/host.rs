@@ -109,7 +109,7 @@ async fn the_showcase_runs_behind_a_port_that_carries_over_a_wire() {
     };
     assert!(matches!(rig.control.hook(CallMeta::default(), hook("ext__example_showcase__vetoed")).await.unwrap(), HookReply::Block(_)));
     // Another's tool is not its to see (`[events] tools = "own"`): no instance is even started.
-    let calls = rig.status().await["health"]["calls"].clone();
+    let calls = settled_calls(&rig).await;
     assert_eq!(rig.control.hook(CallMeta::default(), hook("Bash")).await.unwrap(), HookReply::Proceed);
     assert_eq!(rig.status().await["health"]["calls"], calls, "the hook was not run for `Bash`");
 
@@ -238,12 +238,27 @@ async fn its_hook_sees_every_tool_call_only_when_its_manifest_asks() {
     // Another package's tool is not its own either: the same as a built-in one.
     let own = blocked_others_tool();
     own.install(refusing_bash("own")).await;
-    let calls = own.status().await["health"]["calls"].clone();
+    let calls = settled_calls(&own).await;
     assert_eq!(hook_for(&own, OTHERS_TOOL).await, HookReply::Proceed, "another application's tool was its to refuse");
     assert_eq!(own.status().await["health"]["calls"], calls, "the hook ran for another application's tool");
     let all = blocked_others_tool();
     all.install(refusing_bash("all")).await;
     assert!(matches!(hook_for(&all, OTHERS_TOOL).await, HookReply::Block(_)));
+}
+
+/// Its calls once they stop moving: what it does as it starts may still be arriving after the
+/// start answered, and a count taken before that is not one to compare a hook against.
+async fn settled_calls(rig: &Rig) -> serde_json::Value {
+    let mut last = rig.status().await["health"]["calls"].clone();
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let now = rig.status().await["health"]["calls"].clone();
+        if now == last {
+            return now;
+        }
+        last = now;
+    }
+    last
 }
 
 /// What is said in a session, as the product sends it to a package that was offered it.
@@ -264,7 +279,7 @@ async fn what_is_said_in_a_session_reaches_its_hook_only_when_its_manifest_asks_
     // Not asked for: not shown, and no instance is even started for it.
     let quiet = Rig::new(|_| {});
     quiet.install(|m| m).await;
-    let calls = quiet.status().await["health"]["calls"].clone();
+    let calls = settled_calls(&quiet).await;
     assert_eq!(prompt_for(&quiet).await, HookReply::Proceed);
     assert_eq!(quiet.status().await["health"]["calls"], calls, "the hook ran for a prompt it was not offered");
 
@@ -272,7 +287,7 @@ async fn what_is_said_in_a_session_reaches_its_hook_only_when_its_manifest_asks_
     // nothing to say about words, so it lets them through).
     let asked = Rig::new(|_| {});
     asked.install(|m| m.replace("on = [\"turn.settled\"]", "on = [\"turn.settled\", \"prompt.before\"]")).await;
-    let calls = asked.status().await["health"]["calls"].clone();
+    let calls = settled_calls(&asked).await;
     assert_eq!(prompt_for(&asked).await, HookReply::Proceed);
     assert_ne!(asked.status().await["health"]["calls"], calls, "the hook was not run for a prompt it asked for");
 }
