@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01WBQrvB9qq2pxit6WKt8mxh","name":"Agent","input":{"description":"try the showcase","prompt":"Call the showcase's echo tool with the text showcase-sub-7 and say what it answered.","subagent_type":"showcase-guide"}}]}

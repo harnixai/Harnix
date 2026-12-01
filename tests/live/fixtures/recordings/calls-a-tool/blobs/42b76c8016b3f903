@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01VVuGx15vsLn4jiToU2u2jp","name":"Bash","input":{"command":"echo harnix-fixture"}}]}

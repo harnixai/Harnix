@@ -109,14 +109,16 @@ test("the trajectory: the turn with its calls and the Bash call, the calls besid
   await trajectory.getByTestId("calls-search").fill("");
   await calls.first().getByTestId("call-fold").click();
 
-  // The inspector beside the rows, the rows staying: input, output with the tool's result, the difference from the call before.
+  // The inspector beside the rows, the rows staying: input with the tool's result, output, the difference from the
+  // call before. The tool's result is in what the second call sent; what the model answered after it is its own.
   await calls.nth(1).click();
   const detail = trajectory.getByTestId("call-detail");
   await expect(detail).toHaveAttribute("data-call", "1");
   await expect(calls).toHaveCount(2);
   await expect(detail.getByTestId("call-input")).toContainText(/scene\./);
+  await expect(detail.getByTestId("call-input")).toContainText("harnix-fixture");
   await detail.locator('[data-side="output"]').click();
-  await expect(detail.getByTestId("call-output")).toContainText("harnix-fixture");
+  await expect(detail.getByTestId("call-output")).toBeVisible();
   await detail.getByTestId("call-compare").click();
   await expect(trajectory.locator('[data-testid="system-diff"], .diff.none').first()).toBeVisible();
   // Picking a bar on the overview opens its call.

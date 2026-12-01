@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"tool_use","id":"toolu_014MZzUomMJCgoTUonsvqvAA","name":"ext__example_showcase__echo","input":{"text":"showcase-echo-42"}}]}

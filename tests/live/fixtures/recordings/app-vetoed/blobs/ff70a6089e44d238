@@ -1,1 +1,0 @@
-{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_00_6DlrmHbOjl3e7GI5gbwK1398","content":"Blocked by PreToolUse hook: refused by the package `example.showcase`: `ext__example_showcase__vetoed` is refused by the showcase's event hook (its `blocked_tool`)","is_error":true}]}

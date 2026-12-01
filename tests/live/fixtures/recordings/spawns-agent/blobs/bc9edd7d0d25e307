@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01F7KPe8WwCZZkMHkKmEvQVo","name":"Bash","input":{"command":"ls"}}]}

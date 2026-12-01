@@ -74,7 +74,7 @@ export const RECORDED: Recorded[] = [
   {
     name: "spawns-agent",
     message:
-      "Use the Agent tool exactly once to launch a general-purpose sub-agent with the description 'list files' and the prompt 'Run ls in the current directory and reply with the file names only.' When it returns, reply with one line: 'sub-agent found:' followed by the names.",
+      "Use the Agent tool exactly once to launch a general-purpose sub-agent with the description 'list files' and the prompt 'Run ls in the current directory, exactly `ls` with no path or other argument, and reply with the file names only.' When it returns, reply with one line: 'sub-agent found:' followed by the names.",
   },
   {
     name: "writes-a-file",

@@ -44,7 +44,7 @@ test("a sub-agent is a task of its session, not a session in the list", TAGS, as
     await api.call("harnix.session.send", {
       ...s,
       message:
-        "Use the Agent tool exactly once to launch a general-purpose sub-agent with the description 'list files' and the prompt 'Run ls in the current directory and reply with the file names only.' When it returns, reply with one line: 'sub-agent found:' followed by the names.",
+        "Use the Agent tool exactly once to launch a general-purpose sub-agent with the description 'list files' and the prompt 'Run ls in the current directory, exactly `ls` with no path or other argument, and reply with the file names only.' When it returns, reply with one line: 'sub-agent found:' followed by the names.",
     });
     const settled = await api.waitFor(
       (f) => f.method === "harnix.turn_settled" && f.params.session_id === s.session_id,

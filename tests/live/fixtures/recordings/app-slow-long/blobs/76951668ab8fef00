@@ -1,1 +1,0 @@
-{"role":"assistant","content":[{"type":"thinking","text":"The user wants me to call the slow tool with steps 100 and ms 300. That's 30 seconds. Let me call it.","signature":"7b1c9257-f03b-48d7-b2ed-0bd607f5bea4","provider":"anthropic"},{"type":"tool_use","id":"call_00_87grjFiNz1sZcPsu68s10958","name":"ext__example_showcase__slow","input":{"ms":300,"steps":100}}]}

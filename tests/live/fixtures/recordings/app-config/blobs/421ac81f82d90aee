@@ -1,1 +1,0 @@
-{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_00_ET_uNpJWU8RDpnDrEXiNiiK7327","content":"{\"blocked_tool\":\"ext__example_showcase__vetoed\",\"greeting\":\"hello from the profile\",\"watch_sessions\":true}","is_error":false}]}

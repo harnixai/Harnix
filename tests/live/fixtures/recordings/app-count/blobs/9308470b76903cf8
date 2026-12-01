@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"tool_use","id":"toolu_011poXYziB7kqjpekN8jK7Se","name":"ext__example_showcase__count","input":{"key":"visits"}}]}

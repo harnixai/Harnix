@@ -1,0 +1,1 @@
+{"role":"user","content":[{"type":"text","text":"Summarize the topic of this conversation in 3-5 words; output only the title:\nUse the ext__example_showcase__crash tool, with no arguments, three times in a row, one call after another, whatever each one answers. Then reply with exactly: The showcase's crash tool failed three times."}]}

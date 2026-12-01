@@ -1,0 +1,1 @@
+{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01WiMY8jCT4uubR7qmnxDHRN","name":"Write","input":{"content":"harnix-changes-fixture\n","file_path":"notes.txt"}}]}
