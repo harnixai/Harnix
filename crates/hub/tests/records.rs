@@ -25,13 +25,15 @@ struct FakeLink {
     status: watch::Sender<LinkStatus>,
     /// How the next turn ends: `run_turn` waits for it.
     ends: Mutex<Option<oneshot::Receiver<Answer<Value>>>>,
+    /// What was filed in the session's log.
+    appended: Mutex<Vec<Entry>>,
 }
 
 impl FakeLink {
     fn new() -> Arc<Self> {
         let (tx, rx) = mpsc::channel(1024);
         let (status, _) = watch::channel(LinkStatus::Ready);
-        Arc::new(Self { events: Mutex::new(Some(rx)), tx, status, ends: Mutex::new(None) })
+        Arc::new(Self { events: Mutex::new(Some(rx)), tx, status, ends: Mutex::new(None), appended: Mutex::default() })
     }
 
     /// The next turn runs until the sender is given its end.
@@ -126,7 +128,8 @@ impl EngineOps for FakeLink {
     async fn fork(&self, _: Value) -> Answer<SessionCreated> {
         Ok(SessionCreated::new(json!({"session_id": "s2"})))
     }
-    async fn append_entry(&self, _: &str, _: Entry) -> Answer<Value> {
+    async fn append_entry(&self, _: &str, entry: Entry) -> Answer<Value> {
+        self.appended.lock().unwrap().push(entry);
         Ok(json!({}))
     }
     async fn respond(&self, _: Value) -> Answer<Value> {
@@ -361,4 +364,38 @@ async fn a_memory_extraction_is_recorded_as_a_task_no_turn_started() {
     assert_eq!((record.task_id.as_str(), record.kind.as_str(), record.status.as_str()), ("memory:t1", "memory", "saved"));
     assert_eq!((record.tool_use_id, record.agent_session), (None, None));
     assert_eq!((record.provider.as_deref(), record.model.as_deref(), record.usage), (Some("p"), Some("m"), tokens(5)));
+}
+
+/// What the link decided by itself in a turn is filed in the session's log when the turn settles,
+/// before its record is out: the trajectory reads it there once the hub's buffer has let it go, or
+/// after a restart. A turn with none files nothing.
+#[tokio::test]
+async fn a_turns_decisions_are_filed_in_the_sessions_log() {
+    use harnix_contract::wire::{HostDecision, HostDecisionKind as K, HostOutcome as O};
+    let mut rig = Rig::new().await;
+    let (_sink, cx) = rig.watcher().await;
+    let end = rig.link.next_turn();
+    let sent = rig.send.call(cx.clone(), json!({"session_id": "s1", "message": "hi"})).await.unwrap();
+    let turn = sent["turn_id"].as_str().unwrap().to_string();
+    let said = [
+        HostDecision::new(K::Permit, "flow", O::Allow, 1).for_call("u1"),
+        HostDecision::new(K::Hook, "guard", O::Block, 12).for_call("u2").because("not here"),
+    ];
+    for d in &said {
+        rig.link.say(&turn, SessionEventKind::HostDecided(d.clone())).await;
+    }
+    rig.link.say(&turn, SessionEventKind::TurnComplete(Completion::new(json!("end_turn"), usage(1)))).await;
+    end.send(Ok(json!({}))).unwrap();
+    let SessionRecord::Turn(record) = rig.record().await else { panic!("not a turn's") };
+    assert_eq!(record.decisions, said);
+    let filed: Vec<(String, String, Value)> = rig.link.appended.lock().unwrap().iter().map(|e| (e.ns.clone(), e.event.clone(), e.payload.clone())).collect();
+    assert_eq!(filed, [("harnix.decisions".to_string(), "turn".to_string(), json!({"turn_id": turn, "decisions": said}))]);
+
+    let end = rig.link.next_turn();
+    let sent = rig.send.call(cx, json!({"session_id": "s1", "message": "again"})).await.unwrap();
+    let turn = sent["turn_id"].as_str().unwrap().to_string();
+    rig.link.say(&turn, SessionEventKind::TurnComplete(Completion::new(json!("end_turn"), usage(1)))).await;
+    end.send(Ok(json!({}))).unwrap();
+    rig.record().await;
+    assert_eq!(rig.link.appended.lock().unwrap().len(), 1, "a turn without decisions files none");
 }

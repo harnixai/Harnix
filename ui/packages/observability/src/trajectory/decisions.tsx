@@ -3,9 +3,10 @@
  * block or note, a gate's refusal, a call of a tool the host does not offer — drawn beside the call: who
  * decided, how it came out, how long it took.
  *
- * The decisions are frames of the session (`host_decision`), so they are read from the frames the hub
- * keeps for the session it is attached to and from those that come while the page is open. The turn's
- * record carries them too (`TurnRecord.decisions`) for what observes records.
+ * The decisions are frames of the session (`host_decision`), read from the frames the hub keeps for the
+ * session it is attached to and from those that come while the page is open; and when a turn settles the
+ * hub files its decisions in the session's log (`harnix.decisions` / `turn`), read back here so they are
+ * still beside their calls once the buffer has let the frames go, or after a restart.
  */
 
 import { useEffect, useState } from "react";
@@ -14,6 +15,9 @@ import type { HostDecision } from "@harnix/core";
 
 import { sessionParams, type Observed } from "../shared.tsx";
 import type { HostSessionRef as SessionKey } from "@harnix/react";
+
+/** The namespace of the entries a settled turn's decisions are filed under. */
+export const DECISIONS_NS = "harnix.decisions";
 
 /** The decisions of a call, by its `tool_use_id`. */
 export type DecisionsByCall = ReadonlyMap<string, readonly HostDecision[]>;
@@ -41,7 +45,17 @@ export function groupDecisions(frames: readonly unknown[]): Map<string, HostDeci
   return out;
 }
 
-/** The decisions made for `session`'s tool calls: what the hub kept, then what comes. */
+/** A logged turn's decisions as the frames that told of them, so one heard both ways counts once. */
+export function framesOfEntries(entries: readonly { ns?: unknown; event?: unknown; payload?: unknown }[]): unknown[] {
+  return entries
+    .filter((e) => e.ns === DECISIONS_NS && e.event === "turn")
+    .flatMap((e) => {
+      const list = (e.payload as { decisions?: unknown } | null)?.decisions;
+      return Array.isArray(list) ? list.map((decision) => ({ kind: "host_decision", decision })) : [];
+    });
+}
+
+/** The decisions made for `session`'s tool calls: what the session's log keeps, what the hub kept, then what comes. */
 export function useHostDecisions(observed: Observed, session: SessionKey): DecisionsByCall {
   const [frames, setFrames] = useState<unknown[]>([]);
   useEffect(() => {
@@ -51,6 +65,12 @@ export function useHostDecisions(observed: Observed, session: SessionKey): Decis
       if (decisionOf(e.raw)) setFrames((f) => [...f, e.raw]);
     });
     const target = sessionParams(observed, session);
+    void observed.host
+      .call<{ entries?: { ns?: unknown; event?: unknown; payload?: unknown }[] }>("engine.session.entries", { ...target, namespaces: [DECISIONS_NS] })
+      .then((r) => {
+        if (alive) setFrames((f) => [...framesOfEntries(r.entries ?? []), ...f]);
+      })
+      .catch(() => undefined);
     // Attached the way the output tab is, and let go again unless the session is the open one.
     void observed.host
       .call<{ replay?: { event: unknown }[] }>("harnix.session.attach", target)

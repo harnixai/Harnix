@@ -367,16 +367,21 @@ impl Hub {
             let wrote = std::mem::take(&mut answer.wrote);
             (state.watchers(), state.queue.pop_front(), state.last_complete.take().map(|c| (c, answer)), wrote, record)
         };
-        // What the turn wrote goes into the session's log before the turn is told settled: a
-        // watcher that reads the log on settling finds it there.
-        if let Some(payload) = crate::record::changes::payload(turn_id, &wrote) {
-            let entry = Entry::new(crate::record::changes::NS, crate::record::changes::EVENT, payload);
+        // What the turn wrote, and what the link decided in it, go into the session's log before
+        // the turn is told settled: a watcher that reads the log on settling finds them there.
+        use crate::record::{changes, decisions};
+        let filed = [
+            changes::payload(turn_id, &wrote).map(|p| Entry::new(changes::NS, changes::EVENT, p)),
+            decisions::payload(turn_id, &record.decisions).map(|p| Entry::new(decisions::NS, decisions::EVENT, p)),
+        ];
+        for entry in filed.into_iter().flatten() {
+            let ns = entry.ns.clone();
             let written = match self.engine(instance) {
                 Ok(linked) => linked.ops().append_entry(session_id, entry).await.map(|_| ()),
                 Err(e) => Err(e),
             };
             if let Err(e) = written {
-                tracing::warn!(error = %e.message, "a turn's changes not written to the log");
+                tracing::warn!(error = %e.message, %ns, "a turn's entry not written to the log");
             }
         }
 

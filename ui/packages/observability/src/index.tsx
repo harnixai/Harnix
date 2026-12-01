@@ -29,7 +29,7 @@
  *
  * Read through the host API alone: `observability.*` (the recording, the context, a task's
  * output and stopping it, a message changed, the process, the extensions' log), `harnix.session.outline`, `.skills`, `.hooks`,
- * `.tasks`, `engine.session.entries` (the feedback), `settings.mcp.context` and
+ * `.tasks`, `engine.session.entries` (the feedback, the decisions a turn filed), `settings.mcp.context` and
  * `harnix-app.sessions.projectStatus` where the product has them.
  */
 

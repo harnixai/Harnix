@@ -50,4 +50,20 @@ describe("the decisions of a session", () => {
     // Not the open session: let go of it again.
     expect(s.calls.map((c) => c.method)).toContain("harnix.session.detach");
   });
+
+  it("are read back from the session's log once the hub's buffer has let them go, or after a restart", async () => {
+    const filed = { ns: "harnix.decisions", event: "turn", payload: { turn_id: "t1", decisions: [frame({}).decision, { ...frame({}).decision, tool_use_id: "u2" }] } };
+    const s = scripted((method, params) => {
+      if (method === "engine.session.entries") return (params as { namespaces?: string[] }).namespaces?.includes("harnix.decisions") ? { entries: [filed, { ns: "other", event: "turn", payload: {} }] } : { entries: [] };
+      return method === "harnix.session.attach" ? { replay: [] } : {};
+    });
+    render(<Probe observed={{ host: s.host, registry: new Registry() }} />);
+    await act(tick);
+    const kinds = () => [...document.querySelectorAll(".decision")].map((r) => r.getAttribute("data-kind"));
+    expect(kinds()).toEqual(["hook"]);
+    expect(document.querySelector(".decision")!.textContent).toContain("not here");
+    // The same decision heard again as a frame is one decision.
+    act(() => s.event("s1", frame({})));
+    expect(kinds()).toEqual(["hook"]);
+  });
 });
