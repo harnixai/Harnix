@@ -15,15 +15,6 @@ yanked = "deny"
 # An advisory we have looked at and accepted goes here as { id = "RUSTSEC-…", reason = "…" },
 # with the date to look at it again; each one names who has to move for it to go.
 ignore = [
-    # zip 2.4.2, shared with Agix (agix-assembly, agix-packages, both `zip = "2"`): Harnix moving
-    # to 9 alone would put a second zip in the binary and leave the first one's issues in it. It
-    # goes with the Agix release that moves to zip >= 9.0.5.
-    { id = "RUSTSEC-2026-0367", reason = "zip 2 through Agix; harnix-pkg keeps no SUID/SGID bits (files are created without the entry's mode). Waits on Agix moving to zip >= 9.0.5. Review 2027-01-31." },
-    { id = "RUSTSEC-2026-0368", reason = "zip 2 through Agix; harnix-pkg refuses symlink entries and does not call ZipArchive::extract. Waits on Agix moving to zip >= 9.0.5. Review 2027-01-31." },
-    { id = "RUSTSEC-2026-0369", reason = "zip 2 through Agix; harnix-pkg does not apply entry permissions or call extract. Waits on Agix moving to zip >= 9.0.5. Review 2027-01-31." },
-    { id = "RUSTSEC-2026-0429", reason = "zip 2 through Agix; harnix-pkg refuses symlink entries before reading them and does not call ZipArchive::extract. Waits on Agix moving to zip >= 9.0.5. Review 2027-01-31." },
-    { id = "RUSTSEC-2026-0545", reason = "zip 2 through Agix; built without AES (features = deflate only), so no AES entry is read. Waits on Agix moving to zip >= 9.0.5. Review 2027-01-31." },
-    { id = "RUSTSEC-2026-0548", reason = "zip 2 through Agix; nothing here uses ZipStreamReader (harnix-pkg reads the central directory, safe_relative on each name). Waits on Agix moving to zip >= 9.0.5. Review 2027-01-31." },
     # Unmaintained, with no fixed version to move to.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; comes in through oauth2 and rmcp under agix-mcp, not a Harnix dependency. Waits on Agix (or upstream rmcp/oauth2) changing library. Review 2027-01-31." },
     { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml unmaintained; through serde_yaml, a dev-dependency of harnix-flow and harnix-ext-flow only (tests), not in any binary. Review 2027-01-31." },

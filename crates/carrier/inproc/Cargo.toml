@@ -2,7 +2,7 @@
 name = "harnix-carrier-inproc"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "Packages in the product's process: each one's WebAssembly in a VM here, registered as an extension, its tools in every session"

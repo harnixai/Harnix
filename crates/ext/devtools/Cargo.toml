@@ -2,7 +2,7 @@
 name = "harnix-ext-devtools"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "Devtools: a session's raw frames, the engine's plugin functions called once, the turn records as they come, a recorded call edited and sent again, for whoever develops a product"

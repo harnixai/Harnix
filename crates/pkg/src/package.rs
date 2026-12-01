@@ -79,16 +79,30 @@ pub fn agent_name_for(id: &str) -> String {
 /// only where the compressed data does: so every read of an entry stops one byte past what it
 /// declared, and a package whose few kilobytes inflate to gigabytes is refused at that byte rather
 /// than held in memory or written to disk.
+/// An entry name zip cannot read as UTF-8 is refused, not guessed at.
+pub(crate) fn entry_name<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<String, String> {
+    entry.name().map(|n| n.into_owned()).map_err(|e| format!("reading the package: {e}"))
+}
+
 pub(crate) fn read_entry(entry: &mut impl Read, declared: u64, name: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::with_capacity(declared.min(1 << 20) as usize);
     entry
         .take(declared.saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("`{name}`: {e}"))?;
+        .map_err(|e| read_failure(&format!("`{name}`"), name, declared, &e))?;
     if bytes.len() as u64 > declared {
         return Err(oversized(name, declared));
     }
     Ok(bytes)
+}
+
+/// zip 9 stops a read itself at the declared size; the refusal reads the same as ours.
+fn read_failure(at: &str, name: &str, declared: u64, e: &std::io::Error) -> String {
+    if e.to_string().contains("larger than its declared") {
+        oversized(name, declared)
+    } else {
+        format!("{at}: {e}")
+    }
 }
 
 fn oversized(name: &str, declared: u64) -> String {
@@ -112,14 +126,14 @@ pub fn inspect(path: &Path, fingerprint: &str) -> Result<Inspected, String> {
         let entry = archive
             .by_index_raw(i)
             .map_err(|e| format!("reading the package: {e}"))?;
-        let name = entry.name().trim_end_matches('/').to_string();
+        let name = entry_name(&entry)?.trim_end_matches('/').to_string();
         if name.is_empty() {
             continue;
         }
         if !safe_relative(&name) {
             return Err(format!(
                 "the package's entry `{}` leaves the package",
-                entry.name()
+                name
             ));
         }
         if entry.is_symlink() {
@@ -433,7 +447,7 @@ pub fn extract(path: &Path, dest: &Path) -> Result<(), String> {
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("reading the package: {e}"))?;
-        let name = entry.name().trim_end_matches('/').to_string();
+        let name = entry_name(&entry)?.trim_end_matches('/').to_string();
         if name.is_empty() {
             continue;
         }
@@ -454,7 +468,7 @@ pub fn extract(path: &Path, dest: &Path) -> Result<(), String> {
         let declared = entry.size();
         let mut writer = File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
         let copied = std::io::copy(&mut (&mut entry).take(declared.saturating_add(1)), &mut writer)
-            .map_err(|e| format!("{}: {e}", out.display()))?;
+            .map_err(|e| read_failure(&out.display().to_string(), &name, declared, &e))?;
         if copied > declared {
             return Err(oversized(&name, declared));
         }
@@ -669,7 +683,7 @@ pub(crate) mod tests {
         std::fs::write(pkg.join("ui/frame/app.js"), "// the page").unwrap();
         let names = |out: &Path| -> Vec<String> {
             let mut zip = zip::ZipArchive::new(File::open(out).unwrap()).unwrap();
-            (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().to_string()).collect()
+            (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned()).collect()
         };
         let read = |out: &Path, name: &str| -> Vec<u8> {
             let mut zip = zip::ZipArchive::new(File::open(out).unwrap()).unwrap();
@@ -831,7 +845,7 @@ api_version = 5
         let agent_zip = dir.path().join("agent.zip");
         zip_dir(&dest.join("agent"), &agent_zip).unwrap();
         let archive = zip::ZipArchive::new(File::open(&agent_zip).unwrap()).unwrap();
-        let mut inside: Vec<&str> = archive.file_names().collect();
+        let mut inside: Vec<String> = archive.file_names().map(|n| n.unwrap().into_owned()).collect();
         inside.sort();
         assert_eq!(inside, ["plugin.toml", "skills/probe-skill/SKILL.md"]);
     }
@@ -1002,7 +1016,7 @@ api_version = 5
         };
         pack(&package, Some(artifact), &out).unwrap();
         let archive = zip::ZipArchive::new(File::open(&out).unwrap()).unwrap();
-        let mut inside: Vec<&str> = archive.file_names().collect();
+        let mut inside: Vec<String> = archive.file_names().map(|n| n.unwrap().into_owned()).collect();
         inside.sort();
         let cwasm = format!("wasm/tools.{FP}.cwasm");
         assert_eq!(

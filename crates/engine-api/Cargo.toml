@@ -2,7 +2,7 @@
 name = "harnix-engine-api"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "The engine in Harnix's words, as an extension gives to it and reads of it: tools, scenes, gates, templates and readers, with nothing of Agix in them"

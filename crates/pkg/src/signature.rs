@@ -526,7 +526,7 @@ pub fn of_zip(path: &Path) -> Result<(BTreeMap<String, String>, Option<Signature
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = crate::package::entry_name(&entry)?;
         // One name, one line of what is signed (`payload`): a line break in a name would let one
         // entry be read as two.
         if name.chars().any(char::is_control) {

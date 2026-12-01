@@ -2,7 +2,7 @@
 name = "harnix-pkg"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "An extension package as it is distributed: the manifest, the .hxext package, its signatures, the store"

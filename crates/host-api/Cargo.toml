@@ -2,7 +2,7 @@
 name = "harnix-host-api"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "What a host component reaches beyond the extension interface: runtime registration, extension processes, carriers"

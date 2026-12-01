@@ -2,7 +2,7 @@
 name = "harnix-flow"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "The flow library: definitions, run records, the kernel that moves a run through its stations, stores and packs"

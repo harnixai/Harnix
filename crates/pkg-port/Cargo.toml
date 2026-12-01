@@ -2,7 +2,7 @@
 name = "harnix-pkg-port"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "The boundary between an extension package's host and the product around it: Platform and Control"

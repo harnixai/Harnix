@@ -2,7 +2,7 @@
 name = "harnix-ext-schedule"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "Schedules: turns, new sessions and project tasks started at set times, run by Harnix"

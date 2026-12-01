@@ -2,7 +2,7 @@
 name = "harnix-ext-packages"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "Packages: installing, disclosing, switching and removing them, each registered as an extension on the carrier the profile names"

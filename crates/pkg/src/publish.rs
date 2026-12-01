@@ -29,7 +29,7 @@ fn entries(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
         if entry.is_dir() {
             continue;
         }
-        let (name, declared) = (entry.name().to_string(), entry.size());
+        let (name, declared) = (crate::package::entry_name(&entry)?, entry.size());
         let bytes = crate::package::read_entry(&mut entry, declared, &name)?;
         out.push((name, bytes));
     }

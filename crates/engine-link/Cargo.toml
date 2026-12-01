@@ -2,7 +2,7 @@
 name = "harnix-engine-link"
 version      = "0.4.9-2026113001"
 edition      = "2021"
-rust-version = "1.88"
+rust-version = "1.97"
 license      = "Apache-2.0"
 publish      = false
 description  = "How the hub and the instance layer reach an engine: its link, what it is asked, what it says unasked — the skeleton's half of the engine vocabulary"
