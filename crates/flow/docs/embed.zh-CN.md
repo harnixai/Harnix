@@ -62,8 +62,8 @@ Feature：
 `builtin::names()`、`files(name)`、`version(name)`、`write_bundle(dir, name)`。两个包在什么都没备的项目里都能跑：各自要项目备什么、
 不备时怎样，写在它的 `README.md`。它们要 `script`、给命令门禁的宿主 `Exec`、一个布局（`${project_dir}`，放数据的制品目录）。
 
-`default-features = false` 时这个 crate 只剩内核。带着缺省 feature，它也不经网络发任何东西、不起任何进程：钩子的投递是宿主的
-`HookTransport`，每个进程（命令门禁的、`plan` 的 run、`flow.exec`）是宿主的 `Exec`（§2）。`tests/deps.rs` 守着缺省构建做到这一点。
+`default-features = false` 时这个 crate 只剩内核。带着缺省 feature，它也不经网络发任何东西、不起流程的任何进程：钩子的投递是宿主的
+`HookTransport`，每个进程（命令门禁的、`plan` 的 run、`flow.exec`）是宿主的 `Exec`（§2）；它自己只起参数写死的 `git`（§2「进程」）。`tests/deps.rs` 守着缺省构建做到这一点。
 
 ### 依赖
 
@@ -150,7 +150,7 @@ space 里的按钮，算作设备）。`via: mcp` 的 `confirm` 出口只由它�
 
 ### 进程：`Exec`
 
-库自己不起进程。它要起的每个进程——命令门禁的命令（`sh -c <command>`）、`plan` 的 run（它们的 `argv`）、包脚本的
+流程要起的进程库自己不起。它要起的每个进程——命令门禁的命令（`sh -c <command>`）、`plan` 的 run（它们的 `argv`）、包脚本的
 `flow.exec`——都是一个 `ExecRequest { argv, cwd, profile, network, env, inherit_env, timeout, stdin, keep, deny_read }`，
 交给 `RunnerConfig.exec` 的 `Exec::run`，它答 `ExecOutcome { code, signal, stdout, stderr, timed_out, truncated, ms,
 enforced }` 或 `ExecError`（`Refused`、`NotStarted`、`Lost`）。档位（`ExecProfile`）由调用方定：`Read`（不写项目里的任何
@@ -165,6 +165,17 @@ network, unmet }` 里说它守住了什么；不隔离的说 `Enforcement::none`
 不管 `command_gates` 怎么说。`PlainExec`（feature `plain-exec`）把请求当普通子进程起，放在它自己的进程组里，到时间整组杀掉，
 什么都不隔离；`run_plain(req, enforced)` 做的就是这个，给把请求包一层（沙箱的命令行）再自己起的后端用。Harnix 给的 `Exec`
 走引擎的 `exec.run`，在引擎的沙箱里。
+
+库自己起的只有 `git`，给 worktree 里的运行和读改动用：基线、改动列表（`flow.git.*` 也是它）、提交、worktree 的建与删、分叉与
+合回、删运行前的检查。参数是写死的，不经 `Exec`，也就没有沙箱可依——可 git 会按仓库自己的配置起程序，所以每次都是同一行
+（`runner/git.rs` 的 `git(dir)`）：`git --no-pager -c core.pager=cat -c core.fsmonitor=false -c core.hooksPath=/dev/null
+-c commit.gpgsign=false -c merge.verifySignatures=false -c tag.gpgsign=false -C <dir> …`——不分页、不起 fsmonitor、不跑项目的
+钩子（提交与合并另加 `--no-verify`）、不签名也不验签名（`gpg.program` 不起）。读 diff 的调用另加 `--no-ext-diff --no-textconv`
+（`diff.external`、`diff.<驱动>.textconv` 不起）。仓库自己的配置（`--local`）定义的过滤器（`filter.<名>.clean`、`smudge`、
+`process`）每次都换成空的、`required=false`：`.gitattributes` 选中它们时 `git add` 与检出都不起它；用户与系统配置里的过滤器
+（Git LFS）照旧，那是用户的文件该怎么存，检出也带不进来。父进程 git 留下的 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE` 等变量
+去掉，`GIT_TERMINAL_PROMPT=0`、`LC_ALL=C`。仓库配置的合并驱动（`merge.<驱动>.driver`）不在其中：只在两边冲突的文件上起，库的
+合并冲突就停下、不改项目。
 
 一个进程只让跑那么久的后端，在 `Exec::max_timeout` 里说（缺省没有）：门禁的 `timeout_seconds` 要得更长时就跑这么久，
 它的结果带一条 `warn` 发现（规则 `timeout_seconds`），两个数都写上。Harnix 的说引擎的 1800 秒。
@@ -223,7 +234,10 @@ network, unmet }` 里说它守住了什么；不隔离的说 `Enforcement::none`
 以及 `instance`/`template`/`params`/`space`——宿主自己解释的名字，不认识的要拒开，不能悄悄忽略）、`asks`（这些工具模式的
 每一次调用都必须作为 `Frame::Asked` 送来）、`output_schema`（`Delivery::StructuredOutput` 时）、`delivery`、`shown_in`、
 `recording`、`tools`（要注册的流程工具，§4）、`deny_read`（会话不许读的目录，绝对路径：在自己 worktree 里的子运行读不到
-父运行和兄弟子运行的 worktree——宿主在沙箱里也要拒读，不只在它的文件工具里；Harnix 把它们交给引擎作会话的读禁止），以及
+父运行和兄弟子运行的 worktree——宿主在沙箱里也要拒读，不只在它的文件工具里；Harnix 把它们交给引擎作会话的读禁止）、`deny_write`
+（会话的写文件工具不许写的目录，绝对路径：运行的过程目录与它的包的数据目录，后者只由包的命令和归档写——数据目录与包同名、
+运行的目录在它里面时，列的是它此刻有的和它的 `archive/`，不含 `runs/`；Harnix 交给引擎作写工具的禁止，派工器被问到这样的写时也拒，
+不看权限），以及
 `token_budget`（任务自己的会话：这一站的预算，每次尝试都一样，给能按会话设上限的引擎——Harnix 把它交给 Agix 的
 `session.token_budget`；无论如何内核都按它把所有尝试合计起来管住这个任务）。它是 `#[non_exhaustive]`：只加字段，不删。
 引擎在预算处截住的一轮，最好报成带用量的 `TurnEnd::Error { retryable: false, kind: TurnEnd::BUDGET_EXCEEDED, .. }`：这个
@@ -240,7 +254,7 @@ paths, agent }`、`AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: Turn
 每次认领一个；同一次认领下为补正输出再起的子 Agent 用同一个）、`prompt`（协议层、规则、skill）、`description`、
 `agent_type`、`model`、`provider`、`output_schema`（站的契约，引擎按它校验输出）、`disallowed_tools`（`flow_submit`）、
 `token_budget`（任务还剩多少；引擎在这里截住的子 Agent 以 `failed` 结束、`error` 以 `budget_exceeded` 开头，任务失败、之后
-不再尝试）、`deny_read`（运行的，同 `OpenSpec::deny_read`）和 `writes`（为这个任务解析好的站的 `writes`：派工器按它答子 Agent
+不再尝试）、`deny_read` 与 `deny_write`（运行的，同 `OpenSpec` 的）和 `writes`（为这个任务解析好的站的 `writes`：派工器按它答子 Agent
 关于写的问句，能在沙箱里把子 Agent 限在其中的宿主照着限）。`TurnEnd` 是 `Done`、`Interrupted` 或
 `Error { retryable, kind, message }`——不会好转的失败（没凭据）立刻让这次尝试失败；可能会好的（限流）当作一轮什么都没交。
 `HostError` 是 `Gone`（尝试失败：「the session went away」）、`Refused`（尝试失败并带原因）、`Unavailable`（派工器放弃、
@@ -264,7 +278,7 @@ paths, agent }`、`AgentStarted`、`AgentEnded`、`TurnSettled { turn, end: Turn
   `Ok` 或 `Gone`。`close` 之后，看着它的流结束，`send` 得 `Gone`。
 - 只有权限问句作为 `Asked` 送来；要话的问句（模型的、MCP server 的）是人的。宿主为 spec 的 `asks` 点名的工具发 `Asked`，
   也为它自己拦下的（项目外的写、保留目录里的写）发。
-- `deny_read` 点名的，会话用什么工具都不读。
+- `deny_read` 点名的，会话用什么工具都不读；`deny_write` 点名的，会话的写文件工具不写。
 - 派工器只靠不再等来停，从不要求宿主取消。任务结束时轮还在跑的，打断并等它结束（30 秒），会话才给下一个任务。
 - 分得出子 Agent 的宿主对主 Agent 自己起的也答 `agent_tasks`，按它那次 `Agent` 调用给的 description；从没调过的 description
   什么都不答。
@@ -309,7 +323,8 @@ Codix 给的是
 ```
 
 `with_commit_word(word)` 是运行的提交开头的词（不给就是 `DEFAULT_COMMIT_WORD`，`Flow run`）：分叉、交付、合回的提交落在
-用户的历史里，所以宿主写自己的名字。
+用户的历史里，所以宿主写自己的名字。每个自动提交都以它开头：`<词> <运行> (<流程>): …`、`<词> <运行>: before merging <分支>`，
+合并提交是 `<词> <运行>: merge <分支>`。
 
 制品目录是包的：别的流程的运行在那里什么都不建，包的运行启动时才建它（连同它的 `.gitignore`）。`with_process_in_artifacts(true)`
 把每个运行的过程目录放进它在那里自己的目录（`<artifacts>/runs/<run>/_run/`），给想让一个运行留下的东西都在一处的宿主；这时
@@ -375,7 +390,9 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
   项目里带 `bundle.yaml` 的包整包代替下面同名的那个；不带的目录只给 skill 加 `local.md`。`Packs::bundle_file` 读包里的文件
   （`templates/`、`commands/`、`lib/`）。运行的 id 由流程名把 `/` 换成 `.` 得来。`bundle.yaml` 写的是（`BundleMeta`）：
   `requires: {app: ">=x.y.z", flow_api: N}`（`BundleRequires::unmet(app, version)` 对着宿主自己的名字与版本、以及库的
-  `FLOW_API_VERSION` 查它）、`flows`（它们的顺序）、`start: {route, triage}` 与 `pace`、`commands`、`settings: {file,
+  `FLOW_API_VERSION` 查它；宿主用 `Engine::with_app(name, version)` 说自己是谁，不满足的包按它的流程名、按包名都起不了，
+`Engine::route`、`resolve_start`、`create` 都拒并写明哪一项不够——`Engine::bundle_unmet` 是这张单子；不说的宿主只查
+`flow_api`）、`flows`（它们的顺序）、`start: {route, triage}` 与 `pace`、`commands`、`settings: {file,
   defaults}`、`exec: {network, env}`、`doctor`、`jobs`、`archive`。包的命令名、流程名和站 id 是一个空间（`help`、`status`
   保留）；宿主的命令行拒哪些名字，是宿主的事。
 - **包的命令**：`commands/<name>.js`，在 `bundle.yaml` 里声明（一个列表：所有子命令都算会写；或
@@ -389,7 +406,9 @@ opened_with)`。运行把它记在键上（`BoundSession { id, opened_with }`）
   `confirm` 出口的 `min`、`reject`、`separate` 和 `not` 可以写 `${settings.<path>}`（`OrSetting`），运行启动时核对。
 - **制品与归档**：有制品目录时，包的运行在 `<artifacts>/runs/<run>/` 里做，派任务之前按模板把交付物放进去；结束的运行归档到
   `<data_dir>/archive/<name>/`，带一个 `record.json` 列出每个文件和它的摘要，运行记下它（`RunRecord::archive`、
-  `Engine::note_archive`）。`archive` 模块读回来核对：`verify(dir, ledger)`、`ledger_record`。
+  `Engine::note_archive`）。`archive` 模块读回来核对：`verify(dir, ledger)`、`ledger_record`。`record.json` 里证据的路径相对归档
+（worktree 里的运行也一样，合回之后照样对得上）；记录引了摘要、归档里却没有那个文件的（门禁读了项目里运行目录之外的文件）列在
+`ArchiveReport::unchecked`，不算对不上。
 - **包的自检**：`doctor(packs, layout, bundle, project)`（feature `script`）在运行之外为一个项目跑包的自检脚本，只读，回一个
   `DoctorReport`（`findings` 分 `info`、`warn`、`error`，每条带一句给人看的 `fix`）；`doctor_with(…, Some(&DoctorExec))` 让它
   经宿主的 `Exec` 起进程。
@@ -649,6 +668,8 @@ cargo run -p harnix-flow --features plain-exec --example flowctl -- show <state-
   （`Prepared::settings`、`Pinned::settings`）；归档（模块 `archive`、`ArchiveRef`、`RunRecord::archive`、
   `Engine::note_archive`）；自检（`doctor`、`doctor_with`、`DoctorExec`、`DoctorReport`、`DoctorFinding`、`DoctorLevel`、
   `DOCTOR_TIMEOUT`）；`ProjectLayout::commit_word`、`with_commit_word`、`DEFAULT_COMMIT_WORD`；`Engine::repin`。
+- 宿主的名字与版本：`Engine::with_app`、`Engine::bundle_unmet`（包的 `requires` 不满足就不起）；`OpenSpec::deny_write`、
+  `AgentSpec::deny_write`；`ArchiveReport::unchecked`。合并提交改成以提交词开头（`<词> <运行>: merge <分支>`）。
 - 选路、换路、步进、建议：模块 `kernel::route`（`Route`、`RouteCandidate`）、`Engine::route`、`resolve_start`、`switch`
   （`Op::Switch`、`TOOL_SWITCH`、`SwitchRec`、事件 `run.switched`）、`RoutedRec`、`RoutedBy`、`Pace`、
   `RunRecord::{routed, switched, pace}`、`Station::rework_points`；`Engine::propose`、`dismiss_proposal`（`Op::Propose`、

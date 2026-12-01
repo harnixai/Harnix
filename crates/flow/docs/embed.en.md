@@ -76,8 +76,9 @@ needs of a project, and what it does without, is its `README.md`. They need `scr
 for their command gates, and a layout (`${project_dir}`, a directory of artifacts for their data).
 
 With `default-features = false` the crate is the kernel alone. With its default features it sends
-nothing over the network and starts no process: a hook's delivery is the host's `HookTransport`,
-every process (a command gate's, a plan's runs, `flow.exec`) the host's `Exec` (§2). `tests/deps.rs`
+nothing over the network and starts no process of a flow's: a hook's delivery is the host's `HookTransport`,
+every process (a command gate's, a plan's runs, `flow.exec`) the host's `Exec` (§2); what it starts
+itself is `git`, with arguments of its own (§2, "Processes"). `tests/deps.rs`
 holds the default build to that.
 
 ### Dependencies
@@ -187,7 +188,7 @@ switch, the `Authorizer` is still asked (`Op::Confirm` carries the exit's `who`)
 
 ### Processes: `Exec`
 
-The library starts no process itself. Every process it wants started — a command gate's command
+The library starts no process of a flow's itself. Every process it wants started — a command gate's command
 (`sh -c <command>`), a plan's runs (their `argv`), a bundle script's `flow.exec` — is an
 `ExecRequest { argv, cwd, profile, network, env, inherit_env, timeout, stdin, keep, deny_read }`
 handed to `RunnerConfig.exec`'s `Exec::run`, which answers `ExecOutcome { code, signal, stdout,
@@ -209,6 +210,24 @@ processes"), `flow.exec` is not offered (it throws), whatever `command_gates` sa
 killed whole when time is up, nothing confined; `run_plain(req, enforced)` is that for a backend
 that wraps the request (a sandbox's command line) and starts it itself. Harnix gives an `Exec` over
 its engine's `exec.run`, in the engine's sandbox.
+
+What the library starts itself is `git`, for runs in a worktree and for reading changes: the base,
+the changed files (`flow.git.*` too), commits, making and removing worktrees, forks and merges,
+the checks before a run is deleted. Its arguments are fixed and it does not go through `Exec`, so
+no sandbox holds it — yet git starts programs a repository's config names, so every call is one
+line (`git(dir)` in `runner/git.rs`): `git --no-pager -c core.pager=cat -c core.fsmonitor=false -c
+core.hooksPath=/dev/null -c commit.gpgsign=false -c merge.verifySignatures=false -c
+tag.gpgsign=false -C <dir> …` — no pager, no fsmonitor, none of the project's hooks (commits and
+merges add `--no-verify`), no signing and no signature checks (`gpg.program` is not started). A
+call that reads a diff adds `--no-ext-diff --no-textconv` (`diff.external`,
+`diff.<driver>.textconv`). Filters the repository's own config defines (`filter.<name>.clean`,
+`smudge`, `process`) are made empty, `required=false`, on every call: `.gitattributes` picking one
+starts nothing on `git add` or a checkout; the user's and the system's filters (Git LFS) stay, as
+they are how the user's files are stored, and no checkout brings one in. What a parent git left in
+the environment (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`…) is taken out;
+`GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`. A merge driver of the repository's config
+(`merge.<driver>.driver`) is not among them: it runs only on a file both sides changed, and the
+library's merge stops at a conflict, the project unchanged.
 
 A backend that lets one process run only so long says so in `Exec::max_timeout` (none by default):
 a gate whose `timeout_seconds` asks for more runs that long, and its result carries a `warn` finding
@@ -288,7 +307,13 @@ as `Frame::Asked`), `output_schema` (with `Delivery::StructuredOutput`), `delive
 `recording`, `tools` (the flow's tools to register, §4), `deny_read` (directories the session must
 not read, absolute: a child run in a worktree of its own is kept from its parent's and its
 siblings' worktrees — the host denies them in its sandbox too, not only in its file tools; Harnix
-gives them to its engine as the session's read deny), and `token_budget` (a task's session of its
+gives them to its engine as the session's read deny), `deny_write` (directories the session's
+file-writing tools must not write, absolute: the run's process directory and its bundle's data
+directory, which only the bundle's commands and the archive write — a data directory named as its
+bundle, which holds the runs' own, is listed by what it holds then and its `archive/`, `runs/` left
+out; Harnix gives them to its engine
+as a deny of the write tools, and the runner refuses such a write when asked, whatever the
+permissions), and `token_budget` (a task's session of its
 own: its station's budget, the same for every attempt, for an engine that holds a session to a
 limit — Harnix gives it to Agix as `session.token_budget`; the kernel holds the task to it across
 attempts either way). It is `#[non_exhaustive]`: fields are added, never removed. A turn the engine
@@ -313,8 +338,8 @@ claim to fix its output has the same), the `prompt` (the protocol layer, the rul
 `description`, `agent_type`, `model`, `provider`, the `output_schema` (the station's contract,
 which the engine holds the output to), `disallowed_tools` (`flow_submit`), `token_budget` (what the
 task has left; a sub-agent the engine stops at it ends `failed` with an `error` starting
-`budget_exceeded`, and the task fails with no attempt after it), `deny_read` (the run's, as
-`OpenSpec::deny_read`) and `writes` (the station's `writes` resolved for the task: the runner
+`budget_exceeded`, and the task fails with no attempt after it), `deny_read` and `deny_write` (the
+run's, as `OpenSpec`'s) and `writes` (the station's `writes` resolved for the task: the runner
 answers the sub-agent's questions about writes by it, and a host that can hold a sub-agent to it in
 its sandbox does). `TurnEnd` is `Done`, `Interrupted` or `Error { retryable, kind, message }` — a
 turn that failed for good (no credentials) fails the attempt at once; one that may go through again
@@ -348,7 +373,8 @@ a sub-agent the runner started when it is over or stopped.
 - Only permission questions come as `Asked`; a question for words (the model's, an MCP server's)
   is a person's. The host sends `Asked` for the tools the spec's `asks` named, and for what it
   holds back on its own (a write outside the project, into a reserved directory).
-- What `deny_read` names is not read by the session, by any tool.
+- What `deny_read` names is not read by the session, by any tool; what `deny_write` names is not
+  written by its file-writing tools.
 - The runner stops only by not waiting; it never asks the host to cancel. A task that is over
   while its turn runs is interrupted and waited for (30 s) before its session serves the next.
 - A host that tells sub-agents apart answers `agent_tasks` for the main Agent's own too, by the
@@ -405,6 +431,8 @@ built on Harnix gives its own `.<product_id>`, `<name>/flow`, `<product_id>` and
 
 `with_commit_word(word)` is the word a run's commits start with (`DEFAULT_COMMIT_WORD`, `Flow run`,
 otherwise): fork, delivery and merge commits land in the user's history, so the host names itself.
+Every commit the library makes starts with it: `<word> <run> (<flow>): …`, `<word> <run>: before
+merging <branch>`, and a merge commit `<word> <run>: merge <branch>`.
 
 The directory of artifacts is a bundle's: a run of another flow makes nothing there, and it is made
 (with its `.gitignore`) when a bundle's run starts. `with_process_in_artifacts(true)` puts every
@@ -506,7 +534,10 @@ session. `opened_with` is the host's own JSON; the kernel only keeps it.
   `Packs::bundle_file` reads a bundle's files (`templates/`, `commands/`, `lib/`). A run's id is its
   flow's name with `/` made `.`. `bundle.yaml` says (`BundleMeta`): `requires: {app: ">=x.y.z",
   flow_api: N}` (`BundleRequires::unmet(app, version)` checks it against the host's own name and
-  version, and the library's `FLOW_API_VERSION`), `flows` (their order), `start: {route, triage}`
+  version, and the library's `FLOW_API_VERSION`; a host says who it is with `Engine::with_app(name,
+  version)`, and a bundle it does not meet is started neither by its flows' names nor by its own —
+  `Engine::route`, `resolve_start` and `create` refuse, saying what is missing, `Engine::bundle_unmet`
+  being the list; a host that says nothing is held to `flow_api` alone), `flows` (their order), `start: {route, triage}`
   and `pace`, `commands`, `settings: {file, defaults}`, `exec: {network, env}`, `doctor`, `jobs`,
   `archive`. A bundle's command names, flow names and station ids are one namespace (`help`,
   `status` reserved); which names a host's command line refuses is the host's.
@@ -528,7 +559,10 @@ session. `opened_with` is the host's own JSON; the kernel only keeps it.
   `<artifacts>/runs/<run>/`, its deliverables put there from their templates before the task is
   sent; a finished run is archived to `<data_dir>/archive/<name>/` with a `record.json` listing every
   file with its digest, and the run records it (`RunRecord::archive`, `Engine::note_archive`). The
-  `archive` module reads one back and checks it: `verify(dir, ledger)`, `ledger_record`.
+  `archive` module reads one back and checks it: `verify(dir, ledger)`, `ledger_record`. The paths
+  of the evidence in `record.json` are relative to the archive (a worktree's run's too, so they hold
+  once merged); a digest the record quotes for a file the archive does not hold (a gate read the
+  project beside the run's directory) is listed in `ArchiveReport::unchecked`, not a mismatch.
 - **A bundle's doctor**: `doctor(packs, layout, bundle, project)` (feature `script`) runs the
   bundle's doctor script for a project outside any run, read-only, and answers a `DoctorReport`
   (`findings` at `info`, `warn` or `error`, each with a `fix` for a person); `doctor_with(…,
@@ -896,6 +930,10 @@ bundle's run works in its output directory as any run), no bundles in its packs.
   `RunRecord::archive`, `Engine::note_archive`); the doctor (`doctor`, `doctor_with`, `DoctorExec`,
   `DoctorReport`, `DoctorFinding`, `DoctorLevel`, `DOCTOR_TIMEOUT`); `ProjectLayout::commit_word`,
   `with_commit_word`, `DEFAULT_COMMIT_WORD`; `Engine::repin`.
+- The host's name and version: `Engine::with_app`, `Engine::bundle_unmet` (a bundle whose `requires`
+  it does not meet is not started); `OpenSpec::deny_write`, `AgentSpec::deny_write`;
+  `ArchiveReport::unchecked`. A merge commit starts with the commit word (`<word> <run>: merge
+  <branch>`).
 - Routes, switches, pace, proposals: module `kernel::route` (`Route`, `RouteCandidate`),
   `Engine::route`, `resolve_start`, `switch` (`Op::Switch`, `TOOL_SWITCH`, `SwitchRec`, event
   `run.switched`), `RoutedRec`, `RoutedBy`, `Pace`, `RunRecord::{routed, switched, pace}`,
