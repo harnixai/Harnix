@@ -268,6 +268,9 @@ async fn serve_engine(
     std::fs::create_dir_all(&root).with_context(|| format!("its engine's data root {}", root.display()))?;
     let mut config = EngineConfig::from_profile(&EngineProfile::new(), &root);
     config.model_relay = Some(relay);
+    // Its sessions' project when they name none: the run directory, as the process's working
+    // directory is — said here so that `run` on its own does not take the caller's.
+    config.cwd = Some(run.to_path_buf());
     if let Some(held) = held {
         // Required: without it the engine would start on its own files' providers (and refuse
         // every tool call); it does not start.
