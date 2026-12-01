@@ -34,6 +34,16 @@ jobs:
           # it — without this there is nothing to build.
           submodules: recursive
 
+      # The submodule comes without its tags, and the offline checks hold the pin to exactly one
+      # Agix release: fetch the Agix-v… tags on the pinned commit, and only those.
+      - name: Agix's release tag
+        run: |
+          pinned="$(git -C agix rev-parse HEAD)"
+          for tag in $(git -C agix ls-remote --tags origin 'Agix-v*' | awk -v c="$pinned" '$1 == c && $2 ~ /\^\{\}$/ { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }'); do
+            git -C agix fetch --no-tags --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          done
+          git -C agix tag --points-at HEAD --list 'Agix-v*'
+
       # A full run builds a few tens of gigabytes; `check.sh` refuses to start
       # with less than 15 GB free, and the runner's image comes with less.
       - name: Make room
