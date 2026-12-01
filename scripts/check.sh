@@ -72,8 +72,13 @@ PACKAGES_TARGET="$root/target/packages"
 
 scratch="$(mktemp -d)"
 backend_pid=""
+# `HARNIX_CHECK_LOGS=<dir>` keeps every layer's whole log there: a failure shows only its last
+# lines, and CI keeps the rest as an artifact.
 cleanup() {
   [ -n "$backend_pid" ] && kill "$backend_pid" 2>/dev/null
+  if [ -n "${HARNIX_CHECK_LOGS:-}" ]; then
+    mkdir -p "$HARNIX_CHECK_LOGS" && cp "$scratch"/*.log "$HARNIX_CHECK_LOGS"/ 2>/dev/null
+  fi
   rm -rf "$scratch"
 }
 trap cleanup EXIT

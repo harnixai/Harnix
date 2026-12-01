@@ -27,6 +27,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    env:
+      # Every layer's whole log, kept as an artifact when the run fails (a failing step shows only
+      # the last lines).
+      HARNIX_CHECK_LOGS: /tmp/harnix-check-logs
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,46 +70,69 @@ jobs:
 
       - uses: pnpm/action-setup@v6
 
+      # From here each layer runs even when one before it failed, so one run on this runner shows
+      # every layer that fails on it rather than the first.
       - name: build — the interface, the shipped binary, the packing tool, the example application
+        if: ${{ !cancelled() }}
         run: scripts/check.sh --only build
 
       - name: rust — unit tests, layering and contracts, the flow library copied out
+        if: ${{ !cancelled() }}
         run: scripts/check.sh --only rust
 
       - name: clippy — zero warnings on Harnix's crates
+        if: ${{ !cancelled() }}
         run: scripts/check.sh --only clippy
 
       - name: offline — metadata, style, README pairing, recordings, UI layering, desktop template
+        if: ${{ !cancelled() }}
         run: scripts/check.sh --only offline
 
       - name: frontend — typecheck, unit tests, protocol types, coverage table
+        if: ${{ !cancelled() }}
         run: scripts/check.sh --only frontend
 
       - name: api — LIVE API suites, both topologies and the process carrier, replayed
+        if: ${{ !cancelled() }}
         run: scripts/check.sh --only api
 
       - name: template — the application template, built offline from a clean copy
+        if: ${{ !cancelled() }}
         run: scripts/check.sh --only template
 
       # Dependency policy (deny.toml): licenses, banned or unknown sources, duplicate versions.
       # Advisories are a step of their own, since a new one can arrive without a change here; it
       # fails the run, and what is accepted for now is in deny.toml's ignore list with its reason.
       - uses: EmbarkStudios/cargo-deny-action@v2
+        if: ${{ !cancelled() }}
         with:
           command: check licenses bans sources
 
       - uses: EmbarkStudios/cargo-deny-action@v2
+        if: ${{ !cancelled() }}
         with:
           command: check advisories
 
       - name: Install chromium
+        if: ${{ !cancelled() }}
         run: pnpm --filter @harnix/live-tests exec playwright install --with-deps chromium
 
       - name: browser — LIVE interface suites, both topologies and the process carrier
+        if: ${{ !cancelled() }}
         run: scripts/check.sh --only browser
 
       # Latency and memory, measured last and alone — a shared runner makes
       # the numbers noisy, so this reports rather than gates.
       - name: budget
+        if: ${{ !cancelled() }}
         run: scripts/check.sh --only budget
         continue-on-error: true
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: check-logs
+          path: |
+            /tmp/harnix-check-logs
+            test-results
+          if-no-files-found: ignore
