@@ -109,7 +109,8 @@ B 给 Agent 工具与事件钩子，**不碰提示词**（那是 A 的）。方�
 | 它的会话内容在外壳里 | 受信内容 | 不受信内容：会话里的链接变文字、HTML 只显示为文本、图片只许 `data:` |
 | 崩溃、资源、文件 | 波及整个产品；虚拟机记账 | 只影响它；进程记账；操作系统沙箱 |
 | `events` 在进程没起着时 | 每次都判（钩子在临时 Store 里跑） | 闲置收回的进程先唤醒、退避中重起的先等它，30 s 内起不来这次调用就拒；包停了就不判 |
-| 它自己的引擎的设置 | — | provider 与命令沙箱开关由产品写在运行目录之外（`engine-held/`，只读），进程里改不了（见下）；主实例的 provider 改动要等扩展进程下次启动（启用、产品重启、闲置后唤醒）才到它的引擎 |
+| 它自己的引擎的设置 | — | provider 与命令沙箱开关由产品写在运行目录之外（`engine-held/`，只读），进程里改不了（见下）；主实例的 provider 改了，产品改写 `engine-held/` 并让它的引擎重读（`engine.config.reload`），之后新建的会话就用新的定义，不重启进程（闲置收回的不唤醒，醒来时读到） |
+| 模型请求与密钥 | 产品的引擎自己发，钥在产品的密钥库 | 钥不进进程：它的引擎把请求经扩展线交给产品，产品对上 `main` 的 provider、补上钥再发，回答流回进程（见下）；每次多一跳 |
 | 延迟 | 进程内 | 每次多一跳 |
 
 **模式 3 的边界是进程的操作系统沙箱。** 进程只读写自己的 `run/`，读自己的包、skill 目录与 `engine-held/`；产品在沙箱外，
@@ -118,11 +119,17 @@ B 给 Agent 工具与事件钩子，**不碰提示词**（那是 A 的）。方�
 - **产品不写 `run/`。** 它自己的引擎的数据根是 `run/engine/`，归进程。产品要它守的——继承来的 provider（`main` 的 `providers` 与 `model.order`）、
   在宿主沙箱里时关掉引擎自己的命令沙箱（macOS 不许沙箱套沙箱）——写在 `<id>/engine-held/`：provider 是引擎的 managed 层（`managed.json`），
   压过它自己所有设置文件里同 id 的定义；其余是 `cli` 层（`settings.json`）。`run/engine` 是符号链接或不是目录，产品拒绝收养并记日志；
-  `run/home`、`run/tmp` 是链接，进程不起。`main` 的 provider 改了，产品当即改 `engine-held/`，引擎在进程下次起来时读到（启用、产品重启、闲置后唤醒）；
-  在那之前改了地址的 provider 拿不到密钥。没有 `managed.json`，进程起不来。
-- **密钥只随产品认定的 endpoint 走。** 它的引擎按 provider 要密钥时，要说明这把钥匙发往哪里（协议、vendor、`base_url`）：进程先和 `engine-held/`
-  里的定义比对，不同就不要；产品再查这个 provider 在 `main` 里、`engine-held/` 里，两处的 endpoint 相同才给。引擎自己的文件把 `cc` 指到别处，
-  密钥也不会跟过去。
+  `run/home`、`run/tmp` 是链接，进程不起。`main` 的 provider 改了，产品当即改 `engine-held/` 并让它的引擎重读设置（`engine.config.reload`），
+  之后建的会话用新的定义，进程不重启；闲置收回的进程不为此唤醒，醒来时读到。没有 `managed.json`，进程起不来。
+- **密钥不进进程，模型请求由产品发。** `engine-held/` 里的 provider 一律写成 `"auth": "host"`、不带 `api_key_env`：它的引擎不向谁要钥，
+  把这些 provider 的请求去掉凭据头，经扩展线交给产品（`proc.model_open`）；回答由进程按自己读的节奏拉回（`proc.model_read`，产品读上游不比进程读得快），
+  引擎丢下回答（轮被打断）就 `proc.model_close`，产品停掉那个请求。产品只当请求是这样的才发：URL 是 `http(s)`、不带用户名与片段，
+  scheme、主机、端口与它被持有的某个 provider 的 endpoint 相同，且这个 provider 在 `main` 里现在仍是同一个 endpoint；路径是 endpoint 的路径
+  再接这个协议的一个模型调用（发消息、数 token、列模型），方法也对——provider 的其余接口（文件、批处理、assistants 的线程等）一概不发。
+  发出时去掉进程放的凭据、cookie 与逐跳头，补上那个 provider 的钥（`main` 写的 `api_key_env` 变量，没有就用产品的密钥库），请求体照转，不跟重定向；
+  对不上就拒，记一条审计。两个 provider 的 endpoint 相同而 id 不同时，那里的请求哪个也不算，拒绝。
+  一个进程同时至多 8 个请求，请求体至多 10 MiB，每次读至多 1 MiB、最多等 15 s；进程两分钟不读、进程没了，请求就停。
+  引擎自己的文件把 `cc` 指到别处，请求也不会带着钥过去。被攻破的进程能做的，只是经产品在它继承的 provider 上发模型调用（用的是用户的额度），拿不到钥。
 - **unix 套接字。** 套接字按路径到达，而这个用户的路径能到产品自己的 daemon、ssh-agent、容器运行时。macOS 的沙箱只许它在自己可写的路径下
   bind、connect（另加系统的域名解析）；Linux 的 Landlock 没有管按路径 connect 的规则，**挡不住**。信号与抽象套接字：macOS 只到它自己的沙箱；
   Linux 要 Landlock ABI ≥ 6（内核 6.12 起）才限在它自己的域里，低于 6 时每次建规则都在日志里写明。
@@ -1016,7 +1023,7 @@ interface host {
 | 包的界面（iframe） | 自己的 `<id>.*`，`[interface] calls` 列出的（白名单里的） | 外壳先对清单查名字，路由器取交集并按范围收窄（§6.3） |
 | 会话（Agent） | 不直接调方法；用包的工具 | 引擎的权限，一律先问人 |
 
-模式 3 的进程里每个调用也都在产品的路由表里判，而且产品从不信进程报上来的东西：`proc.register` 只许是同意记录的子集，`proc.fetch` 的 `net` 在产品侧判，`proc.provider_key`（它自己的引擎要 provider 的密钥）只给产品持有它的引擎去用的、`main` 的 provider，而且 `engine-held/` 里的 endpoint 要和 `main` 现在的相同（§1），从不看它自己的设置文件，复核不过记一条审计（subject `ext:<id>`）。包的组件调不到 `proc.provider_key`：它不在 WIT 里，只有进程里的引擎要。
+模式 3 的进程里每个调用也都在产品的路由表里判，而且产品从不信进程报上来的东西：`proc.register` 只许是同意记录的子集，`proc.fetch` 的 `net` 在产品侧判，`proc.model_open`（它自己的引擎的模型请求）只发往产品持有它的引擎去用的、`main` 的 provider 的模型调用，而且 `engine-held/` 里的 endpoint 要和 `main` 现在的相同，钥由产品补上、从不过线（§1），从不看它自己的设置文件，复核不过记一条审计（subject `ext:<id>`）。包的组件调不到 `proc.model_*`：它们不在 WIT 里，只有进程里的引擎用。
 
 ## 19. profile：`[ext.packages]` 与 `[ext."<id>"]`
 
