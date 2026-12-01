@@ -6,8 +6,11 @@
 //! denied — the spec's paths, the program, and what any program needs to run here ([`SYSTEM`]).
 //! From ABI 6 it also scopes signals and abstract unix sockets to the child's own domain, so the
 //! child cannot signal this process; before 6 it can, and connect to an abstract socket, and each
-//! ruleset made says so in the log. The network is not handled: it stays open, and so does
-//! connecting to a unix socket by its path, which Landlock has no rule for. In the child,
+//! ruleset made says so in the log. From ABI 4 it binds no TCP port, so it takes none from under a
+//! server of this machine's the product sends to (a model provider on `localhost`, with its key);
+//! before 4 it can, and the log says so. Connecting out stays open, as does UDP (Landlock has no
+//! rule for it) and connecting to a unix socket by its path, which Landlock has no rule for
+//! either. In the child,
 //! [`restrict`] only sets `PR_SET_NO_NEW_PRIVS` (Landlock asks for it, and nothing the child
 //! starts gains privileges by exec) and restricts itself to the ruleset: two system calls, as
 //! between fork and exec allows. What the child starts inherits all of it.
@@ -63,6 +66,7 @@ const FS_TRUNCATE: u64 = 1 << 14;
 const FS_IOCTL_DEV: u64 = 1 << 15;
 /// The rights that apply to a file that is not a directory; a rule on one may grant no others.
 const FS_ON_A_FILE: u64 = FS_EXECUTE | FS_WRITE_FILE | FS_READ_FILE | FS_TRUNCATE | FS_IOCTL_DEV;
+const NET_BIND_TCP: u64 = 1 << 0;
 const SCOPE_ABSTRACT_UNIX_SOCKET: u64 = 1 << 0;
 const SCOPE_SIGNAL: u64 = 1 << 1;
 
@@ -95,10 +99,14 @@ pub(crate) fn ruleset(spec: &SandboxSpec, program: &Path, abi: u32) -> io::Resul
     if !scopes(abi) {
         tracing::warn!(abi, program = %program.display(), "Landlock before ABI 6: the sandboxed child can signal this process and reach abstract unix sockets (a kernel from 6.12 scopes both)");
     }
+    if !binds_nothing(abi) {
+        tracing::warn!(abi, program = %program.display(), "Landlock before ABI 4: the sandboxed child can listen on a TCP port of this machine's (a kernel from 6.7 denies it)");
+    }
     let handled = handled(abi);
     let attr = RulesetAttr {
         handled_access_fs: handled,
-        handled_access_net: 0,
+        // Handled with no port allowed: no bind at all.
+        handled_access_net: if binds_nothing(abi) { NET_BIND_TCP } else { 0 },
         scoped: if scopes(abi) { SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL } else { 0 },
     };
     // An ABI before 6 knows no `scoped`, and one before 4 no `handled_access_net`: it is handed
@@ -148,6 +156,11 @@ pub(crate) unsafe fn restrict(ruleset: RawFd) -> io::Result<()> {
 
 fn landlock(what: &str, e: io::Error) -> io::Error {
     io::Error::new(e.kind(), format!("Landlock: {what}: {e}"))
+}
+
+/// Whether at ABI `abi` the child binds no TCP port.
+pub(crate) fn binds_nothing(abi: u32) -> bool {
+    abi >= 4
 }
 
 /// Whether ABI `abi` scopes signals and abstract unix sockets to the child's own domain.
@@ -215,6 +228,14 @@ mod tests {
         assert_ne!(rights(Access::ReadWrite, handled(3)) & FS_TRUNCATE, 0);
         assert_eq!(rights(Access::ReadWrite, handled(6)) & FS_EXECUTE, 0);
         assert_eq!(rights(Access::ReadOnly, handled(6)), FS_READ_FILE | FS_READ_DIR);
+    }
+
+    #[test]
+    fn no_tcp_port_is_bound_from_abi_4_and_the_mechanism_says_so() {
+        for abi in 1..=7 {
+            assert_eq!(binds_nothing(abi), abi >= 4, "{abi}");
+            assert_eq!(super::super::Mechanism::Landlock { abi }.binds_no_tcp(), binds_nothing(abi), "{abi}");
+        }
     }
 
     #[test]

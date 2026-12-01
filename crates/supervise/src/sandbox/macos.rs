@@ -66,7 +66,10 @@ fn developer_dir() -> Option<&'static Path> {
 /// is added here. A path is named by its real path, which is what the sandbox compares
 /// (`/var/folders/…` is `/private/var/folders/…`); `program` is taken to be one already.
 ///
-/// The network is IP: out to anywhere, in and bound locally. A unix socket is not reached by its
+/// The network is IP out to anywhere, and nothing in: no address of this machine's is bound or
+/// listened on, so no port of it is taken from under a server the product sends to (a model
+/// provider on `localhost`, with its key). The child talks to the product over the descriptors it
+/// inherited, and serves nothing. A unix socket is not reached by its
 /// address but by a path, and the paths are this user's — the product's daemons, an agent, a
 /// container runtime: the child binds and connects to one only under the paths it writes, and to
 /// the system's name resolver ([`SYSTEM_SOCKETS`]). What it inherited is not connected to, and
@@ -109,8 +112,6 @@ pub fn profile(spec: &SandboxSpec, program: &Path) -> io::Result<String> {
     }
     p.push_str("(allow file-read* file-write-data (literal \"/dev/null\") (literal \"/dev/urandom\"))\n");
     p.push_str("(allow network-outbound (remote ip))\n");
-    p.push_str("(allow network-inbound (local ip))\n");
-    p.push_str("(allow network-bind (local ip))\n");
     p.push_str(&format!("(allow network-outbound{}{system_sockets})\n", own_sockets("remote")?));
     // A rule with no filter allows everything: none at all when there is nothing to write.
     if !spec.read_write.is_empty() {
@@ -163,13 +164,15 @@ mod tests {
         assert!(!p.lines().any(|l| l == "(allow network-bind)"), "{p}");
     }
 
-    /// IP is open; a unix socket only under its own paths, and the system's name resolver: not
-    /// the product's daemons', nor any other of this user's.
+    /// IP is open going out and closed coming in; a unix socket only under its own paths, and the
+    /// system's name resolver: not the product's daemons', nor any other of this user's.
     #[test]
     fn a_unix_socket_is_reached_only_under_its_own_paths() {
         let p = profile(&SandboxSpec::new().read_write("/s/ext/a.b/run").read_only("/pkg"), Path::new("/opt/product")).unwrap();
         assert!(!p.contains("(allow network*)"), "{p}");
         assert!(p.contains("(allow network-outbound (remote ip))\n"), "{p}");
+        assert!(!p.contains("(local ip)"), "an address of this machine's is bound or listened on: {p}");
+        assert!(!p.contains("network-inbound"), "{p}");
         assert!(p.contains("(allow network-outbound (remote unix-socket (subpath \"/s/ext/a.b/run\")) (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))"), "{p}");
         assert!(p.contains("(allow network-bind (local unix-socket (subpath \"/s/ext/a.b/run\")))"), "{p}");
         assert!(!p.contains("unix-socket (subpath \"/pkg\")"), "{p}");

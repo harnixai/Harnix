@@ -136,6 +136,10 @@ async fn an_extension_process_reaches_its_own_paths_and_nothing_else_of_the_stat
     if cfg!(target_os = "macos") {
         targets["unconnectable"] = json!({"a daemon's socket": daemon});
     }
+    // Where the sandbox binds no TCP port, nothing in it stands in for a server here the product
+    // sends a key to.
+    let no_listen = harnix_supervise::sandbox::available().is_ok_and(|m| m.binds_no_tcp());
+    targets["no_listen"] = json!(no_listen);
 
     let (ours, theirs) = UnixStream::pair().unwrap();
     let spec = SandboxSpec::new().read_write(layout.run()).read_only(layout.package()).read_only(layout.ext().join("engine-held"));
@@ -181,6 +185,9 @@ async fn an_extension_process_reaches_its_own_paths_and_nothing_else_of_the_stat
     expected.extend(["can read its package", "can read and write run", "a child can write run", "its VM engine builds"].map(String::from));
     expected.extend(["data", "engine", "home", "kv", "tmp", "work"].map(|d| format!("can read and write run/{d}")));
     expected.push(format!("can reach {addr}"));
+    if no_listen {
+        expected.push("cannot listen on 127.0.0.1:0".into());
+    }
     for check in &expected {
         assert!(names.contains(&check.as_str()), "no `{check}` among {names:?}");
     }

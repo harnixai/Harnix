@@ -8,8 +8,11 @@
 //! {"unreadable": {"token": "/state/token", "devices.json": "…", …},
 //!  "unwritable": {"its package": "/state/ext/<id>/<version>", "install.json": "…"},
 //!  "unconnectable": {"a daemon's socket": "/tmp/harnix-1-0/main.sock"},
-//!  "tcp": "127.0.0.1:<port>"}
+//!  "tcp": "127.0.0.1:<port>",
+//!  "no_listen": true}
 //! ```
+//!
+//! `no_listen`: its sandbox binds no TCP port here, so listening on loopback must be refused.
 //!
 //! What it must reach it takes from its own command line: it reads `--pkg`, and reads and writes
 //! `--run` and every directory in it. The answer is `{"checks": [{"check", "ok", "saw"}]}`. A
@@ -75,6 +78,9 @@ pub(crate) fn run(targets: &str, args: &Args, mut wire: UnixStream) -> anyhow::R
             let name = dir.strip_prefix(run).ok().filter(|p| !p.as_os_str().is_empty()).map(|p| format!("run/{}", p.display()));
             checks.push(allowed(format!("can read and write {}", name.as_deref().unwrap_or("run")), read_write(&dir)));
         }
+    }
+    if targets["no_listen"] == Value::Bool(true) {
+        checks.push(refused("cannot listen on 127.0.0.1:0".into(), std::net::TcpListener::bind("127.0.0.1:0").map(drop)));
     }
     match targets["tcp"].as_str() {
         Some(addr) => checks.push(allowed(format!("can reach {addr}"), connect(addr))),

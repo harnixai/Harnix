@@ -81,3 +81,26 @@ async fn a_sandboxed_child_connects_to_a_unix_socket_only_under_its_own_paths() 
     std::fs::remove_file(&out).unwrap();
     assert_eq!(run(SandboxSpec::new().read_write(&own), &script, &out).await, "reached\n-\n-\n");
 }
+
+/// A sandboxed child listens on no IP address: a port of this machine's it took could be where
+/// the product sends a model provider's key (`harnix-ext-package.md` §1). Going out stays open:
+/// it reaches a listener of the test's.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_sandboxed_child_listens_on_no_ip_address_and_still_connects_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = std::fs::canonicalize(tmp.path()).unwrap();
+    let theirs = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let reach = theirs.local_addr().unwrap().port();
+    std::thread::spawn(move || while theirs.accept().is_ok() {});
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let out = own.join("out");
+    let script = format!(
+        "(/usr/bin/nc -l 127.0.0.1 {free} </dev/null >/dev/null 2>&1; echo \"listen exited $?\" >> {out}) & sleep 1; echo waited >> {out}; kill $! 2>/dev/null; \
+         /usr/bin/nc -z -G 5 127.0.0.1 {reach} >/dev/null 2>&1 && echo reached >> {out} || echo unreached >> {out}",
+        out = out.display(),
+    );
+    let said = run(SandboxSpec::new().read_write(&own), &script, &out).await;
+    assert_eq!(said.lines().next(), Some("listen exited 1"), "{said}");
+    assert!(said.contains("reached\n") && !said.contains("unreached"), "{said}");
+}
