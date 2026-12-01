@@ -76,6 +76,7 @@ const zhCN: Record<string, string> = {
 
   // ── 详情栏 ───────────────────────────────────────────────────────────
   "details.title": "详情",
+  "details.tabs": "右栏页签",
   "details.maximize": "最大化",
   "details.restore": "还原",
   "secondary.maximize": "最大化详情：会话让出位置",
@@ -1010,6 +1011,7 @@ const zhCN: Record<string, string> = {
   "obs.diff.messages": "消息 {count} 条",
   "obs.end": "结束",
   "obs.error": "出错",
+  "obs.filter.label": "显示的调用",
   "obs.filter.all": "全部",
   "obs.filter.failed": "只看失败",
   "obs.filter.tools": "只看工具",

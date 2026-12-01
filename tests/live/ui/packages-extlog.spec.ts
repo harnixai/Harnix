@@ -61,6 +61,6 @@ test("the extension log: its line under its id, filtered by extension and level,
 
   // Not live: nothing more comes in.
   await page.getByTestId("extlog-live").click();
-  await expect(page.getByTestId("extlog-live")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("extlog-live")).toHaveAttribute("aria-checked", "false");
   expect(errors).toEqual([]);
 });

@@ -7,7 +7,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ExtensionLog, ExtensionLogCount, ExtensionLogLine } from "@harnix/core";
-import { useT, Button, Select, type HostApi } from "@harnix/react";
+import { useT, Button, Select, Switch, type HostApi } from "@harnix/react";
 
 import { Failure } from "./shared.tsx";
 
@@ -126,9 +126,9 @@ export function ExtensionLogView({ host }: { host: HostApi }) {
             </option>
           ))}
         </Select>
-        <button type="button" className={`btn sm outline${live ? " on" : ""}`} aria-pressed={live} data-testid="extlog-live" onClick={() => setLive(!live)}>
+        <Switch testId="extlog-live" checked={live} onChange={setLive}>
           {tr("obs.extlog.live")}
-        </button>
+        </Switch>
         <Button size="sm" data-testid="extlog-copy" disabled={!lines.length} onClick={copy}>
           {tr("obs.extlog.copy")}
         </Button>

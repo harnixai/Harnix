@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, within } from "@testing-library/react";
 import type { HarnixClient } from "@harnix/core";
 import { HarnixUiProvider } from "@harnix/react";
 
@@ -258,5 +258,8 @@ describe("notices", () => {
     });
     expect(banner.getAttribute("role")).toBe("alert");
     expect(banner.textContent).toContain("failed");
+    // It is the `Toast` primitive: its class, a dismiss button named for a reader.
+    expect(banner.classList.contains("hx-toast")).toBe(true);
+    expect(within(banner).getByRole("button", { name: "Dismiss" })).toBeTruthy();
   });
 });

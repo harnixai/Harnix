@@ -108,7 +108,7 @@ describe("the extension log", () => {
     expect(host.asked().at(-1)!.level).toBe("error");
     expect(screen.getAllByTestId("extlog-line").map((el) => el.dataset.level)).toEqual(["error"]);
     fireEvent.click(screen.getByTestId("extlog-live"));
-    expect(screen.getByTestId("extlog-live").getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByTestId("extlog-live").getAttribute("aria-checked")).toBe("false");
     const before = host.asked().length;
     await act(async () => {
       vi.advanceTimersByTime(EXTLOG_EVERY * 3);

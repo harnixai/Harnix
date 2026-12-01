@@ -336,7 +336,7 @@ test("the banner is a live region, and its notices queue", SHELL, async ({ page 
   });
   await expect(banner).toHaveAttribute("role", "status");
   await expect(banner).toContainText("first of two");
-  await expect(page.getByTestId("banner-waiting")).toBeVisible();
+  await expect(banner.locator(".hx-toast-waiting")).toBeVisible();
   await banner.getByRole("button").click();
   await expect(banner).toHaveAttribute("role", "alert");
   await expect(banner).toContainText("second of two");

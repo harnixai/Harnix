@@ -81,7 +81,7 @@ export function Details({ app, s, resizer }: { app: App; s: ShellState; resizer:
     <aside id="details" aria-hidden={!open} inert={!open}>
       {resizer}
       <div className="strip" data-tauri-drag-region="deep">
-        <div className="tabs" role="tablist" ref={strip} onKeyDown={roving.onKeyDown} onFocus={roving.onFocus}>
+        <div className="tabs" role="tablist" aria-label={t("details.tabs")} ref={strip} onKeyDown={roving.onKeyDown} onFocus={roving.onFocus}>
           {tabs.map((x) => (
             <button
               type="button"

@@ -27,6 +27,10 @@ test.beforeAll(async () => {
   backend = await startHarnix(launchFor("replay"));
 });
 test.afterAll(async () => { await backend?.dispose(); });
+// `/flow` and the project menu's flow entry are advanced ones (off by default; this browser's preference).
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { try { localStorage.setItem("harnix.pref.flow.advanced", "true"); } catch { /* about:blank */ } });
+});
 
 /** A project of this product, registered and opened in the projects space; its directory and its row. */
 async function project(page: Page, name: string) {
@@ -249,7 +253,7 @@ test("/flow in a conversation of no project says a task needs one, and starts no
   const before = await page.evaluate(async () => ((await (window as any).harnix.app.call("flow.list", {})) as unknown[]).length);
   await input.fill("/flow example-review x");
   await input.press("Enter");
-  await expect(page.locator("#banner .text")).toContainText(/belongs to a project|任务属于项目/);
+  await expect(page.locator("#banner .hx-toast-text")).toContainText(/belongs to a project|任务属于项目/);
   await expect(input).toHaveValue("/flow example-review x");
   await expect(page.locator("#main").getByTestId("flow-task-card")).toHaveCount(0);
   const after = await page.evaluate(async () => ((await (window as any).harnix.app.call("flow.list", {})) as unknown[]).length);

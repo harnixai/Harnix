@@ -64,9 +64,9 @@ test("the extension log: read, narrowed by extension and level, live by default 
   await log.getByTestId("extlog-level").selectOption("error");
   await expect(log.locator('[data-testid="extlog-line"]:not([data-level="error"])')).toHaveCount(0);
   await log.getByTestId("extlog-level").selectOption("");
-  await expect(log.getByTestId("extlog-live")).toHaveAttribute("aria-pressed", "true");
+  await expect(log.getByTestId("extlog-live")).toHaveAttribute("aria-checked", "true");
   await log.getByTestId("extlog-live").click();
-  await expect(log.getByTestId("extlog-live")).toHaveAttribute("aria-pressed", "false");
+  await expect(log.getByTestId("extlog-live")).toHaveAttribute("aria-checked", "false");
   expect(errors).toEqual([]);
 });
 

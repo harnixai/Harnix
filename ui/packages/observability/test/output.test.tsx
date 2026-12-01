@@ -91,6 +91,9 @@ describe("the output tab type", () => {
     });
     expect(screen.getByTestId("output-tab").getAttribute("data-status")).toBe("running");
     expect(screen.getByTestId("task-output-text").textContent).toBe("hello\n");
+    // Following is a switch of the primitive, on while the task runs.
+    const follow = screen.getByTestId("task-follow");
+    expect([follow.getAttribute("role"), follow.getAttribute("aria-checked")]).toEqual(["switch", "true"]);
     // Every read of the output claims the front space's.
     expect(s.calls.find((c) => c.method === "observability.tasks.output")?.params).toEqual({ instance: "main", session_id: "s/1", space: "sessions", task_id: "t-1" });
     await act(async () => {

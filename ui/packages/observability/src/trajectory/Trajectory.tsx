@@ -16,7 +16,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FEEDBACK_NS, parseFeedback, type Feedback, type OutlineTurn, type RunEntry, type SessionEntry, type TurnSummary } from "@harnix/core";
-import { Glyph, clip, compact, rowKeys, useT, Button, Input, Select, type HostSessionRef as SessionKey } from "@harnix/react";
+import { Glyph, clip, compact, rowKeys, useT, Button, Input, SegmentedControl, Select, Switch, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, RunNote, seconds, sessionParams, usageText, type Observed, type Run, type TraceCall } from "../shared.tsx";
 import { takeTurnFocus } from "../ledger.tsx";
@@ -250,20 +250,22 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
         <>
           <div className="traj-tools">
             <div className="tools-row">
-              {(["all", "failed", "tools"] as Filter[]).map((f) => (
-                <button type="button" key={f} className={`btn sm outline${narrowing.filter === f ? " on" : ""}`} data-filter={f} aria-pressed={narrowing.filter === f} onClick={() => setNarrowing({ ...narrowing, filter: f })}>
-                  {tr(`obs.filter.${f}`)}
-                </button>
-              ))}
+              <SegmentedControl<Filter>
+                size="sm"
+                label={tr("obs.filter.label")}
+                value={narrowing.filter}
+                onChange={(filter) => setNarrowing({ ...narrowing, filter })}
+                options={(["all", "failed", "tools"] as Filter[]).map((f) => ({ value: f, label: tr(`obs.filter.${f}`), data: { filter: f } }))}
+              />
               {firstFailure ? (
                 <Button size="sm" data-testid="jump-to-failure" onClick={() => jump(firstFailure.index)}>
                   {tr("obs.jumpToFailure")}
                 </Button>
               ) : null}
               <span className="sp" />
-              <button type="button" className={`btn sm outline${chart ? " on" : ""}`} data-testid="traj-turn-chart" aria-pressed={chart} title={tr("trajectory.turn.toggleHint")} onClick={() => setChart(!chart)}>
+              <Switch testId="traj-turn-chart" checked={chart} onChange={setChart}>
                 {tr("trajectory.turn.toggle")}
-              </button>
+              </Switch>
               {(["turns", "calls", "agents"] as Level[]).map((level) => (
                 <button
                   type="button"
@@ -291,13 +293,13 @@ export function Trajectory({ observed, session, tool, compact: compactMode = fal
                 </Select>
               ) : null}
               {shownTurns.length ? (
-                <span className="seg" role="group" aria-label={tr("obs.turns.context")}>
-                  {(["delta", "total"] as const).map((m) => (
-                    <button type="button" key={m} className={`btn sm outline${contextMode === m ? " on" : ""}`} data-testid={`turns-${m}`} aria-pressed={contextMode === m} onClick={() => setContextMode(m)}>
-                      {tr(`obs.turns.${m}`)}
-                    </button>
-                  ))}
-                </span>
+                <SegmentedControl<"delta" | "total">
+                  size="sm"
+                  label={tr("obs.turns.context")}
+                  value={contextMode}
+                  onChange={setContextMode}
+                  options={(["delta", "total"] as const).map((m) => ({ value: m, label: tr(`obs.turns.${m}`), testId: `turns-${m}` }))}
+                />
               ) : null}
               <span className="muted" data-testid="traj-count">
                 {tr("trajectory.count", { turns: groups.filter((g) => !g.between).length, calls: all.length })}

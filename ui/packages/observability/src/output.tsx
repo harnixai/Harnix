@@ -15,7 +15,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { TaskRow } from "@harnix/core";
-import { clip, explainError, parseResource, resourceAddress, useT, useTabInfo, type HostApi, type HostSessionRef as SessionKey } from "@harnix/react";
+import { Switch, clip, explainError, parseResource, resourceAddress, useT, useTabInfo, type HostApi, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { sessionParams, type Observed } from "./shared.tsx";
 
@@ -280,10 +280,9 @@ export function TaskOutput({ observed, session, task }: { observed: Observed; se
         {tr("obs.taskOutput")}
         {out.earlier ? <span className="hint">{tr("obs.outputTruncated")}</span> : null}
         {live ? (
-          <label className="check end">
-            <input type="checkbox" data-testid="task-follow" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
+          <Switch className="check end" testId="task-follow" checked={follow} onChange={setFollow}>
             {tr("obs.follow")}
-          </label>
+          </Switch>
         ) : null}
       </div>
       <pre className="hx-pre scroll" ref={pre} data-testid="task-output-text" onScroll={scrolled}>

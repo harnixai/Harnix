@@ -158,9 +158,3 @@
   color: var(--label-primary);
 }
 
-/* ── the banner ─────────────────────────────────────────────────────── */
-
-#banner .waiting {
-  flex: none;
-  opacity: 0.75;
-}

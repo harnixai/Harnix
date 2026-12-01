@@ -262,6 +262,7 @@ r.register("harnix-app.project.items", {
 
 **对话里的 `/flow <流程> [主题]`**（`@harnix/flow` 的 `ui/packages/flow/src/slash.tsx`，一条 `command`，外壳不认识它）：在项目里的对话中，
 「/」菜单列出 `/flow` 和这个项目能启动的每个流程 `/flow <名>`（`flow.defs {project}`，对话的项目取会话列表那一行的 `project_root`）。
+`/flow` 和下面的「为这个项目建流程」都归流程的「高级」开关管（设置 → 流程，浏览器偏好，缺省关）：关着不出现，开了才有。
 发出的 `/flow …` 交给它（`submit`），不发给会话：
 - 带了主题、流程又没有必填而没有缺省的输入：直接 `flow.start {flow, subject, project_root, shown_in, from_session}`；
 - 没带主题、或流程要填输入：打开上面的「新任务」对话框，停在这个流程上、主题已填好，确认时同样带 `from_session`；
@@ -423,7 +424,7 @@ r.register("harnix-app.project.items", {
 - **Esc 只关最上面一层**：先关菜单，再关最上面的对话框；确认开着时 Esc 答「否」，页面别处一个键都收不到。
 - **输入框里的 Esc**：先关弹层（`/`、`@`、＋、模型）；一轮在跑时，第一次 Esc 只提示「再按一次中断」，几秒内再按一次才中断。
 - **横幅的提示排队**：一次显示一条，后面还有几条会写出来；普通的 6 秒后自己走，错误 12 秒，要重新加载页面这类状态一直在。
-  横幅是播报区（错误 `role=alert`，其余 `role=status`）；对话里来了权限询问，也单独播报一句「需要批准：工具名」。
+  横幅用 `@harnix/react` 的 `Toast`，是播报区（错误 `role=alert`，其余 `role=status`）；对话里来了权限询问，也单独播报一句「需要批准：工具名」。
 
 ### 5.1 消息菜单与回退
 

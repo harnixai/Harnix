@@ -1,7 +1,7 @@
 /** The inspector inside the trajectory: one call in full — what went in, what came out, what changed since the call before. */
 
 import { useEffect, useState } from "react";
-import { Disclosure, clip, useT, Glyph, Button, Tabs, type HostSessionRef as SessionKey } from "@harnix/react";
+import { Disclosure, Switch, clip, useT, Glyph, Button, Tabs, type HostSessionRef as SessionKey } from "@harnix/react";
 
 import { Failure, locateInConversation, messageText, sessionParams, usageText, type Observed, type TraceCall } from "../shared.tsx";
 import { Decisions, useHostDecisions } from "./decisions.tsx";
@@ -101,9 +101,9 @@ export function CallDetail({
         <span className="muted">{call.model}</span>
         <span className="sp" />
         {previous ? (
-          <button type="button" className={`btn sm outline${compare ? " on" : ""}`} data-testid="call-compare" onClick={() => setCompare(!compare)}>
+          <Switch testId="call-compare" checked={compare} onChange={setCompare}>
             {tr("obs.compare")}
-          </button>
+          </Switch>
         ) : null}
         <Button size="sm" onClick={copy}>
           {tr("obs.copyJson")}

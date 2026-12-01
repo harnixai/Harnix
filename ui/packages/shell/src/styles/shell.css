@@ -157,16 +157,6 @@
   flex: 1 1 auto;
 }
 
-#banner {
-  background: var(--state-warn-soft);
-  color: var(--state-warn-label);
-}
-
-#banner[data-tone="error"] {
-  background: var(--state-error-soft);
-  color: var(--state-error);
-}
-
 /* The dot at the head of the session's name: what it is doing now. */
 #head .head-dot {
   width: 8px;

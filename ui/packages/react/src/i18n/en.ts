@@ -78,6 +78,7 @@ const en: Record<string, string> = {
 
   // ── details ───────────────────────────────────────────────────────────
   "details.title": "Details",
+  "details.tabs": "Right column tabs",
   "details.maximize": "Maximize",
   "details.restore": "Restore",
   "secondary.maximize": "Maximize the details: the conversation makes way",
@@ -1012,6 +1013,7 @@ const en: Record<string, string> = {
   "obs.diff.messages": "{count} messages",
   "obs.end": "End",
   "obs.error": "Error",
+  "obs.filter.label": "Show calls",
   "obs.filter.all": "All",
   "obs.filter.failed": "Failures",
   "obs.filter.tools": "Tools only",

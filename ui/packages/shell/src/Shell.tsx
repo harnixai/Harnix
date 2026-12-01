@@ -27,7 +27,7 @@ import {
 import { errorText, type SessionReasoning } from "@harnix/core";
 import type { PermissionModeSet } from "@harnix/core/protocol";
 import type { BlockOf, SessionController, SessionState } from "@harnix/core/state";
-import { CONVERSATION_VIEW, ChatComposer, developerMode, ChatPanel, ContextRing, Contributed, listenForLayers, modalUp, ringValue, t, useLayer, useRegistry, useT, ComposerNote, ModelSetupNote, askedTool, rowTitle, toolAsks, type Attached, type ChatIds, type ComposerApi, type FollowHandle, type MentionItem, type ModelOption, type ReasoningChange, type SpaceContribution, type SpaceSecondary, type ToolRowContribution, Glyph, useDisplay, useStrings, explainError } from "@harnix/react";
+import { CONVERSATION_VIEW, ChatComposer, developerMode, ChatPanel, ContextRing, Contributed, listenForLayers, modalUp, ringValue, t, useLayer, useRegistry, useT, ComposerNote, ModelSetupNote, askedTool, rowTitle, toolAsks, type Attached, type ChatIds, type ComposerApi, type FollowHandle, type MentionItem, type ModelOption, type ReasoningChange, type SpaceContribution, type SpaceSecondary, type ToolRowContribution, Glyph, Toast, useDisplay, useStrings, explainError } from "@harnix/react";
 
 import { ask, detailsWidthOf, keyOf, later, secondaryWidthOf, type App, type OpenModal, type ShellState, type Widths } from "./app.ts";
 import { useBrand } from "./brand.ts";
@@ -273,38 +273,13 @@ function useShortcuts(app: App) {
 /* ── banner ───────────────────────────────────────────────────────────── */
 
 /**
- * The notice in front, and how many wait behind it. A live region: a reader hears an error at
- * once (`alert`), anything else when it is free to (`status`).
+ * The notice in front, and how many wait behind it: the `Toast` primitive, a live region.
  */
 function Banner({ app, s }: { app: App; s: ShellState }) {
-  const t = useT();
-  const error = s.banner?.tone === "error";
-  const waiting = s.notices.length - 1;
   return (
-    <div
-      id="banner"
-      className={s.banner ? "on" : ""}
-      data-state={s.banner ? "open" : "closed"}
-      data-tone={s.banner?.tone}
-      role={error ? "alert" : "status"}
-      aria-live={error ? "assertive" : "polite"}
-      aria-atomic="true"
-    >
-      {s.banner ? (
-        <>
-          <Glyph name="alert" className="glyph" />
-          <span className="text">{s.banner.text}</span>
-          {waiting > 0 ? (
-            <span className="waiting" data-testid="banner-waiting">
-              {t("layers.noticesWaiting", { count: waiting })}
-            </span>
-          ) : null}
-          <button type="button" className="icon-btn close" title={t("banner.dismiss")} aria-label={t("banner.dismiss")} onClick={() => app.dismissBanner()}>
-            <Glyph name="close" className="glyph" />
-          </button>
-        </>
-      ) : null}
-    </div>
+    <Toast id="banner" tone={s.banner?.tone} waiting={Math.max(0, s.notices.length - 1)} onDismiss={() => app.dismissBanner()}>
+      {s.banner?.text}
+    </Toast>
   );
 }
 

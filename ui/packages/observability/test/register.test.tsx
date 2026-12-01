@@ -160,7 +160,11 @@ describe("the trajectory", () => {
     const { container } = drawn(s.host);
     await act(tick);
     const calls = () => container.querySelectorAll('[data-testid="system-call"]');
+    // The filter is a radio group of the primitive: the chosen one is checked.
+    const filters = container.querySelector('[role="radiogroup"][aria-label="Show calls"]')!;
+    expect(filters.querySelector('[data-filter="all"]')?.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(container.querySelector('[data-filter="failed"]')!);
+    expect(filters.querySelector('[data-filter="failed"]')?.getAttribute("aria-checked")).toBe("true");
     expect([...calls()].map((c) => c.getAttribute("data-call"))).toEqual(["1"]);
     fireEvent.click(container.querySelector('[data-filter="tools"]')!);
     expect([...calls()].map((c) => c.getAttribute("data-call"))).toEqual(["0"]);
@@ -182,7 +186,8 @@ describe("the trajectory", () => {
     expect(detail.getAttribute("data-call")).toBe("1");
     // Beside the rows, not in their place.
     expect(calls()).toHaveLength(2);
-    expect(container.querySelector('[data-testid="call-compare"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="call-compare"]')?.getAttribute("role")).toBe("switch");
+    expect(container.querySelector('[data-testid="traj-turn-chart"]')?.getAttribute("role")).toBe("switch");
     fireEvent.click(container.querySelector('[data-testid="call-back"]')!);
     expect(container.querySelector('[data-testid="call-detail"]')).toBeNull();
   });

@@ -28,6 +28,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { t, useT, Button, type HostApi, type HostSessionRef as SessionRef, type MenuItem, type Registry } from "@harnix/react";
 
+import { getAdvanced } from "./advanced";
 import { errorText, useDefs, useRunView } from "./hooks";
 import { confirmExits, isDryRun, isPersonConfirm, mainSessionOf, methodName, nestRuns, phaseOf, proposalsOf, runLive, runsOf, runTopic, runsTopic, sameRoot } from "./model";
 import { newTaskDialog, type NewTaskOptions } from "./NewTask";
@@ -468,7 +469,7 @@ export function registerTaskItems(r: Registry, host: HostApi, module: string, sp
         },
       ],
       // The flows' conversation, working in the project: what it creates is saved there.
-      projectMenu: (context: ItemContext): MenuItem[] => [authorMenuItem(host, r, space, context)],
+      projectMenu: (context: ItemContext): MenuItem[] => (getAdvanced() ? [authorMenuItem(host, r, space, context)] : []),
       create: {
         label: () => t("flowui.task.new"),
         icon: "fork",

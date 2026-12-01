@@ -7,9 +7,10 @@
  */
 
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostProvider, Registry, setLocale, type CommandCandidate, type CommandContext, type HostApi, type HostSessionRef } from "@harnix/react";
 
+import { setAdvanced } from "../src/advanced";
 import { register } from "../src/register";
 import { TaskLinkCard, asksForInput, authorForProject, conversationOf, flowArgs, registerSlashFlow, slashCandidates, taskCardOf, trustedForAuthoring } from "../src/slash";
 import type { FlowSpace } from "../src/space";
@@ -66,6 +67,9 @@ function fakeHost(answers: Record<string, unknown> = {}, rows: Record<string, un
 
 const ctx: CommandContext = { space: "projects", session: CONV };
 const settle = () => act(async () => {});
+
+// The entries are the advanced ones: the tests start with the switch on, and the last ones turn it off.
+beforeEach(() => setAdvanced(true));
 
 /** The `/flow` command as registered, and its candidates for `ctx`. */
 async function slash(host: HostApi, r = new Registry()) {
@@ -262,5 +266,19 @@ describe("为这个项目建流程", () => {
     r.settle();
     const kind = r.list<{ id: string; projectMenu?(c: unknown): { id: string; label: string }[] }>("harnix-app.project.items").find((k) => k.id === "flow.task")!;
     expect(kind.projectMenu!({ root: ROOT, space: "sessions" }).map((i) => [i.id, i.label])).toEqual([["flow.author-for-project", "Create a flow for this project"]]);
+  });
+
+  it("with the advanced switch off, neither the project menu entry nor /flow is offered", async () => {
+    const fake = fakeHost({ "flow.defs": DEFS });
+    const r = new Registry();
+    r.activate("harnix-app", () => r.definePoint("harnix-app.project.items", { kind: "register" }));
+    r.activate("flow", () => register(r, fake.host));
+    r.settle();
+    const kind = r.list<{ id: string; projectMenu?(c: unknown): unknown[] }>("harnix-app.project.items").find((k) => k.id === "flow.task")!;
+    setAdvanced(false);
+    expect(kind.projectMenu!({ root: ROOT, space: "sessions" })).toEqual([]);
+    const { candidates } = await slash(fake.host);
+    expect(candidates).toEqual([]);
+    expect(fake.calls).toEqual([]);
   });
 });

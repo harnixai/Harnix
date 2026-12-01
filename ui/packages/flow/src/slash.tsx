@@ -20,6 +20,7 @@
 import { Glyph, t, useT, Button, type CommandCandidate, type CommandContext, type HostApi, type HostSessionRef as SessionRef, type MenuItem, type Registry, type SpaceContribution } from "@harnix/react";
 
 import { triagePrompt } from "./actions";
+import { getAdvanced } from "./advanced";
 import { errorText, useRunView } from "./hooks";
 import { defBlockedKey, defsOf, methodName, originLabel, phaseOf, projectDir, type BlockShape } from "./model";
 import { fieldsOf, newTaskDialog, type TriageDraft } from "./NewTask";
@@ -195,6 +196,8 @@ export function registerSlashFlow(r: Registry, host: HostApi, module: string, ru
     {
       id: `${owner}.slash`,
       async complete(_query: string, ctx: CommandContext): Promise<CommandCandidate[]> {
+        // An advanced entry: off, the command is not offered.
+        if (!getAdvanced()) return [];
         const root = conversationOf(host, r, ctx)?.root;
         if (!root) return slashCandidates([], submit);
         try {
