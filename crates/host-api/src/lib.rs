@@ -399,11 +399,24 @@ pub trait AdoptedEngine: Send + Sync {
 
     /// Send a model request of its process's engine, with the key of the provider of `main`'s it
     /// goes to ([`AdoptSpec::inherit_providers`]): only to that provider's endpoint, as `main` has
-    /// it now. Refused, with why, for any other; what comes of one sent is in the reply.
-    async fn relay_model(&self, request: ModelRequest) -> Result<ModelReply, String> {
-        let _ = request;
-        Err(format!("`{}` has no model requests sent for it", self.instance()))
+    /// it now. Refused, with why, for any other; not started once `deadline_ms` (its caller's, in
+    /// ms since the epoch) is past. What comes of one sent is in the reply.
+    async fn relay_model(&self, request: ModelRequest, deadline_ms: Option<u64>) -> Result<ModelReply, RelayRefusal> {
+        let _ = (request, deadline_ms);
+        Err(RelayRefusal::Refused(format!("`{}` has no model requests sent for it", self.instance())))
     }
+}
+
+/// Why [`AdoptedEngine::relay_model`] sent nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RelayRefusal {
+    /// Not a request the product sends for this engine: the process's refusal, for the record.
+    Refused(String),
+    /// The provider it goes to has no key saved.
+    NoKey(String),
+    /// Its caller's deadline passed while it was being readied.
+    TooLate,
 }
 
 /// A model request of an adopted engine's, as its process handed it over: no credential on it.

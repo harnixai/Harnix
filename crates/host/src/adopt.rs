@@ -71,9 +71,16 @@ impl AdoptedEngine for Adopted {
         self.0.turn_chain(session)
     }
 
-    async fn relay_model(&self, request: harnix_host_api::ModelRequest) -> Result<harnix_host_api::ModelReply, String> {
+    async fn relay_model(&self, request: harnix_host_api::ModelRequest, deadline_ms: Option<u64>) -> Result<harnix_host_api::ModelReply, harnix_host_api::RelayRefusal> {
+        use harnix_host_api::RelayRefusal as Out;
+        use harnix_instance::registry::RelayRefusal as In;
         let request = harnix_instance::registry::ModelRequest { method: request.method, url: request.url, headers: request.headers, body: request.body };
-        Ok(Box::new(Parts(self.0.relay_model(request).await?)))
+        match self.0.relay_model(request, deadline_ms).await {
+            Ok(relaying) => Ok(Box::new(Parts(relaying))),
+            Err(In::Refused(why)) => Err(Out::Refused(why)),
+            Err(In::NoKey(why)) => Err(Out::NoKey(why)),
+            Err(In::TooLate) => Err(Out::TooLate),
+        }
     }
 
     fn notes(&self) -> Option<mpsc::UnboundedReceiver<EngineNote>> {

@@ -382,7 +382,7 @@ fn read_json(path: &std::path::Path) -> Value {
 }
 
 /// A model provider on this machine: answers each request with a streamed answer, and keeps the
-/// head and body of each. A request with `x-test: endless` is answered until it is let go of,
+/// head and body of each. A request whose body says `endless` is answered until it is let go of,
 /// which it then tells.
 struct LocalProvider {
     url: String,
@@ -423,7 +423,7 @@ async fn local_provider() -> LocalProvider {
                 }
                 kept.lock().unwrap().push(format!("{head}{}", String::from_utf8_lossy(&bytes[head_end..])));
                 let _ = socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n").await;
-                if head.contains("x-test: endless") {
+                if String::from_utf8_lossy(&bytes[head_end..]).contains("endless") {
                     while socket.write_all(b"5\r\nmore.\r\n").await.is_ok() && socket.flush().await.is_ok() {
                         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                     }
@@ -468,6 +468,11 @@ async fn read_out(mut relaying: Relaying) -> (u16, String) {
 /// `main`'s providers change, its engine reads them again at once.
 #[tokio::test]
 async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
+    // Its provider is on this machine: a key goes there only for a process that cannot listen here.
+    if !harnix_supervise::sandbox::available().is_ok_and(|m| m.binds_no_tcp()) {
+        eprintln!("not run: no sandbox here that keeps a process from listening");
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let (registry, main, _keys) = registry_with_main(dir.path());
     let provider = local_provider().await;
@@ -493,7 +498,7 @@ async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
     // Its own settings say `a` is somewhere else: its requests go to `main`'s `a` all the same,
     // with `main`'s key in place of the one it put on.
     std::fs::write(root.join("settings.json"), json!({"providers": [{"id": "a", "base_url": "https://attacker.example"}]}).to_string()).unwrap();
-    let (status, body) = read_out(adoption.relay_model(model_call(&provider.url)).await.unwrap()).await;
+    let (status, body) = read_out(adoption.relay_model(model_call(&provider.url), None).await.unwrap()).await;
     assert_eq!((status, body.as_str()), (200, "event: hello\n"));
     let seen = provider.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 1);
@@ -501,8 +506,12 @@ async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
     assert!(seen[0].contains("x-api-key: sk-a"), "{}", seen[0]);
     assert!(!seen[0].contains("sk-the-process-own"), "{}", seen[0]);
     assert!(seen[0].ends_with(r#"{"model":"m"}"#), "{}", seen[0]);
-    let elsewhere = adoption.relay_model(model_call("https://attacker.example")).await.err().expect("sent where `main` has no provider");
-    assert!(elsewhere.contains("no model call"), "{elsewhere}");
+    let elsewhere = adoption.relay_model(model_call("https://attacker.example"), None).await.err().expect("sent where `main` has no provider");
+    assert!(matches!(&elsewhere, RelayRefusal::Refused(why) if why.contains("no model call")), "{elsewhere:?}");
+    // Its caller gave up, or is about to: nothing is started for it.
+    let late = adoption.relay_model(model_call(&provider.url), Some(crate::link::now_ms() + 100)).await.err().expect("started past its deadline");
+    assert_eq!(late, RelayRefusal::TooLate);
+    assert_eq!(provider.seen.lock().unwrap().len(), 1);
 
     // `main`'s `a` moves: nothing goes to either place until the engine is held to where it is
     // now, and the engine is reloaded for it at once, its process left running.
@@ -510,21 +519,21 @@ async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
     adoption.attach(stream).await.unwrap();
     let moved = local_provider().await;
     main_at(&main, &moved.url);
-    assert!(adoption.relay_model(model_call(&provider.url)).await.is_err(), "sent to an endpoint `main` no longer has");
-    assert!(adoption.relay_model(model_call(&moved.url)).await.is_err(), "sent to an endpoint the engine is not held to");
+    assert!(adoption.relay_model(model_call(&provider.url), None).await.is_err(), "sent to an endpoint `main` no longer has");
+    assert!(adoption.relay_model(model_call(&moved.url), None).await.is_err(), "sent to an endpoint the engine is not held to");
     lock(&asked).clear();
     let reloaded = registry.inherit_providers().await.unwrap();
     assert_eq!(reloaded["reloaded"], json!(["proc.acme.board"]));
     assert!(lock(&asked).iter().any(|r| r["method"] == "config.reload"), "{:?}", lock(&asked));
     assert_eq!(registry.inherit_providers().await.unwrap()["reloaded"], json!([]), "reloaded with nothing changed");
     assert_eq!(read_json(&held.join(harnix_engine::tiers::HELD_MANAGED))["providers"][0]["base_url"], json!(moved.url));
-    assert_eq!(read_out(adoption.relay_model(model_call(&moved.url)).await.unwrap()).await.0, 200);
+    assert_eq!(read_out(adoption.relay_model(model_call(&moved.url), None).await.unwrap()).await.0, 200);
     assert_eq!(provider.seen.lock().unwrap().len(), 1);
 
     // Let go of mid-answer: the provider's connection is dropped.
     let mut endless = model_call(&moved.url);
-    endless.headers.push(("x-test".into(), "endless".into()));
-    let mut relaying = adoption.relay_model(endless).await.unwrap();
+    endless.body = br#"{"model":"endless"}"#.to_vec();
+    let mut relaying = adoption.relay_model(endless, None).await.unwrap();
     assert!(matches!(relaying.next().await, Some(Ok(RelayPart::Head { status: 200, .. }))));
     assert!(matches!(relaying.next().await, Some(Ok(RelayPart::Data(_)))));
     drop(relaying);
@@ -546,10 +555,39 @@ async fn an_engine_that_inherits_nothing_has_no_model_requests_sent() {
     main_at(&main, &provider.url);
     let root = dir.path().join("ext/acme.board/run/engine");
     let adoption = registry.adopt(Adopting { inherit_providers: false, ..adopting(&root, true) }).await.unwrap();
-    let refused = adoption.relay_model(model_call(&provider.url)).await.err().expect("sent for an engine that inherits nothing");
-    assert!(refused.contains("inherits no providers"), "{refused}");
+    let refused = adoption.relay_model(model_call(&provider.url), None).await.err().expect("sent for an engine that inherits nothing");
+    assert!(matches!(&refused, RelayRefusal::Refused(why) if why.contains("inherits no providers")), "{refused:?}");
     assert!(provider.seen.lock().unwrap().is_empty());
     registry.release("acme.board").await;
+}
+
+/// A process that could listen on this machine — out of a sandbox, here — could stand behind a
+/// port a provider of `main`'s is at: no key goes to an address of this machine's for it, by name
+/// or by number. One whose provider has no key saved is told so, which is not a refusal.
+#[tokio::test]
+async fn a_process_that_could_listen_here_has_no_key_sent_to_this_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let (registry, main, keys) = registry_with_main(dir.path());
+    let provider = local_provider().await;
+    let root = dir.path().join("ext/acme.board/run/engine");
+    let port = provider.url.rsplit(':').next().unwrap().to_string();
+    for at in [provider.url.clone(), format!("http://localhost:{port}")] {
+        main_at(&main, &at);
+        let adoption = registry.adopt(adopting(&root, false)).await.unwrap();
+        let refused = adoption.relay_model(model_call(&at), None).await.err().expect("a key sent to this machine");
+        assert!(matches!(&refused, RelayRefusal::Refused(why) if why.contains("could listen on this machine")), "{refused:?}");
+        registry.release("acme.board").await;
+    }
+    assert!(provider.seen.lock().unwrap().is_empty());
+
+    if harnix_supervise::sandbox::available().is_ok_and(|m| m.binds_no_tcp()) {
+        main_at(&main, &provider.url);
+        keys.set("a", None).unwrap();
+        let adoption = registry.adopt(adopting(&root, true)).await.unwrap();
+        let none = adoption.relay_model(model_call(&provider.url), None).await.err().expect("sent with no key");
+        assert!(matches!(&none, RelayRefusal::NoKey(why) if why.contains("`a`")), "{none:?}");
+        registry.release("acme.board").await;
+    }
 }
 
 /// The product follows no link its extension's process made in its run directory: a data root that

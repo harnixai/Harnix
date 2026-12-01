@@ -4,8 +4,10 @@
 //! The process pulls: an answer is read from the provider no faster than the process reads it,
 //! and one read carries at most [`MODEL_PART_MAX`] of it, after waiting at most
 //! [`MODEL_READ_WAIT`] for something. A process has at most [`MODEL_STREAMS_MAX`] answers open at
-//! once. One it closes (`proc.model_close`), one left unread for [`IDLE`], and every one when its
-//! wire goes, is dropped, and its request stopped. What may be sent at all is the instance layer's
+//! once, counting the ones being readied (a slot is taken before the instance layer is asked, and
+//! given back if nothing comes of it). One it closes (`proc.model_close`), one never read within
+//! [`FIRST_READ_WITHIN`] (its open's answer never reached the process), one left unread for
+//! [`IDLE`], and every one when its wire goes, is dropped, and its request stopped. What may be sent at all is the instance layer's
 //! to decide (`harnix_instance::registry::Adoption::relay_model`).
 
 use std::collections::HashMap;
@@ -24,18 +26,63 @@ use harnix_pkg_port::{ModelHead, ModelPart, ModelStream, MODEL_PART_MAX, MODEL_R
 /// [`MODEL_READ_WAIT`] while the process wants it.
 pub(crate) const IDLE: Duration = Duration::from_secs(120);
 
+/// An answer never read this long after it was opened is one whose opening the process gave up on
+/// before it heard of it.
+pub(crate) const FIRST_READ_WITHIN: Duration = Duration::from_secs(30);
+
 /// One process's open answers.
 pub(crate) struct Relays {
     next: AtomicU64,
-    open: Mutex<HashMap<u64, Open>>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    open: HashMap<u64, Open>,
+    /// Slots taken by opens still being readied.
+    reserved: usize,
+}
+
+impl State {
+    fn taken(&self) -> usize {
+        self.open.len() + self.reserved
+    }
+
+    /// Drop what was given up on, as of `now`.
+    fn sweep(&mut self, now: Instant) {
+        self.open.retain(|_, o| {
+            let limit = if o.read { IDLE } else { FIRST_READ_WITHIN };
+            let keep = now.saturating_duration_since(o.touched) < limit;
+            if !keep {
+                o.stop.cancel();
+            }
+            keep
+        });
+    }
 }
 
 struct Open {
     reading: Arc<tokio::sync::Mutex<Reading>>,
     /// Fired when it is dropped: a read waiting on it stops at once.
     stop: CancellationToken,
-    /// When a read of it last began.
+    /// When it was opened, or a read of it last began.
     touched: Instant,
+    /// Whether it has been read at all.
+    read: bool,
+}
+
+/// A slot taken for an open being readied: given back when dropped unless the answer took it.
+pub(crate) struct Reservation<'a> {
+    relays: &'a Relays,
+    held: bool,
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if self.held {
+            lock(&self.relays.state).reserved -= 1;
+        }
+    }
 }
 
 /// An answer, and what a read took of it and left for the next.
@@ -46,7 +93,7 @@ struct Reading {
 
 impl Default for Relays {
     fn default() -> Self {
-        Self { next: AtomicU64::new(1), open: Mutex::new(HashMap::new()) }
+        Self { next: AtomicU64::new(1), state: Mutex::new(State::default()) }
     }
 }
 
@@ -55,40 +102,39 @@ fn busy() -> RpcError {
 }
 
 impl Relays {
-    /// Whether one more may be opened: what was given up on is dropped first.
-    pub(crate) fn admit(&self) -> Result<(), RpcError> {
-        let mut open = lock(&self.open);
-        sweep(&mut open);
-        if open.len() >= MODEL_STREAMS_MAX {
+    /// A slot for one more, taken now: what was given up on is dropped first. None free, `BUSY`.
+    pub(crate) fn admit(&self) -> Result<Reservation<'_>, RpcError> {
+        let mut state = lock(&self.state);
+        state.sweep(Instant::now());
+        if state.taken() >= MODEL_STREAMS_MAX {
             return Err(busy());
         }
-        Ok(())
+        state.reserved += 1;
+        Ok(Reservation { relays: self, held: true })
     }
 
-    /// `reply` kept to be read: its number. Past the limit (another came in meanwhile) it is
-    /// dropped, and its request with it.
-    pub(crate) fn add(&self, reply: ModelReply) -> Result<ModelStream, RpcError> {
-        let mut open = lock(&self.open);
-        sweep(&mut open);
-        if open.len() >= MODEL_STREAMS_MAX {
-            return Err(busy());
-        }
+    /// `reply` kept to be read, in the slot `reservation` took: its number.
+    pub(crate) fn add(&self, mut reservation: Reservation<'_>, reply: ModelReply) -> ModelStream {
+        let mut state = lock(&self.state);
+        state.reserved -= 1;
+        reservation.held = false;
         let stream = self.next.fetch_add(1, Ordering::Relaxed);
         let reading = Arc::new(tokio::sync::Mutex::new(Reading { reply, left: None }));
-        open.insert(stream, Open { reading, stop: CancellationToken::new(), touched: Instant::now() });
-        Ok(ModelStream { stream })
+        state.open.insert(stream, Open { reading, stop: CancellationToken::new(), touched: Instant::now(), read: false });
+        ModelStream { stream }
     }
 
     /// What came of `stream` since its last read: its head, once; its body, up to
     /// [`MODEL_PART_MAX`]; whether it ended. Waits up to [`MODEL_READ_WAIT`] for something.
     pub(crate) async fn read(&self, stream: ModelStream) -> Result<ModelPart, RpcError> {
         let (reading, stop) = {
-            let mut open = lock(&self.open);
-            sweep(&mut open);
-            let Some(entry) = open.get_mut(&stream.stream) else {
+            let mut state = lock(&self.state);
+            state.sweep(Instant::now());
+            let Some(entry) = state.open.get_mut(&stream.stream) else {
                 return Err(RpcError::missing(format!("no model request {} is being sent for this process: it ended, or was closed", stream.stream)));
             };
             entry.touched = Instant::now();
+            entry.read = true;
             (entry.reading.clone(), entry.stop.clone())
         };
         let Ok(mut reading) = reading.try_lock() else {
@@ -146,7 +192,7 @@ impl Relays {
         }
         drop(reading);
         if part.end {
-            lock(&self.open).remove(&stream.stream);
+            lock(&self.state).open.remove(&stream.stream);
         }
         part.data_b64 = base64::engine::general_purpose::STANDARD.encode(data);
         Ok(part)
@@ -154,33 +200,22 @@ impl Relays {
 
     /// Dropped, and its request stopped.
     pub(crate) fn close(&self, stream: ModelStream) {
-        if let Some(open) = lock(&self.open).remove(&stream.stream) {
+        if let Some(open) = lock(&self.state).open.remove(&stream.stream) {
             open.stop.cancel();
         }
     }
 
     /// Every one dropped: the process is gone.
     pub(crate) fn clear(&self) {
-        for (_, open) in lock(&self.open).drain() {
+        for (_, open) in lock(&self.state).open.drain() {
             open.stop.cancel();
         }
     }
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        lock(&self.open).len()
+        lock(&self.state).open.len()
     }
-}
-
-/// Drop what nobody read for [`IDLE`].
-fn sweep(open: &mut HashMap<u64, Open>) {
-    open.retain(|_, o| {
-        let keep = o.touched.elapsed() < IDLE;
-        if !keep {
-            o.stop.cancel();
-        }
-        keep
-    });
 }
 
 #[cfg(test)]
@@ -223,7 +258,7 @@ mod tests {
     async fn a_read_takes_what_is_there_up_to_its_size() {
         let relays = Relays::default();
         let (reply, tx, _) = reply();
-        let stream = relays.add(reply).unwrap();
+        let stream = relays.add(relays.admit().unwrap(), reply);
         tx.send(Ok(Part::Head { status: 200, headers: vec![] })).await.unwrap();
         tx.send(Ok(Part::Data(b"ab".to_vec()))).await.unwrap();
         tx.send(Ok(Part::Data(vec![b'x'; MODEL_PART_MAX]))).await.unwrap();
@@ -244,7 +279,7 @@ mod tests {
     async fn a_failure_comes_after_what_came_before_it() {
         let relays = Relays::default();
         let (reply, tx, _) = reply();
-        let stream = relays.add(reply).unwrap();
+        let stream = relays.add(relays.admit().unwrap(), reply);
         tx.send(Ok(Part::Data(b"ab".to_vec()))).await.unwrap();
         tx.send(Err("it broke off".into())).await.unwrap();
         assert_eq!(decoded(&relays.read(stream).await.unwrap()), b"ab");
@@ -258,7 +293,7 @@ mod tests {
     async fn closing_stops_the_request_and_a_waiting_read() {
         let relays = Arc::new(Relays::default());
         let (reply, _tx, dropped) = reply();
-        let stream = relays.add(reply).unwrap();
+        let stream = relays.add(relays.admit().unwrap(), reply);
         let waiting = tokio::spawn({
             let relays = relays.clone();
             async move { relays.read(stream).await }
@@ -270,6 +305,42 @@ mod tests {
         assert!(dropped.load(Ordering::Relaxed), "the request was not stopped");
     }
 
+    /// A slot is taken as an open is admitted, so opens being readied at once count against the
+    /// limit; one that comes to nothing gives its slot back.
+    #[tokio::test]
+    async fn an_admitted_open_holds_its_slot_until_it_is_added_or_dropped() {
+        let relays = Relays::default();
+        let slots: Vec<Reservation<'_>> = (0..MODEL_STREAMS_MAX).map(|_| relays.admit().unwrap()).collect();
+        assert_eq!(relays.admit().err().map(|e| e.code), Some(codes::BUSY), "past the limit while all are being readied");
+        let mut slots = slots.into_iter();
+        drop(slots.next());
+        let again = relays.admit().unwrap();
+        let (reply, _tx, _) = reply();
+        relays.add(again, reply);
+        assert_eq!(relays.admit().err().map(|e| e.code), Some(codes::BUSY));
+        drop(slots);
+        assert!(relays.admit().is_ok());
+    }
+
+    /// An answer never read soon after it was opened — the process gave up on its opening before
+    /// it heard of it — is dropped, and its request stopped; one read goes on until it idles.
+    #[tokio::test]
+    async fn an_answer_never_read_is_dropped_soon() {
+        let relays = Relays::default();
+        let (unread, _tx1, dropped) = reply();
+        relays.add(relays.admit().unwrap(), unread);
+        let (read, tx2, kept) = reply();
+        let stream = relays.add(relays.admit().unwrap(), read);
+        tx2.send(Ok(Part::Head { status: 200, headers: vec![] })).await.unwrap();
+        relays.read(stream).await.unwrap();
+        lock(&relays.state).sweep(Instant::now() + FIRST_READ_WITHIN + Duration::from_secs(1));
+        assert!(dropped.load(Ordering::Relaxed), "an answer never read was kept");
+        assert!(!kept.load(Ordering::Relaxed));
+        assert_eq!(relays.len(), 1);
+        lock(&relays.state).sweep(Instant::now() + IDLE + Duration::from_secs(1));
+        assert_eq!(relays.len(), 0);
+    }
+
     /// No more than its limit at once; a second read of one being read is refused; clearing drops
     /// every one.
     #[tokio::test]
@@ -278,12 +349,9 @@ mod tests {
         let mut kept = Vec::new();
         for _ in 0..MODEL_STREAMS_MAX {
             let (reply, tx, dropped) = reply();
-            kept.push((relays.add(reply).unwrap(), tx, dropped));
+            kept.push((relays.add(relays.admit().unwrap(), reply), tx, dropped));
         }
-        assert_eq!(relays.admit().unwrap_err().code, codes::BUSY);
-        let (reply, _, dropped) = reply();
-        assert_eq!(relays.add(reply).unwrap_err().code, codes::BUSY);
-        assert!(dropped.load(Ordering::Relaxed), "one past the limit is not sent");
+        assert_eq!(relays.admit().err().map(|e| e.code), Some(codes::BUSY));
 
         let stream = kept[0].0;
         let waiting = tokio::spawn({

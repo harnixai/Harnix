@@ -24,17 +24,18 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use harnix_carrier_shared::OwnAgent;
 use harnix_ext::{codes, Call, CallMeta, ExtensionContext, ExtensionDescriptor, MethodHandler, PackageCarrier, RpcError};
-use harnix_host_api::{AdoptedEngine, ExtensionHandle, Installed, TopicSink};
+use harnix_host_api::{AdoptedEngine, ExtensionHandle, Installed, RelayRefusal, TopicSink};
 use harnix_pkg::acquire::{internal, refused};
 use harnix_pkg::egress::{self, Egress, Request};
 use harnix_pkg::manifest::Manifest;
 use harnix_pkg_port::rpc::{ControlClient, Wire};
-use harnix_pkg_port::socket::{Answer, Hello, Inbound, KernelAnswer, SocketWire, HELLO};
+use harnix_pkg_port::socket::{now_ms, Answer, Hello, Inbound, KernelAnswer, SocketWire, HELLO};
 use harnix_pkg_port::{
     CallAs, CallFunction, Control, Fetch, Fetched, Kernel, MethodCall, MethodDecl, ModelOpen, ModelPart, ModelStream, Progress, Publish, Registration,
     SpaceDecl, Subscription, ToolDef, TopicValue, TurnChain, SessionTurn, MODEL_BODY_MAX,
@@ -472,23 +473,47 @@ impl Kernel for Connection {
     }
 
     /// For its own engine, which holds no key of the providers it inherits: sent with the key, only
-    /// as a model call of one of them at `main`'s endpoint; refused, and audited, otherwise.
-    async fn model_open(&self, _meta: CallMeta, open: ModelOpen) -> Result<ModelStream, RpcError> {
+    /// as a model call of one of them at `main`'s endpoint; refused, and audited, otherwise. Not
+    /// started if the process's own deadline for this call passes while it is readied (the
+    /// keychain may ask the person): it would never hear of the answer.
+    async fn model_open(&self, meta: CallMeta, open: ModelOpen) -> Result<ModelStream, RpcError> {
         let Some(engine) = &self.engine else {
             return Err(refused(format!("`{}` runs no engine of its own to send a model request for", self.package)));
         };
-        let body = base64::engine::general_purpose::STANDARD.decode(open.body_b64).map_err(|e| RpcError::invalid_params(e.to_string()))?;
-        if body.len() > MODEL_BODY_MAX {
-            return Err(refused(format!("a model request of {} bytes: one of {MODEL_BODY_MAX} at most is sent", body.len())));
-        }
-        self.relays.admit()?;
-        let request = harnix_host_api::ModelRequest::new(open.method, open.url, open.headers, body);
-        let reply = engine.relay_model(request).await.map_err(|why| {
+        let refuse = |why: String, audited: &'static str| {
             tracing::warn!(package = %self.package, %why, "an extension process's model request was not sent");
-            self.handle.refused(MODEL_OPEN, "a model request the product does not send for it");
+            self.handle.refused(MODEL_OPEN, audited);
             refused(why)
-        })?;
-        self.relays.add(reply)
+        };
+        let body = base64::engine::general_purpose::STANDARD
+            .decode(open.body_b64)
+            .map_err(|e| refuse(format!("its body does not decode: {e}"), "a model request whose body does not decode"))?;
+        if body.len() > MODEL_BODY_MAX {
+            return Err(refuse(format!("a model request of {} bytes: one of {MODEL_BODY_MAX} at most is sent", body.len()), "a model request larger than one is sent"));
+        }
+        let slot = self.relays.admit().inspect_err(|_| self.handle.refused(MODEL_OPEN, "more model requests at once than one process may have"))?;
+        let request = harnix_host_api::ModelRequest::new(open.method, open.url, open.headers, body);
+        let late = || RpcError::new(codes::DEADLINE_EXCEEDED, "the model request's caller gave up before it was sent");
+        let relaying = engine.relay_model(request, meta.deadline());
+        let answered = match meta.deadline() {
+            Some(deadline) => tokio::time::timeout(Duration::from_millis(deadline.saturating_sub(now_ms())), relaying).await.map_err(|_| late())?,
+            None => relaying.await,
+        };
+        let reply = match answered {
+            Ok(reply) => reply,
+            Err(RelayRefusal::Refused(why)) => return Err(refuse(why, "a model request the product does not send for it")),
+            Err(RelayRefusal::NoKey(why)) => {
+                tracing::info!(package = %self.package, %why, "an extension process's model request was not sent: no key");
+                return Err(refused(why));
+            }
+            Err(RelayRefusal::TooLate) => return Err(late()),
+            Err(other) => return Err(refuse(format!("{other:?}"), "a model request the product does not send for it")),
+        };
+        if meta.deadline().is_some_and(|d| d <= now_ms()) {
+            // Dropped, and with it the request it started.
+            return Err(late());
+        }
+        Ok(self.relays.add(slot, reply))
     }
 
     async fn model_read(&self, _meta: CallMeta, stream: ModelStream) -> Result<ModelPart, RpcError> {

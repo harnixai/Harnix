@@ -30,8 +30,12 @@ use harnix_engine_link::ops::{Answer, SessionInfo};
 use harnix_kernel::{Chain, InstanceObserver, Rpc, TurnChains, TurnWatch};
 use tokio::sync::{mpsc, watch};
 
-use super::relay::{self, ModelRequest, Relaying};
+use super::relay::{self, ModelRequest, RelayRefusal, Relaying};
 use crate::link::now_ms;
+
+/// A relayed request is not started with less than this left of its caller's deadline: the caller
+/// would not hear of it.
+const START_BEFORE: Duration = Duration::from_secs(1);
 
 /// How long a call that needs a hibernating engine waits for its process to be up again.
 pub const WAKE_WITHIN: Duration = Duration::from_secs(60);
@@ -109,6 +113,9 @@ pub struct Adoption {
     keys: Option<InheritedKeys>,
     /// What the product holds its engine to ([`harnix_engine::tiers::held_dir`]).
     pub(super) held: PathBuf,
+    /// Its process is in a sandbox that binds no TCP port of this machine's, so it stands in for
+    /// no server here a key is sent to.
+    binds_no_tcp: bool,
 }
 
 /// The product's key store and `main`'s data root: where the keys of the adopted engine's
@@ -146,24 +153,44 @@ impl Adoption {
             flooded: AtomicBool::new(false),
             keys,
             held,
+            binds_no_tcp: spec.sandboxed && harnix_supervise::sandbox::available().is_ok_and(|m| m.binds_no_tcp()),
         })
     }
 
     /// Send a model request of its process's own engine, which holds no key: only one of the
     /// model calls of a provider of `main`'s it is held to, at the endpoint `main` has for it now
-    /// ([`harnix_engine::tiers::relayed_providers`]) — never by what the engine's own files say —
-    /// with that provider's key, which stays in this process ([`super::relay`]). Refused, with
-    /// why, otherwise.
-    pub async fn relay_model(&self, request: ModelRequest) -> Result<Relaying, String> {
-        let Some(keys) = &self.keys else {
-            return Err(format!("`{}` inherits no providers", self.instance));
+    /// ([`harnix_engine::tiers::relayed_providers`]) — never by what the engine's own files say — and,
+    /// when its process could listen on this machine, to none of this machine's addresses; with
+    /// that provider's key, which stays in this process ([`super::relay`]). Not started once
+    /// `deadline_ms` (its caller's, in ms since the epoch) is past, or about to be.
+    pub async fn relay_model(&self, request: ModelRequest, deadline_ms: Option<u64>) -> Result<Relaying, RelayRefusal> {
+        let refuse = |why: String| {
+            tracing::warn!(instance = %self.instance, %why, "a model request not sent");
+            RelayRefusal::Refused(why)
         };
-        let providers = harnix_engine::tiers::relayed_providers(&keys.main_root, &self.held).map_err(|e| format!("which providers `{}` is held to: {e}", self.instance))?;
-        let (provider, url) = relay::matched(&providers, &request).inspect_err(|why| {
-            tracing::warn!(instance = %self.instance, %why, "a model request not sent: no model call of a provider of `main`'s it is held to");
-        })?;
-        let key = relay::key_of(provider, keys.store.clone()).await?;
-        Ok(relay::send(provider, url, request, &key))
+        let Some(keys) = &self.keys else {
+            return Err(refuse(format!("`{}` inherits no providers", self.instance)));
+        };
+        let providers = harnix_engine::tiers::relayed_providers(&keys.main_root, &self.held)
+            .map_err(|e| refuse(format!("which providers `{}` is held to: {e}", self.instance)))?;
+        let (provider, url) = relay::matched(&providers, &request).map_err(refuse)?;
+        let guarded = !self.binds_no_tcp;
+        if guarded && relay::names_this_machine(&url).await {
+            return Err(refuse(format!(
+                "`{}`'s process could listen on this machine (it is not in a sandbox that keeps it from that), so no key goes to an address of this machine's, `{}`",
+                self.instance,
+                url.host_str().unwrap_or_default()
+            )));
+        }
+        let key = match relay::key_of(provider, keys.store.clone()).await {
+            Ok(Some(key)) => key,
+            Ok(None) => return Err(RelayRefusal::NoKey(format!("no key is saved for `{}`", provider.id))),
+            Err(e) => return Err(RelayRefusal::NoKey(format!("the key of `{}`: {e}", provider.id))),
+        };
+        if deadline_ms.is_some_and(|d| now_ms() + START_BEFORE.as_millis() as u64 >= d) {
+            return Err(RelayRefusal::TooLate);
+        }
+        Ok(relay::send(&self.instance, provider, url, request, &key, guarded))
     }
 
     pub fn instance(&self) -> &str {
