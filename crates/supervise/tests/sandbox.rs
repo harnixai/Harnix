@@ -30,8 +30,10 @@ async fn a_sandboxed_child_reaches_its_own_directory_and_not_the_one_beside_it()
     std::fs::create_dir_all(&beside).unwrap();
     std::fs::write(beside.join("secret"), "s").unwrap();
     let out = own.join("out");
+    // The write in a subshell: a redirection that fails on `:` (a special built-in) ends a POSIX
+    // shell such as dash, Linux's `/bin/sh`, before it could say so.
     let script = format!(
-        "cat {secret} >/dev/null 2>&1 && echo read >> {out} || echo refused >> {out}; : > {beside}/x 2>/dev/null && echo wrote >> {out} || echo refused >> {out}",
+        "cat {secret} >/dev/null 2>&1 && echo read >> {out} || echo refused >> {out}; ( : > {beside}/x ) 2>/dev/null && echo wrote >> {out} || echo refused >> {out}",
         secret = beside.join("secret").display(),
         beside = beside.display(),
         out = out.display(),
