@@ -1,8 +1,8 @@
 //! Earlier runs of a session's recording, kept beside the current one.
 //!
 //! The engine starts a session's recording over when the process running it first calls the
-//! model, so the run before a restart would be gone. Before a new process first creates or
-//! resumes a session, what its recording directory holds is moved to
+//! model, so the run before a restart would be gone. Before a session is resumed, a recording the
+//! engine now serving did not begin — its daemon restarted, with the product or alone — is moved to
 //! `<root>/<session>.runs/<start>/`, `<start>` the milliseconds since the epoch the run began at
 //! (`docs/harnix-app.md`, recordings). A recording is never followed through a link: one that is a
 //! link is left where it is, and one removed goes alone.
@@ -140,9 +140,10 @@ fn started(dir: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Move the recording of `session` under `root` aside as one of its earlier runs, if it holds one,
-/// and keep no more than `retention` allows. A recording that is a link is left alone.
-pub(crate) fn rotate(root: &Path, session: &str, retention: Retention) {
+/// Move the recording of `session` under `root` aside as one of its earlier runs, if it holds one
+/// begun before `begun_before` (any, when `None`), and keep no more than `retention` allows. A
+/// recording that is a link is left alone.
+pub(crate) fn rotate(root: &Path, session: &str, retention: Retention, begun_before: Option<u64>) {
     if !one_segment(session) || is_link(root).unwrap_or(true) {
         return;
     }
@@ -151,11 +152,14 @@ pub(crate) fn rotate(root: &Path, session: &str, retention: Retention) {
         Ok(m) if m.is_dir() && dir.join(CALLS).is_file() => {}
         _ => return,
     }
+    let start = started(&dir);
+    if begun_before.is_some_and(|before| start >= before) {
+        return;
+    }
     let runs = root.join(format!("{session}{RUNS}"));
     if is_link(&runs).unwrap_or(false) {
         return tracing::warn!(dir = %runs.display(), "the earlier runs' directory is a link: the recording is not moved");
     }
-    let start = started(&dir);
     if let Err(e) = fs::create_dir_all(&runs) {
         return tracing::warn!(dir = %runs.display(), error = %e, "the earlier runs' directory was not made");
     }

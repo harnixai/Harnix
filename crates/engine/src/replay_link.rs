@@ -48,6 +48,13 @@ use crate::gate::{waking, WakeGate};
 use crate::readers::archive::{self, Retention};
 use crate::translate::{self, AgixOps, Rpc};
 
+/// How long the engine has been up: when the run a recording holds may have begun.
+const DAEMON_STATUS: &str = "daemon.status";
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 /// The process's recording: record, or play back from a directory. One for every instance.
 #[derive(Default)]
 pub struct Recording {
@@ -60,8 +67,9 @@ pub struct Recording {
     /// The engine keeps none across a restart of its own (Agix: `recorder` is not persisted), so
     /// a session resumed in a daemon that came back would otherwise call the model for real.
     named: Mutex<HashMap<(String, String), String>>,
-    /// The sessions this process has created or resumed, by `(instance, session)`: what a recording
-    /// holds when it first meets one is the previous process's, and is moved aside (`readers::archive`).
+    /// The sessions this process has created or resumed, by `(instance, session)`: when the engine
+    /// does not say when it began, what a recording holds when this process first meets one is taken
+    /// for the previous run's, and is moved aside (`readers::archive`).
     seen: Mutex<std::collections::HashSet<(String, String)>>,
     /// How many earlier runs are kept (`[recordings]`).
     retention: Mutex<Retention>,
@@ -121,10 +129,13 @@ impl Recording {
     }
 }
 
-/// The `recorder.root` an engine's settings name: asked of it once, kept until [`RootCache::forget`].
+/// The `recorder.root` an engine's settings name, and when the engine began: asked of it once, kept
+/// until [`RootCache::forget`] — on every connection the link takes, the engine may be another.
 #[derive(Default)]
 pub(crate) struct RootCache {
     configured: Mutex<Option<Option<PathBuf>>>,
+    /// When the engine now serving began (ms since the epoch), as `daemon.status` says.
+    started: Mutex<Option<u64>>,
     /// The instance's own recordings directory, and whether the engine's own `recorder.root` is
     /// believed: where the earlier runs of a session are looked for.
     own: Mutex<(Option<PathBuf>, bool)>,
@@ -151,6 +162,7 @@ impl RootCache {
 
     pub(crate) fn forget(&self) {
         *lock(&self.configured) = None;
+        *lock(&self.started) = None;
     }
 
     fn get(&self) -> Option<Option<PathBuf>> {
@@ -282,25 +294,45 @@ impl Recorder {
         }
     }
 
-    /// The first time this process meets a session, what its recording holds is the previous
-    /// process's: moved aside as an earlier run before the engine starts a new one. A session this
-    /// process created is its own from the start.
-    async fn first_met(&self, session: &str, roots: Vec<PathBuf>) {
-        let key = (self.instance.clone(), session.to_string());
-        if self.recording.replay_from.is_some() || !lock(&self.recording.seen).insert(key) {
+    /// Before a session is brought back, a recording the engine now serving did not begin is moved
+    /// aside as an earlier run: that engine starts its own over on its first call. Whether the
+    /// product's process restarted, the daemon alone, or both, the engine's start says which runs
+    /// are its own. An engine that does not say leaves this process's first meeting as the mark: a
+    /// session it created is its own from the start.
+    async fn before_resume(&self, rpc: &dyn Rpc, session: &str, roots: Vec<PathBuf>) {
+        if self.recording.replay_from.is_some() {
             return;
         }
+        let first = lock(&self.recording.seen).insert((self.instance.clone(), session.to_string()));
+        let begun_before = match self.engine_started(rpc).await {
+            // Uptime is whole seconds, rounded down: the engine began up to a second before it
+            // says, and a run it began must never be taken for an earlier one.
+            Some(started) => Some(started.saturating_sub(1000)),
+            None if first => None,
+            None => return,
+        };
         let retention = *lock(&self.recording.retention);
         let session = session.to_string();
         let moved = tokio::task::spawn_blocking(move || {
             for root in roots {
-                archive::rotate(&root, &session, retention);
+                archive::rotate(&root, &session, retention, begun_before);
             }
         })
         .await;
         if let Err(e) = moved {
             tracing::warn!(error = %e, "an earlier run was not moved aside");
         }
+    }
+
+    /// When the engine now serving began, asked once per connection; `None` when it does not say.
+    async fn engine_started(&self, rpc: &dyn Rpc) -> Option<u64> {
+        if let Some(started) = *lock(&self.configured.started) {
+            return Some(started);
+        }
+        let uptime = rpc.call(DAEMON_STATUS, json!({})).await.ok()?.get("uptime_secs")?.as_u64()?;
+        let started = now_ms().saturating_sub(uptime.saturating_mul(1000));
+        *lock(&self.configured.started) = Some(started);
+        Some(started)
     }
 }
 
@@ -322,7 +354,7 @@ impl Rpc for Recorded {
         };
         if method == translate::SESSION_RESUME {
             if let Some(session) = params.get("session_id").and_then(Value::as_str) {
-                self.recorder.first_met(session, self.recorder.roots(root.clone())).await;
+                self.recorder.before_resume(&*self.rpc, session, self.recorder.roots(root.clone())).await;
             }
         }
         let (params, named) = self.recorder.prepare(method, params, root.as_deref());
@@ -724,6 +756,56 @@ mod tests {
         record(root, "s9", 3_000, 10);
         rec.call(translate::SESSION_RESUME, json!({"session_id": "s9"})).await.unwrap();
         assert!(root.join("s9/calls.jsonl").is_file() && runs_of(root, "s9").is_empty());
+    }
+
+    /// An engine that says when it began (`daemon.status`), and a restart of it.
+    struct Daemon {
+        started_ms: Mutex<u64>,
+    }
+
+    #[async_trait::async_trait]
+    impl Rpc for Daemon {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+            Ok(match method {
+                DAEMON_STATUS => json!({"uptime_secs": now_ms().saturating_sub(*lock(&self.started_ms)) / 1000}),
+                _ => params,
+            })
+        }
+    }
+
+    /// The engine process changing is what starts a recording over, whether the product's process
+    /// did too or not: a daemon restarted alone moves the run before it aside on the next resume, and
+    /// a run the engine now serving began is never moved, even by a product process new to it.
+    #[tokio::test]
+    async fn a_run_is_moved_aside_when_the_engine_serving_it_restarted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let now = now_ms();
+        let daemon = Arc::new(Daemon { started_ms: Mutex::new(now - 60_000) });
+        let recording = Recording::new(None);
+        let rec = Recorded { rpc: daemon.clone(), recorder: recording.of("w", Some(root.to_path_buf())) };
+        record(root, "s1", now - 120_000, 10);
+        rec.call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        assert_eq!(runs_of(root, "s1"), [(now - 120_000).to_string()], "begun by the engine before this one");
+
+        // This daemon records, and is asked again (the hub reads the permission mode by resuming).
+        record(root, "s1", now - 30_000, 10);
+        rec.call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        assert_eq!(runs_of(root, "s1").len(), 1);
+
+        // The daemon restarts and the link takes a connection to the new one; the product goes on.
+        *lock(&daemon.started_ms) = now;
+        rec.recorder.configured.forget();
+        rec.call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        assert_eq!(runs_of(root, "s1"), [(now - 120_000).to_string(), (now - 30_000).to_string()]);
+        assert!(!root.join("s1").exists());
+
+        // The new daemon records; a product process new to the session finds the daemon's own run.
+        record(root, "s1", now + 5, 10);
+        let next = Recorded { rpc: daemon.clone(), recorder: Recording::new(None).of("w", Some(root.to_path_buf())) };
+        next.call(translate::SESSION_RESUME, json!({"session_id": "s1"})).await.unwrap();
+        assert!(root.join("s1/calls.jsonl").is_file(), "the run the engine now serving began stays");
+        assert_eq!(runs_of(root, "s1").len(), 2);
     }
 
     /// Past the number of runs kept, the oldest go; the keep is per session.
