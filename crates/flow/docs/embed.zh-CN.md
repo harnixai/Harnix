@@ -174,8 +174,8 @@ network, unmet }` 里说它守住了什么；不隔离的说 `Enforcement::none`
 （`diff.external`、`diff.<驱动>.textconv` 不起）。仓库自己的配置（`--local`）定义的过滤器（`filter.<名>.clean`、`smudge`、
 `process`）每次都换成空的、`required=false`：`.gitattributes` 选中它们时 `git add` 与检出都不起它；用户与系统配置里的过滤器
 （Git LFS）照旧，那是用户的文件该怎么存，检出也带不进来。父进程 git 留下的 `GIT_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE` 等变量
-去掉，`GIT_TERMINAL_PROMPT=0`、`LC_ALL=C`。仓库配置的合并驱动（`merge.<驱动>.driver`）不在其中：只在两边冲突的文件上起，库的
-合并冲突就停下、不改项目。
+去掉，`GIT_TERMINAL_PROMPT=0`、`LC_ALL=C`。仓库自己的配置定义的合并驱动（`merge.<驱动>.driver`）
+换成 `false`：两边都改了的文件不经它合，算冲突，库的合并就停下、不改项目。
 
 一个进程只让跑那么久的后端，在 `Exec::max_timeout` 里说（缺省没有）：门禁的 `timeout_seconds` 要得更长时就跑这么久，
 它的结果带一条 `warn` 发现（规则 `timeout_seconds`），两个数都写上。Harnix 的说引擎的 1800 秒。

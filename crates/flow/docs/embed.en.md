@@ -225,9 +225,9 @@ call that reads a diff adds `--no-ext-diff --no-textconv` (`diff.external`,
 starts nothing on `git add` or a checkout; the user's and the system's filters (Git LFS) stay, as
 they are how the user's files are stored, and no checkout brings one in. What a parent git left in
 the environment (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`…) is taken out;
-`GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`. A merge driver of the repository's config
-(`merge.<driver>.driver`) is not among them: it runs only on a file both sides changed, and the
-library's merge stops at a conflict, the project unchanged.
+`GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`. A merge driver the repository's own config
+defines (`merge.<driver>.driver`) is made `false`: a file both sides changed is not merged by it
+but is a conflict, and the library's merge stops there, the project unchanged.
 
 A backend that lets one process run only so long says so in `Exec::max_timeout` (none by default):
 a gate whose `timeout_seconds` asks for more runs that long, and its result carries a `warn` finding

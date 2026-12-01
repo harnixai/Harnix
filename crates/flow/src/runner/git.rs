@@ -117,7 +117,7 @@ const QUIET: [&str; 12] = [
 ];
 
 /// What every call starts from: `git --no-pager <QUIET>`, with what a parent git left in the
-/// environment taken out. [`git`] adds the repository's own filters and `-C <dir>`.
+/// environment taken out. [`git`] adds the repository's own drivers, turned off, and `-C <dir>`.
 fn base() -> Command {
     let mut c = Command::new("git");
     c.arg("--no-pager").args(QUIET);
@@ -132,29 +132,39 @@ fn base() -> Command {
 
 fn git(dir: &Path) -> Command {
     let mut c = base();
-    c.args(own_filters(dir)).arg("-C").arg(dir);
+    c.args(own_drivers(dir)).arg("-C").arg(dir);
     c
 }
 
-/// The filter drivers the repository's own config defines (`filter.<name>.clean`, `smudge`,
-/// `process`), each turned off: `.gitattributes` picks one for `git add` and checkouts to run.
+/// The drivers the repository's own config defines, each turned off: a filter
+/// (`filter.<name>.clean`, `smudge`, `process`), which `.gitattributes` picks for `git add` and
+/// checkouts to run, and a merge driver (`merge.<name>.driver`), which it picks for a file both
+/// sides changed — that one becomes `false`, so such a file is a conflict, which stops the merge.
 /// The user's and the system's config are left as they are — a filter there (Git LFS) is how the
 /// user's files are stored, and no checkout brings one in.
-fn own_filters(dir: &Path) -> Vec<String> {
+fn own_drivers(dir: &Path) -> Vec<String> {
     let mut c = base();
-    c.arg("-C").arg(dir).args(["config", "--local", "--name-only", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"]);
+    c.arg("-C").arg(dir).args([
+        "config",
+        "--local",
+        "--name-only",
+        "--get-regexp",
+        r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver)$",
+    ]);
     let Ok(o) = c.output() else { return vec![] };
-    let mut names: Vec<String> = String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("filter.").and_then(|r| r.rsplit_once('.')).map(|(name, _)| name.to_string()))
-        .collect();
-    names.sort();
-    names.dedup();
-    names
+    let named = |l: &str, kind: &str| l.strip_prefix(kind).and_then(|r| r.rsplit_once('.')).map(|(name, _)| name.to_string());
+    let listed = String::from_utf8_lossy(&o.stdout);
+    let mut filters: Vec<String> = listed.lines().filter_map(|l| named(l.trim(), "filter.")).collect();
+    let mut merges: Vec<String> = listed.lines().filter_map(|l| named(l.trim(), "merge.")).collect();
+    for names in [&mut filters, &mut merges] {
+        names.sort();
+        names.dedup();
+    }
+    let filters = filters
         .into_iter()
-        .flat_map(|n| ["clean", "smudge", "process"].map(|k| format!("filter.{n}.{k}=")).into_iter().chain([format!("filter.{n}.required=false")]))
-        .flat_map(|kv| ["-c".to_string(), kv])
-        .collect()
+        .flat_map(|n| ["clean", "smudge", "process"].map(|k| format!("filter.{n}.{k}=")).into_iter().chain([format!("filter.{n}.required=false")]));
+    let merges = merges.into_iter().map(|n| format!("merge.{n}.driver=false"));
+    filters.chain(merges).flat_map(|kv| ["-c".to_string(), kv]).collect()
 }
 
 fn output(mut c: Command) -> Result<Output, String> {
@@ -599,6 +609,40 @@ pub(crate) mod tests {
         // The files are as written: no filter came between.
         assert_eq!(std::fs::read_to_string(p.join("b.txt")).unwrap(), "b\n");
         assert_eq!(quiet(p, &["show", "HEAD:b.txt"]), "b");
+    }
+
+    /// A merge driver the repository's own config names, picked by `.gitattributes` for a file
+    /// both sides changed, does not run: the file is a conflict and the merge stops.
+    #[cfg(unix)]
+    #[test]
+    fn a_merge_driver_of_the_repositorys_config_is_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+        if !have_git() {
+            return;
+        }
+        let (r, out) = (repo(), tempfile::tempdir().unwrap());
+        let p = r.path();
+        let mark = out.path().join("ran");
+        let prog = out.path().join("driver.sh");
+        std::fs::write(&prog, format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\nexit 0\n", mark.display())).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(p.join(".gitattributes"), "*.txt merge=m\n").unwrap();
+        std::fs::write(p.join("s.txt"), "base\n").unwrap();
+        let base = snapshot(p, None, None, "base", "Flow").unwrap().expect("a commit");
+        run(p, &["config", "merge.m.driver", &format!("{} %O %A %B", prog.display())]).unwrap();
+        let wt = out.path().join("wt");
+        add_worktree(p, &wt, "side", &base).unwrap();
+        std::fs::write(wt.join("s.txt"), "theirs\n").unwrap();
+        snapshot(&wt, None, None, "theirs", "Flow").unwrap().expect("a commit in the worktree");
+        std::fs::write(p.join("s.txt"), "ours\n").unwrap();
+        snapshot(p, None, None, "ours", "Flow").unwrap().expect("a commit beside it");
+        let before = head(p).unwrap();
+        match merge(p, "side", &out.path().join("scratch"), None, "merged", "Flow") {
+            Err(MergeFailed::Conflict(files)) => assert_eq!(files, ["s.txt"]),
+            other => panic!("not a conflict: {other:?}"),
+        }
+        assert!(!mark.exists(), "the repository's merge driver ran: {}", std::fs::read_to_string(&mark).unwrap_or_default());
+        assert_eq!(head(p).unwrap(), before, "the project's branch is as it was");
     }
 
     #[test]
