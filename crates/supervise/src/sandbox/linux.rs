@@ -26,10 +26,12 @@ use super::SandboxSpec;
 /// What a path is open to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Access {
-    ReadWrite,
-    ReadOnly,
+    /// Read and write, not run.
+    Write,
+    /// Read only.
+    Read,
     /// Read, and run: the program, the system's libraries and tools.
-    ReadExec,
+    Run,
 }
 
 /// What any program needs to run here, besides what the spec names: the system's libraries and
@@ -37,18 +39,18 @@ enum Access {
 /// its own engine calls, `/dev/null` and `/dev/urandom`. What this system lacks is left out.
 /// `/proc` is not among them: through it a process reaches every other of its user's.
 const SYSTEM: &[(Access, &str)] = &[
-    (Access::ReadExec, "/usr"),
-    (Access::ReadExec, "/lib"),
-    (Access::ReadExec, "/lib64"),
-    (Access::ReadExec, "/lib32"),
-    (Access::ReadExec, "/bin"),
-    (Access::ReadOnly, "/etc/ld.so.cache"),
-    (Access::ReadOnly, "/etc/ssl"),
-    (Access::ReadOnly, "/etc/resolv.conf"),
-    (Access::ReadOnly, "/etc/hosts"),
-    (Access::ReadOnly, "/etc/nsswitch.conf"),
-    (Access::ReadWrite, "/dev/null"),
-    (Access::ReadWrite, "/dev/urandom"),
+    (Access::Run, "/usr"),
+    (Access::Run, "/lib"),
+    (Access::Run, "/lib64"),
+    (Access::Run, "/lib32"),
+    (Access::Run, "/bin"),
+    (Access::Read, "/etc/ld.so.cache"),
+    (Access::Read, "/etc/ssl"),
+    (Access::Read, "/etc/resolv.conf"),
+    (Access::Read, "/etc/hosts"),
+    (Access::Read, "/etc/nsswitch.conf"),
+    (Access::Write, "/dev/null"),
+    (Access::Write, "/dev/urandom"),
 ];
 
 // <linux/landlock.h>
@@ -123,9 +125,9 @@ pub(crate) fn ruleset(spec: &SandboxSpec, program: &Path, abi: u32) -> io::Resul
     }
     // SAFETY: a descriptor the call just returned, owned by nothing else.
     let ruleset = Ruleset(unsafe { OwnedFd::from_raw_fd(fd as RawFd) });
-    let named = std::iter::once((Access::ReadExec, program))
-        .chain(spec.read_write.iter().map(|p| (Access::ReadWrite, p.as_path())))
-        .chain(spec.read_only.iter().map(|p| (Access::ReadOnly, p.as_path())));
+    let named = std::iter::once((Access::Run, program))
+        .chain(spec.read_write.iter().map(|p| (Access::Write, p.as_path())))
+        .chain(spec.read_only.iter().map(|p| (Access::Read, p.as_path())));
     for (access, path) in named {
         add(&ruleset, access, path, handled).map_err(|e| landlock(&path.display().to_string(), e))?;
     }
@@ -187,9 +189,9 @@ fn handled(abi: u32) -> u64 {
 /// file and making device nodes.
 fn rights(access: Access, handled: u64) -> u64 {
     let rights = match access {
-        Access::ReadOnly => FS_READ_FILE | FS_READ_DIR,
-        Access::ReadExec => FS_READ_FILE | FS_READ_DIR | FS_EXECUTE,
-        Access::ReadWrite => !(FS_EXECUTE | FS_MAKE_CHAR | FS_MAKE_BLOCK),
+        Access::Read => FS_READ_FILE | FS_READ_DIR,
+        Access::Run => FS_READ_FILE | FS_READ_DIR | FS_EXECUTE,
+        Access::Write => !(FS_EXECUTE | FS_MAKE_CHAR | FS_MAKE_BLOCK),
     };
     rights & handled
 }
@@ -224,10 +226,10 @@ mod tests {
 
     #[test]
     fn a_right_the_kernel_does_not_know_is_not_asked_for() {
-        assert_eq!(rights(Access::ReadWrite, handled(1)) & (FS_REFER | FS_TRUNCATE), 0);
-        assert_ne!(rights(Access::ReadWrite, handled(3)) & FS_TRUNCATE, 0);
-        assert_eq!(rights(Access::ReadWrite, handled(6)) & FS_EXECUTE, 0);
-        assert_eq!(rights(Access::ReadOnly, handled(6)), FS_READ_FILE | FS_READ_DIR);
+        assert_eq!(rights(Access::Write, handled(1)) & (FS_REFER | FS_TRUNCATE), 0);
+        assert_ne!(rights(Access::Write, handled(3)) & FS_TRUNCATE, 0);
+        assert_eq!(rights(Access::Write, handled(6)) & FS_EXECUTE, 0);
+        assert_eq!(rights(Access::Read, handled(6)), FS_READ_FILE | FS_READ_DIR);
     }
 
     #[test]
