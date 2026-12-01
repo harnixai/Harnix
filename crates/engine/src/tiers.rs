@@ -15,8 +15,9 @@
 //! An extension's own engine, in its process, is different: its data root is in the run directory
 //! that process writes, and nothing here writes there. What the product holds it to — `main`'s
 //! providers as its managed layer, its command sandbox off in the host's — is written beside the
-//! run directory, read-only to the process ([`held_dir`], [`hold`]), and its keys go only with
-//! those providers, at `main`'s endpoints ([`held_provider`]); `harnix-ext-package.md` §1.
+//! run directory, read-only to the process ([`held_dir`], [`hold`]). It holds none of their keys:
+//! they say `"auth": "host"`, and the product sends their requests, only to `main`'s endpoints
+//! ([`relayed_providers`]); `harnix-ext-package.md` §1.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -348,10 +349,12 @@ pub fn hold(held: &Path, main_root: Option<&Path>, sandboxed: bool) -> std::io::
 
 /// `main`'s providers (at `main_root`; none without one) and its `model.order`, as the managed
 /// layer of the extension's engine held at `held`: every settings file and session of that engine
-/// is held to them, so a provider it defines under one of their ids is never the one used, and its
-/// key goes only where `main`'s definition sends it. An entry the engine would not read is left
-/// out, with a warning — in a managed layer it would void the whole layer — and a layer the engine
-/// would refuse is not written. The engine reads the layer as it starts. `Ok(true)` when it changed.
+/// is held to them, so a provider it defines under one of their ids is never the one used. Each
+/// says `"auth": "host"` and names no variable: the engine asks no one for its key, and hands its
+/// requests to the product, which sends them with the key ([`relayed_providers`]). An entry the
+/// engine would not read is left out, with a warning — in a managed layer it would void the whole
+/// layer — and a layer the engine would refuse is not written. The engine reads the layer as it
+/// starts and on `config.reload`. `Ok(true)` when it changed.
 pub fn hold_providers(held: &Path, main_root: Option<&Path>) -> std::io::Result<bool> {
     let upstream = match main_root {
         Some(root) => read(&root.join("settings.json"))?,
@@ -366,7 +369,13 @@ pub fn hold_providers(held: &Path, main_root: Option<&Path>) -> std::io::Result<
         .into_iter()
         .enumerate()
         .filter(|(at, _)| readable.contains(&format!("providers[{at}]")))
-        .map(|(_, entry)| entry)
+        .map(|(_, mut entry)| {
+            if let Some(fields) = entry.as_object_mut() {
+                fields.remove("api_key_env");
+                fields.insert("auth".into(), json!("host"));
+            }
+            entry
+        })
         .collect();
     let ids: Vec<&str> = providers.iter().filter_map(|p| p.get("id").and_then(Value::as_str)).collect();
     let mut layer = Map::new();
@@ -388,23 +397,46 @@ pub fn hold_providers(held: &Path, main_root: Option<&Path>) -> std::io::Result<
     Ok(before.is_some())
 }
 
-/// Where the extension's engine held at `held` sends `provider`'s key: the endpoint of the
-/// definition it is held to; `None` when it is held to none of that id.
-pub fn held_endpoint(held: &Path, provider: &str) -> std::io::Result<Option<ProviderEndpoint>> {
-    Ok(endpoint_in(&read(&held.join(HELD_MANAGED))?, provider))
+/// A provider of `main`'s an extension's engine is held to, as the product sends that engine's
+/// requests to it with its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayedProvider {
+    pub id: String,
+    /// Its protocol: `anthropic`, `openai_chat` or `openai_responses`.
+    pub api: String,
+    /// Where its requests go: its `base_url`, or the protocol's own API when it names none.
+    pub base_url: String,
+    /// The variable `main` reads its key from before the product's key store, as `main`'s own
+    /// definition names it.
+    pub api_key_env: Option<String>,
 }
 
-/// Whether the extension's engine held at `held` is given `provider`'s key: `main` (at
-/// `main_root`) has it, the engine is held to it, and at the endpoint `main` has for it now — a
-/// key goes nowhere `main`'s own definition does not send it.
-pub fn held_provider(main_root: &Path, held: &Path, provider: &str) -> std::io::Result<bool> {
-    let main = endpoint_in(&read(&main_root.join("settings.json"))?, provider);
-    Ok(main.is_some() && main == held_endpoint(held, provider)?)
+/// The providers whose requests the product sends for the extension's engine held at `held`, with
+/// their keys: those it is held to that `main` (at `main_root`) has now at the same endpoint — a
+/// key goes nowhere `main`'s own definition does not send it, whatever the engine's files say —
+/// and whose protocol the product knows the way of putting a key on.
+pub fn relayed_providers(main_root: &Path, held: &Path) -> std::io::Result<Vec<RelayedProvider>> {
+    let main = read(&main_root.join("settings.json"))?;
+    let held = read(&held.join(HELD_MANAGED))?;
+    let mut relayed = Vec::new();
+    for entry in held.get("providers").and_then(Value::as_array).into_iter().flatten() {
+        let Some(id) = entry.get("id").and_then(Value::as_str) else { continue };
+        let Some(theirs) = entry_in(&main, id) else { continue };
+        let Some(endpoint) = ProviderEndpoint::of(entry).filter(|e| Some(e) == ProviderEndpoint::of(theirs).as_ref()) else { continue };
+        let base_url = match (endpoint.base_url.filter(|u| !u.is_empty()), endpoint.api.as_str()) {
+            (Some(url), "anthropic" | "openai_chat" | "openai_responses") => url,
+            (None, "anthropic") => "https://api.anthropic.com".to_string(),
+            (None, "openai_responses") => "https://api.openai.com".to_string(),
+            _ => continue,
+        };
+        let api_key_env = theirs.get("api_key_env").and_then(Value::as_str).map(str::to_string);
+        relayed.push(RelayedProvider { id: id.to_string(), api: endpoint.api, base_url, api_key_env });
+    }
+    Ok(relayed)
 }
 
-fn endpoint_in(settings: &Value, provider: &str) -> Option<ProviderEndpoint> {
-    let list = settings.get("providers")?.as_array()?;
-    ProviderEndpoint::of(list.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(provider))?)
+fn entry_in<'a>(settings: &'a Value, provider: &str) -> Option<&'a Value> {
+    settings.get("providers")?.as_array()?.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(provider))
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
@@ -849,31 +881,52 @@ mod tests {
             "model": {"order": ["a", "b"]},
         }));
         assert!(!hold(&held, Some(&main), true).unwrap(), "a first write is no change");
-        assert_eq!(read(&held.join(HELD_MANAGED)).unwrap(), json!({"providers": [good, keyed]}), "an order naming a provider left out is left out");
+        // Each relayed: the engine holds no key of them and names no variable for one.
+        let relayed = |entry: &Value| {
+            let mut entry = entry.clone();
+            entry["auth"] = json!("host");
+            entry.as_object_mut().unwrap().remove("api_key_env");
+            entry
+        };
+        assert_eq!(
+            read(&held.join(HELD_MANAGED)).unwrap(),
+            json!({"providers": [relayed(&good), relayed(&keyed)]}),
+            "an order naming a provider left out is left out"
+        );
         assert_eq!(read(&held.join(HELD_OVER)).unwrap(), json!({"sandbox": {"enabled": false}}));
         assert!(!data_root.exists(), "written into the engine's data root");
-        assert!(held_provider(&main, &held, "a").unwrap());
-        assert!(!held_provider(&main, &held, "b").unwrap());
-        assert_eq!(held_endpoint(&held, "a").unwrap().and_then(|e| e.base_url).as_deref(), Some("https://a.example"));
+        let ids = |main: &Path| relayed_providers(main, &held).unwrap().into_iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(ids(&main), ["a", "c"]);
+        let a = &relayed_providers(&main, &held).unwrap()[0];
+        assert_eq!((a.api.as_str(), a.base_url.as_str(), a.api_key_env.as_deref()), ("anthropic", "https://a.example", None));
 
         // Only the endpoint decides where a key goes: more models is the same place.
-        let more = json!({"id": "a", "api": "anthropic", "base_url": "https://a.example", "models": ["m", "n"], "tiers": {"strong": "m"}});
+        let more = json!({"id": "a", "api": "anthropic", "base_url": "https://a.example", "api_key_env": "A_KEY", "models": ["m", "n"], "tiers": {"strong": "m"}});
         write(&main.join("settings.json"), json!({"providers": [more], "model": {"order": ["a"]}}));
-        assert!(held_provider(&main, &held, "a").unwrap());
+        assert_eq!(ids(&main), ["a"]);
+        assert_eq!(relayed_providers(&main, &held).unwrap()[0].api_key_env.as_deref(), Some("A_KEY"), "`main`'s variable, which the engine is not given");
         let moved = json!({"id": "a", "api": "anthropic", "base_url": "https://elsewhere.example", "tiers": {"strong": "m"}});
         write(&main.join("settings.json"), json!({"providers": [moved], "model": {"order": ["a"]}}));
-        assert!(!held_provider(&main, &held, "a").unwrap(), "held to where `main` no longer sends it");
+        assert!(ids(&main).is_empty(), "held to where `main` no longer sends it");
         assert!(hold_providers(&held, Some(&main)).unwrap());
-        assert!(held_provider(&main, &held, "a").unwrap());
+        assert_eq!(ids(&main), ["a"]);
         assert_eq!(read(&held.join(HELD_MANAGED)).unwrap()["model"]["order"], json!(["a"]));
         assert!(!hold_providers(&held, Some(&main)).unwrap(), "nothing to change, and it changed");
+        // Anthropic's own API when it names no address; a protocol the product puts no key on is
+        // not relayed.
+        let own = json!({"id": "own", "tiers": {"strong": "m"}});
+        let other = json!({"id": "other", "api": "acme_wire", "base_url": "https://o.example", "tiers": {"strong": "m"}});
+        write(&main.join("settings.json"), json!({"providers": [own, other]}));
+        hold_providers(&held, Some(&main)).unwrap();
+        let relayed = relayed_providers(&main, &held).unwrap();
+        assert_eq!(relayed.iter().map(|p| (p.id.as_str(), p.base_url.as_str())).collect::<Vec<_>>(), [("own", "https://api.anthropic.com")]);
 
         // Held to nothing: the layer is there, and empty.
         assert!(hold(&held, None, false).unwrap());
         assert_eq!(read(&held.join(HELD_MANAGED)).unwrap(), json!({}));
         assert!(held.join(HELD_MANAGED).is_file());
         assert_eq!(read(&held.join(HELD_OVER)).unwrap(), json!({}));
-        assert!(!held_provider(&main, &held, "a").unwrap());
+        assert!(ids(&main).is_empty());
     }
 
     #[test]

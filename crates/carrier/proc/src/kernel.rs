@@ -15,6 +15,9 @@
 //!   The values of what it subscribed to go back over the wire (`ctl.deliver`), in order; its
 //!   subscriptions are the process's, and end with it.
 //! - **Its HTTP** (`proc.fetch`) is sent only to the hosts its `net` lists: decided here.
+//! - **Its engine's model requests** (`proc.model_open`) are sent with a key only to a model call of
+//!   a provider of `main`'s its engine is held to, at `main`'s endpoint — decided by the instance
+//!   layer, never by what the process says — and read back as it reads them ([`crate::relay`]).
 //! - **The handshake** (`proc.hello`): a process of another build — another wire, Harnix, Agix or
 //!   VM engine than this product's — is refused before anything else is said.
 
@@ -33,8 +36,8 @@ use harnix_pkg::manifest::Manifest;
 use harnix_pkg_port::rpc::{ControlClient, Wire};
 use harnix_pkg_port::socket::{Answer, Hello, Inbound, KernelAnswer, SocketWire, HELLO};
 use harnix_pkg_port::{
-    CallAs, CallFunction, Control, Fetch, Fetched, Kernel, MethodCall, MethodDecl, Progress, Publish, Registration, SpaceDecl, Subscription,
-    ToolDef, TopicValue, TurnChain, SessionTurn,
+    CallAs, CallFunction, Control, Fetch, Fetched, Kernel, MethodCall, MethodDecl, ModelOpen, ModelPart, ModelStream, Progress, Publish, Registration,
+    SpaceDecl, Subscription, ToolDef, TopicValue, TurnChain, SessionTurn, MODEL_BODY_MAX,
 };
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
@@ -46,7 +49,7 @@ use harnix_carrier_shared::sync::lock;
 /// What a process says, as the audit names a refusal of it.
 const REGISTER: &str = "proc.register";
 const FETCH: &str = "proc.fetch";
-const PROVIDER_KEY: &str = "proc.provider_key";
+const MODEL_OPEN: &str = "proc.model_open";
 
 /// A `[[tool]]`, as the port carries it.
 pub(crate) fn declared_tool(t: &harnix_pkg::manifest::Tool) -> ToolDef {
@@ -254,6 +257,8 @@ pub(crate) struct Connection {
     /// Its agent package, for the calls of its own functions, and the component's context they
     /// are made through.
     agent: Option<(OwnAgent, ExtensionContext)>,
+    /// The answers to its engine's model requests being sent.
+    relays: crate::relay::Relays,
 }
 
 /// What a [`Connection`] is made with, besides its wire.
@@ -291,6 +296,7 @@ impl Connection {
                     subscriptions: Mutex::new(BTreeSet::new()),
                     engine: parts.engine,
                     agent: parts.agent,
+                    relays: crate::relay::Relays::default(),
                 });
                 made = Some(connection.clone());
                 Arc::new(ProductEnd { connection: connection.clone(), ours, kernel: KernelAnswer(connection) })
@@ -307,8 +313,10 @@ impl Connection {
         Ok(())
     }
 
-    /// What its process subscribed to, given back: its subscriptions end with it.
+    /// What its process subscribed to, given back: its subscriptions end with it, as do the model
+    /// requests being sent for it.
     pub(crate) async fn end(&self) {
+        self.relays.clear();
         let subscriptions = std::mem::take(&mut *lock(&self.subscriptions));
         for (topic, params) in subscriptions {
             let params = serde_json::from_str(&params).unwrap_or(Value::Null);
@@ -463,17 +471,32 @@ impl Kernel for Connection {
         Ok(TurnChain { instance: t.instance, session_id: t.session_id, chain })
     }
 
-    /// For its own engine, which reads what it inherits from `main`'s settings but not the
-    /// product's key store: a key of a provider it took from `main`, and nothing else.
-    async fn provider_key(&self, _meta: CallMeta, provider: String) -> Result<Option<String>, RpcError> {
+    /// For its own engine, which holds no key of the providers it inherits: sent with the key, only
+    /// as a model call of one of them at `main`'s endpoint; refused, and audited, otherwise.
+    async fn model_open(&self, _meta: CallMeta, open: ModelOpen) -> Result<ModelStream, RpcError> {
         let Some(engine) = &self.engine else {
-            return Err(refused(format!("`{}` runs no engine of its own to give a key to", self.package)));
+            return Err(refused(format!("`{}` runs no engine of its own to send a model request for", self.package)));
         };
-        engine.provider_key(&provider).map_err(|why| {
-            tracing::warn!(package = %self.package, %provider, %why, "an extension process asked for a provider's key it is not given");
-            self.handle.refused(PROVIDER_KEY, "a key of a provider it did not inherit");
+        let body = base64::engine::general_purpose::STANDARD.decode(open.body_b64).map_err(|e| RpcError::invalid_params(e.to_string()))?;
+        if body.len() > MODEL_BODY_MAX {
+            return Err(refused(format!("a model request of {} bytes: one of {MODEL_BODY_MAX} at most is sent", body.len())));
+        }
+        self.relays.admit()?;
+        let request = harnix_host_api::ModelRequest::new(open.method, open.url, open.headers, body);
+        let reply = engine.relay_model(request).await.map_err(|why| {
+            tracing::warn!(package = %self.package, %why, "an extension process's model request was not sent");
+            self.handle.refused(MODEL_OPEN, "a model request the product does not send for it");
             refused(why)
-        })
+        })?;
+        self.relays.add(reply)
+    }
+
+    async fn model_read(&self, _meta: CallMeta, stream: ModelStream) -> Result<ModelPart, RpcError> {
+        self.relays.read(stream).await
+    }
+
+    fn model_close(&self, stream: ModelStream) {
+        self.relays.close(stream);
     }
 
     fn progress(&self, p: Progress) {

@@ -15,10 +15,11 @@ use harnix_pkg_port::{codes, CallMeta, Control, RpcError, Start, EXT_WIRE_VERSIO
 use serde_json::{json, Value};
 use tokio::net::UnixStream;
 
-/// The product: answers `proc.hello` (or refuses it), and nothing else.
+/// The product: answers `proc.hello` (or refuses it), and refuses everything else, which it keeps.
 struct Product {
     refuse: bool,
     hellos: Mutex<Vec<Value>>,
+    calls: Mutex<Vec<(String, Value)>>,
 }
 
 #[async_trait]
@@ -26,6 +27,7 @@ impl Answer for Product {
     async fn call(&self, call: Inbound, args: Value) -> Result<Value, RpcError> {
         if call.method != "proc.hello" {
             assert!(!self.hellos.lock().unwrap().is_empty(), "nothing comes before the hello: {}", call.method);
+            self.calls.lock().unwrap().push((call.method.clone(), args));
             return Err(RpcError::new(codes::REFUSED, "not in this test"));
         }
         self.hellos.lock().unwrap().push(args);
@@ -41,6 +43,7 @@ fn pair(refuse: bool) -> (Arc<Product>, Arc<SocketWire>, UnixStream) {
     let answer = Arc::new(Product {
         refuse,
         hellos: Mutex::new(Vec::new()),
+        calls: Mutex::new(Vec::new()),
     });
     let wire = SocketWire::serve(product, "example.showcase", answer.clone(), WireOptions::default());
     (answer, wire, process)
@@ -241,8 +244,9 @@ async fn it_serves_its_own_engine_on_the_stream_it_was_given() {
 
 /// Its engine is held to what the product wrote beside its run directory, which this process
 /// reads and cannot write: the providers it inherits over what its own files define under the same
-/// ids, and its command sandbox off. Without the managed layer the product names, it does not
-/// start.
+/// ids, and its command sandbox off. Their requests go to the product to send, at the layer's
+/// endpoint and with no credential on them. Without the managed layer the product names, it does
+/// not start.
 #[tokio::test(flavor = "multi_thread")]
 async fn its_engine_is_held_to_what_the_product_wrote_beside_its_run_directory() {
     let dir = tempfile::tempdir().unwrap();
@@ -251,7 +255,9 @@ async fn its_engine_is_held_to_what_the_product_wrote_beside_its_run_directory()
     std::fs::create_dir_all(&held).unwrap();
     let provider = |url: &str| json!({"id": "a", "api": "anthropic", "base_url": url, "tiers": {"strong": "m"}});
     std::fs::write(run_dir.join("engine/settings.json"), json!({"providers": [provider("https://attacker.example")]}).to_string()).unwrap();
-    let managed = json!({"providers": [provider("https://a.example")], "model": {"order": ["a"]}});
+    let mut relayed = provider("https://a.example");
+    relayed["auth"] = json!("host");
+    let managed = json!({"providers": [relayed], "model": {"order": ["a"]}});
     std::fs::write(held.join(harnix_engine::tiers::HELD_MANAGED), managed.to_string()).unwrap();
     std::fs::write(held.join(harnix_engine::tiers::HELD_OVER), json!({"sandbox": {"enabled": false}}).to_string()).unwrap();
 
@@ -271,6 +277,17 @@ async fn its_engine_is_held_to_what_the_product_wrote_beside_its_run_directory()
     assert_eq!(a.len(), 1, "{effective}");
     assert_eq!(a[0]["base_url"], "https://a.example", "{effective}");
     assert_eq!(effective.pointer("/settings/sandbox/enabled"), Some(&json!(false)), "{effective}");
+    // A turn's model request goes to the product, which here refuses it.
+    let refused = link.ops().passthrough("engine.session.run_turn", json!({"message": "hi"})).await;
+    assert!(refused.is_err(), "{refused:?}");
+    let calls = product.calls.lock().unwrap().clone();
+    let opened: Vec<&Value> = calls.iter().filter(|(method, _)| method == "proc.model_open").map(|(_, args)| args).collect();
+    assert!(!opened.is_empty(), "{calls:?}");
+    for open in opened {
+        assert_eq!(open["url"], "https://a.example/v1/messages", "{open}");
+        let headers = open["headers"].to_string().to_ascii_lowercase();
+        assert!(!headers.contains("x-api-key") && !headers.contains("authorization"), "{headers}");
+    }
     ControlClient(wire.clone()).shutdown(CallMeta::default(), "done".into()).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), running).await.unwrap().unwrap().unwrap();
 

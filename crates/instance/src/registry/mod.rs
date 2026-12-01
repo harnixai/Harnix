@@ -17,6 +17,7 @@
 //! build, [`harnix_kernel::instances`]).
 
 mod adopt;
+mod relay;
 mod rows;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -39,6 +40,7 @@ use crate::templates::{carrier_of, InstanceTemplate, Ledger, LedgerEntry, Owner,
 use crate::{Built, Facts, Factory};
 
 pub use adopt::{instance_of, Adopting, Adoption, EngineNote, Wake, WAKE_WITHIN};
+pub use relay::{ModelRequest, RelayPart, Relaying};
 pub use rows::{InstanceRow, RegistryCell, INSTANCES_TOPIC};
 
 /// The instance every process has: the profile's `[engine]`.

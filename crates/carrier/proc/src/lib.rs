@@ -37,6 +37,7 @@
 mod kernel;
 mod process;
 mod registry;
+mod relay;
 mod routes;
 mod tools;
 

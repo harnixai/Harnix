@@ -490,8 +490,8 @@ mod declared {
         let dir = tempfile::tempdir().unwrap();
         let local = Local::new("example.showcase", Arc::new(Nobody));
         let (theirs, ours) = tokio::net::UnixStream::pair().unwrap();
-        let keys = Arc::new(crate::keys::WireKeys::new(Arc::new(Nobody), tokio::runtime::Handle::current(), None));
-        let engine = crate::serve_engine("example.showcase", &local, keys, dir.path(), None, ours).await.unwrap();
+        let relay = Arc::new(crate::relay::WireRelay::new(Arc::new(Nobody)));
+        let engine = crate::serve_engine("example.showcase", &local, relay, dir.path(), None, ours).await.unwrap();
         let product = DaemonLink::new(InstanceCarrier::Adopted, "proc.example.showcase");
         let _taken = product.take(Connection::unix(theirs), None).await.unwrap_or_else(|e| panic!("{e:?}"));
 

@@ -397,12 +397,51 @@ pub trait AdoptedEngine: Send + Sync {
     /// What it tells its carrier, from now on; the first caller gets it.
     fn notes(&self) -> Option<mpsc::UnboundedReceiver<EngineNote>>;
 
-    /// The key of `provider` its process's engine asks for: only one it took from `main`
-    /// ([`AdoptSpec::inherit_providers`]), and none when the product has none saved. Never logged.
-    fn provider_key(&self, provider: &str) -> Result<Option<String>, String> {
-        Err(format!("`{}` is given no keys: `{provider}`", self.instance()))
+    /// Send a model request of its process's engine, with the key of the provider of `main`'s it
+    /// goes to ([`AdoptSpec::inherit_providers`]): only to that provider's endpoint, as `main` has
+    /// it now. Refused, with why, for any other; what comes of one sent is in the reply.
+    async fn relay_model(&self, request: ModelRequest) -> Result<ModelReply, String> {
+        let _ = request;
+        Err(format!("`{}` has no model requests sent for it", self.instance()))
     }
 }
+
+/// A model request of an adopted engine's, as its process handed it over: no credential on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModelRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl ModelRequest {
+    pub fn new(method: impl Into<String>, url: impl Into<String>, headers: Vec<(String, String)>, body: Vec<u8>) -> Self {
+        Self { method: method.into(), url: url.into(), headers, body }
+    }
+}
+
+/// What comes of a relayed model request, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ModelPart {
+    /// Its status and headers, first.
+    Head { status: u16, headers: Vec<(String, String)> },
+    /// A piece of its body.
+    Data(Vec<u8>),
+}
+
+/// A relayed model request being sent: its parts as they come, then none; a failure on the way is
+/// the last. Dropping it stops the request.
+#[async_trait::async_trait]
+pub trait ModelParts: Send {
+    /// The next part. A call dropped before it answers loses nothing: the part is the next call's.
+    async fn next(&mut self) -> Option<Result<ModelPart, String>>;
+}
+
+/// What [`AdoptedEngine::relay_model`] answers.
+pub type ModelReply = Box<dyn ModelParts>;
 
 /// What an adopted engine tells its carrier.
 #[non_exhaustive]

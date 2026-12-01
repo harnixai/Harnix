@@ -27,11 +27,11 @@
 
 mod agent;
 mod answer;
-mod keys;
 mod local;
 pub mod args;
 #[cfg(feature = "probe")]
 mod probe;
+mod relay;
 
 use std::ffi::OsString;
 use std::future::Future;
@@ -81,7 +81,8 @@ pub struct Options {
     /// root is `run/engine/`, this process's alone.
     pub engine: Option<tokio::net::UnixStream>,
     /// What the product holds that engine to (`--engine-held`), from outside the run directory:
-    /// its managed layer — the providers it inherits — and what goes over its settings files.
+    /// its managed layer — the providers it inherits, whose requests the product sends — and what
+    /// goes over its settings files.
     pub held: Option<std::path::PathBuf>,
 }
 
@@ -164,9 +165,9 @@ where
         WireOptions::default(),
     );
     let kernel: Arc<dyn Kernel> = Arc::new(KernelClient(Arc::new(weak.expect("made with the wire")) as Arc<dyn Wire>));
-    // Its own engine asks the product for the keys of the providers it inherits, at the endpoints
-    // the product holds it to.
-    let keys = Arc::new(keys::WireKeys::new(kernel.clone(), tokio::runtime::Handle::current(), options.held.clone()));
+    // Its own engine has the product send the requests of the providers it inherits, with their
+    // keys: it holds none.
+    let relay = Arc::new(relay::WireRelay::new(kernel.clone()));
     // With an engine of its own, its tool calls' progress and turn chains stay here.
     let local = match (&options.engine, &options.run) {
         (Some(_), Some(_)) => Some(Local::new(&options.ext, kernel.clone())),
@@ -194,7 +195,7 @@ where
         (Some(local), Some(stream)) => {
             local.host_is(&host);
             let run = options.run.as_deref().unwrap_or(Path::new("."));
-            match serve_engine(&options.ext, &local, keys.clone(), run, options.held.as_deref(), stream).await {
+            match serve_engine(&options.ext, &local, relay, run, options.held.as_deref(), stream).await {
                 Ok(engine) => Some(engine),
                 Err(e) => {
                     wire.close("the extension process could not be set up").await;
@@ -214,13 +215,6 @@ where
         return Err(anyhow!("the product refused this extension process: {}", e.message));
     }
     tracing::debug!(ext = %options.ext, "the product answered proc.hello");
-    // Up before the hello, its engine had no keys: it builds its providers' clients again now.
-    if let Some(engine) = &engine {
-        keys.open();
-        if let Err(e) = engine.reload_settings().await {
-            tracing::warn!(ext = %options.ext, error = %e.message, "its engine did not read its settings again for its providers' keys");
-        }
-    }
 
     tokio::pin!(until);
     let (why, shut_down) = tokio::select! {
@@ -260,11 +254,12 @@ where
 /// served to the product on `stream` for as long as the stream stays open. Held to what the
 /// product wrote in `held`, which nothing in this process can change: the providers it inherits as
 /// its managed layer, over whatever its own settings files say, and what goes over those files.
-/// The keys of those providers it asks the product for ([`keys::WireKeys`]).
+/// It reads the layer again on `engine.config.reload`, which the product sends when `main`'s providers
+/// change. Their requests the product sends, with their keys ([`relay::WireRelay`]).
 async fn serve_engine(
     ext: &str,
     local: &Arc<Local>,
-    keys: Arc<keys::WireKeys>,
+    relay: Arc<relay::WireRelay>,
     run: &Path,
     held: Option<&Path>,
     stream: tokio::net::UnixStream,
@@ -272,7 +267,7 @@ async fn serve_engine(
     let root = run.join("engine");
     std::fs::create_dir_all(&root).with_context(|| format!("its engine's data root {}", root.display()))?;
     let mut config = EngineConfig::from_profile(&EngineProfile::new(), &root);
-    config.keys = Some(keys);
+    config.model_relay = Some(relay);
     if let Some(held) = held {
         // Required: without it the engine would start on its own files' providers (and refuse
         // every tool call); it does not start.

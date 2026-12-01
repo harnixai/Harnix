@@ -98,18 +98,10 @@ impl ProviderKeys {
     }
 }
 
-/// What an engine asks for a provider's key its variable does not give: the product's store, or,
-/// in an extension's process, the product over that process's wire.
+/// What an engine asks for a provider's key its variable does not give: the product's store. An
+/// extension's own engine is given none: the product sends its requests ([`crate::ModelRelay`]).
 pub trait KeyLookup: Send + Sync + std::fmt::Debug {
     fn key(&self, provider: &str) -> Result<Option<String>, String>;
-
-    /// The key of `provider` for the requests its client sends to `endpoint`: what the engine
-    /// asks, as it builds that client. The product's own store gives it wherever it goes; an
-    /// extension's process only for the endpoint the product holds its engine to.
-    fn key_at(&self, provider: &str, endpoint: &ProviderEndpoint) -> Result<Option<String>, String> {
-        let _ = endpoint;
-        self.key(provider)
-    }
 }
 
 /// Where a provider's key goes with its requests: the protocol, the vendor and the address. Two

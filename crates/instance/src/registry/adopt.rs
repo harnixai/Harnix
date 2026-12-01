@@ -30,6 +30,7 @@ use harnix_engine_link::ops::{Answer, SessionInfo};
 use harnix_kernel::{Chain, InstanceObserver, Rpc, TurnChains, TurnWatch};
 use tokio::sync::{mpsc, watch};
 
+use super::relay::{self, ModelRequest, Relaying};
 use crate::link::now_ms;
 
 /// How long a call that needs a hibernating engine waits for its process to be up again.
@@ -103,14 +104,15 @@ pub struct Adoption {
     notes_rx: Mutex<Option<mpsc::UnboundedReceiver<EngineNote>>>,
     /// The carrier was told it floods, this run.
     flooded: AtomicBool,
-    /// Where its process's engine is given keys from: of what it inherits, only.
+    /// Where the keys of the providers it inherits are, for the requests the product sends for
+    /// its process's engine: of what it inherits, only.
     keys: Option<InheritedKeys>,
     /// What the product holds its engine to ([`harnix_engine::tiers::held_dir`]).
     pub(super) held: PathBuf,
 }
 
-/// The product's key store and `main`'s data root: what the adopted engine's keys are looked up
-/// in and held to.
+/// The product's key store and `main`'s data root: where the keys of the adopted engine's
+/// providers are looked up, and what its requests are held to.
 pub(super) struct InheritedKeys {
     pub store: Arc<harnix_engine::ProviderKeys>,
     pub main_root: PathBuf,
@@ -147,22 +149,21 @@ impl Adoption {
         })
     }
 
-    /// The key of `provider` for its process's own engine, which cannot read the product's store:
-    /// only for a provider of `main`'s it is held to, at the endpoint `main` has for it now
-    /// ([`harnix_engine::tiers::held_provider`]) — never by what the engine's own files say — and
-    /// none when nothing is saved for it. Its process holds what it is given in memory.
-    pub fn provider_key(&self, provider: &str) -> Result<Option<String>, String> {
+    /// Send a model request of its process's own engine, which holds no key: only one of the
+    /// model calls of a provider of `main`'s it is held to, at the endpoint `main` has for it now
+    /// ([`harnix_engine::tiers::relayed_providers`]) — never by what the engine's own files say —
+    /// with that provider's key, which stays in this process ([`super::relay`]). Refused, with
+    /// why, otherwise.
+    pub async fn relay_model(&self, request: ModelRequest) -> Result<Relaying, String> {
         let Some(keys) = &self.keys else {
             return Err(format!("`{}` inherits no providers", self.instance));
         };
-        match harnix_engine::tiers::held_provider(&keys.main_root, &self.held, provider) {
-            Ok(true) => keys.store.get(provider),
-            Ok(false) => {
-                tracing::warn!(instance = %self.instance, provider, "a key refused: not a provider of `main`'s the engine is held to, at `main`'s endpoint");
-                Err(format!("`{}` is not held to a provider `{provider}` of `main`'s at `main`'s endpoint", self.instance))
-            }
-            Err(e) => Err(format!("which providers `{}` is held to: {e}", self.instance)),
-        }
+        let providers = harnix_engine::tiers::relayed_providers(&keys.main_root, &self.held).map_err(|e| format!("which providers `{}` is held to: {e}", self.instance))?;
+        let (provider, url) = relay::matched(&providers, &request).inspect_err(|why| {
+            tracing::warn!(instance = %self.instance, %why, "a model request not sent: no model call of a provider of `main`'s it is held to");
+        })?;
+        let key = relay::key_of(provider, keys.store.clone()).await?;
+        Ok(relay::send(provider, url, request, &key))
     }
 
     pub fn instance(&self) -> &str {

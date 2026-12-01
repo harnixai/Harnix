@@ -223,6 +223,57 @@ pub struct Fetched {
     pub body_b64: String,
 }
 
+/// A model request of the process's own engine (`proc.model_open`), for a provider it is held to
+/// with `"auth": "host"`: no credential on it. The product sends it with the key of the provider
+/// of `main`'s whose endpoint its URL is under, and only then; it is refused otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelOpen {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    /// The body, base64: at most [`MODEL_BODY_MAX`] bytes decoded.
+    pub body_b64: String,
+}
+
+/// A relayed model request the product is sending, by the number it gave it: what
+/// [`Kernel::model_open`] answers, and what reading or closing it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelStream {
+    pub stream: u64,
+}
+
+/// What one [`Kernel::model_read`] found of a relayed request's answer: its status and headers,
+/// once, on the read that found them and before any of its body; the body that came since,
+/// base64; whether it ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelPart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<ModelHead>,
+    pub data_b64: String,
+    pub end: bool,
+}
+
+/// A relayed answer's status and headers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelHead {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+}
+
+/// The largest body of a relayed model request, decoded: a frame of the wire holds it, base64,
+/// with room to spare.
+pub const MODEL_BODY_MAX: usize = 10 << 20;
+
+/// The most of a relayed answer's body one read carries, decoded.
+pub const MODEL_PART_MAX: usize = 1 << 20;
+
+/// Relayed model requests one process may have open at once.
+pub const MODEL_STREAMS_MAX: usize = 8;
+
+/// How long one read waits for something of the answer before it answers that nothing came yet:
+/// well inside the deadline the product gives a call of the process's.
+pub const MODEL_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// The turn a session is running, by its instance and session: no turn id, there is at most one
 /// at a time. The contract's `TurnRef` (`harnix_contract::s1`) names one turn by its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,13 +352,26 @@ pub trait Kernel: Send + Sync {
         Err(RpcError::refused("this product runs no agent functions for packages"))
     }
 
-    /// The key of a model provider the process's own engine took from the product's `main`, which
-    /// it holds in memory only: the product's settings keep keys where the process cannot read
-    /// them. None when the product has none saved; refused for any provider it did not take, and
-    /// by a product that gives no keys.
-    async fn provider_key(&self, meta: CallMeta, provider: String) -> Result<Option<String>, RpcError> {
-        let _ = (meta, provider);
-        Err(RpcError::refused("this product gives an extension process no keys"))
+    /// Send a model request of the process's own engine with the key of the provider of `main`'s
+    /// it goes to, which never reaches the process: the stream its answer is read from. Refused
+    /// for a request to anywhere else, and by a product that sends none.
+    async fn model_open(&self, meta: CallMeta, open: ModelOpen) -> Result<ModelStream, RpcError> {
+        let _ = (meta, open);
+        Err(RpcError::refused("this product sends no model requests for an extension process"))
+    }
+
+    /// What came of a relayed request since the last read, waiting up to [`MODEL_READ_WAIT`] for
+    /// something: the process pulls its answer, so the product reads no faster than it does. An
+    /// answer that broke off is an error, and its stream is gone.
+    async fn model_read(&self, meta: CallMeta, stream: ModelStream) -> Result<ModelPart, RpcError> {
+        let _ = (meta, stream);
+        Err(RpcError::refused("this product sends no model requests for an extension process"))
+    }
+
+    /// The engine gave up on a relayed request (an interrupted turn): the product stops sending
+    /// it. A notification.
+    fn model_close(&self, stream: ModelStream) {
+        let _ = stream;
     }
 
     /// A tool call's progress, for whoever started it ([`ToolCall::call_id`]). A notification: it

@@ -71,8 +71,9 @@ impl AdoptedEngine for Adopted {
         self.0.turn_chain(session)
     }
 
-    fn provider_key(&self, provider: &str) -> Result<Option<String>, String> {
-        self.0.provider_key(provider)
+    async fn relay_model(&self, request: harnix_host_api::ModelRequest) -> Result<harnix_host_api::ModelReply, String> {
+        let request = harnix_instance::registry::ModelRequest { method: request.method, url: request.url, headers: request.headers, body: request.body };
+        Ok(Box::new(Parts(self.0.relay_model(request).await?)))
     }
 
     fn notes(&self) -> Option<mpsc::UnboundedReceiver<EngineNote>> {
@@ -91,5 +92,21 @@ impl AdoptedEngine for Adopted {
             }
         });
         Some(notes)
+    }
+}
+
+/// A relayed request's parts, as the instance layer sends them, in the host component interface's
+/// words.
+struct Parts(harnix_instance::registry::Relaying);
+
+#[async_trait::async_trait]
+impl harnix_host_api::ModelParts for Parts {
+    async fn next(&mut self) -> Option<Result<harnix_host_api::ModelPart, String>> {
+        use harnix_instance::registry::RelayPart;
+        let part = self.0.next().await?;
+        Some(part.map(|part| match part {
+            RelayPart::Head { status, headers } => harnix_host_api::ModelPart::Head { status, headers },
+            RelayPart::Data(data) => harnix_host_api::ModelPart::Data(data),
+        }))
     }
 }

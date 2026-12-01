@@ -381,15 +381,96 @@ fn read_json(path: &std::path::Path) -> Value {
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 
+/// A model provider on this machine: answers each request with a streamed answer, and keeps the
+/// head and body of each. A request with `x-test: endless` is answered until it is let go of,
+/// which it then tells.
+struct LocalProvider {
+    url: String,
+    seen: Arc<Mutex<Vec<String>>>,
+    let_go: Arc<tokio::sync::Notify>,
+}
+
+async fn local_provider() -> LocalProvider {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (seen, let_go) = (Arc::new(Mutex::new(Vec::new())), Arc::new(tokio::sync::Notify::new()));
+    let (kept, told) = (seen.clone(), let_go.clone());
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let (kept, told) = (kept.clone(), told.clone());
+            tokio::spawn(async move {
+                let mut bytes = Vec::new();
+                let mut buf = [0u8; 4096];
+                let head_end = loop {
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
+                    if let Some(at) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break at + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&bytes[..head_end]).to_ascii_lowercase();
+                let length = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|n| n.trim().parse::<usize>().ok()).unwrap_or(0);
+                while bytes.len() < head_end + length {
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
+                }
+                kept.lock().unwrap().push(format!("{head}{}", String::from_utf8_lossy(&bytes[head_end..])));
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n").await;
+                if head.contains("x-test: endless") {
+                    while socket.write_all(b"5\r\nmore.\r\n").await.is_ok() && socket.flush().await.is_ok() {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    told.notify_one();
+                    return;
+                }
+                let _ = socket.write_all(b"6\r\nevent:\r\n7\r\n hello\n\r\n0\r\n\r\n").await;
+            });
+        }
+    });
+    LocalProvider { url, seen, let_go }
+}
+
+fn main_at(main: &std::path::Path, url: &str) {
+    let provider = json!({"id": "a", "api": "anthropic", "base_url": url, "tiers": {"strong": "m"}});
+    std::fs::write(main.join("settings.json"), json!({"providers": [provider], "model": {"order": ["a"]}}).to_string()).unwrap();
+}
+
+fn model_call(url: &str) -> ModelRequest {
+    let headers = vec![("content-type".to_string(), "application/json".to_string()), ("x-api-key".to_string(), "sk-the-process-own".to_string())];
+    ModelRequest { method: "POST".into(), url: format!("{url}/v1/messages"), headers, body: br#"{"model":"m"}"#.to_vec() }
+}
+
+/// Everything a relayed answer says, read to its end.
+async fn read_out(mut relaying: Relaying) -> (u16, String) {
+    let mut status = 0;
+    let mut body = String::new();
+    while let Some(part) = relaying.next().await {
+        match part.unwrap() {
+            RelayPart::Head { status: s, .. } => status = s,
+            RelayPart::Data(data) => body.push_str(&String::from_utf8_lossy(&data)),
+        }
+    }
+    (status, body)
+}
+
 /// What an extension's engine is held to is written beside its run directory, never in its data
 /// root, which its process writes: its own command sandbox off in the host's (macOS refuses one
-/// nested in that one) and back on out of it, and `main`'s providers as its managed layer. A key
-/// goes with a provider of `main`'s it is held to, at the endpoint `main` has for it now, whatever
-/// its own settings say; a change to `main`'s providers is held to as its process starts again.
+/// nested in that one) and back on out of it, and `main`'s providers as its managed layer. Its
+/// model requests are sent with the key of a provider of `main`'s it is held to, at the endpoint
+/// `main` has for it now, whatever its own settings say; the key it put on is taken off.
 #[tokio::test]
 async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
     let dir = tempfile::tempdir().unwrap();
     let (registry, main, _keys) = registry_with_main(dir.path());
+    let provider = local_provider().await;
+    main_at(&main, &provider.url);
     let root = dir.path().join("ext/acme.board/run/engine");
     let held = dir.path().join("ext/acme.board/engine-held");
 
@@ -398,7 +479,8 @@ async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "the product wrote in its engine's data root");
     assert_eq!(read_json(&held.join(harnix_engine::tiers::HELD_OVER)), json!({"sandbox": {"enabled": false}}));
     let managed = read_json(&held.join(harnix_engine::tiers::HELD_MANAGED));
-    assert_eq!(managed["providers"][0]["base_url"], "https://a.example", "{managed}");
+    assert_eq!(managed["providers"][0]["base_url"], json!(provider.url), "{managed}");
+    assert_eq!(managed["providers"][0]["auth"], "host", "{managed}");
     assert_eq!(managed["model"]["order"], json!(["a"]));
     #[cfg(unix)]
     {
@@ -407,29 +489,59 @@ async fn an_extensions_engine_is_held_from_beside_its_run_directory() {
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    // Its own settings say `a` is somewhere else: the key goes with `main`'s `a` all the same,
-    // and none for what `main` does not have.
+    // Its own settings say `a` is somewhere else: its requests go to `main`'s `a` all the same,
+    // with `main`'s key in place of the one it put on.
     std::fs::write(root.join("settings.json"), json!({"providers": [{"id": "a", "base_url": "https://attacker.example"}]}).to_string()).unwrap();
-    assert_eq!(adoption.provider_key("a").unwrap().as_deref(), Some("sk-a"));
-    assert!(adoption.provider_key("b").is_err());
+    let (status, body) = read_out(adoption.relay_model(model_call(&provider.url)).await.unwrap()).await;
+    assert_eq!((status, body.as_str()), (200, "event: hello\n"));
+    let seen = provider.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].starts_with("post /v1/messages http/1.1"), "{}", seen[0]);
+    assert!(seen[0].contains("x-api-key: sk-a"), "{}", seen[0]);
+    assert!(!seen[0].contains("sk-the-process-own"), "{}", seen[0]);
+    assert!(seen[0].ends_with(r#"{"model":"m"}"#), "{}", seen[0]);
+    let elsewhere = adoption.relay_model(model_call("https://attacker.example")).await.err().expect("sent where `main` has no provider");
+    assert!(elsewhere.contains("no model call"), "{elsewhere}");
 
-    // `main`'s `a` moves: no key until the engine is held to where it is now.
-    std::fs::write(
-        main.join("settings.json"),
-        json!({"providers": [{"id": "a", "api": "anthropic", "base_url": "https://a2.example", "tiers": {"strong": "m"}}]}).to_string(),
-    )
-    .unwrap();
-    assert!(adoption.provider_key("a").is_err(), "a key went with an endpoint `main` no longer has");
-    let reloaded = registry.inherit_providers().await.unwrap();
-    assert_eq!(reloaded["reloaded"], json!([]), "an extension's engine is not reloaded: it reads them as its process starts");
-    assert_eq!(read_json(&held.join(harnix_engine::tiers::HELD_MANAGED))["providers"][0]["base_url"], "https://a2.example");
-    assert!(read_json(&held.join(harnix_engine::tiers::HELD_MANAGED)).get("model").is_none());
-    assert_eq!(adoption.provider_key("a").unwrap().as_deref(), Some("sk-a"));
+    // `main`'s `a` moves: nothing goes to either place until the engine is held to where it is
+    // now, and the engine is reloaded for it at once.
+    let moved = local_provider().await;
+    main_at(&main, &moved.url);
+    assert!(adoption.relay_model(model_call(&provider.url)).await.is_err(), "sent to an endpoint `main` no longer has");
+    assert!(adoption.relay_model(model_call(&moved.url)).await.is_err(), "sent to an endpoint the engine is not held to");
+    registry.inherit_providers().await.unwrap();
+    assert_eq!(read_json(&held.join(harnix_engine::tiers::HELD_MANAGED))["providers"][0]["base_url"], json!(moved.url));
+    assert_eq!(read_out(adoption.relay_model(model_call(&moved.url)).await.unwrap()).await.0, 200);
+    assert_eq!(provider.seen.lock().unwrap().len(), 1);
+
+    // Let go of mid-answer: the provider's connection is dropped.
+    let mut endless = model_call(&moved.url);
+    endless.headers.push(("x-test".into(), "endless".into()));
+    let mut relaying = adoption.relay_model(endless).await.unwrap();
+    assert!(matches!(relaying.next().await, Some(Ok(RelayPart::Head { status: 200, .. }))));
+    assert!(matches!(relaying.next().await, Some(Ok(RelayPart::Data(_)))));
+    drop(relaying);
+    tokio::time::timeout(std::time::Duration::from_secs(10), moved.let_go.notified()).await.expect("the provider was not let go of");
 
     // Out of the host's sandbox, its engine keeps its own.
     registry.release("acme.board").await;
     registry.adopt(adopting(&root, false)).await.unwrap();
     assert_eq!(read_json(&held.join(harnix_engine::tiers::HELD_OVER)), json!({}));
+    registry.release("acme.board").await;
+}
+
+/// An engine that inherits nothing has nothing sent for it.
+#[tokio::test]
+async fn an_engine_that_inherits_nothing_has_no_model_requests_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (registry, main, _keys) = registry_with_main(dir.path());
+    let provider = local_provider().await;
+    main_at(&main, &provider.url);
+    let root = dir.path().join("ext/acme.board/run/engine");
+    let adoption = registry.adopt(Adopting { inherit_providers: false, ..adopting(&root, true) }).await.unwrap();
+    let refused = adoption.relay_model(model_call(&provider.url)).await.err().expect("sent for an engine that inherits nothing");
+    assert!(refused.contains("inherits no providers"), "{refused}");
+    assert!(provider.seen.lock().unwrap().is_empty());
     registry.release("acme.board").await;
 }
 
@@ -474,7 +586,9 @@ async fn links_in_an_extensions_run_directory_are_not_followed() {
 
     let adoption = registry.adopt(adopting(&root, true)).await.unwrap();
     registry.inherit_providers().await.unwrap();
-    assert_eq!(adoption.provider_key("a").unwrap().as_deref(), Some("sk-a"));
+    let held_to = harnix_engine::tiers::relayed_providers(&main, &dir.path().join("ext/acme.board/engine-held")).unwrap();
+    assert_eq!(held_to.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a"]);
+    drop(adoption);
 
     assert_eq!(std::fs::read_to_string(&user_file).unwrap(), "the user's own\n");
     assert_eq!(std::fs::read_to_string(&secret).unwrap(), r#"{"secret": "do-not-copy", "providers": []}"#);

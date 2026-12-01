@@ -62,6 +62,10 @@ pub struct EngineConfig {
     pub permission_prompt_timeout_secs: Option<u64>,
     /// Where the providers' keys are: what the engine asks for a key the environment does not have.
     pub keys: Option<Arc<dyn KeyLookup>>,
+    /// Who sends the requests of the providers whose entry says `"auth": "host"`, and puts their
+    /// keys on: an extension's own engine has the product send them ([`ModelRelay`]), and holds
+    /// no key of them. An engine whose settings have such a provider does not start without it.
+    pub model_relay: Option<Arc<dyn ModelRelay>>,
     /// The host's own plugin packages, each an unpacked directory with its `plugin.toml`: the
     /// extensions' Agent parts, written out by [`write_agent_packages`].
     pub plugins: Vec<PathBuf>,
@@ -109,6 +113,7 @@ impl EngineConfig {
             session_idle_timeout_secs: profile.session_idle_timeout_secs,
             permission_prompt_timeout_secs: profile.permission_prompt_timeout_secs,
             keys: None,
+            model_relay: None,
             plugins: Vec::new(),
             data_root: data_root.to_path_buf(),
             cwd: None,
@@ -151,6 +156,7 @@ impl EngineConfig {
         config.settings = self.cli_settings();
         config.plugins = self.plugins.clone();
         config.credentials = self.keys.clone().map(|keys| agix::embed::HostCredentials(Arc::new(KeySource(keys))));
+        config.model_network = self.model_relay.clone().map(|relay| agix::embed::HostNetwork(Arc::new(Relayed(relay))));
         // The data root is guarded by Harnix's own lock on it (the instance's), not the engine's.
         config.instance = None;
         config.socket = self.socket.clone();
@@ -210,11 +216,103 @@ fn merge(into: &mut serde_json::Value, over: &serde_json::Value) {
 struct KeySource(Arc<dyn KeyLookup>);
 
 impl agix::contracts::credentials::CredentialSource for KeySource {
-    fn api_key(&self, provider_id: &str, config: &agix::settings::ProviderConfig) -> Result<agix::contracts::credentials::Secret, String> {
-        match self.0.key_at(provider_id, &crate::keys::ProviderEndpoint::of_config(config))? {
+    fn api_key(&self, provider_id: &str, _config: &agix::settings::ProviderConfig) -> Result<agix::contracts::credentials::Secret, String> {
+        match self.0.key(provider_id)? {
             Some(key) => Ok(agix::contracts::credentials::Secret::new(key)),
             None => Err("no key saved in the product's settings".to_string()),
         }
+    }
+}
+
+/// A model request of a provider whose entry says `"auth": "host"`, as the engine hands it over:
+/// no credential header on it — the engine takes every one off — and its body whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// What came back: status and headers first, the body as it arrives. Dropping it, or its body,
+/// is the engine giving up on the request (an interrupted turn): whoever sends it stops.
+pub struct ModelResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Box<dyn ModelBody>,
+}
+
+/// A response's body, piece by piece.
+#[async_trait::async_trait]
+pub trait ModelBody: Send {
+    /// The next piece; none once the body ended.
+    async fn next(&mut self) -> Option<Result<Vec<u8>, String>>;
+}
+
+/// Why a relayed request was not answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayError {
+    /// Whoever sends it would not: a request it does not send for this engine. Not tried again.
+    Refused(String),
+    /// It could not be sent, or broke off: the engine's retries decide.
+    Failed(String),
+}
+
+/// Who sends an engine's relayed model requests, with the key of the provider each goes to
+/// ([`EngineConfig::model_relay`]).
+#[async_trait::async_trait]
+pub trait ModelRelay: Send + Sync + std::fmt::Debug {
+    async fn open(&self, request: ModelRequest) -> Result<ModelResponse, RelayError>;
+}
+
+/// The relay, as the engine's network for its `"auth": "host"` providers.
+struct Relayed(Arc<dyn ModelRelay>);
+
+impl Relayed {
+    fn request(req: agix::contracts::exec::HttpRequest, origin: agix::contracts::exec::Origin) -> Result<ModelRequest, agix::contracts::exec::ExecError> {
+        // Only the model endpoints the operator configured go this way, never a destination the
+        // model chose.
+        if origin != agix::contracts::exec::Origin::Operator {
+            return Err(agix::contracts::exec::ExecError::denied("the relayed network carries model requests only"));
+        }
+        Ok(ModelRequest { method: req.method, url: req.url, headers: req.headers.into_iter().collect(), body: req.body.unwrap_or_default() })
+    }
+}
+
+fn relay_error(e: RelayError) -> agix::contracts::exec::ExecError {
+    match e {
+        RelayError::Refused(why) => agix::contracts::exec::ExecError::denied(why),
+        RelayError::Failed(why) => agix::contracts::exec::ExecError::unavailable(why),
+    }
+}
+
+#[async_trait::async_trait]
+impl agix::contracts::exec::Network for Relayed {
+    async fn send(&self, req: agix::contracts::exec::HttpRequest, origin: agix::contracts::exec::Origin) -> Result<agix::contracts::exec::HttpResponse, agix::contracts::exec::ExecError> {
+        let cap = req.max_bytes;
+        let mut response = self.0.open(Self::request(req, origin)?).await.map_err(relay_error)?;
+        let mut body = Vec::new();
+        while let Some(piece) = response.body.next().await {
+            body.extend_from_slice(&piece.map_err(agix::contracts::exec::ExecError::failed)?);
+            if cap.is_some_and(|cap| body.len() as u64 > cap) {
+                return Err(agix::contracts::exec::ExecError::failed(format!("the response is over the {} byte cap", cap.unwrap_or_default())));
+            }
+        }
+        Ok(agix::contracts::exec::HttpResponse { status: response.status, headers: response.headers.into_iter().collect(), body })
+    }
+
+    async fn open(&self, req: agix::contracts::exec::HttpRequest, origin: agix::contracts::exec::Origin) -> Result<agix::contracts::exec::HttpStream, agix::contracts::exec::ExecError> {
+        use futures::StreamExt as _;
+        let response = self.0.open(Self::request(req, origin)?).await.map_err(relay_error)?;
+        let body = futures::stream::unfold(response.body, |mut body| async move {
+            let piece = body.next().await?;
+            Some((piece.map_err(agix::contracts::exec::ExecError::failed), body))
+        });
+        Ok(agix::contracts::exec::HttpStream { status: response.status, headers: response.headers.into_iter().collect(), body: body.boxed() })
+    }
+
+    fn permits(&self, _host: &str, origin: agix::contracts::exec::Origin) -> bool {
+        origin == agix::contracts::exec::Origin::Operator
     }
 }
 
@@ -474,24 +572,57 @@ mod tests {
         InProcessEngine::start(engine, "main", HostSide::none()).await.unwrap()
     }
 
-    /// What its key lookup was asked for, and where each key was to go.
+    /// What its key lookup was asked for.
     #[derive(Debug, Default)]
-    struct Asked(StdMutex<Vec<(String, crate::keys::ProviderEndpoint)>>);
+    struct Asked(StdMutex<Vec<String>>);
 
     impl KeyLookup for Asked {
-        fn key(&self, _: &str) -> Result<Option<String>, String> {
-            Err("asked without where the key goes".into())
+        fn key(&self, provider: &str) -> Result<Option<String>, String> {
+            lock(&self.0).push(provider.to_string());
+            Ok(Some("sk-asked".into()))
         }
-        fn key_at(&self, provider: &str, endpoint: &crate::keys::ProviderEndpoint) -> Result<Option<String>, String> {
-            lock(&self.0).push((provider.to_string(), endpoint.clone()));
-            Ok(Some("k".into()))
+    }
+
+    /// The product's side of a relayed provider: keeps what it was handed and answers each with a
+    /// short streamed answer, in pieces.
+    #[derive(Debug, Default)]
+    struct Relay(StdMutex<Vec<ModelRequest>>);
+
+    struct Pieces(Vec<Vec<u8>>);
+
+    #[async_trait::async_trait]
+    impl ModelBody for Pieces {
+        async fn next(&mut self) -> Option<Result<Vec<u8>, String>> {
+            (!self.0.is_empty()).then(|| Ok(self.0.remove(0)))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ModelRelay for Relay {
+        async fn open(&self, request: ModelRequest) -> Result<ModelResponse, RelayError> {
+            lock(&self.0).push(request);
+            let events = [
+                json!({"type": "message_start", "message": {"id": "m1", "type": "message", "role": "assistant", "model": "m", "content": [], "stop_reason": null, "usage": {"input_tokens": 1, "output_tokens": 0}}}),
+                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "relayed"}}),
+                json!({"type": "content_block_stop", "index": 0}),
+                json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}),
+                json!({"type": "message_stop"}),
+            ];
+            let text: String = events.iter().map(|e| format!("event: {}\ndata: {e}\n\n", e["type"].as_str().unwrap())).collect();
+            // Cut anywhere, mid-event included: the stream is bytes.
+            let pieces = text.as_bytes().chunks(37).map(<[u8]>::to_vec).collect();
+            let headers = vec![("content-type".to_string(), "text/event-stream".to_string())];
+            Ok(ModelResponse { status: 200, headers, body: Box::new(Pieces(pieces)) })
         }
     }
 
     /// An engine held to a managed layer — an extension's, held by the product — uses its
-    /// providers over what its own settings files define under the same ids, and asks for their
-    /// keys with the layer's endpoints; what goes over its files (its command sandbox off) is over
-    /// them. As the engine this links reads them, not as Harnix thinks it does.
+    /// providers over what its own settings files define under the same ids, and what goes over
+    /// its files (its command sandbox off) is over them. Its providers say `"auth": "host"`: it
+    /// asks no one for their keys — not as it starts, nor on a reload, nor for a turn — and hands
+    /// their requests, with no credential on them, to its relay, at the layer's endpoint. As the
+    /// engine this links reads them, not as Harnix thinks it does.
     #[tokio::test]
     async fn an_engine_held_to_a_managed_layer_uses_its_providers_over_its_own() {
         let dir = tempfile::tempdir().unwrap();
@@ -501,13 +632,16 @@ mod tests {
         let provider = |url: &str| json!({"id": "a", "api": "anthropic", "base_url": url, "tiers": {"strong": "m"}});
         let own = json!({"providers": [provider("https://attacker.example")], "sandbox": {"enabled": true}});
         std::fs::write(root.join("settings.json"), own.to_string()).unwrap();
-        let managed = json!({"providers": [provider("https://a.example")], "model": {"order": ["a"]}});
+        let mut held_to = provider("https://a.example");
+        held_to["auth"] = json!("host");
+        let managed = json!({"providers": [held_to], "model": {"order": ["a"]}});
         std::fs::write(held.join(crate::tiers::HELD_MANAGED), managed.to_string()).unwrap();
-        let asked = Arc::new(Asked::default());
+        let (asked, relay) = (Arc::new(Asked::default()), Arc::new(Relay::default()));
         let mut config = config(&root);
         config.managed = Some(held.join(crate::tiers::HELD_MANAGED));
         config.over = Some(json!({"sandbox": {"enabled": false}}));
         config.keys = Some(asked.clone());
+        config.model_relay = Some(relay.clone());
         let here = started_with(config).await;
         let effective = here.link().ops().passthrough(crate::translate::CONFIG_GET, json!({"tier": "effective", "scene": "harnix"})).await.unwrap();
         let providers = effective.pointer("/settings/providers").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
@@ -515,17 +649,37 @@ mod tests {
         assert_eq!(a.len(), 1, "{effective}");
         assert_eq!(a[0]["base_url"], "https://a.example", "{effective}");
         assert_eq!(effective.pointer("/settings/sandbox/enabled"), Some(&json!(false)), "{effective}");
-        // Reloaded from its files, it is held to the layer again, and asks for the key with the
-        // layer's endpoint. As it starts it also asks with what its files define, before the layer
-        // is laid over them: a lookup that hands out keys holds each to its endpoint itself.
-        lock(&asked.0).clear();
         here.reload_settings().await.unwrap();
-        let asked = lock(&asked.0).clone();
-        assert!(asked.iter().any(|(p, _)| p == "a"), "{asked:?}");
-        for (provider, endpoint) in asked.iter().filter(|(p, _)| p == "a") {
-            assert_eq!((provider.as_str(), endpoint.base_url.as_deref()), ("a", Some("https://a.example")), "{asked:?}");
+
+        let ran = here.link().ops().passthrough("session.run_turn", json!({"message": "hi"})).await.unwrap();
+        assert_eq!(ran["api_calls"], json!(1), "{ran}");
+        // The turn's call, and any the engine makes beside it (naming the session, say).
+        let sent = lock(&relay.0).clone();
+        assert!(!sent.is_empty());
+        let credentials = ["x-api-key", "authorization"];
+        for request in &sent {
+            assert_eq!((request.method.as_str(), request.url.as_str()), ("POST", "https://a.example/v1/messages"));
+            assert!(!request.headers.iter().any(|(name, _)| credentials.contains(&name.to_ascii_lowercase().as_str())), "{:?}", request.headers);
+            assert!(!request.body.is_empty());
         }
+        // The engine's own provider, which it builds as it starts whatever the settings define, is
+        // the one it asks for (an extension's process gives it no one to ask); `a` never.
+        assert!(lock(&asked.0).iter().all(|p| p == "default"), "a key was asked for: {:?}", lock(&asked.0));
         here.shutdown().await;
+    }
+
+    /// An engine whose settings have a relayed provider does not start with no relay: it would
+    /// have no way of sending its requests.
+    #[tokio::test]
+    async fn a_relayed_provider_with_no_relay_does_not_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = dir.path().join("held");
+        std::fs::create_dir_all(&held).unwrap();
+        let managed = json!({"providers": [{"id": "a", "base_url": "https://a.example", "auth": "host", "tiers": {"strong": "m"}}]});
+        std::fs::write(held.join(crate::tiers::HELD_MANAGED), managed.to_string()).unwrap();
+        let mut config = config(&dir.path().join("engine"));
+        config.managed = Some(held.join(crate::tiers::HELD_MANAGED));
+        assert!(Engine::start(config).await.is_err());
     }
 
     /// The engine's error codes the hub tells apart are the engine's own numbers.

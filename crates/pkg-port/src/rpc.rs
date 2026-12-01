@@ -142,9 +142,11 @@ wire!(Kernel, KernelClient, serve_kernel, told_kernel, {
     fetch(Fetch) -> Fetched;
     turn_chain(SessionTurn) -> TurnChain;
     call_function(CallFunction) -> Value;
-    provider_key(String) -> Option<String>;
+    model_open(ModelOpen) -> ModelStream;
+    model_read(ModelStream) -> ModelPart;
 } notify {
     progress(Progress);
+    model_close(ModelStream);
 });
 
 bare_wire!(Agent, AgentClient, serve_agent, {
@@ -297,6 +299,17 @@ mod tests {
         async fn call_function(&self, _: CallMeta, c: CallFunction) -> Result<Value, RpcError> {
             Ok(serde_json::json!({"function": c.function, "input": c.input, "session": c.session, "writes": c.writes, "timeout_ms": c.timeout_ms}))
         }
+        async fn model_open(&self, _: CallMeta, o: ModelOpen) -> Result<ModelStream, RpcError> {
+            self.0.lock().unwrap().push(format!("model {} {} {}", o.method, o.url, o.body_b64));
+            Ok(ModelStream { stream: 7 })
+        }
+        async fn model_read(&self, _: CallMeta, s: ModelStream) -> Result<ModelPart, RpcError> {
+            let head = ModelHead { status: 200, headers: vec![("content-type".into(), "text/event-stream".into())] };
+            Ok(ModelPart { head: Some(head), data_b64: format!("{}", s.stream), end: true })
+        }
+        fn model_close(&self, s: ModelStream) {
+            self.0.lock().unwrap().push(format!("model_close {}", s.stream));
+        }
         fn progress(&self, p: Progress) {
             self.0.lock().unwrap().push(format!("progress {}", p.text));
         }
@@ -372,6 +385,11 @@ mod tests {
             answered,
             serde_json::json!({"function": "acme-notes.check", "input": {"n": 1}, "session": "s1", "writes": true, "timeout_ms": null})
         );
+        let open = ModelOpen { method: "POST".into(), url: "https://a.example/v1/messages".into(), headers: vec![], body_b64: "e30=".into() };
+        let stream = wire.model_open(CallMeta::default(), open).await.unwrap();
+        let part = wire.model_read(CallMeta::default(), stream).await.unwrap();
+        assert_eq!((part.head.map(|h| h.status), part.data_b64.as_str(), part.end), (Some(200), "7", true));
+        wire.model_close(stream);
         wire.progress(Progress { package: "acme.notes".into(), tool: "t".into(), call_id: "c".into(), text: "half".into() });
         assert!(agent.has_instance("main".into()).await.unwrap());
         assert!(!agent.has_instance("other".into()).await.unwrap());
@@ -394,7 +412,10 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(*kept.0.lock().unwrap(), ["register acme.notes 1 d1", "progress half", "offer acme.notes 1"]);
+        assert_eq!(
+            *kept.0.lock().unwrap(),
+            ["register acme.notes 1 d1", "model POST https://a.example/v1/messages e30=", "model_close 7", "progress half", "offer acme.notes 1"]
+        );
         // A name the port does not have, and a value it does not take, are errors, not panics.
         let kernel: &dyn Kernel = kept.as_ref();
         assert_eq!(
