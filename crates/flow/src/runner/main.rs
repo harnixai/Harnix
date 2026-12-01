@@ -88,6 +88,7 @@ pub(crate) async fn open_or_make(rn: &Arc<Runner>, run: &str) -> Result<SessionI
     spec.recording = rn.cfg.main_recording.as_ref().and_then(|f| f(&rec));
     spec.tools = rn.tools().specs().to_vec();
     spec.deny_read = super::fork::deny_read(engine, &rec).await;
+    spec.deny_write = super::project::kept_from_writes(engine, &rec).for_host();
     let opened = host.open(spec).await.map_err(|e| format!("no main session: {e}"))?;
     let attached = engine.attach_main(run, &opened.id, wanted).await;
     settle_quiet(rn, run, attached).await;
@@ -166,7 +167,9 @@ async fn watch_loop(rn: &Arc<Runner>, run: &str, s: &SessionId, main: bool, mut 
         (Some(l), Some(r)) => (l.reserved(r), l.agent_dirs_in(r)),
         _ => (vec![], vec![]),
     };
-    let judging = Judging { guard: rec.def.guard, workspace, root, reserved, agent_dirs };
+    // What the run keeps from its sessions' writes, whatever their permissions.
+    let (kept, kept_except) = super::project::kept_from_writes(engine, &rec).as_strings();
+    let judging = Judging { guard: rec.def.guard, workspace, root, reserved, agent_dirs, kept, kept_except };
     // Turn → the task it was started for: read when the turn's first frame comes, while that
     // task is in hand (by its settlement it has often handed in and been let go).
     let mut turns: std::collections::HashMap<String, Option<Binding>> = std::collections::HashMap::new();
@@ -342,6 +345,10 @@ pub(crate) struct Judging {
     pub reserved: Vec<String>,
     /// What a session writes as its own in it (`ProjectLayout::agent_dirs_in`).
     pub agent_dirs: Vec<String>,
+    /// What the run keeps from its sessions' write tools, and the places in it still theirs
+    /// (`project::kept_from_writes`).
+    pub kept: Vec<String>,
+    pub kept_except: Vec<String>,
 }
 
 /// A permission question, as a frame carries it.
@@ -370,10 +377,11 @@ fn verdict(rn: &Runner, b: &Binding, q: &Question<'_>, input: Option<&Value>, j:
         agent_dirs: &j.agent_dirs,
     };
     let v = judge_under(j.guard, &b.permissions, &rn.cfg.guarded, &call, &b.station);
-    match &b.writes {
+    let v = match &b.writes {
         Some(w) => crate::kernel::parts::narrow_writes(w, v, &call, &b.station),
         None => v,
-    }
+    };
+    crate::kernel::parts::keep_out_of(&j.kept, &j.kept_except, v, &call)
 }
 
 /// The answer to give the host for a verdict; `None` for `ask` (a person answers).
@@ -424,7 +432,7 @@ mod tests {
     #[test]
     fn under_auto_every_permission_question_of_a_task_is_answered_and_under_strict_only_the_asked_ones() {
         let asked = vec!["Write".to_string()];
-        let j = |guard| Judging { guard, workspace: None, root: None, reserved: vec![], agent_dirs: vec![] };
+        let j = |guard| Judging { guard, workspace: None, root: None, reserved: vec![], agent_dirs: vec![], kept: vec![], kept_except: vec![] };
         assert!(answers(&j(Guard::Strict), &asked, "Write"));
         assert!(!answers(&j(Guard::Strict), &asked, "Read"), "the host's own: a person's");
         assert!(answers(&j(Guard::Auto), &asked, "Read"));

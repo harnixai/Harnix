@@ -119,6 +119,8 @@ async fn a_bundles_run_works_in_its_own_directory_and_is_archived_with_its_recor
     let main = eventually("the main session opened", async || host.opened().into_iter().find(|s| s.main)).await;
     let sid = eventually("the session got its key", async || host.session_of(&main.key)).await;
     let sent = eventually("the task was sent", async || host.sent_to(&sid).into_iter().next()).await;
+    // Its sessions' write tools are kept from the process directory and the bundle's data.
+    assert_eq!(main.deny_write, [process.clone(), root.join("work/dev")]);
     assert!(std::fs::read_to_string(run_dir.join("report.md")).unwrap().contains("flow:template"));
     for w in ["report.md", "报告", "skeleton", "`note`", "flow_command", "work/dev"] {
         assert!(sent.contains(w), "{w}: {sent}");
@@ -200,6 +202,7 @@ async fn a_host_may_put_the_process_directory_in_the_runs_own() {
     assert_eq!(std::fs::read_to_string(root.join("work/.gitignore")).unwrap(), "runs/\n");
     assert!(!root.join(".app").exists(), "the data directory is not written in");
     let main = eventually("the main session opened", async || host.opened().into_iter().find(|s| s.main)).await;
+    assert_eq!(main.deny_write, [root.join("work/dev"), run_dir.join("_run")]);
     let sid = eventually("the session got its key", async || host.session_of(&main.key)).await;
     eventually("the process directory was written", async || run_dir.join("_run/task.json").is_file().then_some(())).await;
     let r = rn
@@ -207,6 +210,34 @@ async fn a_host_may_put_the_process_directory_in_the_runs_own() {
         .call(&sid, TOOL_COMMAND, json!({"command": "note", "args": ["process", run_dir.join("_run/x.txt").to_string_lossy()]}))
         .await;
     assert!(r.is_error && r.text.contains("process directory"), "{}", r.text);
+}
+
+/// A bundle that requires a newer application than the host's, or a newer flow library, is not
+/// started: not by its flow's name, not by its own, the refusal naming what it needs. A host that
+/// gives no name of its own is held to the flow library's alone.
+#[tokio::test]
+async fn a_bundle_that_requires_more_than_the_host_has_is_refused_at_the_start() {
+    let packs_dir = tempfile::tempdir().unwrap();
+    let b = packs_dir.path().join("dev");
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(b.join("bundle.yaml"), "name: dev\nrequires: {app: \">=2.1.0\"}\n").unwrap();
+    std::fs::write(b.join("flow.yaml"), "name: dev\nstations: [{id: a, exit: [{kind: confirm}]}]\n").unwrap();
+    let packs: Arc<dyn Packs> = Arc::new(DirPacks::new([packs_dir.path()]));
+    async fn start(e: &Engine) -> harnix_flow::Result<Outcome> {
+        e.create(CreateIn { flow: "dev".into(), subject: "s".into(), ..Default::default() }, Actor::device("d")).await
+    }
+    let old = Engine::new(Arc::new(MemStore::new()), packs.clone()).with_app("App", "2.0.9-2026113001");
+    assert_eq!(old.bundle_unmet(packs.as_ref(), "dev"), ["it needs App 2.1.0 or newer; this is 2.0.9-2026113001"]);
+    let e = start(&old).await.unwrap_err();
+    assert!(matches!(e, FlowError::Invalid(_)) && e.to_string().contains("bundle dev cannot be run here: it needs App 2.1.0 or newer"), "{e}");
+    assert!(old.route("dev", &json!({}), None).is_err());
+    let new = Engine::new(Arc::new(MemStore::new()), packs.clone()).with_app("App", "2.1.0");
+    start(&new).await.unwrap();
+    // No application named: only what the library itself is is checked.
+    start(&Engine::new(Arc::new(MemStore::new()), packs.clone())).await.unwrap();
+    std::fs::write(b.join("bundle.yaml"), format!("name: dev\nrequires: {{flow_api: {}}}\n", FLOW_API_VERSION + 1)).unwrap();
+    let e = start(&Engine::new(Arc::new(MemStore::new()), packs)).await.unwrap_err();
+    assert!(e.to_string().contains("flow API"), "{e}");
 }
 
 #[test]

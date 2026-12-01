@@ -91,6 +91,13 @@ pub struct OpenSpec {
     /// its fork commit. The host denies reading each, in its sandbox too, not only its file tools.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny_read: Vec<PathBuf>,
+    /// Directories the session's write tools must not write, absolute: the run's process
+    /// directory and its bundle's data directory, which the library and the bundle's commands
+    /// write (a data directory that holds the runs' own, named as its bundle, by what it holds
+    /// now and its `archive/`, the runs left out). The host denies each to its file-writing tools;
+    /// the runner refuses such a write when it is asked about one, either way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_write: Vec<PathBuf>,
     /// The tokens the session may spend, for an engine that holds a session to a limit: a task's
     /// session of its own gets its station's `token_budget` (the same for each attempt, so a
     /// session opened again is opened alike); the kernel holds the task to it across attempts
@@ -117,6 +124,7 @@ impl OpenSpec {
             recording: None,
             tools: vec![],
             deny_read: vec![],
+            deny_write: vec![],
             token_budget: None,
         }
     }
@@ -289,6 +297,9 @@ pub struct AgentSpec {
     /// Directories it must not read, absolute, as [`OpenSpec::deny_read`]: the run's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny_read: Vec<PathBuf>,
+    /// Directories its write tools must not write, as [`OpenSpec::deny_write`]: the run's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_write: Vec<PathBuf>,
     /// What it may write, the station's `writes` resolved for the task: the runner answers its
     /// questions about writes by it (they come as [`Frame::AgentAsked`]), and a host that can hold
     /// a sub-agent to it in its sandbox too does.
@@ -312,6 +323,7 @@ impl AgentSpec {
             disallowed_tools: vec![],
             token_budget: None,
             deny_read: vec![],
+            deny_write: vec![],
             writes: None,
         }
     }

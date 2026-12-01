@@ -770,7 +770,8 @@ impl Extension for Flow {
             // A sub-agent task's sub-agent is the host's to start (`engine.session.startAgent`).
             .with_host_agents(true)
             .with_workspaces(cx.data_dir().join("workspaces"))
-            .with_layout(layout);
+            .with_layout(layout)
+            .with_app(bundles::APP, env!("CARGO_PKG_VERSION"));
         if let Some(m) = &cfg.main_profile {
             engine = engine.with_main_scene(m.clone());
         }

@@ -170,6 +170,9 @@ pub struct Engine {
     pub(crate) layout: Option<ProjectLayout>,
     /// One person decides every person-decided `confirm` exit ([`Engine::with_one_approver`]).
     pub(crate) one_approver: bool,
+    /// The application that runs the flows, by name and version, as a bundle's `requires.app` is
+    /// checked against ([`Engine::with_app`]); none: only `requires.flow_api` is.
+    pub(crate) app: Option<(String, String)>,
 }
 
 /// Run `$body` in a fresh transaction `$t`, commit, and retry the whole thing on a conflict.
@@ -263,7 +266,44 @@ impl Engine {
             workspaces: None,
             layout: None,
             one_approver: false,
+            app: None,
         }
+    }
+
+    /// The application that runs the flows: its name and version (`Harnix`,
+    /// `0.4.10-2026113002`). A bundle whose `requires` it does not meet is not started — not by
+    /// its flows' names, not by the bundle's ([`Engine::bundle_unmet`]).
+    pub fn with_app(mut self, name: impl Into<String>, version: impl Into<String>) -> Self {
+        self.app = Some((name.into(), version.into()));
+        self
+    }
+
+    /// What `bundle`'s `requires`, as `packs` offer it, asks of this host that it does not have:
+    /// the application ([`Engine::with_app`]) and the flow library. Empty when it meets them,
+    /// when it requires nothing, and when there is no such bundle.
+    pub fn bundle_unmet(&self, packs: &dyn Packs, bundle: &str) -> Vec<String> {
+        let Some(req) = crate::bundle::meta_of(packs, bundle).and_then(|m| m.requires) else {
+            return vec![];
+        };
+        match &self.app {
+            Some((name, version)) => req.unmet(name, version),
+            None => crate::bundle::BundleRequires { app: None, ..req }.unmet("this host", ""),
+        }
+    }
+
+    /// Refuse a start of `name` — a flow, or a bundle's own name — whose bundle requires more than
+    /// this host has, saying what.
+    fn meets_requirements(&self, packs: &dyn Packs, name: &str) -> Result<()> {
+        let bundle = match packs.flow(name) {
+            Some((def, _)) => def.bundle,
+            None => crate::bundle::meta_of(packs, name).map(|_| name.to_string()),
+        };
+        let Some(bundle) = bundle else { return Ok(()) };
+        let unmet = self.bundle_unmet(packs, &bundle);
+        if unmet.is_empty() {
+            return Ok(());
+        }
+        invalid(format!("bundle {bundle} cannot be run here: {}", unmet.join("; ")))
     }
 
     /// Where runs' workspaces are: `${workspace}` of a run is `<root>/<run>` (made safe).
@@ -673,6 +713,7 @@ impl Engine {
         let packs = self.packs_for(project_root_of(&input)?.as_deref());
         // A bundle's name is the flow it routes to; that one is asked about too.
         let named = input.flow.clone();
+        self.meets_requirements(packs.as_ref(), &named)?;
         let input = super::route::resolve(packs.as_ref(), input)?;
         if input.flow != named {
             self.may_create(&input, &by)?;
@@ -2165,7 +2206,9 @@ impl Engine {
     /// before starting, to tell a person or a model which flow it will be, or that the inputs
     /// need judging.
     pub fn route(&self, name: &str, inputs: &Value, project_root: Option<&str>) -> Result<super::route::Route> {
-        super::route::route(self.packs_for(project_root).as_ref(), name, inputs)
+        let packs = self.packs_for(project_root);
+        self.meets_requirements(packs.as_ref(), name)?;
+        super::route::route(packs.as_ref(), name, inputs)
     }
 
     /// A start with a bundle's name made the flow it routes to, and how that was chosen in
@@ -2173,7 +2216,9 @@ impl Engine {
     /// before it (makes its worktree). A start that needs triage is refused, saying so.
     pub fn resolve_start(&self, input: CreateIn) -> Result<CreateIn> {
         let root = project_root_of(&input)?;
-        super::route::resolve(self.packs_for(root.as_deref()).as_ref(), input)
+        let packs = self.packs_for(root.as_deref());
+        self.meets_requirements(packs.as_ref(), &input.flow)?;
+        super::route::resolve(packs.as_ref(), input)
     }
 
     /// Switch a run to another flow of its bundle (`to`: its full name, or its file's stem): only

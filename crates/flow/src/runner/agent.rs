@@ -308,6 +308,7 @@ impl Agent<'_> {
         spec.writes = job.writes.clone();
         if let Ok(rec) = rn.engine().record(&key.run).await {
             spec.deny_read = super::fork::deny_read(rn.engine(), &rec).await;
+            spec.deny_write = super::project::kept_from_writes(rn.engine(), &rec).for_host();
         }
         let mut backoff = BUSY_FIRST;
         loop {

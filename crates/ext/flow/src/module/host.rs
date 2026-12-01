@@ -241,9 +241,9 @@ pub(crate) fn start_params(spec: &AgentSpec, parent: &harnix_ext::SessionRef, re
         o.insert("token_budget".into(), json!(tokens));
     }
     // What it must not read, as its parent's session: the engine's sandbox holds a deny. The run
-    // records it must not write either, by its write tools.
+    // records it must not write either, by its write tools, nor what the run keeps from them.
     let mut rules = deny_read_permission_rules(&spec.deny_read);
-    rules.extend(deny_write_permission_rules(records));
+    rules.extend(deny_write_permission_rules(&[records, &spec.deny_write[..]].concat()));
     if !rules.is_empty() {
         o.insert("permission_rules".into(), json!(rules));
     }
@@ -378,7 +378,7 @@ impl SessionHost for HarnixSessionHost {
             .scene(&spec.profile)
             .permission_mode(TASK_PERMISSION_MODE)
             .ask(ask_strings(&spec.asks))
-            .deny(deny_read_rules(&spec.deny_read).into_iter().chain(deny_write_rules(&self.sh.record_dirs())).collect::<Vec<_>>())
+            .deny(deny_read_rules(&spec.deny_read).into_iter().chain(deny_write_rules(&[self.sh.record_dirs(), spec.deny_write.clone()].concat())).collect::<Vec<_>>())
             .without_memory_extraction()
             .session_id(&session_id);
         if let Some(i) = &instance {
@@ -1050,8 +1050,8 @@ mod tests {
         assert_eq!(start_error(RpcError::new(-32000, "no parent")), AgentError::Host(HostError::Gone("no parent".into())));
     }
 
-    /// What a session of a run, or a sub-agent, must not write: the run records. The engine's
-    /// permission layer holds the write tools to it by path.
+    /// What a session of a run, or a sub-agent, must not write: the run records, and what the run
+    /// keeps from them. The engine's permission layer holds the write tools to it by path.
     #[test]
     fn a_session_and_a_sub_agent_may_not_write_the_run_records() {
         let records = [std::path::PathBuf::from("/state/ext/flow/data/runs")];
@@ -1068,6 +1068,12 @@ mod tests {
         assert_eq!(rules.len(), 8, "{rules:?}");
         assert!(rules.iter().all(|r| r["behavior"] == "deny" && r["source"] == "session"), "{rules:?}");
         assert!(rules.contains(&json!({"source": "session", "behavior": "deny", "tool_name": "Edit", "rule_content": "/state/ext/flow/data/runs/**"})));
+        // What the run keeps from its sessions' writes: its process directory, its bundle's data.
+        let mut spec = AgentSpec::new("r", "main/p", "flow:r/s/t@x", "go");
+        spec.deny_write = vec!["/p/harnix/dev".into()];
+        let rules = start_params(&spec, &session_ref("main/p"), &records)["permission_rules"].clone();
+        assert_eq!(rules.as_array().unwrap().len(), 16, "{rules}");
+        assert!(rules.as_array().unwrap().contains(&json!({"source": "session", "behavior": "deny", "tool_name": "Write", "rule_content": "/p/harnix/dev/**"})));
     }
 
     /// `writes` goes to the engine as the list it holds the file tools to: empty is `[]`, not the

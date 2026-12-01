@@ -305,6 +305,33 @@ pub fn narrow_writes(scope: &WriteScope, v: Verdict, call: &Call, station: &str)
     }
 }
 
+/// Refuse a write by [`WRITE_TOOLS`] into one of `dirs` (absolute): a run's process directory and
+/// its bundle's data directory, which only the library and the bundle's commands write — but in
+/// one of `except` inside it (where runs work, in a data directory that holds them). Whatever the
+/// permissions said; a call that writes nowhere there keeps its verdict.
+pub(crate) fn keep_out_of(dirs: &[String], except: &[String], v: Verdict, call: &Call) -> Verdict {
+    if v.effect == Effect::Deny || dirs.is_empty() || !WRITE_TOOLS.contains(&call.tool) {
+        return v;
+    }
+    let dirs: Vec<String> = dirs.iter().map(|d| normalize(d, call.root)).collect();
+    let except: Vec<String> = except.iter().map(|d| normalize(d, call.root)).collect();
+    // Kept by `d` unless a place of `except` inside `d` holds it.
+    let kept = |p: &str, d: &str| within(p, d) && !except.iter().any(|e| e != d && within(e, d) && within(p, e));
+    let hit: Vec<String> = call_paths(call).into_iter().filter(|p| dirs.iter().any(|d| kept(p, d))).collect();
+    if hit.is_empty() {
+        return v;
+    }
+    Verdict {
+        effect: Effect::Deny,
+        reason: format!(
+            "{} to {} is refused: a run's process directory is the flow's, and its bundle's data directory is written \
+             only by the bundle's commands (flow_command) and its archive. Write elsewhere, or use the bundle's command",
+            call.tool,
+            hit.join(", ")
+        ),
+    }
+}
+
 /// What a station's tasks work under, references unresolved, in order: the flow's policies, the
 /// flow's own permissions, the station's policies, the station's own. A policy the parts do not
 /// hold contributes nothing (validation reports it).
@@ -1211,6 +1238,37 @@ mod tests {
             root: Some("/ws/r-1"),
             reserved: &[],
             agent_dirs: &[],
+        }
+    }
+
+    /// What a run keeps from its sessions' writes is refused to a write tool whatever allowed it,
+    /// by a relative path too; a write elsewhere and a read keep their verdicts.
+    #[test]
+    fn a_write_into_what_the_run_keeps_is_refused_whatever_allowed_it() {
+        let kept = ["/ws/r-1/.harnix/runs/r-1".to_string(), "/ws/r-1/harnix/dev".to_string()];
+        let allow = Verdict { effect: Effect::Allow, reason: String::new() };
+        for path in ["/ws/r-1/harnix/dev/archive/1/record.json", "harnix/dev/specs/a.md", "/ws/r-1/.harnix/runs/r-1/task.json"] {
+            let input = json!({"file_path": path});
+            let v = keep_out_of(&kept, &[], allow.clone(), &call("Write", Some(&input)));
+            assert_eq!(v.effect, Effect::Deny, "{path}");
+            assert!(v.reason.contains("flow_command"), "{}", v.reason);
+        }
+        let input = json!({"file_path": "/ws/r-1/harnix/runs/r-1/report.md"});
+        assert_eq!(keep_out_of(&kept, &[], allow.clone(), &call("Edit", Some(&input))), allow);
+        let input = json!({"file_path": "/ws/r-1/harnix/dev/specs/a.md"});
+        assert_eq!(keep_out_of(&kept, &[], allow.clone(), &call("Read", Some(&input))), allow);
+        let ask = Verdict { effect: Effect::Ask, reason: "a person".into() };
+        assert_eq!(keep_out_of(&kept, &[], ask, &call("Write", Some(&input))).effect, Effect::Deny);
+        // A data directory named as its bundle holds the runs: they are still written, `_run/` not.
+        let kept = ["/ws/r-1/xforge".to_string(), "/ws/r-1/xforge/runs/r-1/_run".to_string()];
+        let except = ["/ws/r-1/xforge/runs".to_string(), "/ws/r-1/xforge/runs/r-1".to_string()];
+        for (path, effect) in [
+            ("/ws/r-1/xforge/runs/r-1/report.md", Effect::Allow),
+            ("/ws/r-1/xforge/runs/r-1/_run/task.json", Effect::Deny),
+            ("/ws/r-1/xforge/specs/a.md", Effect::Deny),
+        ] {
+            let input = json!({"file_path": path});
+            assert_eq!(keep_out_of(&kept, &except, allow.clone(), &call("Write", Some(&input))).effect, effect, "{path}");
         }
     }
 

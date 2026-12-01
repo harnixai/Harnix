@@ -59,8 +59,9 @@ struct ArchiveIn {
     dir: String,
 }
 
-/// What a bundle is checked against: the application that runs it, Harnix at this version.
-const APP: &str = "Harnix";
+/// What a bundle is checked against: the application that runs it, Harnix at this version (the
+/// engine is told the same, `Engine::with_app`, and refuses to start a bundle that needs more).
+pub(crate) const APP: &str = "Harnix";
 
 pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Arc<dyn Packs>) {
     method(
@@ -68,7 +69,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "bundles",
-        "the bundles on offer: {project?} → [{name, title, description, version?, flows: [{name, title, description}], commands: [{name, description, read_only: [first args that only read], help?}], start: {route?, triage?}, pace?, settings?: {file, defaults}, exec?: {network?, env?}, doctor?, requires?: {app?, flow_api?}, unmet: [what this Harnix does not meet], origin, source?, governed, jobs: [{id, name, cron, kind, catch_up?, guard?, flow?, schedule?}]}]; project: as a task of that project sees them, its own over the rest; jobs: the ones the bundle suggests, flow the full name of a flow job's flow, schedule (with a project) the params schedule.create takes to add it to that project switched off",
+        "the bundles on offer: {project?} → [{name, title, description, version?, flows: [{name, title, description}], commands: [{name, description, read_only: [first args that only read], help?}], start: {route?, triage?}, pace?, settings?: {file, defaults}, exec?: {network?, env?}, doctor?, requires?: {app?, flow_api?}, unmet: [what this Harnix does not meet], readable: false when unmet is not empty (its flows are listed, a start of them or of the bundle is refused saying what), origin, source?, governed, jobs: [{id, name, cron, kind, catch_up?, guard?, flow?, schedule?}]}]; project: as a task of that project sees them, its own over the rest; jobs: the ones the bundle suggests, flow the full name of a flow job's flow, schedule (with a project) the params schedule.create takes to add it to that project switched off",
         |sh, packs, _, p: ProjectOpt| async move {
             let packs = match p.project.as_deref().filter(|r| !r.trim().is_empty()) {
                 Some(root) => sh.packs_in(Some(root)).await?,
@@ -107,7 +108,7 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "archive.verify",
-        "check an archive against its record and the run's ledger, changing nothing: {dir: absolute} → {dir, run?, ok, unlisted, missing, extra, changed, evidence: [{path, by, problem}], record: matches|differs|no_ledger, problems, checked}",
+        "check an archive against its record and the run's ledger, changing nothing: {dir: absolute} → {dir, run?, ok, unlisted, missing, extra, changed, evidence: [{path, by, problem}], unchecked: [{path, by, problem: not_archived|outside}], record: matches|differs|no_ledger, problems, checked}",
         |sh, _, _, p: ArchiveIn| async move {
             let dir = PathBuf::from(p.dir.trim());
             if !dir.is_absolute() || !dir.join(crate::archive::RECORD).is_file() {
@@ -200,6 +201,7 @@ fn bundle_row(packs: &dyn Packs, name: &str, project: Option<&str>) -> Option<Va
         })
         .collect();
     let first = flows.first().cloned().unwrap_or_default();
+    let unmet = meta.requires.as_ref().map(|r| r.unmet(APP, env!("CARGO_PKG_VERSION"))).unwrap_or_default();
     let mut row = json!({
         "name": name,
         "title": meta.title,
@@ -207,7 +209,8 @@ fn bundle_row(packs: &dyn Packs, name: &str, project: Option<&str>) -> Option<Va
         "flows": flows.iter().filter_map(|f| packs.flow(f).map(|(d, _)| json!({"name": f, "title": d.title, "description": d.description}))).collect::<Vec<_>>(),
         "commands": commands,
         "start": meta.start,
-        "unmet": meta.requires.as_ref().map(|r| r.unmet(APP, env!("CARGO_PKG_VERSION"))).unwrap_or_default(),
+        "readable": unmet.is_empty(),
+        "unmet": unmet,
         "origin": packs.origin(&first),
         "governed": flows.iter().any(|f| packs.governed(f)),
         "jobs": suggested_jobs(&meta, name, &flows, project),
@@ -444,10 +447,27 @@ mod tests {
         assert_eq!(row["commands"][0]["name"], "notes");
         assert_eq!(row["commands"][0]["read_only"], json!(["list"]));
         assert!(row["unmet"][0].as_str().unwrap().contains("flow API 99"), "{row}");
+        assert_eq!(row["readable"], json!(false));
         let found = host_findings(&packs, "demo", false, false);
         assert!(found.iter().any(|f| f.level == DoctorLevel::Warn && f.message.contains("not trusted")));
         assert!(found.iter().any(|f| f.level == DoctorLevel::Error && f.message.contains("flow API 99")));
         assert!(found.iter().any(|f| f.level == DoctorLevel::Info && f.message.contains("commands are off")));
+    }
+
+    /// A bundle that needs more than this Harnix is marked so, and not started — not by a flow's
+    /// name, not by the bundle's — the refusal saying what it needs.
+    #[tokio::test]
+    async fn a_bundle_that_needs_more_than_this_harnix_is_marked_and_not_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs: Arc<dyn Packs> = Arc::new(bundle_packs(dir.path()));
+        assert_eq!(bundle_rows(packs.as_ref(), None)[0]["readable"], json!(false));
+        let engine = crate::Engine::new(Arc::new(crate::MemStore::new()), packs).with_app(APP, env!("CARGO_PKG_VERSION"));
+        for name in ["demo/quick", "demo"] {
+            let input = crate::CreateIn { flow: name.into(), subject: "s".into(), ..Default::default() };
+            let e = engine.create(input, crate::Actor::device("d")).await.unwrap_err();
+            assert!(e.to_string().contains("bundle demo cannot be run here: it needs flow API 99"), "{name}: {e}");
+            assert!(engine.route(name, &json!({}), None).is_err(), "{name}");
+        }
     }
 
     /// A place runs write that git does not ignore: a warning once it holds something, a note

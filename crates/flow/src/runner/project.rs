@@ -434,6 +434,68 @@ pub(crate) fn process_dir(engine: &Engine, rec: &RunRecord) -> Option<PathBuf> {
     Some(engine.layout()?.process_dir(&base, &rec.id))
 }
 
+/// What a run's sessions must not write with their file tools: its process directory (the
+/// projection; `_run/` in its own directory when the host puts it there) and its bundle's data
+/// directory (written by the bundle's commands and the archive alone) — but the places runs work
+/// in, which a data directory named as its bundle holds (`xforge/runs/`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct KeptFromWrites {
+    /// Absolute, sorted.
+    pub dirs: Vec<PathBuf>,
+    /// Inside one of `dirs`, still the run's to write: the artifacts' `runs/`, the run's own
+    /// directory. A directory of `dirs` inside one of these is kept all the same (`_run/`).
+    pub except: Vec<PathBuf>,
+}
+
+impl KeptFromWrites {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.dirs.is_empty()
+    }
+
+    /// The same as deny rules can say it, for the host (a deny beats any allow): each directory
+    /// as it is, but one that holds a place a run writes in is named by what it holds now and its
+    /// `archive/`, those places left out.
+    pub(crate) fn for_host(&self) -> Vec<PathBuf> {
+        let mut out = vec![];
+        for d in &self.dirs {
+            if !self.except.iter().any(|e| e.starts_with(d) && e != d) {
+                out.push(d.clone());
+                continue;
+            }
+            let mut held: Vec<PathBuf> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            held.push(d.join("archive"));
+            out.extend(held.into_iter().filter(|p| !self.except.iter().any(|e| e.starts_with(p) || p.starts_with(e))));
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// As strings, for judging a call's paths.
+    pub(crate) fn as_strings(&self) -> (Vec<String>, Vec<String>) {
+        let s = |v: &[PathBuf]| v.iter().filter_map(|p| p.to_str().map(String::from)).collect();
+        (s(&self.dirs), s(&self.except))
+    }
+}
+
+/// What `rec`'s sessions are kept from writing ([`KeptFromWrites`]).
+pub(crate) fn kept_from_writes(engine: &Engine, rec: &RunRecord) -> KeptFromWrites {
+    let mut dirs: Vec<PathBuf> = process_dir(engine, rec).into_iter().collect();
+    if engine.layout().is_some_and(|l| l.process_in_artifacts) {
+        dirs.extend(rec.output_dir.as_deref().map(|d| Path::new(d).join(crate::kernel::layout::PROCESS_DIR)));
+    }
+    dirs.extend(rec.data_dir.as_deref().map(PathBuf::from));
+    dirs.sort();
+    dirs.dedup();
+    let mut except: Vec<PathBuf> = rec.output_dir.as_deref().map(PathBuf::from).into_iter().collect();
+    if let (Some(l), Some(base)) = (engine.layout(), engine.workspace_for(rec)) {
+        except.extend(l.artifacts_dir(&base).map(|a| a.join(crate::kernel::layout::ARTIFACT_RUNS)));
+    }
+    except.sort();
+    except.dedup();
+    KeptFromWrites { dirs, except }
+}
+
 /// A station's directory in the process directory.
 pub(crate) fn station_dir(engine: &Engine, rec: &RunRecord, station: &str) -> Option<PathBuf> {
     Some(process_dir(engine, rec)?.join("stations").join(file_name(station)))
@@ -611,6 +673,23 @@ mod tests {
 
     fn layout(data: &Path) -> ProjectLayout {
         ProjectLayout::new(".harnix", data.join("worktrees"), "harnix/flow")
+    }
+
+    /// The host is told what the run keeps from its sessions' writes as deny rules can say it: a
+    /// data directory that holds the runs by what it holds, the runs left out.
+    #[test]
+    fn a_data_directory_holding_the_runs_is_named_to_the_host_by_what_it_holds() {
+        let d = tempfile::tempdir().unwrap();
+        let x = d.path().join("xforge");
+        for sub in ["runs/r-1", "specs"] {
+            std::fs::create_dir_all(x.join(sub)).unwrap();
+        }
+        std::fs::write(x.join(".gitignore"), "runs/\n").unwrap();
+        let process = d.path().join(".harnix/runs/r-1");
+        let kept = KeptFromWrites { dirs: vec![process.clone(), x.clone()], except: vec![x.join("runs"), x.join("runs/r-1")] };
+        assert_eq!(kept.for_host(), [process.clone(), x.join(".gitignore"), x.join("archive"), x.join("specs")]);
+        let apart = KeptFromWrites { dirs: vec![process.clone(), d.path().join("harnix/dev")], except: vec![d.path().join("harnix/runs")] };
+        assert_eq!(apart.for_host(), apart.dirs);
     }
 
     fn vars<'a>(inputs: &'a Value) -> OutputVars<'a> {

@@ -60,10 +60,20 @@ pub(crate) fn settings_differ(opened: &Value, wanted: &Value) -> Vec<String> {
 }
 
 /// The tool patterns a flow session asks about: every guarded tool and every tool a permission of
-/// the run's flow names, so each call of them comes to the runner to be judged. The same whatever
-/// carries the session.
+/// the run's flow names, so each call of them comes to the runner to be judged, and the write
+/// tools where the run keeps directories from them. The same whatever carries the session.
 pub(crate) fn asks_of(rn: &Runner, rec: &RunRecord) -> Vec<String> {
-    asked_tools(&rec.def, &rec.parts.policies, &rn.cfg.guarded)
+    let mut asked = asked_tools(&rec.def, &rec.parts.policies, &rn.cfg.guarded);
+    // A write into what the run keeps from its sessions is refused whatever is guarded: it must
+    // come to be judged.
+    if !super::project::kept_from_writes(rn.engine(), rec).is_empty() {
+        for t in crate::kernel::parts::WRITE_TOOLS {
+            if !crate::kernel::parts::tool_matches(&asked, t) {
+                asked.push(t.to_string());
+            }
+        }
+    }
+    asked
 }
 
 /// Where a task stands, as far as one claim is concerned.
@@ -287,6 +297,7 @@ async fn with_session(rn: &Arc<Runner>, job: &SessionJob) {
             spec.recording = job.recording.clone();
             spec.tools = rn.tools().specs().to_vec();
             spec.deny_read = super::fork::deny_read(rn.engine(), &rec).await;
+            spec.deny_write = super::project::kept_from_writes(rn.engine(), &rec).for_host();
             // A session of the claim's own: its engine holds it to the station's budget too.
             if job.session_key.is_none() {
                 spec.token_budget = rec.def.stations.iter().find(|s| s.id == key.station).and_then(|s| s.token_budget);
