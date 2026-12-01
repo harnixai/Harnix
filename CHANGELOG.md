@@ -14,6 +14,55 @@ as `harnix_ext_flow` is not counted in it, and those crates carry their own numb
 `FLOW_API_VERSION`). A package's `harnix_api` and its `[[ui]] api_version` are accepted as a range, from the first
 number after the last breaking change up to the current one (`docs/harnix-ext.md` section 16).
 
+## Unreleased
+
+Since `Harnix-v0.4.10-2026113002`.
+
+### Added
+
+- A turn's host decisions are filed in the session's log (`harnix.decisions`), so the trajectory reads them after
+  the hub's buffer has moved on and after a restart.
+- Flow library: `Engine::with_app` (the host says its name and version), `Engine::bundle_unmet`, `deny_write` on
+  `OpenSpec` and `AgentSpec`, `ArchiveReport::unchecked`; `flow.bundles` marks a bundle `readable`.
+- Store catalogs carry `issued` and a `sequence` that only grows, and may carry several `signatures`;
+  `harnix-pack index` / `sign-index` write them (`--sequence`, `--key` more than once).
+
+### Changed
+
+- The hub sends each client's frames on that client's own queue: a client that stops reading holds up only itself.
+  A queue holds at most 1024 frames; a client that fills it is gone and catches up when it comes back.
+- A bundle whose `requires` this Harnix does not meet is listed but refused at the start, saying what it lacks.
+- Every commit a flow run makes starts with the host's commit word, merges included (`<word> <run>: merge <branch>`).
+- The shell's banner is the Toast primitive; observability's toggles are `Switch` and `SegmentedControl`.
+- "Create a flow for this project" and `/flow` follow the flow space's advanced switch, off by default.
+
+### Fixed
+
+- A session's earlier recording is moved into `.runs/` when the daemon alone restarted; a product restart under a
+  running daemon no longer moves the recording that daemon is writing.
+- A worktree run's archive checks out in full after it is merged: evidence paths in `record.json` no longer carry the
+  run directory's prefix, and a digest the archive cannot check is reported in `unchecked` rather than skipped.
+- Builds and passes clippy on Rust 1.100. The release workflow builds Apple silicon on `macos-15` (`macos-14` is
+  retired; 0.4.10's release run was cancelled for it).
+- An extension process's engine takes its run directory as its sessions' project explicitly.
+
+### Breaking
+
+- `@harnix/core`: the client's `withToken` is removed, and the shell's `credentialed` with it; a plugin interface
+  module is imported by its bare address and admitted by the page's session cookie.
+- A store that has given a `sequence` has every later catalog without one refused.
+
+### Security
+
+- `/ext/plugins/ui` and `/ext/<id>/ui` module addresses no longer carry the token (it showed in `import.meta.url`
+  and logs); the page sets the session cookie (HttpOnly, SameSite=Strict) that admits them.
+- A catalog older than one already believed from the same store is refused (`store catalog older than one already
+  seen`); a store can rotate its key with both keys signing for a while.
+- The flow library's own git calls start nothing a repository's config names: no pager, fsmonitor, external diff,
+  textconv, repository-defined filter or gpg program.
+- A session's write tools may not write a run's process directory or its bundle's data directory (main session,
+  task sessions and sub-agents).
+
 ## Harnix-v0.4.10-2026113002
 
 Agix: Agix-v0.4.7-2026113001
