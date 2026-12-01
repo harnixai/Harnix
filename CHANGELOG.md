@@ -14,7 +14,9 @@ as `harnix_ext_flow` is not counted in it, and those crates carry their own numb
 `FLOW_API_VERSION`). A package's `harnix_api` and its `[[ui]] api_version` are accepted as a range, from the first
 number after the last breaking change up to the current one (`docs/harnix-ext.md` section 16).
 
-## Unreleased
+## Harnix-v0.4.11-2026120101
+
+Agix: Agix-v0.4.7-2026113001
 
 Since `Harnix-v0.4.10-2026113002`.
 
@@ -46,6 +48,9 @@ Since `Harnix-v0.4.10-2026113002`.
 - Builds and passes clippy on Rust 1.100. The release workflow builds Apple silicon on `macos-15` (`macos-14` is
   retired; 0.4.10's release run was cancelled for it).
 - An extension process's engine takes its run directory as its sessions' project explicitly.
+- The `check` workflow passes on Linux for the first time: the supervisor's sandbox on Landlock, the Agix release tag
+  fetched for the submodule, and the LIVE suites under the engine's bwrap sandbox (its own pid namespace and `/tmp`).
+  Every layer runs even after one fails, and a failed run keeps the layers' logs as an artifact.
 
 ### Breaking
 
