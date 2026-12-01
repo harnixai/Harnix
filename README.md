@@ -31,7 +31,7 @@ cargo build --release -p harnix-cli                  # the `harnix` binary; a ba
 ./target/release/harnix                              # → http://127.0.0.1:4080/
 ```
 
-Rust 1.88 or newer, Node with pnpm. `--recurse-submodules` matters: Agix lives at `agix/`. What runs
+Rust 1.97 or newer, Node with pnpm. `--recurse-submodules` matters: Agix lives at `agix/`. What runs
 is the Harnix app and the flow space: the home page it lands on, sessions, projects, the flows at the
 bottom of the left column, and the host for extension packages (mode 2, in-process).
 

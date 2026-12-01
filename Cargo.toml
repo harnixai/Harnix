@@ -47,8 +47,8 @@ members = [
 # of *its* workspace (docs/harnix-ext.md), and anything
 # inherited from a workspace would then be the application's — its licence
 # included. `scripts/set-version.sh` changes the version everywhere at once;
-# `tests/crate-metadata.mjs` checks they agree. The toolchain floor, 1.88, is
-# Agix's own.
+# `tests/crate-metadata.mjs` checks they agree. The toolchain floor, 1.97, is
+# wasmtime 50's (Agix needs 1.89).
 
 # ──────────────────────────────────────────────
 # Harnix's own crates

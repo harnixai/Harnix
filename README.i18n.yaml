@@ -2,19 +2,19 @@
 # confirmed-consistent state. Both languages carry equal authority; after editing either
 # side, bring the other along and re-record with:
 #   node tests/readme-pairing.mjs --write
-README.md: 5a21523d1890253521609986b932391a59365b36
-docs/README.zh-CN.md: b73d2ace84cce0ec82c78a42fd6d746bb642caca
+README.md: 1d45f615f21b577ca03aa53cbf5f26f8fa0b651d
+docs/README.zh-CN.md: bb0e86ce78f0401c957e41d196512ce01cbfc87c
 user-guide/README.md: b804b3b7a7fa9918011ad5462b5b695680fa0a41
 user-guide/README.zh-CN.md: c76721f0c37d8e7aca9b58c8d31d53103f22ba2c
 docs/harnix-ext.en.md: 00ad5321029a588ec58f17801307b2a738446df0
-docs/harnix-ext.md: 04cba5cab3487b635799e55c13d6b1a7205ba485
-templates/desktop/README.en.md: 1664ac81e5ab82b9ef704eb3a7e1a7f0aacc6009
-templates/desktop/README.md: a87cebd4345e5d92be7ca4c61d27bdbce9619bc5
+docs/harnix-ext.md: 700777d499f732f3894f4ea627ccb27008cf0fbd
+templates/desktop/README.en.md: e7d8f98959bad07eaf8414a398af21f2aa282e03
+templates/desktop/README.md: fd37154675b6110d48cd077040ed1b076918f0c9
 examples/xforge/README.en.md: 4b8a00febf82bf263f403a9bb0a5aaff24dfb885
 examples/xforge/README.md: 234e03da030641c3dfd97b4b802020f2458d7b7e
 docs/app-development.en.md: 7a956767d03b8ec14c30a727efe76a054df3dc43
 docs/app-development.md: 1a066097e40cc6556b7a2037a68cbcc133ae537b
-docs/harnix-ext-package.en.md: bc8cbce1a4fe783a06fbe997af773fbfddf6c517
-docs/harnix-ext-package.md: 022d57e8dff08abffa039c04d53443de050e3564
+docs/harnix-ext-package.en.md: 00d3cac2dea4b2859fafb5ed4c167ea917f7719c
+docs/harnix-ext-package.md: 353ad1cda136160adf5a56aa6b39bd2bc8b1b0a5
 docs/store-api.en.md: dd124df1b2a0f7a672473baa6858d77ca7478bc5
 docs/store-api.md: 9d36ededcf679445ed4acf5fb3959ee56b01bca4

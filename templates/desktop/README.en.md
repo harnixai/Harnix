@@ -45,7 +45,7 @@ templates/desktop/
 
 ## Get it running
 
-Needs Rust >= 1.88. Linux also needs system packages such as webkit2gtk-4.1 (see the Prerequisites in the
+Needs Rust >= 1.97. Linux also needs system packages such as webkit2gtk-4.1 (see the Prerequisites in the
 Tauri documentation).
 
 ```sh
