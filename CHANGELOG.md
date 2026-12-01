@@ -51,6 +51,9 @@ Since `Harnix-v0.4.9-2026113001`.
 - An extension process's own engine (mode 3) holds no model provider's key: its providers are `"auth": "host"`, and
   the product sends its model requests, only to the endpoints of the `main` providers it inherits and only their model
   calls, adds the key itself and streams the answer back.
+- A mode 3 extension process can no longer listen on an IP address of this machine (macOS: any; Linux: TCP, on
+  Landlock ABI 4 and later). The relay forwards only each protocol's own headers and query parameters, refuses a call
+  that two providers' endpoints both cover, and sends no key to this machine where the sandbox cannot stop listening.
 - The engine's commands never inherit `HARNIX_CREDENTIAL_*` (Agix's `host_secrets`).
 - A plugin's flow gate runs with `network: false` and the run's `deny_read`, as a command gate does.
 - zip's six advisories are fixed rather than ignored (`deny.toml`).
