@@ -5,8 +5,10 @@
  * this follows it: a module that appears is imported and registers; one whose package goes takes
  * everything it registered with it, as one batch.
  *
- * A module is a precompiled ES module the page imports from its own origin, with the page's
- * credential on its address (those routes want one, and an `import()` takes no header). It brings
+ * A module is a precompiled ES module the page imports from its own origin by its bare address:
+ * the plugins' route is admitted by the page's session cookie (`HttpOnly`, `SameSite=Strict`, set
+ * with the page or by a launch link), a package's own files want nothing, and an `import()` takes
+ * no header — so the token is never in `import.meta.url` or a log line. It brings
  * no React of its own: `react`, `react-dom`, `react/jsx-runtime` and `@harnix/react` resolve
  * through the page's import map to the copies the shell itself runs on, so hooks and the host's
  * context are the shell's. It exports `register(registry, host)` like a compiled-in module,
@@ -94,7 +96,7 @@ export async function followModules(app: App, view: UiView): Promise<void> {
     if (mine.has(module)) continue;
     mine.set(module, owner);
     try {
-      const imported = (await import(/* @vite-ignore */ moduleUrl(app, module))) as { register?: (r: Registry, host: HostApi) => unknown };
+      const imported = (await import(/* @vite-ignore */ moduleUrl(module))) as { register?: (r: Registry, host: HostApi) => unknown };
       if (typeof imported.register !== "function") throw new Error(t("contrib.noRegister"));
       const register = imported.register;
       app.registry.activate(owner, () => register(signed(app.registry, owner), hostFor(app, owner)));
@@ -104,8 +106,8 @@ export async function followModules(app: App, view: UiView): Promise<void> {
   }
 }
 
-/** A package's own files (`/ext/<id>/ui/`) are served without a credential, so the token stays off
- *  their address (`import.meta.url`, logs); the plugins' route wants one. */
-export function moduleUrl(app: App, module: string): string {
-  return module.startsWith("/ext/plugins/ui/") ? app.credentialed(module) : module;
+/** The address a listed module is imported by: as listed, with no credential on it. A package's own
+ *  files (`/ext/<id>/ui/`) want none; the plugins' route takes the page's session cookie. */
+export function moduleUrl(module: string): string {
+  return module;
 }

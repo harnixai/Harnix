@@ -1054,12 +1054,6 @@ export class App {
     this.set({ theme: choice });
   }
 
-  /** A same-origin path with this page's credential on it: for what the browser fetches itself
-   *  and cannot be given a header, such as a package's module (`import()`). */
-  credentialed(path: string): string {
-    return this.conn.withToken(path);
-  }
-
   /** 一次调用；失败时说出来并把错误交回去。 */
   async call<T = unknown>(method: string, params?: unknown): Promise<T> {
     return (await this.conn.call(method, params)) as T;

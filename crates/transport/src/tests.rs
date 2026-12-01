@@ -811,3 +811,114 @@ async fn the_split_topologys_rpc_has_the_same_in_flight_cap() {
         call.abort();
     }
 }
+
+/// Lets every admitted subject reach every extension route.
+struct AnyRoute;
+
+impl harnix_kernel::RouteDecider for AnyRoute {
+    fn decide_route(&self, _subject: &harnix_contract::Subject, _ext: &str, _path: &str) -> Result<(), RpcError> {
+        Ok(())
+    }
+}
+
+/// The page from a directory, and an extension `acme` serving a module under `/ext/acme/ui/`, as the
+/// one serving engine packages' interface modules does.
+async fn serve_page(browser: BrowserAdmission) -> (String, Arc<LaunchLinks>, tempfile::TempDir) {
+    let ui = tempfile::tempdir().unwrap();
+    std::fs::write(
+        ui.path().join("index.html"),
+        r#"<!doctype html><meta name="harnix-token" content="__HARNIX_TOKEN__">"#,
+    )
+    .unwrap();
+    let links = Arc::new(LaunchLinks::default());
+    let modules = axum::Router::new().route("/ui/{*rest}", axum::routing::get(|| async { "export function register() {}" }));
+    let (router, _, _) = crate::assemble_with(
+        Arc::new(Echo),
+        Arc::new(FakeHub::default()),
+        Arc::new(NoBulk),
+        Arc::new(harnix_authz::Devices::default()),
+        Config {
+            topologies: vec![harnix_contract::Topology::SingleDuplex],
+            token: TOKEN.into(),
+            face: Face::Directory(ui.path().to_path_buf()),
+            tls: None,
+            admission: Admission::Token,
+            max_upload_bytes: 1024,
+            browser,
+            links: links.clone(),
+            extra_origins: Vec::new(),
+        },
+        Extensions {
+            routes: vec![crate::ExtRoutes { id: "acme".into(), router: modules }],
+            route_gate: Some(Arc::new(AnyRoute)),
+            packages: None,
+        },
+        crate::ws::Keepalive::default(),
+    );
+    let (bound_tx, bound_rx) = tokio::sync::oneshot::channel::<Vec<SocketAddr>>();
+    let addrs = [SocketAddr::from(([127, 0, 0, 1], 0))];
+    tokio::spawn(async move {
+        crate::serve_with(&addrs, router, None, move |bound| { let _ = bound_tx.send(bound); }, std::future::pending::<()>()).await
+    });
+    let addr = bound_rx.await.expect("bound")[0];
+    (format!("http://{addr}"), links, ui)
+}
+
+/// The session cookie a response sets, whole (`harnix_session=…; Path=/; …`).
+fn set_cookie(response: &reqwest::Response) -> Option<String> {
+    response
+        .headers()
+        .get_all(axum::http::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(&format!("{}=", crate::launch::COOKIE)))
+        .map(str::to_string)
+}
+
+/// A package's interface module is imported by its bare address: the page that carries the token
+/// also holds the session cookie, and the module route takes that instead of a `?token=`.
+#[tokio::test]
+async fn the_page_sets_the_session_cookie_and_a_module_route_takes_it() {
+    let (base, _links, _ui) = serve_page(BrowserAdmission::PageToken).await;
+    let http = client();
+    let module = format!("{base}/ext/acme/ui/rows/rows.js");
+    // Without a credential: refused.
+    assert_eq!(http.get(&module).send().await.unwrap().status(), 401);
+
+    let page = http.get(format!("{base}/")).send().await.unwrap();
+    assert_eq!(page.status(), 200);
+    let cookie = set_cookie(&page).expect("the page sets the session cookie");
+    for attribute in ["Path=/", "HttpOnly", "SameSite=Strict"] {
+        assert!(cookie.contains(attribute), "{cookie}");
+    }
+    assert!(page.text().await.unwrap().contains(TOKEN));
+    let pair = cookie.split(';').next().unwrap().to_string();
+
+    // With it: the module.
+    let answered = http.get(&module).header("cookie", &pair).send().await.unwrap();
+    assert_eq!(answered.status(), 200);
+    // A cookie this process did not issue is nothing.
+    let guessed = http.get(&module).header("cookie", format!("{}=guess", crate::launch::COOKIE)).send().await.unwrap();
+    assert_eq!(guessed.status(), 401);
+    // Every load of the page hands out the same one: loading it does not grow what is kept.
+    let again = set_cookie(&http.get(format!("{base}/")).send().await.unwrap()).unwrap();
+    assert_eq!(again.split(';').next().unwrap(), pair);
+}
+
+/// Under launch links the page is still refused without a session, and sets no cookie itself.
+#[tokio::test]
+async fn under_launch_links_the_page_hands_out_no_cookie() {
+    let (base, links, _ui) = serve_page(BrowserAdmission::LaunchLink).await;
+    let http = client();
+    let refused = http.get(format!("{base}/")).send().await.unwrap();
+    assert_eq!(refused.status(), 401);
+    assert!(set_cookie(&refused).is_none());
+    let code = links.mint(std::time::SystemTime::now());
+    let redeemed = http.get(format!("{base}/auth/{code}")).send().await.unwrap();
+    let pair = set_cookie(&redeemed).unwrap().split(';').next().unwrap().to_string();
+    let page = http.get(format!("{base}/")).header("cookie", &pair).send().await.unwrap();
+    assert_eq!(page.status(), 200);
+    assert!(set_cookie(&page).is_none());
+    let module = http.get(format!("{base}/ext/acme/ui/rows/rows.js")).header("cookie", &pair).send().await.unwrap();
+    assert_eq!(module.status(), 200);
+}

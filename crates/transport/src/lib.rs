@@ -274,7 +274,7 @@ pub(crate) fn assemble_with(
         .route("/pair", post(admission::pair).layer(unauthenticated_body()))
         // Minting needs the token; redeeming needs a code that
         // only a token holder could have minted. Routed in both browser
-        // admission modes — under the page token a cookie is merely redundant.
+        // admission modes — under the page token the page sets the same cookie itself.
         .route("/auth/link", post(launch::create).layer(unauthenticated_body()))
         .route("/auth/{code}", get(launch::redeem));
     // Whatever the topology: a handshake that ended on its own (a full queue) is only forgotten

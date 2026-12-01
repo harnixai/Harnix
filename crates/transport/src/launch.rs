@@ -24,6 +24,12 @@
 //! The cookie lives as long as this process. A restart ends every browser
 //! session, the same way it rotates the token.
 //!
+//! Under the page token the page sets the cookie too ([`LaunchLinks::page_session`]):
+//! what a browser fetches by itself and cannot put a header on — a package's
+//! interface module, `import()`ed by its address — is then admitted by the
+//! cookie, and the token stays out of that address (`import.meta.url`, logs).
+//! It admits no one the page's token does not: whoever can read the page has both.
+//!
 //! ```text
 //!   POST /auth/link     Authorization: Bearer <token>  →  {"code", "path", "expires_in_secs"}
 //!   GET  /auth/{code}   once, within two minutes       →  200, Set-Cookie: harnix_session=…,
@@ -31,7 +37,7 @@
 //! ```
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use axum::extract::{Path, State};
@@ -66,6 +72,8 @@ pub enum BrowserAdmission {
 pub struct LaunchLinks {
     codes: Mutex<HashMap<String, SystemTime>>,
     sessions: Mutex<HashSet<String>>,
+    /// The one session every page carrying the token sets ([`LaunchLinks::page_session`]).
+    page: OnceLock<String>,
 }
 
 impl LaunchLinks {
@@ -88,6 +96,18 @@ impl LaunchLinks {
         let session = secret();
         lock(&self.sessions).insert(session.clone());
         Some(session)
+    }
+
+    /// The session the page sets under the page token: one for the process, so serving the page
+    /// again and again keeps nothing more.
+    pub fn page_session(&self) -> String {
+        self.page
+            .get_or_init(|| {
+                let session = secret();
+                lock(&self.sessions).insert(session.clone());
+                session
+            })
+            .clone()
     }
 
     /// Whether this request carries a session cookie this process issued.
@@ -118,6 +138,14 @@ fn cookie_values<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Ite
             let (k, v) = pair.trim().split_once('=')?;
             (k == name).then_some(v)
         })
+}
+
+/// The `Set-Cookie` value for `session`: `HttpOnly`, `SameSite=Strict`, and `Secure` when this
+/// listener speaks TLS — the cookie then never travels in clear, even to a plaintext listener on
+/// the same host.
+pub(crate) fn session_cookie(session: &str, tls: bool) -> String {
+    let secure = if tls { "; Secure" } else { "" };
+    format!("{COOKIE}={session}; Path=/; HttpOnly; SameSite=Strict{secure}")
 }
 
 /// `POST /auth/link` — the token holder asks for a link.
@@ -167,21 +195,13 @@ pub async fn redeem(State(state): State<AppState>, Path(code): Path<String>) -> 
     // meta refresh is a navigation this origin starts, so the cookie goes
     // with it; it is not script, so the CSP stays as strict as everywhere
     // else.
-    //
-    // `Secure` when this listener speaks TLS: the cookie then
-    // never travels in clear, even to a plaintext listener on the same host.
-    let secure = if state.config.tls.is_some() {
-        "; Secure"
-    } else {
-        ""
-    };
     (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
             (
                 header::SET_COOKIE,
-                format!("{COOKIE}={session}; Path=/; HttpOnly; SameSite=Strict{secure}"),
+                session_cookie(&session, state.config.tls.is_some()),
             ),
             (header::CONTENT_SECURITY_POLICY, crate::CSP.to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),

@@ -9,7 +9,9 @@
 //! Who the request is from, in order: a credential from a handshake
 //! (`Authorization: Bearer <credential>`, or `?credential=` where a browser
 //! API cannot set a header — a WebSocket); on a loopback listener, the
-//! per-process token the same two ways, or a launch-link session cookie.
+//! per-process token the same two ways, or the session cookie (a launch link's, or the one the
+//! page sets under the page token) — what a browser's `import()` of a module here carries, with no
+//! token in its address.
 //!
 //! What is under `/ext/` and no native extension's is the packages', which
 //! come and go while the process runs: handed whole to the router for them,

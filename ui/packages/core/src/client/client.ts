@@ -616,18 +616,6 @@ export class HarnixClient {
     this.setStatus("incompatible", reason);
   }
 
-  /**
-   * A same-origin path with this client's credential on it, for what the browser fetches itself
-   * and cannot be given a header — an ES module a package brings (`import()`). Under a launch
-   * link's cookie there is no token, and the path is returned as it is.
-   */
-  withToken(path: string): string {
-    if (!this.token) return path;
-    const url = new URL(path, this.baseUrl);
-    url.searchParams.set("token", this.token);
-    return url.origin === new URL(this.baseUrl).origin ? url.pathname + url.search : path;
-  }
-
   /** 不要应答；用在卸载时，那时应答也到不了。 */
   notify<M extends MethodName>(method: M, params?: ParamsOf<M>): void;
   notify(method: string, params?: unknown): void;

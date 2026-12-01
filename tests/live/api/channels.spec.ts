@@ -194,7 +194,7 @@ test.describe("on loopback", () => {
       // Installed disabled, as the engine keeps a new package until the host enables it.
       await api.call("plugins.enable", { name });
       // The `plugins` extension serves a package's `ui/` under its own route, to a caller with a
-      // credential: the page puts its own on the module's address.
+      // credential: the page's session cookie, or a bearer header as here.
       const at = (path: string) =>
         fetch(`http://127.0.0.1:${backend.port}${path}`, { headers: { authorization: `Bearer ${backend.token}` } });
       const base = `/ext/plugins/ui/${name}`;

@@ -240,8 +240,16 @@ pub async fn serve(
         // session cookie stands in for it at connect time, and a request
         // without one is told how to get one instead of being handed a page
         // that cannot connect.
+        // Under the page token the page also sets the session cookie, which is what admits a
+        // module the browser imports by its address (`launch.rs`); under launch links the browser
+        // has it already.
+        let mut cookie = None;
         let injected = match state.config.browser {
-            crate::BrowserAdmission::PageToken => state.config.token.as_str(),
+            crate::BrowserAdmission::PageToken => {
+                let session = state.config.links.page_session();
+                cookie = Some(crate::launch::session_cookie(&session, state.config.tls.is_some()));
+                state.config.token.as_str()
+            }
             crate::BrowserAdmission::LaunchLink => {
                 if !state.config.links.admits(&headers) {
                     tracing::debug!(
@@ -260,7 +268,7 @@ pub async fn serve(
         };
         let page = String::from_utf8_lossy(&bytes).replace("__HARNIX_TOKEN__", injected);
         let csp = page_csp(&page);
-        return (
+        let mut response = (
             [
                 (header::CONTENT_TYPE, mime.to_string()),
                 (header::CONTENT_SECURITY_POLICY, csp),
@@ -269,6 +277,10 @@ pub async fn serve(
             page,
         )
             .into_response();
+        if let Some(value) = cookie.and_then(|c| header::HeaderValue::from_str(&c).ok()) {
+            response.headers_mut().insert(header::SET_COOKIE, value);
+        }
+        return response;
     }
     (
         [

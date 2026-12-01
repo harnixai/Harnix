@@ -1,6 +1,6 @@
 /**
  * A package's card and module addresses: the card's Markdown body is a package's words, so its
- * links are drawn inert; a package's own module is fetched without the page's token on its address.
+ * links are drawn inert; no module is fetched with the page's token on its address.
  */
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -30,9 +30,11 @@ describe("what a package puts on the page", () => {
     expect(body.textContent).toContain("https://example.com/x");
   });
 
-  it("keeps the token off a package's own module, and on the plugins' route", () => {
-    const app = { credentialed: (p: string) => `${p}?token=t` } as unknown as App;
-    expect(moduleUrl(app, "/ext/acme.notes/ui/index.js")).toBe("/ext/acme.notes/ui/index.js");
-    expect(moduleUrl(app, "/ext/plugins/ui/p/index.js")).toBe("/ext/plugins/ui/p/index.js?token=t");
+  it("imports a package's own module and a plugin's by their bare address: the token is never on it", () => {
+    // The plugins' route is admitted by the page's session cookie (HttpOnly, SameSite=Strict).
+    for (const module of ["/ext/acme.notes/ui/index.js", "/ext/plugins/ui/p/index.js"]) {
+      expect(moduleUrl(module)).toBe(module);
+      expect(moduleUrl(module)).not.toMatch(/[?&](token|credential)=/);
+    }
   });
 });

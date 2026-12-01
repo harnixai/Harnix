@@ -4,8 +4,8 @@
  *   demo-rows     its `[[ui]]` is contribution API 1: the entry does not take, with the reason,
  *                 and nothing of it is offered to the page
  *   demo-rows-v2  the current API: offered in `harnix.ui` with its version, served same-origin by the
- *                 `plugins` extension (`/ext/plugins/ui/<package>/<file>`) to a caller with a
- *                 credential, nothing else of the package reachable
+ *                 `plugins` extension (`/ext/plugins/ui/<package>/<file>`) to a caller with the
+ *                 page's session cookie, nothing else of the package reachable
  *
  * With `[ext.plugins] ui_modules = false` neither is offered or served — the packages are the
  * engine's alone. And the page itself: its one inline script, the import map, is allowed by its
@@ -24,9 +24,19 @@ const PACKAGES = join(ROOT, "tests", "fixtures", "packages");
 
 test.describe.configure({ mode: "serial" });
 
-/** A package's file as the page fetches it: its own token on the address (an `import()` takes no header). */
-function served(backend: Backend, file: string): Promise<Response> {
-  return fetch(new URL(`ext/plugins/ui/demo-rows-v2/${file}?token=${backend.token}`, backend.url));
+/** The session cookie the page sets with itself, as `name=value`. */
+async function pageCookie(backend: Backend): Promise<string> {
+  const page = await fetch(backend.url);
+  const cookie = page.headers.get("set-cookie") ?? "";
+  expect(cookie).toContain("HttpOnly");
+  expect(cookie).toContain("SameSite=Strict");
+  return cookie.split(";")[0];
+}
+
+/** A package's file as the page fetches it: by its bare address, with the page's session cookie
+ *  (an `import()` takes no header, and the token stays off the address). */
+async function served(backend: Backend, file: string): Promise<Response> {
+  return fetch(new URL(`ext/plugins/ui/demo-rows-v2/${file}`, backend.url), { headers: { cookie: await pageCookie(backend) } });
 }
 
 /**
@@ -84,6 +94,8 @@ test.describe("runtime modules on", () => {
     // Only the package's `ui/`: its manifest beside it is not served, and nothing is without a credential.
     expect((await served(backend, "plugin.toml")).status).not.toBe(200);
     expect((await fetch(new URL("ext/plugins/ui/demo-rows-v2/rows.js", backend.url))).status).toBe(401);
+    const guessed = await fetch(new URL("ext/plugins/ui/demo-rows-v2/rows.js", backend.url), { headers: { cookie: "harnix_session=guess" } });
+    expect(guessed.status).toBe(401);
   });
 
   test("the page's import map is allowed by its hash, and nothing else inline", TAGS, async () => {

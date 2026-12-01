@@ -679,7 +679,8 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 
 受信发布者的界面可以是进页面的 ES 模块，写法同 Agix 插件的 `[[x-harnix-ui]]`（贡献点 API 5，从页面的 import map 拿 React，见 [原生扩展](harnix-ext.md)）。
 它们和编译期的界面同权限，所以只对 `trusted` 生效；商店与未签名的包里的 `[[ui]]` 不跑，它们的面跑。showcase 两样都带：受信时跑模块，
-否则跑面。
+否则跑面。外壳按列出的地址原样 `import()` 模块，地址里不带凭据：包自己的 `/ext/<id>/ui/` 不要凭据，Agix 插件的 `/ext/plugins/ui/` 认页面的会话 cookie
+（`HttpOnly`、`SameSite=Strict`；页面带令牌时随页面一起设，启动链接换来的也是它），所以令牌不进 `import.meta.url` 与日志。
 
 ### 6.7 开发时
 

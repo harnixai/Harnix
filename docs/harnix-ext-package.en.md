@@ -680,7 +680,8 @@ its commands" and "it will know the sessions of this space".
 
 A trusted publisher's UI may be in-page ES modules, written the same way as an Agix plugin's `[[x-harnix-ui]]` (contribution-point API 5, taking React from the page's import map, see [native extensions](harnix-ext.en.md)).
 They have the same privileges as compile-time UI, so they take effect only for `trusted`; `[[ui]]` in store and unsigned packages does not run, and their surfaces run instead. Showcase carries both: when trusted the module runs,
-otherwise the surfaces run.
+otherwise the surfaces run. The shell `import()`s a module by the address listed, with no credential on it: a package's own `/ext/<id>/ui/` wants none, and an Agix plugin's `/ext/plugins/ui/` takes the page's session cookie
+(`HttpOnly`, `SameSite=Strict`; set with the page when the page carries the token, and the same cookie a launch link gives), so the token never appears in `import.meta.url` or in logs.
 
 ### 6.7 During development
 

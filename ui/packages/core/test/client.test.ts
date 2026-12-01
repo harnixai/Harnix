@@ -489,11 +489,9 @@ describe("引擎协议", () => {
   });
 });
 
-describe("带凭据的地址", () => {
-  it("一个同源路径带上令牌；没有令牌（启动链接的 cookie）原样", () => {
+describe("浏览器自己取的地址", () => {
+  it("客户端不往地址里放令牌：模块由页面的会话 cookie 准入", () => {
     const { client } = makeClient(new FakeServer());
-    expect(client.withToken("/ext/plugins/ui/pkg/rows.js")).toBe("/ext/plugins/ui/pkg/rows.js?token=tok+en");
-    const { client: cookie } = makeClient(new FakeServer(), undefined, { token: "" });
-    expect(cookie.withToken("/ext/plugins/ui/pkg/rows.js")).toBe("/ext/plugins/ui/pkg/rows.js");
+    expect("withToken" in client).toBe(false);
   });
 });
