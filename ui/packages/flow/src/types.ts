@@ -499,6 +499,8 @@ export interface BundleRow {
   requires?: { app?: string | null; flow_api?: number | null } | null;
   /** What of `requires` this application does not meet, said for a person. */
   unmet?: string[] | null;
+  /** False when `requires` is not met: listed, but none of its flows starts here. */
+  readable?: boolean | null;
   origin?: Origin | null;
   source?: string | null;
   governed?: boolean | null;
@@ -612,6 +614,8 @@ export interface ArchiveReport {
   extra?: string[] | null;
   changed?: string[] | null;
   evidence?: { path: string; by?: string | null; problem: string }[] | null;
+  /** Digests the record quotes for files the archive does not hold: said, not a failure. */
+  unchecked?: { path: string; by?: string | null; problem: string }[] | null;
   record?: "matches" | "differs" | "no_ledger" | string | null;
   problems?: string[] | null;
   checked?: number | null;

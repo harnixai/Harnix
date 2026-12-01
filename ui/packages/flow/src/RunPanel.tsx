@@ -522,6 +522,18 @@ export function ArchiveLine({ view, module }: { view: RunView; module: string })
           ) : null}
         </div>
       ) : null}
+      {report?.unchecked?.length ? (
+        <div className="hx-flow-hint" data-testid="flow-archive-unchecked" data-n={report.unchecked.length}>
+          {t("flowui.archive.unchecked", { n: report.unchecked.length })}
+          <ul className="hx-flow-list">
+            {report.unchecked.map((u, i) => (
+              <li key={i}>
+                <code>{u.path}</code> · {t("flowui.archive.uncheckedWhy." + (u.problem === "outside" ? "outside" : "notArchived"))}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {error ? (
         <div className="hx-flow-error" role="alert">
           {error}

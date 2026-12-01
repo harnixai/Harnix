@@ -314,7 +314,16 @@ describe("the run head's other hands", () => {
       "flow.rerun": { run: "r2", from: "r1" },
       "flow.defs": [{ name: "xforge/quick", title: "", digest: "other", origin: "builtin", valid: true, inputs: {} }],
       "flow.archive.list": [{ run: "r1", flow: "xforge/quick", status: "finished", dir: "flows/q/archive", path: "/work/alpha/flows/q/archive", record_sha256: "x" }],
-      "flow.archive.verify": { dir: "/work/alpha/flows/q/archive", run: "r1", ok: false, missing: ["report.md"], changed: [], record: "matches", checked: 3 },
+      "flow.archive.verify": {
+        dir: "/work/alpha/flows/q/archive",
+        run: "r1",
+        ok: false,
+        missing: ["report.md"],
+        changed: [],
+        unchecked: [{ path: "src/lib.rs", problem: "not_archived" }],
+        record: "matches",
+        checked: 3,
+      },
     });
     const started: [string, string][] = [];
     render(
@@ -333,6 +342,9 @@ describe("the run head's other hands", () => {
     expect(of(fake.calls, "flow.archive.verify")).toEqual([{ dir: "/work/alpha/flows/q/archive" }]);
     expect(screen.getByTestId("flow-archive-report").dataset.ok).toBe("false");
     expect(screen.getByTestId("flow-archive-report").textContent).toContain("report.md");
+    // Not a failure, said apart: a digest of a file the archive does not hold.
+    expect(screen.getByTestId("flow-archive-unchecked").dataset.n).toBe("1");
+    expect(screen.getByTestId("flow-archive-unchecked").textContent).toContain("src/lib.rs");
     cleanup();
 
     // Without a way to show it, the new run is named in the banner.

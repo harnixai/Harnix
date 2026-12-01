@@ -269,7 +269,9 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
   const collected = collectInputs(fields, texts);
   const problems = Object.keys(collected.errors).length;
   const target = bundle?.name ?? flow;
-  const canStart = Boolean(target && (bundle || def?.valid !== false) && subject.trim() && !problems && !busy);
+  // A bundle this application does not meet the requirements of is listed, but starts nothing here.
+  const unrunnable = bundle ? bundle.readable === false || Boolean(bundle.unmet?.length) : false;
+  const canStart = Boolean(target && (bundle || def?.valid !== false) && !unrunnable && subject.trim() && !problems && !busy);
   // In a project not trusted, what will not run: a flow's command gates, a bundle's processes.
   const gates = commandGates(info.value);
   const untrusted = trust === "untrusted" && (bundle ? true : gates.length > 0);
@@ -350,6 +352,16 @@ function NewTaskForm({ host, module, options, onStarted, close }: { host: HostAp
                   <BundleChoice key={b.name} bundle={b} on={b.name === bundleName} pick={() => pickBundle(b.name)} />
                 ))}
               </div>
+              {bundle && unrunnable ? (
+                <div className="hx-flow-task-note hx-flow-tone-error" data-testid="task-bundle-unmet" role="status">
+                  <div>{t("flowui.bundle.unrunnable")}</div>
+                  <ul className="hx-flow-list">
+                    {(bundle.unmet ?? []).map((u, i) => (
+                      <li key={i}>{u}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               <div className="hint">{t("flowui.task.orFlow")}</div>
             </>
           ) : null}

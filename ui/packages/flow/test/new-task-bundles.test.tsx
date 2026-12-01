@@ -105,4 +105,18 @@ describe("the new-task dialog's bundles", () => {
     expect(close2).toHaveBeenCalledWith(null);
     expect(triaged).toEqual([["xforge", { subject: "fix it", inputs: undefined, title: undefined }]]);
   });
+  it("lists a bundle whose requirements this application does not meet, says why, and starts nothing", async () => {
+    const fake = fakeHost({
+      "flow.defs": DEFS,
+      "flow.bundles": [{ ...BUNDLE, readable: false, unmet: ["needs flow API 99"] }],
+    });
+    await newTaskDialog(fake.host, "flow", { root: ROOT, runs: () => [] }, () => undefined);
+    const page = render(<HostProvider host={fake.host}>{fake.dialogs[0]!(vi.fn()) as never}</HostProvider>);
+    await settle();
+    fireEvent.click(page.getByTestId("task-bundle-xforge"));
+    expect(page.getByTestId("task-bundle-unmet").textContent).toContain("needs flow API 99");
+    fireEvent.change(page.getByTestId("task-subject"), { target: { value: "fix it" } });
+    expect((page.getByTestId("task-start") as HTMLButtonElement).disabled).toBe(true);
+    expect(of(fake.calls, "flow.start")).toEqual([]);
+  });
 });
