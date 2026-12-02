@@ -28,7 +28,7 @@
     "@harnix/schedule": "workspace:*",
     "@harnix/settings": "workspace:*",
     "@testing-library/react": "16.3.3",
-    "@types/node": "24.19.2",
+    "@types/node": "26.6.11",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "jsdom": "30.1.3",
