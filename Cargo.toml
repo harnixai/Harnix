@@ -155,14 +155,15 @@ harnix-pkg-vm      = { path = "crates/pkg-vm" }
 #
 # Only the facade `agix` is named: the embedding entry and the types an
 # embedder reads. Its features are agixd's defaults — the QuickJS script
-# carrier and the package layer among them — listed one by one so as to leave
-# out `mcp-oauth-jwt`: MCP's `private_key_jwt`, which brings a second crypto
-# library (aws-lc) for a sign-in Harnix does not offer. There is no WebSocket
+# carrier, the package layer and every optional unit of the engine (recording
+# and replay, hooks, the permission engine, the coding tools…) among them —
+# listed one by one so as to leave out `mcp-oauth-jwt`: MCP's
+# `private_key_jwt`, a sign-in Harnix does not offer. There is no WebSocket
 # listener either, which Harnix does not use. An application's own WebAssembly
 # (its backend and tools) is Harnix's and runs in `harnix-pkg-vm`, which only a
 # build that enables applications links.
 # ──────────────────────────────────────────────
-agix = { path = "agix/crates/agix", default-features = false, features = ["mcp", "agents", "skills", "web", "structured-output", "ptc", "scripts", "plugin-packages", "sandbox"] }
+agix = { path = "agix/crates/agix", default-features = false, features = ["mcp", "agents", "skills", "web", "structured-output", "ptc", "scripts", "plugin-packages", "sandbox", "coding-tools", "schedule", "watch", "admin-rpc", "history-archive", "telemetry", "hooks", "permissions", "memory"] }
 
 # ──────────────────────────────────────────────
 # Third-party — what Harnix's own crates use.

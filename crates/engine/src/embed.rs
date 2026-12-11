@@ -706,6 +706,13 @@ mod tests {
         for needed in crate::REQUIRED_CAPABILITIES {
             assert!(has.contains(&json!(needed)), "{needed} in {has:?}");
         }
+        // The engine's optional units are features of the `agix` dependency, which Harnix names
+        // one by one; a unit left out still compiles, and without `permissions` a session is
+        // judged by no rules at all, so the build is held to every one here.
+        let units = ["telemetry", "hooks", "memory", "permissions", "coding-tools", "schedule", "watch", "admin-rpc", "history-archive"];
+        for unit in units {
+            assert!(identity.modules.iter().any(|m| m == unit), "{unit} in {:?}", identity.modules);
+        }
         assert_eq!(here.carrier(), InstanceCarrier::InProcess);
         here.shutdown().await;
     }

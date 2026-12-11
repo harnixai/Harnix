@@ -51,7 +51,7 @@ harnix-kernel    = { path = "harnix/crates/kernel" }
 harnix-router    = { path = "harnix/crates/router" }
 harnix-transport = { path = "harnix/crates/transport" }
 harnix-pkg-vm      = { path = "harnix/crates/pkg-vm" }
-agix = { path = "harnix/agix/crates/agix", default-features = false, features = ["mcp", "agents", "skills", "web", "structured-output", "ptc", "scripts", "plugin-packages", "sandbox"] }
+agix = { path = "harnix/agix/crates/agix", default-features = false, features = ["mcp", "agents", "skills", "web", "structured-output", "ptc", "scripts", "plugin-packages", "sandbox", "coding-tools", "schedule", "watch", "admin-rpc", "history-archive", "telemetry", "hooks", "permissions", "memory"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["full"] }
 tokio-stream = "0.1"
