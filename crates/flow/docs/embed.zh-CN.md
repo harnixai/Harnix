@@ -151,12 +151,12 @@ space 里的按钮，算作设备）。`via: mcp` 的 `confirm` 出口只由它�
 ### 进程：`Exec`
 
 流程要起的进程库自己不起。它要起的每个进程——命令门禁的命令（`sh -c <command>`）、`plan` 的 run（它们的 `argv`）、包脚本的
-`flow.exec`——都是一个 `ExecRequest { argv, cwd, profile, network, env, inherit_env, timeout, stdin, keep, deny_read }`，
+`flow.exec`——都是一个 `ExecRequest { argv, cwd, profile, network, env, inherit_env, timeout, stdin, keep, deny_read, readable }`，
 交给 `RunnerConfig.exec` 的 `Exec::run`，它答 `ExecOutcome { code, signal, stdout, stderr, timed_out, truncated, ms,
 enforced }` 或 `ExecError`（`Refused`、`NotStarted`、`Lost`）。档位（`ExecProfile`）由调用方定：`Read`（不写项目里的任何
 东西——门禁、plan、自检、只读的命令、运行之外的任何命令）、`Workspace { writable }`（运行的目录、包的数据目录、站的 `writes`、
 命令门禁声明的 `writable`），或 `Host`。网络关着，除非门禁或包的 `exec` 声明了；环境是它们点名的那些，减去
-`RunnerConfig.env_deny` 和应用的机密；`deny_read` 里的目录不许读。能隔离的后端在 `Enforcement { backend, filesystem,
+`RunnerConfig.env_deny` 和应用的机密；`deny_read` 里的目录不许读，`readable` 里的路径要读得到（Linux 的沙箱给每个进程一个自己的 `/tmp`，门禁的 `FLOW_CONTEXT_FILE` 在它外面时就放在这里）。能隔离的后端在 `Enforcement { backend, filesystem,
 network, unmet }` 里说它守住了什么；不隔离的说 `Enforcement::none`。每个进程都记一笔：运行里记一条历史 `exec`
 （`Engine::note_exec`；从不记输出），运行之外记一条 `tracing`（target `flow::exec`）；`runner::exec_record` 是这条记录的
 样子，给自己也起进程的宿主照着记。

@@ -34,7 +34,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type Backend, type TestClient, connect, expect, scratchDir, test } from "@harnix/testkit";
+import { type Backend, type TestClient, connect, expect, test } from "@harnix/testkit";
 
 import { startTestApp } from "./testapp";
 
@@ -57,10 +57,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await backend?.dispose(); });
 test.beforeEach(async () => {
   api = await connect(backend);
-  // Under the tests' scratch root, not the system's temporary directory: on Linux that is `/tmp`, which
-  // the engine's sandbox (bwrap) gives each command a fresh one of, and a worktree run's gate, working
-  // in the worktree, would not see the run's context in the project's `.harnix/`.
-  project = scratchDir("harnix-task-");
+  // In the system's temporary directory on purpose: on Linux the engine's sandbox gives each command
+  // a `/tmp` of its own, and a worktree run's gate still reads the run's context in the project's
+  // `.harnix/`, which the gate's request names as readable.
+  project = realpathSync(mkdtempSync(join(tmpdir(), "harnix-task-")));
   rmSync(PROBE, { force: true });
 });
 test.afterEach(async () => {

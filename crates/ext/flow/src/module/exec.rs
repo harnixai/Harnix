@@ -238,6 +238,12 @@ pub(crate) fn exec_params(req: &ExecRequest, allow_unconfined: bool, run_id: &st
         let deny: Vec<PathBuf> = req.deny_read.iter().map(|d| std::path::absolute(d).unwrap_or_else(|_| d.clone())).collect();
         p["deny_read"] = json!(deny);
     }
+    // The engine refuses the whole request for a path that is not there; one not there has nothing
+    // to read.
+    let readable: Vec<PathBuf> = req.readable.iter().map(|r| std::path::absolute(r).unwrap_or_else(|_| r.clone())).filter(|r| r.exists()).collect();
+    if !readable.is_empty() {
+        p["readable"] = json!(readable);
+    }
     if let Some(s) = &req.stdin {
         p["stdin"] = json!(String::from_utf8_lossy(s));
     }
@@ -336,7 +342,8 @@ mod tests {
     }
 
     /// A request goes to `exec.run` as it is: the profile, the writable directories (one missing in
-    /// the working directory made, one elsewhere not given), what it must not read, its variables
+    /// the working directory made, one elsewhere not given), what it must not read, what it must
+    /// (one not there left out), its variables
     /// without this process's `TMPDIR`, its time capped; the answer comes back, the end kept when
     /// asked for.
     #[tokio::test]
@@ -349,6 +356,8 @@ mod tests {
         let mut r = req(ExecProfile::Workspace { writable: vec![cwd.join("out/new"), PathBuf::from("/nowhere/at/all")] });
         r.cwd = cwd.clone();
         r.deny_read = vec![PathBuf::from("/other/side")];
+        std::fs::write(cwd.join("context.json"), "{}").unwrap();
+        r.readable = vec![cwd.join("context.json"), PathBuf::from("/nowhere/at/all.json")];
         r.timeout = Duration::from_secs(7200);
         r.keep = OutputKeep::Tail(4);
         r.network = true;
@@ -364,6 +373,7 @@ mod tests {
         assert_eq!(p["writable"], json!([cwd.join("out/new")]));
         assert!(cwd.join("out/new").is_dir());
         assert_eq!(p["deny_read"], json!(["/other/side"]));
+        assert_eq!(p["readable"], json!([cwd.join("context.json")]), "one not there is not sent");
         assert_eq!(p["env"], json!({"PATH": "/usr/bin", "FLOW_RUN": "r-1"}));
         assert_eq!((p["timeout_ms"].as_u64(), p["allow_unconfined"].as_bool()), (Some(1_800_000), Some(false)));
         assert_eq!(exec.max_timeout(), Some(Duration::from_secs(1800)), "what a gate is told it was cut to");

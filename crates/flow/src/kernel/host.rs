@@ -814,6 +814,11 @@ pub struct ExecRequest {
     /// and its siblings'), so that a test the model wrote cannot print the other side into a gate's
     /// log. Filled in where the process is recorded for its run, not by each caller.
     pub deny_read: Vec<std::path::PathBuf>,
+    /// Paths outside its working directory it must be able to read where a sandbox would hide them
+    /// (a Linux sandbox gives each process a `/tmp` of its own): a gate's `FLOW_CONTEXT_FILE`,
+    /// which is in the project's process directory while a worktree run's gate works in the
+    /// worktree. Read only; `deny_read` and the backend's own refusals still hold.
+    pub readable: Vec<std::path::PathBuf>,
 }
 
 impl ExecRequest {
@@ -830,6 +835,7 @@ impl ExecRequest {
             stdin: None,
             keep: OutputKeep::Head(64 * 1024),
             deny_read: vec![],
+            readable: vec![],
         }
     }
 }

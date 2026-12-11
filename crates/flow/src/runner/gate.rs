@@ -417,7 +417,7 @@ async fn command_for(rn: &Runner, g: &crate::GateDef, site: &GateSite<'_>, audit
 /// The request a command gate's process (or a run of its plan) is started by: none of this
 /// process's environment but the basics, the run's own variables, the ones the gate names less the
 /// ones the application denies; profile `read` (a gate judges the work, it does not do it); the
-/// network as the bundle declared; the end of each output stream kept.
+/// network as the bundle declared; the end of each output stream kept; its context file readable.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gate_request(
     rn: &Runner,
@@ -446,6 +446,7 @@ pub(crate) fn gate_request(
     req.env = env;
     req.network = site.network;
     req.keep = crate::OutputKeep::Tail(GATE_OUTPUT_READ);
+    req.readable = vec![context_file.to_path_buf()];
     req
 }
 
@@ -956,6 +957,8 @@ mod tests {
         impl crate::Exec for Capped {
             async fn run(&self, req: crate::ExecRequest) -> Result<crate::ExecOutcome, crate::ExecError> {
                 assert_eq!(req.timeout, Duration::from_secs(1), "cut to the host's limit");
+                let context = req.env.iter().find(|(k, _)| k == "FLOW_CONTEXT_FILE").map(|(_, v)| std::path::PathBuf::from(v));
+                assert_eq!(context.as_ref(), req.readable.first(), "its context readable where a sandbox would hide it");
                 crate::PlainExec.run(req).await
             }
             fn max_timeout(&self) -> Option<Duration> {

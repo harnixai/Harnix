@@ -190,7 +190,7 @@ switch, the `Authorizer` is still asked (`Op::Confirm` carries the exit's `who`)
 
 The library starts no process of a flow's itself. Every process it wants started — a command gate's command
 (`sh -c <command>`), a plan's runs (their `argv`), a bundle script's `flow.exec` — is an
-`ExecRequest { argv, cwd, profile, network, env, inherit_env, timeout, stdin, keep, deny_read }`
+`ExecRequest { argv, cwd, profile, network, env, inherit_env, timeout, stdin, keep, deny_read, readable }`
 handed to `RunnerConfig.exec`'s `Exec::run`, which answers `ExecOutcome { code, signal, stdout,
 stderr, timed_out, truncated, ms, enforced }` or `ExecError` (`Refused`, `NotStarted`, `Lost`).
 The caller fixes the profile (`ExecProfile`): `Read` (writes nothing of the project — a gate, a
@@ -198,7 +198,9 @@ plan, a doctor, a read-only command, any command outside a run), `Workspace { wr
 directory, the bundle's data directory, the station's `writes`, a command gate's declared
 `writable`), or `Host`. The network is off unless the gate or the bundle's `exec` declares it; the
 environment is what they name, less `RunnerConfig.env_deny` and the application's secrets; the
-directories in `deny_read` are not to be read. A backend that confines says what it held in
+directories in `deny_read` are not to be read, and the paths in `readable` are to be readable (a
+Linux sandbox gives each process a `/tmp` of its own: a gate's `FLOW_CONTEXT_FILE` outside it is
+named there). A backend that confines says what it held in
 `Enforcement { backend, filesystem, network, unmet }`; one that does not says `Enforcement::none`.
 Every process is recorded: in a run a history line `exec` (`Engine::note_exec`; never the output),
 outside one a `tracing` line (target `flow::exec`); `runner::exec_record` is the line's shape, for
