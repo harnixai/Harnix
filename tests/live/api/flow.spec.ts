@@ -332,8 +332,15 @@ test("a linear run: a program, a session that hands in through flow_submit, a co
   const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
   // Confirmed by the user: whichever device called, the person this Harnix serves.
   expect(station(done, "approve").confirms[0].by).toEqual({ kind: "person", id: "user" });
-  const { runs } = { runs: (await api.call("harnix.topics.subscribe", { topic: "flow.runs" })).value };
-  expect(runs.find((r: any) => r.id === run)?.status).toBe("finished");
+  // The topic is published after the run's record changes, not with it: under load it may lag.
+  const finished = (v: any) => Array.isArray(v) && v.find((r: any) => r.id === run)?.status === "finished";
+  const runs = (await api.call("harnix.topics.subscribe", { topic: "flow.runs" })).value;
+  if (!finished(runs)) {
+    await api.waitFor(
+      (f) => f.method === "harnix.topic" && f.params.topic === "flow.runs" && finished(f.params.value),
+      { describe: "the runs list to say the run finished" },
+    );
+  }
 });
 
 test("a review: foreach sessions, a parallel gate joined later, a skipped station, a confirmation, an external task", TAGS, async () => {
