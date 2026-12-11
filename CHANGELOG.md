@@ -14,6 +14,43 @@ as `harnix_ext_flow` is not counted in it, and those crates carry their own numb
 `FLOW_API_VERSION`). A package's `harnix_api` and its `[[ui]] api_version` are accepted as a range, from the first
 number after the last breaking change up to the current one (`docs/harnix-ext.md` section 16).
 
+## Harnix-v0.4.12-2026121101
+
+Agix: Agix-v0.5.0-2026120301
+
+Since `Harnix-v0.4.11-2026120101`.
+
+### Added
+
+- Flow library: `ExecRequest::readable`, the paths a process must be able to read where a sandbox would hide them;
+  a command gate names its `FLOW_CONTEXT_FILE` there, and Harnix passes them to the engine's `exec.run`.
+
+### Changed
+
+- On Agix 0.5.0, which splits the engine into a kernel and nine optional units. Harnix's `agix` dependency names
+  every one of them — recording and replay, hooks, memory, the permission engine, the coding tools, scheduling,
+  file watching, the admin methods and the history archive — so the engine does what it did; a test holds the build
+  to all nine.
+- A sub-agent whose scene has none of the coding tools is no longer told the working rules about them (Agix 0.5);
+  a recording of such a sub-agent is recorded again for strict replay (`app-subagent` is).
+- The engine asks the credential source for the `"default"` key only when its built-in provider is first called,
+  and asks again after a call that got none (Agix 0.4.8).
+
+### Fixed
+
+- On Linux, a worktree run's command gate reads the run's context when the project is under `/tmp`: the engine's
+  sandbox gives each command a `/tmp` of its own, and the gate's request now names the context file as readable.
+
+### Breaking
+
+- An application's `Cargo.toml` block must be written again (`node harnix/scripts/sync-app-deps.mjs`): the old
+  block's `agix` features build an engine without its optional units — no permission rules among them — and
+  `sync-app-deps.mjs --check` fails until it is.
+- Host tools' and package tools' `input_schema` and `output_schema` are checked by Agix's own JSON Schema validator,
+  which implements a subset: a schema using a keyword outside it (`unevaluatedProperties`, `dependentSchemas`,
+  `$dynamicRef`, a `pattern` with look-around…) is refused when it is declared. Validation messages are worded
+  differently; their codes are the same.
+
 ## Harnix-v0.4.11-2026120101
 
 Agix: Agix-v0.4.7-2026113001
