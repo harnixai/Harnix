@@ -16,5 +16,6 @@
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "files": ["ui/styles.d.ts"]
 }
