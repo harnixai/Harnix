@@ -474,7 +474,9 @@ pub async fn serve_with(
     let config = match &tls {
         Some(tls) => {
             // Installed once, and only when TLS is actually used, so a
-            // loopback-only run links the provider without initialising it.
+            // loopback-only run links the provider without initialising it. ring, as the engine
+            // uses, rather than a second crypto library (aws-lc) for post-quantum key exchange.
+            #[allow(deprecated)]
             let _ = rustls::crypto::ring::default_provider().install_default();
             Some(
                 axum_server::tls_rustls::RustlsConfig::from_pem_file(&tls.cert, &tls.key)
