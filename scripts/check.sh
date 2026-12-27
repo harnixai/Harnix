@@ -142,10 +142,16 @@ skip() {
 # main one only. Cases on the second provider (tests/live/api/models.ts) probe it and skip with the
 # reason when it is missing or rejected: they never fail this layer, and a green layer does not say
 # they ran.
-model_env() {
-  node --input-type=module -e '
+# Set credentials only inside the background backend process. Other checks,
+# including replay and the browser, must never inherit a live provider key.
+model_backend() {
+  local assignments
+  assignments=$(node --input-type=module -e '
     const { loadEnv } = await import("./ui/packages/testkit/src/env.ts");
-    for (const [k, v] of Object.entries(loadEnv())) console.log(`export ${k}=\x27${v.replaceAll("\x27", "\x27\\\x27\x27")}\x27`);'
+    for (const [k, v] of Object.entries(loadEnv())) console.log(`export ${k}=\x27${v.replaceAll("\x27", "\x27\\\x27\x27")}\x27`);') || return 1
+  eval "$assignments"
+  if [ "${HARNIX_LIVE_PRIMARY:-}" = ds ]; then set -- "$@" --model "$HARNIX_LIVE_DS_MODEL"; fi
+  exec "${HARNIX_BIN:-target/release/harnix}" "$@"
 }
 has_model() {
   node --input-type=module -e '
@@ -259,8 +265,7 @@ topologies = ["single_duplex", "split_streams"]
 host = "127.0.0.1"
 port = $PORT_UI
 EOF
-  eval "$(model_env)"
-  HARNIX_STATE_DIR="$scratch/state" target/release/harnix --profile "$scratch/profile.toml" --scenes harnix \
+  HARNIX_STATE_DIR="$scratch/state" model_backend --profile "$scratch/profile.toml" --scenes harnix \
     --ui-dir ui/dist --engine-dir "$scratch/engine" --data-dir "$scratch/projects" \
     > "$scratch/backend.log" 2>&1 &
   backend_pid=$!
@@ -293,8 +298,7 @@ topologies = ["single_duplex", "split_streams"]
 host = "0.0.0.0"
 port = $PORT_TLS
 EOF
-  eval "$(model_env)"
-  HARNIX_STATE_DIR="$scratch/remote-state" target/release/harnix --profile "$scratch/remote.toml" \
+  HARNIX_STATE_DIR="$scratch/remote-state" model_backend --profile "$scratch/remote.toml" \
     --tls-cert "$scratch/cert.pem" --tls-key "$scratch/key.pem" \
     --ui-dir ui/dist --engine-dir "$scratch/remote-engine" --data-dir "$scratch/remote-projects" \
     > "$scratch/remote.log" 2>&1 &

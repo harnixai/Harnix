@@ -324,8 +324,13 @@ export async function startHarnix(options: LaunchOptions = {}): Promise<Backend>
     ].join("\n"),
   );
 
+  // The engine reads its base URL and key from the environment, but its default
+  // model comes from the profile or --model, not ANTHROPIC_MODEL.
+  const flash = !options.replay && options.env?.HARNIX_LIVE_PRIMARY === "ds"
+    ? options.env.HARNIX_LIVE_DS_MODEL : undefined;
   const args = [
     "--profile", profile,
+    ...(flash ? ["--model", flash] : []),
     "--port", String(port),
     "--engine-dir", join(scratch, "engine"),
     "--data-dir", join(scratch, "projects"),

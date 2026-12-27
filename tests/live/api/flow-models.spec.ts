@@ -204,7 +204,7 @@ function report(what: string, value: unknown): void {
 
 const needSecond = () => `the second provider (${secondProvider()}): its environment is not there`;
 
-test("a session task of its own on the main provider is served by it with its model; sub-agents of the main session on its tiers are served by it", TAGS, async () => {
+test("a session task of its own on the main provider is served by it with its model; sub-agents of the main session on its tiers are served by it", { tag: [...TAGS.tag, "@flash"] }, async () => {
   const done = await runFlow("models-main");
 
   const t = task(done, "fanout", "t_main");

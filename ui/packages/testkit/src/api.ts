@@ -138,9 +138,12 @@ export async function connect(
       const already = events.find(match);
       if (already) return already;
       return new Promise((resolve, reject) => {
-        const waiter = { match, resolve };
+        const waiter = { match, resolve: (frame: Frame) => {
+          clearTimeout(timer);
+          resolve(frame);
+        } };
         waiters.push(waiter);
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           const at = waiters.indexOf(waiter);
           if (at !== -1) {
             waiters.splice(at, 1);

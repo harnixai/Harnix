@@ -8,7 +8,8 @@
 //                          `process`, which runs only the suites that hold on both
 //                          (features.mjs, CARRIER_SUITES)
 //
-//   --matrix <layer>       the complete api, live or browser layer of scripts/check.sh
+//   --matrix <layer>       api, live, browser or the two-topology Flash checks
+//   --codex                exercise the authenticated CLI separately
 //
 // Everything else goes to `playwright test` as is.
 
@@ -16,11 +17,24 @@ import { spawnSync } from "node:child_process";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { checkCodex } from "./codex.mjs";
 import { plan } from "./plan.mjs";
 
 let runs;
 try {
+  if (process.argv[2] === "--codex") {
+    if (process.argv.length !== 3) throw new Error("--codex takes no additional options");
+    checkCodex();
+    console.log("Codex non-interactive structured reply passed");
+    process.exit(0);
+  }
   runs = plan(process.argv.slice(2), process.env);
+  if (process.argv[2] === "--matrix" && process.argv[3] === "browser") {
+    // A browser that cannot start would otherwise fail every test and retry identically.
+    const { chromium } = await import("@playwright/test");
+    const browser = await chromium.launch();
+    await browser.close();
+  }
 } catch (error) {
   console.error(error.message);
   process.exit(2);

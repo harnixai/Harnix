@@ -9,14 +9,17 @@ function choice(flag, value, choices) {
 }
 
 function matrix(layer, inherited) {
-  choice("--matrix", layer, ["api", "live", "browser"]);
+  choice("--matrix", layer, ["api", "live", "browser", "flash"]);
   const project = layer === "browser" ? "ui" : "api";
-  const model = layer === "live" ? "live" : "replay";
+  const model = layer === "live" || layer === "flash" ? "live" : "replay";
   const row = (topology, carrier) => ({
-    label: [project, model, topology, carrier].join("-"),
-    args: ["--project", project],
+    label: [project, layer === "flash" ? layer : model, topology, carrier].join("-"),
+    args: layer === "flash"
+      ? ["api/agix.spec.ts", "api/flow-models.spec.ts", "--project", project, "--grep", "@flash"]
+      : ["--project", project],
     env: {
       ...inherited,
+      ...(layer === "flash" ? { HARNIX_LIVE_PRIMARY: "ds" } : {}),
       HARNIX_MODEL: model,
       HARNIX_TOPOLOGY: topology,
       HARNIX_CARRIER: carrier,

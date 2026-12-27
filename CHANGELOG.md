@@ -34,6 +34,8 @@ Since `Harnix-v0.4.12-2026121101`.
 
 ### Development
 
+- Added dual-transport Agix checks with DeepSeek Flash and a separate non-interactive Codex CLI check.
+
 - Updated the Rust and front-end dependencies, including TypeScript 7.1.2 and Playwright 1.66.1.
   Vite stays on 7.3.7.
 

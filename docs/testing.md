@@ -168,7 +168,14 @@ testkit 的 `carrier()` 读它，套件的 profile 里用 `onCarrier()` 把 `[ex
 
 ### 模型环境
 
-模型的凭据从一个文件读：`HARNIX_LIVE_ENV` 点名的那个；没点名就用这个检出里的 `.env`（里面有模型的 key 时）；再没有就用旁边的
+`pnpm live --matrix flash` 在两种连接方式下检查 Agix 版本与能力、输出模式校验、结构化回复和子任务模型。主模型和子任务都只用 Flash。
+将本地配置保存在 `.env/deepseek.env`（权限 600），设置 `HARNIX_LIVE_PRIMARY=ds`、`ANTHROPIC_AUTH_TOKEN`、
+`ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic` 和 `ANTHROPIC_MODEL=deepseek-flash`。所有模型别名也必须使用 Flash。
+
+`pnpm live --codex` 单独用当前登录的 Codex CLI 非交互验证结构化回复，不经过 Harnix 协议。需要代理时可设置 `HTTPS_PROXY`。
+`pnpm live --matrix browser` 先检查 Chromium 能否启动，再执行浏览器回归。
+
+模型的凭据从一个文件读，目录按其中的 `deepseek.env` 处理。`HARNIX_LIVE_ENV` 点名的那个；没点名就用这个检出里的 `.env`（里面有模型的 key 时）；再没有就用旁边的
 `../Agix/.env`——引擎自己的 LIVE 层读的那份，变量相同（DeepSeek 是 `ANTHROPIC_*`，Claude 是 `CLAUDE_*`）。只有 `ANTHROPIC_*`、
 `CLAUDE_*`、`HARNIX_*` 交给后端：和别的检出共用的文件里可能有后端用不着的 token。
 
