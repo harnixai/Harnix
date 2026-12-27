@@ -316,6 +316,16 @@ impl Basis {
         model_switch: bool,
         dev_sections: &cli::DevSections,
     ) -> anyhow::Result<Self> {
+        Self::read_with_env(cli, default_engine, model_switch, dev_sections, &|key| std::env::var_os(key))
+    }
+
+    pub(crate) fn read_with_env(
+        cli: &Cli,
+        default_engine: Option<&EngineProfile>,
+        model_switch: bool,
+        dev_sections: &cli::DevSections,
+        env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> anyhow::Result<Self> {
         let profile = cli::resolve_profile(cli, default_engine, model_switch, dev_sections)?;
         let host: IpAddr = profile.transport.host.parse().map_err(|e| {
             anyhow::anyhow!("[transport] host = {:?} is not an IP address: {e}", profile.transport.host)
@@ -325,11 +335,14 @@ impl Basis {
         // caller of that function inherits the rule instead of remembering it.
         let tls = tls(cli)?;
         let names = profile.brand.names()?;
-        let roots = Roots::resolve(&RootArgs {
-            engine_dir: cli.engine_dir.clone(),
-            data_dir: cli.data_dir.clone(),
-            product_id: profile.brand.product_id.clone(),
-        });
+        let roots = Roots::resolve_with(
+            &RootArgs {
+                engine_dir: cli.engine_dir.clone(),
+                data_dir: cli.data_dir.clone(),
+                product_id: profile.brand.product_id.clone(),
+            },
+            env,
+        );
         tracing::info!(
             engine = %roots.engine.display(),
             projects = %roots.projects.display(),
