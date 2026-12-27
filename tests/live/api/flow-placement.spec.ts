@@ -18,12 +18,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Backend, type TestClient, connect, expect, sleep, test } from "@harnix/testkit";
 
+import { type View, waitForRun } from "./flow-run";
 import { instances } from "./instances";
 import { startTestApp } from "./testapp";
 
 const TAGS = { tag: ["@feature:flow", "@layer:api"] };
-
-type View = { record: any; unmet: Record<string, any[]> };
 
 let backend: Backend;
 let api: TestClient;
@@ -51,15 +50,7 @@ async function start(flow: string): Promise<string> {
   return run;
 }
 
-async function until(run: string, ok: (v: View) => boolean, describe: string): Promise<View> {
-  const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
-  if (sub.value && ok(sub.value)) return sub.value;
-  const frame = await api.waitFor(
-    (f) => f.method === "harnix.topic" && f.params.topic === "flow.run" && f.params.params?.run === run && ok(f.params.value),
-    { timeout: 90_000, describe: `${run}: ${describe}` },
-  );
-  return frame.params.value;
-}
+const until = waitForRun(() => api, 90_000);
 
 const station = (v: View, id: string) => v.record.stations[id];
 
