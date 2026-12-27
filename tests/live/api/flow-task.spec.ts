@@ -36,7 +36,7 @@ import { join } from "node:path";
 
 import { type Backend, type TestClient, connect, expect, test } from "@harnix/testkit";
 
-import { type View, waitForRun } from "./flow-run";
+import { type View, finishedDemoTask, waitForRun } from "./flow-run";
 import { startTestApp } from "./testapp";
 
 const TAGS = { tag: ["@feature:flow", "@layer:api"] };
@@ -140,7 +140,7 @@ test("in a project not trusted the command gate does not run and says why; trust
 test("a task's deliverables go in flows/<flow>-<date>01, its progress in .harnix/runs, which git ignores", TAGS, async () => {
   await trust();
   const run = await start("demo-task");
-  const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
+  const done = await finishedDemoTask(api, run);
   const out: string = done.record.output_dir;
   expect(out).toMatch(new RegExp(`^${project}/flows/demo-task-\\d{8}01$`));
   expect(existsSync(out)).toBe(true);

@@ -20,7 +20,7 @@ import { join } from "node:path";
 
 import { type Backend, type TestClient, connect, expect, scratchDir, test } from "@harnix/testkit";
 
-import { waitForRun } from "./flow-run";
+import { finishedDemoTask, waitForRun } from "./flow-run";
 import { startTestApp } from "./testapp";
 
 const TAGS = { tag: ["@feature:flow", "@layer:api"] };
@@ -88,7 +88,7 @@ const mine = (d: Deleted, run: string) => d.runs.find((r) => r.run === run)!;
 test("a finished run is deleted with its record, history and process directory; the deliverables stay, said to be kept", TAGS, async () => {
   await trust();
   const run = await start("demo-task");
-  const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
+  const done = await finishedDemoTask(api, run);
   const out: string = done.record.output_dir;
   const process = join(project, ".harnix", "runs", run);
   expect(existsSync(join(process, "task.json"))).toBe(true);
@@ -116,7 +116,7 @@ test("a worktree run discarded and then deleted leaves no worktree, no branch an
   gitProject();
   await trust();
   const run = await start("demo-task", { workspace: "worktree" });
-  const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
+  const done = await finishedDemoTask(api, run);
   const wt = done.record.worktree;
   const process = join(project, ".harnix", "runs", run);
   expect((await api.call("flow.worktree.discard", { run })).worktree.outcome.kind).toBe("discarded");
@@ -139,7 +139,7 @@ test("a worktree run with uncommitted changes, deleted undecided, keeps its work
   gitProject();
   await trust();
   const run = await start("demo-task", { workspace: "worktree" });
-  const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
+  const done = await finishedDemoTask(api, run);
   const wt = done.record.worktree;
   // notes.txt was written in the worktree and never committed.
   expect(readFileSync(join(wt.path, "notes.txt"), "utf8")).toContain("harnix-task-notes");

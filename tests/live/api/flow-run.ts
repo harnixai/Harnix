@@ -20,7 +20,19 @@ export function waitForRun(client: () => TestClient, defaultTimeout = 60_000) {
       if (!last) throw error;
       const stations = Object.entries(last.record.stations ?? {}).map(([name, station]: [string, any]) =>
         `${name}=${station.status}`);
-      throw new Error(`${String(error)} (status=${last.record.status}, ${stations.join(", ")})`, { cause: error });
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`${message} (status=${last.record.status}, ${stations.join(", ")})`, { cause: error });
     }
   };
+}
+
+// demo-task has no retries. An unmet command gate needs intervention and will never
+// finish by waiting longer. Report the actual command failure while the view is available.
+export async function finishedDemoTask(api: TestClient, run: string): Promise<View> {
+  const until = waitForRun(() => api);
+  const done = await until(run, (v) => v.record.status !== "active" || v.record.stations.check?.status === "unmet", "finishes");
+  if (done.record.status !== "finished") {
+    throw new Error(`${run} stopped at ${done.record.status}: ${JSON.stringify(done.unmet)}`);
+  }
+  return done;
 }

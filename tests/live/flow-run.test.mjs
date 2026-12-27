@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { waitForRun } from "./api/flow-run.ts";
+import { finishedDemoTask, waitForRun } from "./api/flow-run.ts";
 
 const view = (status) => ({ record: { status, stations: {} }, unmet: {} });
 const finished = (v) => v.record.status === "finished";
@@ -33,4 +33,11 @@ test("a timeout names the last station state without exposing task data", async 
     waitFor: async () => { throw new Error("timed out"); },
   };
   await assert.rejects(waitForRun(() => api)("one", finished, "finish"), /timed out.*check=unmet/);
+});
+
+test("the demo task reports a blocked command without waiting for a timeout", async () => {
+  const last = view("active");
+  last.record.stations.check = { status: "unmet" };
+  last.unmet.check = [{ detail: "command refused" }];
+  await assert.rejects(finishedDemoTask({ call: async () => ({ value: last }) }, "demo"), /command refused/);
 });
