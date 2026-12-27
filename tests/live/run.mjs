@@ -8,34 +8,31 @@
 //                          `process`, which runs only the suites that hold on both
 //                          (features.mjs, CARRIER_SUITES)
 //
+//   --matrix <layer>       the complete api, live or browser layer of scripts/check.sh
+//
 // Everything else goes to `playwright test` as is.
 
 import { spawnSync } from "node:child_process";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const argv = process.argv.slice(2);
-const env = { ...process.env };
-const rest = [];
-for (let i = 0; i < argv.length; i += 1) {
-  const a = argv[i];
-  if (a === "--live") env.HARNIX_MODEL = "live";
-  else if (a === "--no-model") env.HARNIX_MODEL = "none";
-  else if (a === "--topology") env.HARNIX_TOPOLOGY = argv[++i];
-  else if (a === "--strict") env.HARNIX_REPLAY_STRICT = "1";
-  else if (a === "--carrier") {
-    const c = argv[++i];
-    if (c !== "wasm" && c !== "process") {
-      console.error(`--carrier is \`wasm\` or \`process\`, not \`${c}\``);
-      process.exit(2);
-    }
-    env.HARNIX_CARRIER = c;
-  }
-  else rest.push(a);
+import { plan } from "./plan.mjs";
+
+let runs;
+try {
+  runs = plan(process.argv.slice(2), process.env);
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
 }
-const result = spawnSync("pnpm", ["exec", "playwright", "test", ...rest], {
-  cwd: dirname(fileURLToPath(import.meta.url)),
-  env,
-  stdio: "inherit",
-});
-process.exit(result.status ?? 1);
+for (const { label, args, env } of runs) {
+  if (label) console.log(`── ${label} ──`);
+  const output = label ? ["--output", `../../test-results/live/${label}`] : [];
+  const result = spawnSync("pnpm", ["exec", "playwright", "test", ...output, ...args], {
+    cwd: dirname(fileURLToPath(import.meta.url)),
+    env,
+    stdio: "inherit",
+  });
+  if (result.error) console.error(result.error.message);
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}

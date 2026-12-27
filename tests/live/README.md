@@ -5,6 +5,9 @@ through its own protocol, `ui/` drives the interface in chromium.
 
 ```sh
 pnpm live                       # both, model calls replayed
+pnpm live --matrix api          # both topologies, then process packages, with API coverage checks on full runs
+pnpm live --matrix browser      # the same replay matrix in Chromium
+pnpm live --matrix live         # both API topologies against the configured model
 pnpm live --project api --live  # the API suites against the main model (below)
 ```
 

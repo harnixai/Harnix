@@ -40,6 +40,10 @@ scripts/prune.sh                 # 清构建缓存：增量缓存全删，超过
 | `remote` | 绑非回环、带 TLS，`tests/remote-smoke.mjs` 走配对 | `--with-remote` 与模型 |
 | `budget` | `tests/budget.mjs`：二进制体积（缺省构建带两种载体 ≤ 104 MB）、界面产物、冷启动、内存、延迟；扩展进程（带它自己的引擎，开着沙箱）的常驻、拉起到 `proc.hello`、`ctl.start` 到应答、启用与按需唤醒的冷启动；最后一个、单独跑 | 发布构建 |
 
+可用 `pnpm live --matrix api`、`pnpm live --matrix browser` 或 `pnpm live --matrix live` 单独跑表中相应的整层。
+每组结果保存在 `test-results/live/<项目>-<模型模式>-<拓扑>-<载体>/`。整层运行不接受用例过滤参数。
+单独查一个用例时用 `pnpm live --project api --grep <关键词>`。完整 API 回放缺少调用记录或拿不到可调用方法表时，覆盖检查会失败。
+
 **跳过的层要说，不能当作通过。** 缺模型、缺 chromium、没给 `--with-remote` 的层报 `skipped` 和原因，汇总里看得到；一层没跑不是一层过了。
 层的输出写进临时文件，只有失败时才显示最后 30 行。
 

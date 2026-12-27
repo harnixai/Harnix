@@ -1,0 +1,54 @@
+// A single invocation preserves Playwright's own filters. The check layers always run complete
+// suites, with an explicit environment so a developer's shell cannot narrow CI coverage.
+const topologies = ["single_duplex", "split_streams"];
+const carriers = ["wasm", "process"];
+
+function choice(flag, value, choices) {
+  if (!choices.includes(value)) throw new Error(`${flag} expects ${choices.join(" or ")}, got ${value ?? "no value"}`);
+  return value;
+}
+
+function matrix(layer, inherited) {
+  choice("--matrix", layer, ["api", "live", "browser"]);
+  const project = layer === "browser" ? "ui" : "api";
+  const model = layer === "live" ? "live" : "replay";
+  const row = (topology, carrier) => ({
+    label: [project, model, topology, carrier].join("-"),
+    args: ["--project", project],
+    env: {
+      ...inherited,
+      HARNIX_MODEL: model,
+      HARNIX_TOPOLOGY: topology,
+      HARNIX_CARRIER: carrier,
+      HARNIX_COVERAGE_GATE: layer === "api" && carrier === "wasm" ? "1" : "0",
+    },
+  });
+  const runs = topologies.map((t) => row(t, "wasm"));
+  // The process carrier only changes package execution behind the wire.
+  if (model === "replay") runs.push(row("single_duplex", "process"));
+  return runs;
+}
+
+export function plan(argv, inherited) {
+  if (argv[0] === "--matrix") {
+    if (argv.length > 2) throw new Error("--matrix runs complete suites and takes no filters");
+    return matrix(argv[1], inherited);
+  }
+  const env = { ...inherited };
+  const args = [];
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    if (flag === "--") {
+      args.push(...argv.slice(i));
+      break;
+    }
+    if (flag === "--matrix") throw new Error("--matrix must be the only option");
+    if (flag === "--live") env.HARNIX_MODEL = "live";
+    else if (flag === "--no-model") env.HARNIX_MODEL = "none";
+    else if (flag === "--topology") env.HARNIX_TOPOLOGY = choice(flag, argv[++i], topologies);
+    else if (flag === "--carrier") env.HARNIX_CARRIER = choice(flag, argv[++i], carriers);
+    else if (flag === "--strict") env.HARNIX_REPLAY_STRICT = "1";
+    else args.push(flag);
+  }
+  return [{ env, args }];
+}

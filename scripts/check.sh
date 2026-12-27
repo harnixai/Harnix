@@ -214,6 +214,7 @@ run_offline() {
     echo "── $t ──"
     node "tests/$t.mjs" || return 1
   done
+  node --test tests/live/*.test.mjs || return 1
   # The desktop shell template carries no IPC: business traffic is the page's own HTTP/WS.
   echo "── desktop-no-ipc ──"
   node templates/desktop/check-no-ipc.mjs || return 1
@@ -245,41 +246,9 @@ run_template() { HARNIX_TEMPLATE_TARGET="$root/target/template" node tests/app-t
 # first layer; `HARNIX_BIN` stops each run from asking cargo again.
 live() { HARNIX_BIN="$root/target/release/harnix" node tests/live/run.mjs "$@"; }
 
-# No flag is the replayed mode. `--no-model` is a third thing — neither a
-# provider nor a fixture — under which four suites skip themselves, so a run
-# that used it looked like the deterministic one and covered a good deal less.
-# The recordings made against a real model replay strictly in it
-# (api/strict-replay.spec.ts, `@strict`): the rest replay by position, and a
-# request that no longer matches one of those fails there.
-# The package suites once more with each package in a process of its own (`--carrier process`,
-# in its sandbox), on one topology: what the carrier changes is behind the product, not on the
-# client's wire, which the two runs above cover.
-run_api() {
-  for topology in single_duplex split_streams; do
-    echo "── replayed · $topology ──"
-    HARNIX_COVERAGE_GATE=1 live --project api --topology "$topology" || return 1
-  done
-  echo "── replayed · single_duplex · process carrier ──"
-  live --project api --carrier process --topology single_duplex || return 1
-}
-
-run_live() {
-  for topology in single_duplex split_streams; do
-    echo "── live · $topology ──"
-    live --project api --live --topology "$topology" || return 1
-  done
-}
-
-# The interface in chromium, once per topology: the backend offers only the
-# one under test, so the page has to get there by itself.
-run_browser() {
-  for topology in single_duplex split_streams; do
-    echo "── interface · $topology ──"
-    live --project ui --topology "$topology" || return 1
-  done
-  echo "── interface · single_duplex · process carrier ──"
-  live --project ui --carrier process --topology single_duplex || return 1
-}
+run_api()     { live --matrix api; }
+run_live()    { live --matrix live; }
+run_browser() { live --matrix browser; }
 
 # A backend for the test that needs an external one: both topologies, so the
 # two can be compared answer for answer.
