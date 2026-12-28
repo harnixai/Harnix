@@ -14,6 +14,35 @@ as `harnix_ext_flow` is not counted in it, and those crates carry their own numb
 `FLOW_API_VERSION`). A package's `harnix_api` and its `[[ui]] api_version` are accepted as a range, from the first
 number after the last breaking change up to the current one (`docs/harnix-ext.md` section 16).
 
+## Harnix-v0.4.13-2026122701
+
+Agix: Agix-v0.5.1-2026122802
+
+Since `Harnix-v0.4.12-2026121101`.
+
+### Security
+
+- Flow and Agix share rquickjs 0.15.0, addressing RUSTSEC-2026-0709.
+
+- Wasmtime and WASI move to 50.0.5 for RUSTSEC-2026-0691, RUSTSEC-2026-0692 and RUSTSEC-2026-0693.
+  The engine fingerprint changes. Recompile precompiled components for the new engine.
+- Updated rustls to 0.23.49.
+
+### Fixed
+
+- On macOS, sandboxed package tools can read the selected Xcode bundle’s frameworks required by the Git shim.
+
+- Each test kernel keeps its state and lock in its own temporary directory, leaving the developer's state alone.
+- LIVE checks use one test matrix locally and in CI. Each combination keeps its own results.
+  Full API replay fails if workers report no calls or cannot obtain the reachable methods.
+
+### Development
+
+- Added dual-transport Agix checks with DeepSeek Flash and a separate non-interactive Codex CLI check.
+
+- Updated the Rust and front-end dependencies, including TypeScript 7.1.2 and Playwright 1.66.1.
+  Vite stays on 7.3.7.
+
 ## Harnix-v0.4.12-2026121101
 
 Agix: Agix-v0.5.0-2026120301

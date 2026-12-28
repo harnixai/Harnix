@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { SPACE_MISMATCH } from "@harnix/core/protocol";
 import { type Backend, connect, expect, launchFor, startHarnix, test } from "@harnix/testkit";
 
+import { finishedDemoTask } from "./flow-run";
 import { startTestApp } from "./testapp";
 
 const BRAND = { tag: ["@feature:brand", "@layer:api"] };
@@ -95,13 +96,7 @@ test("a branded product keeps its own directory in each project: the engine's pr
     // The project trusted first: the task's command gate runs only then.
     expect((await api.call("harnix-app.projects.trust", { project_root: project, trusted: true })).trust).toBe("trusted");
     const { run } = await api.call("flow.start", { flow: "demo-task", subject: "repo", project_root: project });
-    const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
-    if (sub.value?.record?.status !== "finished") {
-      await api.waitFor(
-        (f) => f.method === "harnix.topic" && f.params.topic === "flow.run" && f.params.params?.run === run && f.params.value?.record?.status === "finished",
-        { timeout: 60_000, describe: `${run} finishes` },
-      );
-    }
+    await finishedDemoTask(api, run);
     const task = JSON.parse(readFileSync(join(project, ".acme", "runs", run, "task.json"), "utf8"));
     expect(task).toMatchObject({ run, flow: "demo-task", status: "finished" });
     const ignored = readFileSync(join(project, ".acme", ".gitignore"), "utf8").split("\n");

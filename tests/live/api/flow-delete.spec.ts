@@ -20,12 +20,12 @@ import { join } from "node:path";
 
 import { type Backend, type TestClient, connect, expect, scratchDir, test } from "@harnix/testkit";
 
+import { finishedDemoTask, waitForRun } from "./flow-run";
 import { startTestApp } from "./testapp";
 
 const TAGS = { tag: ["@feature:flow", "@layer:api"] };
 const INVALID = -32602;
 
-type View = { record: any; unmet: Record<string, any[]> };
 type Item = { what: string; path?: string; branch?: string; why?: string };
 type Deleted = { runs: { run: string; deleted: boolean; removed: Item[]; kept: Item[]; failed: Item[] }[] };
 
@@ -67,15 +67,7 @@ async function start(flow: string, extra: Record<string, unknown> = {}): Promise
   return run;
 }
 
-async function until(run: string, ok: (v: View) => boolean, describe: string): Promise<View> {
-  const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
-  if (sub.value && ok(sub.value)) return sub.value;
-  const frame = await api.waitFor(
-    (f) => f.method === "harnix.topic" && f.params.topic === "flow.run" && f.params.params?.run === run && ok(f.params.value),
-    { timeout: 60_000, describe: `${run}: ${describe}` },
-  );
-  return frame.params.value;
-}
+const until = waitForRun(() => api);
 
 /** The project made a git repository with one commit (`README.md`), its own identity. */
 function gitProject(): void {
@@ -96,7 +88,7 @@ const mine = (d: Deleted, run: string) => d.runs.find((r) => r.run === run)!;
 test("a finished run is deleted with its record, history and process directory; the deliverables stay, said to be kept", TAGS, async () => {
   await trust();
   const run = await start("demo-task");
-  const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
+  const done = await finishedDemoTask(api, run);
   const out: string = done.record.output_dir;
   const process = join(project, ".harnix", "runs", run);
   expect(existsSync(join(process, "task.json"))).toBe(true);
@@ -124,7 +116,7 @@ test("a worktree run discarded and then deleted leaves no worktree, no branch an
   gitProject();
   await trust();
   const run = await start("demo-task", { workspace: "worktree" });
-  const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
+  const done = await finishedDemoTask(api, run);
   const wt = done.record.worktree;
   const process = join(project, ".harnix", "runs", run);
   expect((await api.call("flow.worktree.discard", { run })).worktree.outcome.kind).toBe("discarded");
@@ -147,7 +139,7 @@ test("a worktree run with uncommitted changes, deleted undecided, keeps its work
   gitProject();
   await trust();
   const run = await start("demo-task", { workspace: "worktree" });
-  const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
+  const done = await finishedDemoTask(api, run);
   const wt = done.record.worktree;
   // notes.txt was written in the worktree and never committed.
   expect(readFileSync(join(wt.path, "notes.txt"), "utf8")).toContain("harnix-task-notes");

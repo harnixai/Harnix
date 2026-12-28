@@ -26,11 +26,10 @@ import { join } from "node:path";
 
 import { type Backend, type TestClient, connect, expect, launchFor, startHarnix, test } from "@harnix/testkit";
 
+import { type View, waitForRun } from "./flow-run";
 import { type LiveProvider, liveProviders, mainProvider, provideModels, requireUsable, secondProvider } from "./models";
 
 const TAGS = { tag: ["@feature:flow", "@layer:api"] };
-
-type View = { record: any; unmet: Record<string, any[]> };
 
 let backend: Backend;
 let api: TestClient;
@@ -137,15 +136,7 @@ test.beforeEach(async () => {
 });
 test.afterEach(() => api?.close());
 
-async function until(run: string, ok: (v: View) => boolean, describe: string): Promise<View> {
-  const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
-  if (sub.value && ok(sub.value)) return sub.value;
-  const frame = await api.waitFor(
-    (f) => f.method === "harnix.topic" && f.params.topic === "flow.run" && f.params.params?.run === run && ok(f.params.value),
-    { timeout: 240_000, describe: `${run}: ${describe}` },
-  );
-  return frame.params.value;
-}
+const until = waitForRun(() => api, 240_000);
 
 const finishedOrFailed = (v: View) => v.record.status === "finished" || v.record.status === "failed" || v.record.status === "cancelled";
 
@@ -213,7 +204,7 @@ function report(what: string, value: unknown): void {
 
 const needSecond = () => `the second provider (${secondProvider()}): its environment is not there`;
 
-test("a session task of its own on the main provider is served by it with its model; sub-agents of the main session on its tiers are served by it", TAGS, async () => {
+test("a session task of its own on the main provider is served by it with its model; sub-agents of the main session on its tiers are served by it", { tag: [...TAGS.tag, "@flash"] }, async () => {
   const done = await runFlow("models-main");
 
   const t = task(done, "fanout", "t_main");

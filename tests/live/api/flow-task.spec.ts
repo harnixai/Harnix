@@ -36,13 +36,12 @@ import { join } from "node:path";
 
 import { type Backend, type TestClient, connect, expect, test } from "@harnix/testkit";
 
+import { type View, finishedDemoTask, waitForRun } from "./flow-run";
 import { startTestApp } from "./testapp";
 
 const TAGS = { tag: ["@feature:flow", "@layer:api"] };
 const INVALID = -32602;
 const PROBE = "/tmp/harnix-flow-outside-probe.txt";
-
-type View = { record: any; unmet: Record<string, any[]> };
 
 let backend: Backend;
 let api: TestClient;
@@ -84,15 +83,7 @@ async function start(flow: string, extra: Record<string, unknown> = {}): Promise
   return run;
 }
 
-async function until(run: string, ok: (v: View) => boolean, describe: string): Promise<View> {
-  const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
-  if (sub.value && ok(sub.value)) return sub.value;
-  const frame = await api.waitFor(
-    (f) => f.method === "harnix.topic" && f.params.topic === "flow.run" && f.params.params?.run === run && ok(f.params.value),
-    { timeout: 60_000, describe: `${run}: ${describe}` },
-  );
-  return frame.params.value;
-}
+const until = waitForRun(() => api);
 
 const station = (v: View, id: string) => v.record.stations[id];
 const ref = (s: string) => {
@@ -149,7 +140,7 @@ test("in a project not trusted the command gate does not run and says why; trust
 test("a task's deliverables go in flows/<flow>-<date>01, its progress in .harnix/runs, which git ignores", TAGS, async () => {
   await trust();
   const run = await start("demo-task");
-  const done = await until(run, (v) => v.record.status === "finished", "the run finishes");
+  const done = await finishedDemoTask(api, run);
   const out: string = done.record.output_dir;
   expect(out).toMatch(new RegExp(`^${project}/flows/demo-task-\\d{8}01$`));
   expect(existsSync(out)).toBe(true);

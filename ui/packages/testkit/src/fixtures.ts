@@ -100,12 +100,15 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       try {
         // The topology the backend offers: an interface suite's backend may serve only one.
         const probe = await connect(harnix, { topology: topology() });
-        reachable = (await probe.call("harnix.reachable")).methods;
-        probe.close();
+        try {
+          reachable = (await probe.call("harnix.reachable")).methods;
+        } finally {
+          probe.close();
+        }
       } catch {
         /* a backend that went away takes its list with it */
       }
-      const dir = join(ROOT, "test-results", ".api-coverage");
+      const dir = join(workerInfo.project.outputDir, ".api-coverage");
       mkdirSync(dir, { recursive: true });
       writeFileSync(
         join(dir, `${workerInfo.workerIndex}-${process.pid}.json`),

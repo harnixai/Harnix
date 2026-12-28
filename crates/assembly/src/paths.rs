@@ -67,11 +67,6 @@ pub struct RootArgs {
 }
 
 impl Roots {
-    /// Resolve against the process environment.
-    pub fn resolve(args: &RootArgs) -> Self {
-        Self::resolve_with(args, &|key: &str| std::env::var_os(key))
-    }
-
     /// Resolve against a given environment.
     ///
     /// The lookup is a parameter so the precedence rules can be tested without

@@ -9,13 +9,20 @@
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { ROOT } from "@harnix/testkit";
+import type { FullConfig } from "@playwright/test";
 
 import { UNCALLED } from "./features.mjs";
 
-export default function teardown(): void {
-  const dir = join(ROOT, "test-results", ".api-coverage");
-  if (!existsSync(dir)) return;
+export default function teardown(config: FullConfig): void {
+  // Playwright clears the project's output before each run, even after a previous crash.
+  const api = config.projects.find((project) => project.name === "api");
+  if (!api) return;
+  const gate = process.env.HARNIX_COVERAGE_GATE === "1";
+  const dir = join(api.outputDir, ".api-coverage");
+  if (!existsSync(dir)) {
+    if (gate) throw new Error("API coverage: no worker reported calls");
+    return;
+  }
   const reachable = new Set<string>();
   const called = new Set<string>();
   const errored = new Set<string>();
@@ -28,7 +35,10 @@ export default function teardown(): void {
     for (const [code, via] of part.codes) if (!codes.has(code)) codes.set(code, via);
   }
   rmSync(dir, { recursive: true, force: true });
-  if (!reachable.size) return;
+  if (!reachable.size) {
+    if (gate) throw new Error("API coverage: no worker could read harnix.reachable");
+    return;
+  }
 
   const all = [...reachable].sort();
   const untested = all.filter((m) => !called.has(m));
@@ -49,7 +59,7 @@ export default function teardown(): void {
 
   // A partial run (one file, one project) calls a fraction of the methods: the gate is for a whole
   // `api` run, which `scripts/check.sh` asks for.
-  if (process.env.HARNIX_COVERAGE_GATE !== "1") return;
+  if (!gate) return;
   const exempt: Record<string, string> = UNCALLED;
   const problems = [
     ...untested.filter((m) => !(m in exempt)).map((m) => `${m} is reachable and no test calls it`),

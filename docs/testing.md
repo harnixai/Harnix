@@ -40,6 +40,10 @@ scripts/prune.sh                 # 清构建缓存：增量缓存全删，超过
 | `remote` | 绑非回环、带 TLS，`tests/remote-smoke.mjs` 走配对 | `--with-remote` 与模型 |
 | `budget` | `tests/budget.mjs`：二进制体积（缺省构建带两种载体 ≤ 104 MB）、界面产物、冷启动、内存、延迟；扩展进程（带它自己的引擎，开着沙箱）的常驻、拉起到 `proc.hello`、`ctl.start` 到应答、启用与按需唤醒的冷启动；最后一个、单独跑 | 发布构建 |
 
+可用 `pnpm live --matrix api`、`pnpm live --matrix browser` 或 `pnpm live --matrix live` 单独跑表中相应的整层。
+每组结果保存在 `test-results/live/<项目>-<模型模式>-<拓扑>-<载体>/`。整层运行不接受用例过滤参数。
+单独查一个用例时用 `pnpm live --project api --grep <关键词>`。完整 API 回放缺少调用记录或拿不到可调用方法表时，覆盖检查会失败。
+
 **跳过的层要说，不能当作通过。** 缺模型、缺 chromium、没给 `--with-remote` 的层报 `skipped` 和原因，汇总里看得到；一层没跑不是一层过了。
 层的输出写进临时文件，只有失败时才显示最后 30 行。
 
@@ -164,7 +168,17 @@ testkit 的 `carrier()` 读它，套件的 profile 里用 `onCarrier()` 把 `[ex
 
 ### 模型环境
 
-模型的凭据从一个文件读：`HARNIX_LIVE_ENV` 点名的那个；没点名就用这个检出里的 `.env`（里面有模型的 key 时）；再没有就用旁边的
+`pnpm live --matrix flash` 在两种连接方式下检查 Agix 版本与能力、输出模式校验、结构化回复和子任务模型。主模型和子任务都只用 Flash。
+将本地配置保存在 `.env/deepseek.env`（权限 600），设置 `HARNIX_LIVE_PRIMARY=ds`、`ANTHROPIC_AUTH_TOKEN`、
+`ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic` 和 `ANTHROPIC_MODEL=deepseek-flash`。所有模型别名也必须使用 Flash。
+
+在配置文件中设置 `HARNIX_LIVE_DS_WINDOW=00:30-07:30`，可限制 DeepSeek 真实调用时段。使用北京时间，包含开始时间，不包含结束时间，支持跨午夜。
+窗口外不向测试后端提供 DeepSeek 密钥。窗口结束时 testkit 会终止持有该密钥的测试后端，正在执行的测试可能失败。离线回放不受限制。
+
+`pnpm live --codex` 单独用当前登录的 Codex CLI 非交互验证结构化回复，不经过 Harnix 协议。需要代理时可设置 `HTTPS_PROXY`。
+`pnpm live --matrix browser` 先检查 Chromium 能否启动，再执行浏览器回归。
+
+模型的凭据从一个文件读，目录按其中的 `deepseek.env` 处理。`HARNIX_LIVE_ENV` 点名的那个；没点名就用这个检出里的 `.env`（里面有模型的 key 时）；再没有就用旁边的
 `../Agix/.env`——引擎自己的 LIVE 层读的那份，变量相同（DeepSeek 是 `ANTHROPIC_*`，Claude 是 `CLAUDE_*`）。只有 `ANTHROPIC_*`、
 `CLAUDE_*`、`HARNIX_*` 交给后端：和别的检出共用的文件里可能有后端用不着的 token。
 

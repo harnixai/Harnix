@@ -17,12 +17,11 @@ import { fileURLToPath } from "node:url";
 
 import { type Backend, type TestClient, connect, expect, launchFor, startHarnix, test } from "@harnix/testkit";
 
+import { type View, waitForRun } from "./flow-run";
 import { PROBE_PROFILE } from "./testapp";
 
 const TAGS = { tag: ["@feature:flow", "@layer:api"] };
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "fake-approval-mcp.mjs");
-
-type View = { record: any; unmet: Record<string, any[]> };
 
 let backend: Backend;
 let api: TestClient;
@@ -73,15 +72,7 @@ test.beforeEach(async () => {
 });
 test.afterEach(() => api?.close());
 
-async function until(run: string, ok: (v: View) => boolean, describe: string, timeout = 90_000): Promise<View> {
-  const sub = await api.call("harnix.topics.subscribe", { topic: "flow.run", params: { run } });
-  if (sub.value && ok(sub.value)) return sub.value;
-  const frame = await api.waitFor(
-    (f) => f.method === "harnix.topic" && f.params.topic === "flow.run" && f.params.params?.run === run && ok(f.params.value),
-    { timeout, describe: `${run}: ${describe}` },
-  );
-  return frame.params.value;
-}
+const until = waitForRun(() => api, 90_000);
 
 const station = (v: View, id: string) => v.record.stations[id];
 const calls = () =>

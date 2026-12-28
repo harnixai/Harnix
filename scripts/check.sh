@@ -142,10 +142,16 @@ skip() {
 # main one only. Cases on the second provider (tests/live/api/models.ts) probe it and skip with the
 # reason when it is missing or rejected: they never fail this layer, and a green layer does not say
 # they ran.
-model_env() {
-  node --input-type=module -e '
+# Set credentials only inside the background backend process. Other checks,
+# including replay and the browser, must never inherit a live provider key.
+model_backend() {
+  local assignments
+  assignments=$(node --input-type=module -e '
     const { loadEnv } = await import("./ui/packages/testkit/src/env.ts");
-    for (const [k, v] of Object.entries(loadEnv())) console.log(`export ${k}=\x27${v.replaceAll("\x27", "\x27\\\x27\x27")}\x27`);'
+    for (const [k, v] of Object.entries(loadEnv())) console.log(`export ${k}=\x27${v.replaceAll("\x27", "\x27\\\x27\x27")}\x27`);') || return 1
+  eval "$assignments"
+  if [ "${HARNIX_LIVE_PRIMARY:-}" = ds ]; then set -- "$@" --model "$HARNIX_LIVE_DS_MODEL"; fi
+  exec "${HARNIX_BIN:-target/release/harnix}" "$@"
 }
 has_model() {
   node --input-type=module -e '
@@ -214,6 +220,7 @@ run_offline() {
     echo "── $t ──"
     node "tests/$t.mjs" || return 1
   done
+  node --test tests/live/*.test.mjs || return 1
   # The desktop shell template carries no IPC: business traffic is the page's own HTTP/WS.
   echo "── desktop-no-ipc ──"
   node templates/desktop/check-no-ipc.mjs || return 1
@@ -245,41 +252,9 @@ run_template() { HARNIX_TEMPLATE_TARGET="$root/target/template" node tests/app-t
 # first layer; `HARNIX_BIN` stops each run from asking cargo again.
 live() { HARNIX_BIN="$root/target/release/harnix" node tests/live/run.mjs "$@"; }
 
-# No flag is the replayed mode. `--no-model` is a third thing — neither a
-# provider nor a fixture — under which four suites skip themselves, so a run
-# that used it looked like the deterministic one and covered a good deal less.
-# The recordings made against a real model replay strictly in it
-# (api/strict-replay.spec.ts, `@strict`): the rest replay by position, and a
-# request that no longer matches one of those fails there.
-# The package suites once more with each package in a process of its own (`--carrier process`,
-# in its sandbox), on one topology: what the carrier changes is behind the product, not on the
-# client's wire, which the two runs above cover.
-run_api() {
-  for topology in single_duplex split_streams; do
-    echo "── replayed · $topology ──"
-    HARNIX_COVERAGE_GATE=1 live --project api --topology "$topology" || return 1
-  done
-  echo "── replayed · single_duplex · process carrier ──"
-  live --project api --carrier process --topology single_duplex || return 1
-}
-
-run_live() {
-  for topology in single_duplex split_streams; do
-    echo "── live · $topology ──"
-    live --project api --live --topology "$topology" || return 1
-  done
-}
-
-# The interface in chromium, once per topology: the backend offers only the
-# one under test, so the page has to get there by itself.
-run_browser() {
-  for topology in single_duplex split_streams; do
-    echo "── interface · $topology ──"
-    live --project ui --topology "$topology" || return 1
-  done
-  echo "── interface · single_duplex · process carrier ──"
-  live --project ui --carrier process --topology single_duplex || return 1
-}
+run_api()     { live --matrix api; }
+run_live()    { live --matrix live; }
+run_browser() { live --matrix browser; }
 
 # A backend for the test that needs an external one: both topologies, so the
 # two can be compared answer for answer.
@@ -290,8 +265,7 @@ topologies = ["single_duplex", "split_streams"]
 host = "127.0.0.1"
 port = $PORT_UI
 EOF
-  eval "$(model_env)"
-  HARNIX_STATE_DIR="$scratch/state" target/release/harnix --profile "$scratch/profile.toml" --scenes harnix \
+  HARNIX_STATE_DIR="$scratch/state" model_backend --profile "$scratch/profile.toml" --scenes harnix \
     --ui-dir ui/dist --engine-dir "$scratch/engine" --data-dir "$scratch/projects" \
     > "$scratch/backend.log" 2>&1 &
   backend_pid=$!
@@ -324,8 +298,7 @@ topologies = ["single_duplex", "split_streams"]
 host = "0.0.0.0"
 port = $PORT_TLS
 EOF
-  eval "$(model_env)"
-  HARNIX_STATE_DIR="$scratch/remote-state" target/release/harnix --profile "$scratch/remote.toml" \
+  HARNIX_STATE_DIR="$scratch/remote-state" model_backend --profile "$scratch/remote.toml" \
     --tls-cert "$scratch/cert.pem" --tls-key "$scratch/key.pem" \
     --ui-dir ui/dist --engine-dir "$scratch/remote-engine" --data-dir "$scratch/remote-projects" \
     > "$scratch/remote.log" 2>&1 &

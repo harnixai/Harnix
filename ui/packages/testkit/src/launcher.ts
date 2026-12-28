@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 
 import type { Topology } from "@harnix/core/protocol";
 
-import { RECORDINGS, ROOT, SCRATCH_ROOT, sleep } from "./env.ts";
+import { RECORDINGS, ROOT, SCRATCH_ROOT, flashWindowMs, sleep } from "./env.ts";
 
 export interface LaunchOptions {
   /** Which binary: `harnix` (the Harnix app), another bin of this workspace, or an absolute
@@ -324,8 +324,13 @@ export async function startHarnix(options: LaunchOptions = {}): Promise<Backend>
     ].join("\n"),
   );
 
+  // The engine reads its base URL and key from the environment, but its default
+  // model comes from the profile or --model, not ANTHROPIC_MODEL.
+  const flash = !options.replay && options.env?.HARNIX_LIVE_PRIMARY === "ds"
+    ? options.env.HARNIX_LIVE_DS_MODEL : undefined;
   const args = [
     "--profile", profile,
+    ...(flash ? ["--model", flash] : []),
     "--port", String(port),
     "--engine-dir", join(scratch, "engine"),
     "--data-dir", join(scratch, "projects"),
@@ -344,6 +349,9 @@ export async function startHarnix(options: LaunchOptions = {}): Promise<Backend>
   if (reused) rmSync(tokenFile, { force: true });
   const scratchRoot = existsSync(SCRATCH_ROOT) ? realpathSync(SCRATCH_ROOT) : null;
   const ceiling = scratchRoot && scratch.startsWith(`${scratchRoot}/`) ? scratchRoot : null;
+  const window = options.env?.HARNIX_LIVE_DS_WINDOW;
+  const remaining = window && options.env?.HARNIX_LIVE_DS_API_KEY ? flashWindowMs(window) : undefined;
+  if (remaining === 0) throw new Error("DeepSeek LIVE window closed");
   const child: ChildProcess = spawn(bin, args, {
     cwd: project,
     env: {
@@ -362,6 +370,11 @@ export async function startHarnix(options: LaunchOptions = {}): Promise<Backend>
     // Its own process group, so what it spawns can be ended with it (see `guardLeaks`).
     detached: true,
   });
+  if (remaining !== undefined) {
+    const cutoff = setTimeout(() => endGroup(child, "SIGKILL"), remaining);
+    cutoff.unref();
+    child.once("exit", () => clearTimeout(cutoff));
+  }
   guardLeaks();
   running.add(child);
   child.on("exit", () => running.delete(child));

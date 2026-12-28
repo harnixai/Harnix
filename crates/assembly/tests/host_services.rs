@@ -49,6 +49,7 @@ async fn a_host_service_goes_only_to_an_extension_granted_what_it_takes() {
         .extension(Plain("writer"))
         .grant([caps::ENGINE_CONFIG_WRITE]);
     let kernel = Kernel::start(app, dir.path()).await.expect("the process starts");
+    assert!(dir.path().join("state/harnix.lock").is_file(), "the kernel keeps its state in the test directory");
 
     let forger = kernel.context("forger").expect("started");
     let refused = json!({"reason": "capability", "capability": caps::EXTENSIONS_MANAGE.as_str()});

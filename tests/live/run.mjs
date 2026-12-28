@@ -8,34 +8,52 @@
 //                          `process`, which runs only the suites that hold on both
 //                          (features.mjs, CARRIER_SUITES)
 //
+//   --matrix <layer>       api, live, browser or the two-topology Flash checks
+//   --codex                exercise the authenticated CLI separately
+//
 // Everything else goes to `playwright test` as is.
 
 import { spawnSync } from "node:child_process";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const argv = process.argv.slice(2);
-const env = { ...process.env };
-const rest = [];
-for (let i = 0; i < argv.length; i += 1) {
-  const a = argv[i];
-  if (a === "--live") env.HARNIX_MODEL = "live";
-  else if (a === "--no-model") env.HARNIX_MODEL = "none";
-  else if (a === "--topology") env.HARNIX_TOPOLOGY = argv[++i];
-  else if (a === "--strict") env.HARNIX_REPLAY_STRICT = "1";
-  else if (a === "--carrier") {
-    const c = argv[++i];
-    if (c !== "wasm" && c !== "process") {
-      console.error(`--carrier is \`wasm\` or \`process\`, not \`${c}\``);
-      process.exit(2);
-    }
-    env.HARNIX_CARRIER = c;
+import { checkCodex } from "./codex.mjs";
+import { plan } from "./plan.mjs";
+
+let runs;
+try {
+  if (process.argv[2] === "--codex") {
+    if (process.argv.length !== 3) throw new Error("--codex takes no additional options");
+    checkCodex();
+    console.log("Codex non-interactive structured reply passed");
+    process.exit(0);
   }
-  else rest.push(a);
+  runs = plan(process.argv.slice(2), process.env);
+  if (runs.some(({ env }) => env.HARNIX_MODEL === "live")) {
+    const { loadEnv } = await import("../../ui/packages/testkit/src/env.ts");
+    const profile = loadEnv();
+    if (profile.HARNIX_LIVE_DS_BLOCKED && (profile.HARNIX_LIVE_PRIMARY === "ds" || runs.some(({ env }) => env.HARNIX_LIVE_PRIMARY === "ds"))) {
+      throw new Error(`DeepSeek LIVE is restricted to ${profile.HARNIX_LIVE_DS_BLOCKED} (Asia/Shanghai)`);
+    }
+  }
+  if (process.argv[2] === "--matrix" && process.argv[3] === "browser") {
+    // A browser that cannot start would otherwise fail every test and retry identically.
+    const { chromium } = await import("@playwright/test");
+    const browser = await chromium.launch();
+    await browser.close();
+  }
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
 }
-const result = spawnSync("pnpm", ["exec", "playwright", "test", ...rest], {
-  cwd: dirname(fileURLToPath(import.meta.url)),
-  env,
-  stdio: "inherit",
-});
-process.exit(result.status ?? 1);
+for (const { label, args, env } of runs) {
+  if (label) console.log(`── ${label} ──`);
+  const output = label ? ["--output", `../../test-results/live/${label}`] : [];
+  const result = spawnSync("pnpm", ["exec", "playwright", "test", ...output, ...args], {
+    cwd: dirname(fileURLToPath(import.meta.url)),
+    env,
+    stdio: "inherit",
+  });
+  if (result.error) console.error(result.error.message);
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}

@@ -183,7 +183,15 @@ pub mod testing {
                 args.extend(["--profile".into(), path.into()]);
             }
             let cli = crate::cli::parse(&app.name, &app.version, Some(args));
-            let basis = crate::run::Basis::read(&cli, app.default_engine.as_ref(), app.model_switch, &app.dev_sections)?;
+            // Keep the product's state beside its engine without changing the process environment:
+            // independent kernels must neither lock nor write the developer's own state.
+            let basis = crate::run::Basis::read_with_env(
+                &cli,
+                app.default_engine.as_ref(),
+                app.model_switch,
+                &app.dev_sections,
+                &|key| if key == "HARNIX_STATE_DIR" { Some(dir.join("state").into()) } else { std::env::var_os(key) },
+            )?;
             let started = crate::run::start_process(app, &cli, &basis).await?;
             Ok(Self { started, _basis: basis })
         }
