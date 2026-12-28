@@ -139,16 +139,20 @@ fn list(grants: &BTreeMap<String, Grant>, owner: &str) -> Value {
 }
 pub async fn grant(call: Call, p: Value) -> Rpc<Value> {
     let state = call.state::<State>()?;
+    let owner = arg(&p, "id")?;
+    let action = arg(&p, "action")?;
+    // Each program's settings row reads this concurrently. The grants mutex
+    // protects the entire snapshot, which touches no installation files.
+    if action == "list" {
+        let grants = state.sidecars.grants.lock().await;
+        return Ok(json!({"grants":list(&grants,owner),"allowUnrestricted":state.sidecars.unrestricted}));
+    }
     let _guard = state
         .serial
         .try_lock()
         .map_err(|_| deny("installation busy"))?;
     let mut grants = state.sidecars.grants.lock().await;
-    let owner = arg(&p, "id")?;
-    match arg(&p, "action")? {
-        "list" => Ok(
-            json!({"grants":list(&grants,owner),"allowUnrestricted":state.sidecars.unrestricted}),
-        ),
+    match action {
         "revoke" => {
             let key = arg(&p, "grant")?;
             if !grants.get(key).is_some_and(|g| g.owner == owner) {

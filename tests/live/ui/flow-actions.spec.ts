@@ -83,8 +83,12 @@ async function more(page: Page, action: string): Promise<void> {
 async function handIn(page: Page, text: string): Promise<void> {
   await station(page, "draft");
   const opener = panel(page).getByTestId("flow-hand-in-draft");
-  if (await opener.count()) await opener.click();
   const form = panel(page).getByTestId("flow-hand-in-form-draft");
+  // Release and retry refresh the tasks asynchronously. A missing button does
+  // not imply that the form is already open (it stays open after a refusal).
+  await expect(opener.or(form)).toBeVisible({ timeout: 15_000 });
+  if (await opener.isVisible()) await opener.click();
+  await expect(form).toBeVisible({ timeout: 15_000 });
   await form.getByTestId("flow-hand-in-output-draft").fill(JSON.stringify({ text }));
   await form.getByTestId("flow-hand-in-submit-draft").click();
 }
@@ -131,6 +135,7 @@ test("held, released, handed in, rejected, sent back, handed in again and confir
     await station(page, "draft");
     await more(page, "flow-release");
   }
+  await expect(node(page, "draft")).toHaveAttribute("data-status", "working", { timeout: 15_000 });
   await handIn(page, "v2");
   await expect(node(page, "approve")).toHaveAttribute("data-status", "working", { timeout: 15_000 });
 

@@ -44,6 +44,11 @@ for (const preinstall of [false, true]) {
       test.skip(process.platform !== "darwin", "macOS native target");
       await withSidecar(preinstall, unrestricted, async ({ api, project, sha256 }) => {
         expect((await api.call("packages.list")).packages[0]).toMatchObject({ id, enabled: true, source: preinstall ? "preinstall" : "file" });
+        // The settings page loads all programs concurrently. Reads must not
+        // compete for the installation lock or leave another program disabled.
+        const initial = await Promise.all(["demo", "report"].map(() =>
+          api.call("packages.sidecarGrant", { id, action: "list" })));
+        for (const row of initial) expect(row).toMatchObject({ grants: [], allowUnrestricted: unrestricted });
         const auth = { id, action: "authorize", project, program: "demo", sha256, unrestricted };
         await api.refused("packages.sidecarGrant", { ...auth, sha256: "0".repeat(64) });
         const { grant } = await api.call("packages.sidecarGrant", auth);
