@@ -740,6 +740,11 @@ pub trait Approvals: Send + Sync {
 /// result goes to `Engine::submit` or `Engine::fail`).
 #[async_trait]
 pub trait Programs: Send + Sync {
+    /// Exact task identity for hosts that dispatch concurrent stations.
+    async fn run_at(&self, step: &str, run: &RunRecord, _station: &str, _task: &str, item: Option<&Value>) -> Result<Value, String> {
+        self.run(step, run, item).await
+    }
+
     async fn run(&self, step: &str, run: &RunRecord, item: Option<&Value>)
         -> Result<Value, String>;
 }

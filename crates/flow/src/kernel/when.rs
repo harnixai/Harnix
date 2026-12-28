@@ -90,10 +90,14 @@ fn from_gate(rec: &RunRecord, sid: &str, round: u32, r: &StationRec, gate: &str,
     }
 }
 
+fn deterministic(work: Work) -> bool {
+    matches!(work, Work::One(t) if t.executor.kind() == "command"
+        || matches!(&t.executor, super::def::Executor::Program { step } if super::parts::wasm_target(step).is_some()))
+}
+
 fn from_step(rec: &RunRecord, sid: &str, r: &StationRec, step: &str, path: &str) -> Read {
     let st = if step == sid { Some(r) } else { rec.stations.get(step) };
-    let is_command = rec.def.station(step).is_some_and(|s| matches!(s.work(), Work::One(t) if t.executor.kind() == "command"));
-    if !is_command {
+    if !rec.def.station(step).is_some_and(|s| deterministic(s.work())) {
         return Read::Unsure(format!("{step} is not a command step"));
     }
     let output = st.and_then(|st| st.tasks.first()).filter(|t| t.status == TaskStatus::Submitted).and_then(|t| t.output.as_ref());
@@ -152,9 +156,9 @@ pub(crate) fn problems(def: &FlowDef, sid: &str, e: &ExitCond, gate_kind: &dyn F
                     if !def.is_self_or_ancestor(s, sid) {
                         out.push(format!("when: step {s} is neither this station nor one before it"));
                     }
-                    if !matches!(st.work(), Work::One(t) if t.executor.kind() == "command") {
+                    if !deterministic(st.work()) {
                         out.push(format!(
-                            "when: step {s} is not a command step (executor: {{kind: command}}, one task): only a command's output is the flow's own; a session's is what a model wrote"
+                            "when: step {s} is not a command step or WASM step with one task"
                         ));
                     }
                 }

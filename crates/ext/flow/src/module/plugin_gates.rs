@@ -30,6 +30,8 @@
 //! the rest goes to the application's when it gave one. The catalog definitions are validated
 //! against lists both.
 
+mod wasm;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
@@ -426,6 +428,9 @@ impl HarnixGates {
 #[async_trait::async_trait]
 impl Gates for HarnixGates {
     async fn run(&self, run: &RunRecord, station: &str, gate: &str) -> GateResult {
+        if gate.starts_with("wasm:") {
+            return self.plugins.wasm_gate(gate, run, station, None).await;
+        }
         match self.judge(gate) {
             Judge::App => self.app.as_ref().expect("judged the application's").run(run, station, gate).await,
             Judge::Plugin(call) => {
@@ -438,6 +443,9 @@ impl Gates for HarnixGates {
     }
 
     async fn run_for_task(&self, run: &RunRecord, station: &str, task: &str, item: Option<&Value>, gate: &str) -> GateResult {
+        if gate.starts_with("wasm:") {
+            return self.plugins.wasm_gate(gate, run, station, Some(task)).await;
+        }
         match self.judge(gate) {
             Judge::App => self.app.as_ref().expect("judged the application's").run_for_task(run, station, task, item, gate).await,
             Judge::Plugin(call) => {
@@ -460,6 +468,13 @@ pub(crate) struct HarnixPrograms {
 
 #[async_trait::async_trait]
 impl Programs for HarnixPrograms {
+    async fn run_at(&self, step: &str, run: &RunRecord, station: &str, task: &str, item: Option<&Value>) -> Result<Value, String> {
+        if step.starts_with("wasm:") {
+            return self.plugins.wasm(step, "flow_step", run, station, Some(task)).await.map(|(result, _)| result);
+        }
+        self.run(step, run, item).await
+    }
+
     async fn run(&self, step: &str, run: &RunRecord, item: Option<&Value>) -> Result<Value, String> {
         let own = self.app.is_some() && self.plugins.own_catalog().steps.contains(step);
         let call = if own { None } else { self.plugins.step(step) };

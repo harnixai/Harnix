@@ -38,6 +38,11 @@ fn line(capability: &str, value: impl Into<Value>) -> Value {
 pub fn lines(manifest: &Manifest, agent: Option<&AgentPackage>) -> Vec<Value> {
     let caps = &manifest.capabilities;
     let mut out = Vec::new();
+    for m in &manifest.methods {
+        for role in m.subject.names().into_iter().filter(|s| matches!(*s, "flow_gate" | "flow_step")) {
+            out.push(line(role, m.name.as_str()));
+        }
+    }
     for sc in &manifest.sidecars {
         out.push(line("sidecar", sc.id.as_str()));
         for target in &sc.target {

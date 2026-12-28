@@ -559,7 +559,7 @@ export type PolicyDef = {
  */
 format?: number, name: string, title?: string, description?: string, permissions: Array<Permission>, };
 
-export type GateKind = "check" | "command" | "script" | "tool" | "host";
+export type GateKind = "wasm" | "check" | "command" | "script" | "tool" | "host";
 
 /**
  * A gate: a named deterministic check a `gate` exit refers to.

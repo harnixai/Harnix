@@ -629,6 +629,8 @@ const zhCN: Record<string, string> = {
   "packages.signature": "签名",
   "packages.asks": "它将能够：",
   "packages.asksMore": "这个版本比已安装的多要这些：",
+  "packages.cap.flow_gate": "Flow 业务检查",
+  "packages.cap.flow_step": "Flow 业务步骤",
   "packages.cap.sidecar": "在 WASM 外运行的原生程序，需单独授权项目",
   "packages.cap.native": "程序、模式、项目权限、平台和 SHA-256",
   "packages.cap.native_other": "其他平台制品",

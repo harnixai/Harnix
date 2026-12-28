@@ -335,7 +335,7 @@ async fn program_task(rn: &Arc<Runner>, key: &TaskKey, token: &str, step: &str, 
     let result = match (&rn.cfg.programs, engine.get(run).await) {
         (Some(p), Ok(view)) => {
             // The claim is kept alive while the program runs; one that is lost abandons it.
-            let running = p.run(step, &view.record, item);
+            let running = p.run_at(step, &view.record, station, task, item);
             tokio::pin!(running);
             let every = renew_every(rn);
             loop {

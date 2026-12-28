@@ -26,9 +26,10 @@ pub fn access(package: &ExtId, method: &str, subjects: &[String]) -> Result<Acce
             "device" => access.with_device(),
             "extension" => access.with_extensions(),
             "kernel" => access,
+            "flow_gate" | "flow_step" => access.with_extension(ExtId::native("flow").expect("native flow")),
             other => {
                 return Err(refused(format!(
-                    "`{package}.{method}` names the subject `{other}`, and a method's subject is `device`, `extension` or `kernel`"
+                    "`{package}.{method}` names the subject `{other}`, and a method's subject is `device`, `extension`, `kernel`, `flow_gate` or `flow_step`"
                 )))
             }
         };

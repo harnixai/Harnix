@@ -192,6 +192,13 @@ impl Manifest {
                 ));
             }
             let subjects = m.subject.names();
+            let flow = subjects.iter().any(|s| matches!(*s, "flow_gate" | "flow_step"));
+            if flow && (subjects.len() != 1 || self.backend.on_demand()) {
+                return Err("a Flow method requires a resident backend and a single Flow subject".into());
+            }
+            if m.flow_sidecar.as_ref().is_some_and(|id| !flow || !self.sidecars.iter().any(|sc| &sc.id == id)) {
+                return Err("flow_sidecar requires a Flow method and a declared sidecar".into());
+            }
             if subjects.is_empty() || subjects.iter().any(|s| !SUBJECTS.contains(s)) {
                 return Err(format!(
                     "{MANIFEST}: the method `{}`'s `subject` is one or more of {}",

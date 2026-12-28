@@ -3496,6 +3496,22 @@
     },
     {
       "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "flow"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.flow",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
         "consequential": true,
         "device": true,
         "extensions": [],

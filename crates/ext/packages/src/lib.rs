@@ -287,6 +287,7 @@ impl Extension for Packages {
             let method = if CONSEQUENTIAL.contains(name) { method.consequential() } else { method };
             method.describe(describe).raw(move |call, params| methods::answer(name, call, params));
         }
+        r.method("flow").access(Access::only(harnix_ext::ExtId::native("flow").expect("native flow"))).describe("resolve a Flow method and its current project authorization").raw(sidecars::flow);
         r.method("sidecar").access(Access::extensions()).describe("use an authorized native program belonging to this app").raw(sidecars::call);
         r.method("sidecarGrant").access(person()).consequential().describe("list, authorize or revoke native project access for this session").raw(sidecars::grant);
         r.topic(LIST_TOPIC).access(person());

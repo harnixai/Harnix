@@ -631,6 +631,8 @@ const en: Record<string, string> = {
   "packages.signature": "Signature",
   "packages.asks": "It will be able to:",
   "packages.asksMore": "This version asks for more than the one installed:",
+  "packages.cap.flow_gate": "Flow check",
+  "packages.cap.flow_step": "Flow step",
   "packages.cap.sidecar": "Native program outside WebAssembly. Requires separate project authorization",
   "packages.cap.native": "Program, mode, project access, platform and SHA-256",
   "packages.cap.native_other": "Other target",

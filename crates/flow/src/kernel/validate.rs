@@ -832,7 +832,7 @@ fn executor_problems(c: &mut Ctx, id: &str, t: &TaskSpec) {
             );
         }
         Executor::Program { step } => {
-            if !c.catalog.steps.contains(step) {
+            if super::parts::wasm_target(step).is_none() && !c.catalog.steps.contains(step) {
                 c.at(id, format!("step {step} is not in the catalog"));
             }
         }
@@ -1499,6 +1499,12 @@ fn gate_problems(g: &GateDef, packs: &dyn Packs) -> Vec<String> {
                 out.push(format!("timeout_seconds must be between 1 and {MAX_SCRIPT_SECONDS}"));
             }
             others(&mut out, "script", true, true, true, false, false);
+        }
+        GateKind::Wasm => {
+            if g.function.as_deref().and_then(super::parts::wasm_target).is_none() || g.script.is_some() || !g.params.is_null() {
+                out.push("a wasm gate requires function: wasm:app.id/method and no script or params".into());
+            }
+            others(&mut out, "wasm", true, true, true, false, true);
         }
         GateKind::Host => {
             if !catalog.gates.contains(&g.name) {

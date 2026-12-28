@@ -15,7 +15,7 @@ function matrix(layer, inherited) {
     return ["native", "sandbox"].flatMap((scope) => carriers.flatMap((carrier) => topologies.map((topology) => ({
       label: [layer, scope, topology, carrier].join("-"),
       scope,
-      args: ["api/packages-sidecar.spec.ts", "--project", "api", "--grep",
+      args: ["api/packages-sidecar.spec.ts", "api/packages-flow.spec.ts", "--project", "api", "--grep",
         scope === "sandbox" ? "@project-sandbox" : "@native-consent"],
       env: { ...inherited, HARNIX_MODEL: "replay", HARNIX_TOPOLOGY: topology,
         HARNIX_CARRIER: carrier, HARNIX_COVERAGE_GATE: "0" },

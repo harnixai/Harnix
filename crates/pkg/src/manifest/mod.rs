@@ -303,10 +303,13 @@ fn default_event_scope() -> String {
 #[serde(deny_unknown_fields)]
 pub struct Method {
     pub name: String,
-    /// Who may call it: `device`, `extension`, `kernel`, or several. The package itself always
+    /// A Flow role alone, or one or more of `device`, `extension`, `kernel`. The package itself always
     /// may (its tools reach their backend that way).
     #[serde(default = "default_subject")]
     pub subject: Subjects,
+    /// Require a live grant for this program on the run's project.
+    #[serde(default)]
+    pub flow_sidecar: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
     /// JSON Schema its params are checked against before the backend sees them, written as TOML.
@@ -336,7 +339,7 @@ fn default_subject() -> Subjects {
 }
 
 /// Who a method may be declared for.
-pub const SUBJECTS: &[&str] = &["device", "extension", "kernel"];
+pub const SUBJECTS: &[&str] = &["device", "extension", "kernel", "flow_gate", "flow_step"];
 
 /// One `[[topic]]`: `<id>.<name>`, whole values the backend publishes (`host.publish`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]

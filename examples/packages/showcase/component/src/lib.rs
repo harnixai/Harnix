@@ -69,6 +69,8 @@ const CARDS: &str = "cards";
 /// The backend's memory: gone when the instance is replaced, which is the point of `counter`.
 #[derive(Default)]
 struct Memory {
+    flow_request: Value,
+    previous: Value,
     notification: Value,
     inboxes: std::collections::BTreeMap<String, Inbox>,
     counter: u64,
@@ -271,6 +273,39 @@ impl Backend for Showcase {
         let answer = match method.as_str() {
             // Opt-in fixture methods. Only packages declaring these methods can call them.
             "native.watch" | "native.unwatch" | "native.events" => space_events(&method, &params)?,
+            "checks.last" => memory(|m| m.flow_request.clone()),
+            "checks.spec" | "steps.build" | "checks.worker" => {
+                memory(|m| m.flow_request = params.clone());
+                let context = &params["context"];
+                let subject = &context["subject"];
+                let mut reply = json!({"execution":params["execution"],"digest":params["digest"],"state":"done"});
+                if params["phase"] == "cancel" {
+                    reply["state"] = json!("cancelled");
+                } else if method == "steps.build" {
+                    reply["result"] = json!({"revision":context["inputs"]["revision"]});
+                } else if subject == "wait" || params["phase"] == "start" {
+                    reply["state"] = json!("pending");
+                } else if subject == "replay" || (subject == "SR" && memory(|m| !m.previous.is_null())) {
+                    reply = memory(|m| m.previous.clone());
+                } else if subject != "missing" {
+                    let mut slices = if subject == "invalid" { 0 } else { 1 };
+                    if method == "checks.worker" {
+                        let grant = &params["binding"]["grant"];
+                        let native = |args: Value| -> Result<Value, ExtError> {
+                            let raw = host::call("packages.sidecar", &args.to_string()).map_err(|e| error(5, e))?;
+                            serde_json::from_str(&raw).map_err(|e| error(5, e.to_string()))
+                        };
+                        let handle = native(json!({"action":"open","grant":grant}))?;
+                        let work = native(json!({"action":"invoke","grant":grant,"handle":handle["handle"],"method":"work"}))?;
+                        slices = work["result"].as_i64().ok_or_else(|| error(5, "worker failed"))?;
+                    }
+                    reply["result"] = json!({"verdict":if slices>0 {"pass"} else {"fail"},
+                        "summary":"specification checked","facts":{"slices":slices},
+                        "evidence":[{"path":"spec.json","size":2,"sha256":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}]});
+                    memory(|m| m.previous = reply.clone());
+                }
+                reply
+            }
             "native.event" => memory(|m| m.notification.clone()),
             "native.call" | "workflow.call" => {
                 let target = if method == "native.call" {

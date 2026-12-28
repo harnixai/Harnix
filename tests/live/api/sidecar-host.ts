@@ -36,6 +36,18 @@ export function app(dir: string, bad = false) {
     entries.set(file, bad ? Buffer.from("changed") : fixture);
     entries.set("harnix-ext.toml", Buffer.from(manifest.replace("calls = [", 'calls = ["packages.sidecar", "flow.start", "flow.list", "flow.get", "flow.cancel", ') + `
 [[method]]
+name = "checks.spec"
+subject = "flow_gate"
+[[method]]
+name = "checks.worker"
+subject = "flow_gate"
+flow_sidecar = "demo"
+[[method]]
+name = "checks.last"
+[[method]]
+name = "steps.build"
+subject = "flow_step"
+[[method]]
 name = "workflow.call"
 description = "Exercise Flow"
 [[method]]

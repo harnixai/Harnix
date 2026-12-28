@@ -419,3 +419,15 @@ fn a_backends_declarations_are_checked() {
         assert!(err.contains(says), "wanted `{says}`, got: {err}");
     }
 }
+
+#[test]
+fn flow_exports_are_exclusive_and_bind_only_declared_programs() {
+    for role in ["flow_gate", "flow_step"] {
+        let declaration = format!("[[method]]\nname = 'verify'\nsubject = '{role}'");
+        assert!(with_backend(&declaration).is_ok());
+        assert!(with_backend(&format!("{declaration}\nflow_sidecar = 'missing'")).is_err());
+        let mixed = declaration.replace(&format!("'{role}'"), &format!("['{role}', 'device']"));
+        assert!(with_backend(&mixed).is_err());
+    }
+    assert!(with_backend("[[method]]\nname = 'public'\nflow_sidecar = 'demo'").is_err());
+}

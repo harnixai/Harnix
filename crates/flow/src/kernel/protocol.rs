@@ -365,7 +365,7 @@ pub fn render(t: &TaskContext) -> String {
             GateKind::Script if g.script.is_some() => s.push_str(&format!(
                 "- Gate `{gate}`: {what} A script reads the run's files once your output is in.\n"
             )),
-            GateKind::Script | GateKind::Host => s.push_str(&format!("- Gate `{gate}`: {what}\n")),
+            GateKind::Wasm | GateKind::Script | GateKind::Host => s.push_str(&format!("- Gate `{gate}`: {what}\n")),
         }
     }
     let task_gates: Vec<String> = st

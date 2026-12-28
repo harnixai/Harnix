@@ -787,6 +787,8 @@ pub fn glob(pattern: &str, text: &str, path: bool) -> bool {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum GateKind {
+    /// An installed application check.
+    Wasm,
     /// A declared check the library runs itself (`check`: files, schema, text, output, sealed).
     Check,
     /// Run a command where the run works: passes on exit status 0, or by the result it prints
@@ -979,6 +981,18 @@ pub struct GateDef {
     pub fail_on: Option<super::run::Severity>,
 }
 
+/// A package method reference. Resolution and authorization belong to the host.
+pub fn wasm_target(target: &str) -> Option<(&str, &str)> {
+    let (app, method) = target.strip_prefix("wasm:")?.split_once('/')?;
+    let valid_app = app.len() <= 64 && app.split('.').count() == 2 && app.split('.').all(|p| {
+        p.starts_with(|c: char| c.is_ascii_lowercase()) && p.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    });
+    let valid_method = method.len() <= 128 && method.split('.').all(|p| {
+        !p.is_empty() && p.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    });
+    (valid_app && valid_method).then_some((app, method))
+}
+
 impl GateDef {
     pub fn timeout_seconds(&self) -> u64 {
         self.timeout_seconds
@@ -992,12 +1006,12 @@ impl GateDef {
             .clamp(1, MAX_SCRIPT_SECONDS)
     }
 
-    /// The application's code a gate names: a `host` gate's own name, a `script` gate's
+    /// The application's code a gate names: a `host` gate's own name, a `script` or `wasm` gate's
     /// `function`. `None` for every other gate.
     pub fn host_function(&self) -> Option<&str> {
         match self.kind {
             GateKind::Host => Some(&self.name),
-            GateKind::Script => self.function.as_deref(),
+            GateKind::Script | GateKind::Wasm => self.function.as_deref(),
             _ => None,
         }
     }

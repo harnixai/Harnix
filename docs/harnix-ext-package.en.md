@@ -336,7 +336,9 @@ scene = "harnix"                 # optional: the scene of new sessions
 instance = "main"                # optional: an existing instance
 ```
 
-Only `backend-ext` may declare methods and topics. The three values of `subject` correspond to the access of a routing-table row: `device` is a paired device, `extension` is another extension, `kernel` is the kernel;
+[Flow methods](flow-wasm.md) use either `subject = "flow_gate"` or `subject = "flow_step"` alone. Set `flow_sidecar` to require a grant for a particular program.
+
+Only `backend-ext` may declare methods and topics. The three general values of `subject` correspond to the access of a routing-table row: `device` is a paired device, `extension` is another extension, `kernel` is the kernel;
 anything not listed is not allowed. Methods, topics and spaces are registered into the routing table, the hub's topics and `harnix.spaces.list` when the package starts,
 and withdrawn when it is disabled or uninstalled: later calls answer `METHOD_NOT_FOUND` (as if it had never existed) or `EXTENSION_UNAVAILABLE` (the package is still there but cannot answer now), calls in flight finish as usual, and topic subscribers receive `harnix.topic_ended`.
 The owner of a name is the longest registered id that matches it as a whole-segment prefix: overlapping with any native extension or registered package is refused, and native wins (§22). What a space looks like is given by the UI (§6).

@@ -335,7 +335,9 @@ scene = "harnix"                 # 可选：新会话的场景
 instance = "main"                # 可选：一台已有的实例
 ```
 
-方法与主题只有 `backend-ext` 能声明。`subject` 的三个值对应路由表一行的访问：`device` 是配对过的设备，`extension` 是别的扩展，`kernel` 是内核；
+[Flow 方法](flow-wasm.md)单独使用 `subject = "flow_gate"` 或 `subject = "flow_step"`，可用 `flow_sidecar` 绑定需授权的程序。
+
+方法与主题只有 `backend-ext` 能声明。`subject` 的三个通用值对应路由表一行的访问：`device` 是配对过的设备，`extension` 是别的扩展，`kernel` 是内核；
 没有列的一律不给。方法、主题、space 在包启动时登记进路由表、中枢的主题与 `harnix.spaces.list`，
 停用或卸载时撤下：之后的调用答 `METHOD_NOT_FOUND`（和从没有过一样）或 `EXTENSION_UNAVAILABLE`（包还在、现在答不了），在途的照常做完，主题的订阅者收到 `harnix.topic_ended`。
 名字的所有者是已登记的、与它整段前缀匹配的最长 id：与任何原生扩展或已登记的包重叠就拒，原生优先（§22）。space 长什么样由界面给（§6）。
@@ -855,7 +857,7 @@ Harnix 自己怎么测扩展包（两个载体各跑一遍的 `--carrier`、契�
 | `[backend] resident` | string | `always` | `always` 或 `on-demand`；不是缺省值时只有 backend-ext 能写 |
 | `[backend] idle_secs` | int | 600 | 60–86400 |
 | `[[method]] name` | string | 必填 | 点分，字母、数字、`_`、`-`，至多 128，唯一；只有 backend-ext |
-| `… subject` | string 或 [string] | `"device"` | `device`、`extension`（别的扩展）、`kernel` |
+| `… subject` | string 或 [string] | `"device"` | `device`、`extension`（别的扩展）、`kernel`，或单独的 `flow_gate`、`flow_step` |
 | `… description` | string | 无 | |
 | `… params` | 表 | 无 | 一份 JSON Schema（写成 TOML） |
 | `[[topic]] name`、`description` | string | | 同方法名的规则；只有 backend-ext |

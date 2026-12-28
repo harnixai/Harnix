@@ -22,6 +22,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 pub struct Manager {
+    epochs: Mutex<BTreeMap<String, u64>>,
     grants: Mutex<BTreeMap<String, Grant>>,
     unrestricted: bool,
 }
@@ -54,6 +55,7 @@ impl Manager {
         Self {
             grants: Mutex::default(),
             unrestricted,
+            epochs: Mutex::default(),
         }
     }
     pub async fn stop(&self, owner: Option<&str>) {
@@ -67,6 +69,7 @@ impl Manager {
 }
 impl State {
     pub async fn stop_package(&self, id: &ExtId, reason: StopReason) {
+        *self.sidecars.epochs.lock().await.entry(id.to_string()).or_default() += 1;
         self.sidecars.stop(Some(id.as_str())).await;
         self.carrier.stop(id, reason).await;
     }
@@ -311,4 +314,44 @@ pub async fn call(call: Call, p: Value) -> Rpc<Value> {
         value["deliveryErrors"] = json!(errors.load(Ordering::Relaxed));
     }
     Ok(value)
+}
+
+/// Only native Flow can resolve these bindings. Never hold the install or grant
+/// locks while entering a guest (it may itself need packages.sidecar).
+pub async fn flow(call: Call, p: Value) -> Rpc<Value> {
+    let state = call.state::<State>()?;
+    let owner = arg(&p, "app")?;
+    let method = arg(&p, "method")?;
+    let role = arg(&p, "role")?;
+    if !is_package_id(owner) || !matches!(role, "flow_gate" | "flow_step") {
+        return Err(deny("invalid Flow binding"));
+    }
+    let _guard = state.serial.lock().await;
+    let record = read_one(&state.dir, owner)?;
+    if !record.enabled || record.revoked.is_some() {
+        return Err(deny("inactive app"));
+    }
+    let root = state.package_dir(owner).join(&record.version);
+    if p["verify"] == true {
+        starting::installed(&state, &record, None)?;
+    }
+    let manifest = manifest_in(&root)?;
+    let export = manifest.methods.iter()
+        .find(|m| m.name == method && m.subject.names() == [role])
+        .ok_or_else(|| deny("undeclared Flow method"))?;
+    let grant = if let Some(name) = &export.flow_sidecar {
+        let project = PathBuf::from(arg(&p, "project")?).canonicalize().map_err(internal)?;
+        let inode = identity(&project)?;
+        let target = manifest.sidecars.iter().find(|s| &s.id == name)
+            .and_then(|s| s.current()).ok_or_else(|| deny("unsupported sidecar"))?;
+        let grants = state.sidecars.grants.lock().await;
+        Some(grants.iter().find(|(_, g)| g.owner == owner && &g.program == name
+            && g.project == project && g.identity == inode && g.digest == target.sha256)
+            .ok_or_else(|| deny("Flow sidecar needs project authorization"))?.0.clone())
+    } else {
+        None
+    };
+    let epoch = state.sidecars.epochs.lock().await.get(owner).copied().unwrap_or_default();
+    Ok(json!({"version":record.version, "manifest":starting::manifest_digest(&root)?,
+        "epoch":epoch, "grant":grant}))
 }
