@@ -13,6 +13,7 @@ members = [
     "crates/carrier/proc",
     "crates/instance",
     "crates/supervise",
+    "crates/sidecar",
     "crates/authz",
     "crates/cli",
     "crates/client",
@@ -118,6 +119,7 @@ harnix-carrier-shared = { path = "crates/carrier/shared" }
 harnix-carrier-inproc = { path = "crates/carrier/inproc" }
 harnix-carrier-proc = { path = "crates/carrier/proc" }
 harnix-instance  = { path = "crates/instance" }
+harnix-sidecar = { path = "crates/sidecar" }
 harnix-supervise = { path = "crates/supervise" }
 harnix-authz     = { path = "crates/authz" }
 harnix-client    = { path = "crates/client" }
@@ -202,7 +204,7 @@ libc = "0.2"
 base64 = "0.22"
 ignore = "0.4"
 toml = "0.8"
-# Application packages (`.hxext`) and the agent package an installer hands Agix. The same
+# Application packages (`.hxp`) and the agent package an installer hands Agix. The same
 # version and features Agix's own package layer links, so nothing new is compiled.
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 clap = { version = "4", features = ["derive", "string"] }

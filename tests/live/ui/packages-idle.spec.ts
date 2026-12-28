@@ -26,7 +26,7 @@ test.beforeAll(async () => {
   test.setTimeout(600_000);
   showcasePackage();
   scratch = scratchDir("hx-idle-ui-");
-  const path = variant(join(scratch, "idle.hxext"), (e) => {
+  const path = variant(join(scratch, "idle.hxp"), (e) => {
     const manifest = e.get("harnix-ext.toml")!.toString().replace("watch_sessions = true", "watch_sessions = false");
     e.set("harnix-ext.toml", Buffer.from(`${manifest}\n[backend]\nresident = "on-demand"\n`));
   });

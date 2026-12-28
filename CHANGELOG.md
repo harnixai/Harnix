@@ -4,8 +4,8 @@
 
 A release is named `Harnix-v<x.y.z>-<YYYYMMDD><NN>`, and each one pairs with exactly one Agix release.
 
-Harnix is in a preview period. Until the first stable release every release raises only `z`, breaking changes
-included; each release lists them one by one under **Breaking**, so read that part before you bump the pin. After
+During preview, releases normally raise `z`. The maintainer has selected **0.5.0** for the Sidecar
+and Harnix App package changes. Each release lists breaking changes under **Breaking**. After
 the first stable release a breaking change raises `y`, and `z` is for compatible changes only.
 
 Inside one number the extension interface (`harnix-ext` and the facade), the wire protocol and the package

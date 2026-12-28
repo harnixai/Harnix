@@ -74,7 +74,7 @@ fn showcase(into: &Path) -> PathBuf {
         &target,
     )]);
     let wasm = target.join("wasm32-wasip2/release/showcase_tools.wasm");
-    let out = into.join("showcase.hxext");
+    let out = into.join("showcase.hxp");
     let (wasm, out_s) = (wasm.to_str().unwrap(), out.to_str().unwrap());
     cargo(
         &root(),

@@ -17,7 +17,7 @@
 //!   the `process` carrier — the sandbox its processes start in (`sandbox`: `{"mode": "on",
 //!   "mechanism"}`, `{"mode": "off"}`, or `{"mode": "unavailable", "why"}`, when none starts),
 //!   which each package's entry repeats as `sandbox: "<mode>"`.
-//! - `packages.installFile {path, replace?, ask?, consent?}` — install a local `.hxext`. A signed one (by the store, or by a
+//! - `packages.installFile {path, replace?, ask?, consent?}` — install a local `.hxp`. A signed one (by the store, or by a
 //!   publisher the profile trusts) is verified and installed; an unsigned one only with
 //!   `[ext.packages] dev = true`, the developer's door and nobody else's. All or nothing: a step
 //!   that fails undoes the ones before it. It is **disclosed** as `install` is — what it would be
@@ -55,6 +55,7 @@
 //! `[config]`; `[ext.packages] secrets."<id>"` what its `env` names read.
 
 mod methods;
+mod sidecars;
 mod records;
 mod skills;
 mod snapshot;
@@ -92,6 +93,11 @@ pub struct Config {
     /// `packages.installFile` installs an unsigned package from a file, and an unsigned package
     /// starts. For developing a package: nothing vouches for such a one.
     pub dev: bool,
+    #[serde(default)]
+    pub allow_unrestricted_sidecars: bool,
+    /// Product-pinned signed packages, by absolute file path and SHA-256.
+    #[serde(default)]
+    pub preinstall: BTreeMap<PathBuf, String>,
     /// The store's catalog (`https://…/index.json`, or `file://` on this machine). Unset, the one
     /// built in. Whatever it lists, a package installs only with a valid signature.
     pub store: Option<String>,
@@ -197,6 +203,7 @@ impl Packages {
 pub(crate) struct State {
     /// The state's `ext/`: each package's directory is under it.
     dir: PathBuf,
+    sidecars: sidecars::Manager,
     dev: bool,
     store: Option<String>,
     /// What the profile trusts and the store countersigns; the person's own trust is added to it
@@ -280,6 +287,8 @@ impl Extension for Packages {
             let method = if CONSEQUENTIAL.contains(name) { method.consequential() } else { method };
             method.describe(describe).raw(move |call, params| methods::answer(name, call, params));
         }
+        r.method("sidecar").access(Access::extensions()).describe("use an authorized native program belonging to this app").raw(sidecars::call);
+        r.method("sidecarGrant").access(person()).consequential().describe("list, authorize or revoke native project access for this session").raw(sidecars::grant);
         r.topic(LIST_TOPIC).access(person());
         r.topic(PROGRESS_TOPIC).access(person());
         // What the carrier gives every engine this process builds or spawns: its tools, in every session.
@@ -312,6 +321,7 @@ impl Extension for Packages {
         let sections = host.package_sections();
         let state = Arc::new(State {
             dir,
+            sidecars: sidecars::Manager::new(config.allow_unrestricted_sidecars),
             dev: config.dev,
             store: config.store.clone(),
             admission: Admission { keys, dev: config.dev },
@@ -351,6 +361,11 @@ impl Extension for Packages {
                 tracing::error!(package = %record.id, error = %e.message, "an enabled package did not start");
             }
         }
+        for (file, digest) in &config.preinstall {
+            if let Err(e) = methods::preinstall(&state, file, digest).await {
+                tracing::error!(file=%file.display(), error=%e.message, "preinstall refused");
+            }
+        }
         let task = tokio::spawn(snapshot::watch(state.clone()));
         *lock(&state.watcher) = Some(task.abort_handle());
         match cx.turns() {
@@ -365,6 +380,7 @@ impl Extension for Packages {
         for task in [lock(&state.watcher).take(), lock(&state.relay).take()].into_iter().flatten() {
             task.abort();
         }
+        state.sidecars.stop(None).await;
         // All at once: each one's process may take its graces to go, and the process's shutdown
         // has one bound for everything.
         let (records, _) = records::read_all(&state.dir);

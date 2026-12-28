@@ -364,6 +364,10 @@ impl Carrier for WasmCarrier {
         self.0.status_of(id.as_str()).await
     }
 
+    async fn sidecar_event(&self,id:&ExtId,value:Value) -> Rpc<()> {
+        self.0.control()?.deliver(harnix_pkg_port::CallMeta::default(), harnix_pkg_port::TopicValue { package:id.to_string(),topic:"$sidecar".into(),value }).await
+    }
+
     fn changed(&self) -> watch::Receiver<u64> {
         self.0.changes.subscribe()
     }

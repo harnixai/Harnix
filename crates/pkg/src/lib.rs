@@ -1,6 +1,6 @@
 //! An extension package as it is distributed and trusted: the layer every kind of host shares.
 //!
-//! An extension package is a package (`.hxext`, [`package`]): a manifest ([`manifest`]: its
+//! An extension package is a package (`.hxp`, [`package`]): a manifest ([`manifest`]: its
 //! declarations, its interface's [`surface`]s, its [`inline`] points), an optional WebAssembly
 //! component, an optional agent package (`agent/`) and an optional interface (`ui/`). Where one
 //! comes from and how far it is trusted: [`signature`] (who signed it, over which bytes),

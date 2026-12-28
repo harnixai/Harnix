@@ -167,7 +167,7 @@ export!(Pack);
         ),
     };
     let readme = format!(
-        "# {title}\n\n`{id}`: an extension package.\n{parts}\n```sh\nharnix-pack build .          # the component, compiled for this engine\nharnix-pack pack . --build   # {id}-0.1.0.hxext\nharnix-pack keygen publisher.key\nharnix-pack sign {id}-0.1.0.hxext --key publisher.key\n```\n"
+        "# {title}\n\n`{id}`: an extension package.\n{parts}\n```sh\nharnix-pack build .          # the component, compiled for this engine\nharnix-pack pack . --build   # {id}-0.1.0.hxp\nharnix-pack keygen publisher.key\nharnix-pack sign {id}-0.1.0.hxp --key publisher.key\n```\n"
     );
     let mut out: Vec<(String, String)> = vec![
         (MANIFEST.into(), manifest),

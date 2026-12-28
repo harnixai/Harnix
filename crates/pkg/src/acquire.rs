@@ -261,7 +261,7 @@ pub async fn fetch(
     let resolved = store
         .resolve(&index, id, version, fingerprint)
         .map_err(refused)?;
-    let to = staging.join(format!("{id}-{}.hxext", resolved.version.version));
+    let to = staging.join(format!("{id}-{}.hxp", resolved.version.version));
     store.download(&resolved, &to).await.map_err(refused)?;
     Ok(to)
 }

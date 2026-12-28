@@ -91,7 +91,7 @@ async function inTurn(
 
 /** The showcase renamed `id` throughout its manifest, and its plugin after it (the id's `.` as `-`, as installing asks). */
 function renamed(dir: string, id: string, more = ""): string {
-  return variant(join(dir, `${id}.hxext`), (entries) => {
+  return variant(join(dir, `${id}.hxp`), (entries) => {
     const manifest = entries.get("harnix-ext.toml")!.toString("utf8").replaceAll(SHOWCASE_ID, id) + more;
     entries.set("harnix-ext.toml", Buffer.from(manifest));
     const plugin = entries.get("agent/plugin.toml");
@@ -384,7 +384,7 @@ test.describe("an extension process's own engine", () => {
     scratch = scratchDir("hx-proc-engine-");
     // Idles in its process after a minute (a manifest's least), and the product lets the process
     // go once that has happened and its engine is unused.
-    const onDemand = variant(join(scratch, "on-demand.hxext"), (e) => {
+    const onDemand = variant(join(scratch, "on-demand.hxp"), (e) => {
       const manifest = e.get("harnix-ext.toml")!.toString().replace("watch_sessions = true", "watch_sessions = false");
       e.set("harnix-ext.toml", Buffer.from(`${manifest}\n[backend]\nresident = "on-demand"\nidle_secs = 60\n`));
     });

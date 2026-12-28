@@ -326,7 +326,7 @@ impl Rig {
         let wasm = showcase_wasm();
         let cwasm = self.host.engine().compile(&wasm).unwrap();
         *lock(&self.cwasm_sha256) = Some(harnix_pkg::signature::sha256(&cwasm));
-        let out = self.dir.path().join("showcase.hxext");
+        let out = self.dir.path().join("showcase.hxp");
         let artifact = harnix_pkg::package::Artifact {
             fingerprint: self.host.engine().fingerprint(),
             cwasm: &cwasm,

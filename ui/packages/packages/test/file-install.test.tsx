@@ -1,4 +1,4 @@
-/** A `.hxext` from this machine: the section's installer of it, the upload, the disclosure in the
+/** A `.hxp` from this machine: the section's installer of it, the upload, the disclosure in the
  *  store's dialog and only its "Install" installing, and how it went said under the button. */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -48,11 +48,11 @@ function fakeHost(answers: Record<string, (params: Record<string, unknown>) => u
   return { host, calls, notices, dialog: () => dialog };
 }
 
-const uploaded = () => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ path: "/up/abc-notes.hxext" }), { status: 200 })));
-const file = () => new File([new Uint8Array([1, 2, 3])], "notes.hxext");
+const uploaded = () => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ path: "/up/abc-notes.hxp" }), { status: 200 })));
+const file = () => new File([new Uint8Array([1, 2, 3])], "notes.hxp");
 
-describe("installing a .hxext from a file", () => {
-  it("is the Extensions section's installer of .hxext, owned by the extension", () => {
+describe("installing a .hxp from a file", () => {
+  it("is the Extensions section's installer of .hxp, owned by the extension", () => {
     const { host } = fakeHost({});
     const r = new Registry();
     r.activate(extension, () => register(r, host));
@@ -63,7 +63,7 @@ describe("installing a .hxext from a file", () => {
     r.settle();
     expect(r.refusals()).toEqual([]);
     const installers = r.list<{ accepts: string[]; hint?(): string }>("settings.extensions.installer");
-    expect(installers.map((i) => [i.id, i.owner, i.accepts])).toEqual([["packages", "packages", [".hxext"]]]);
+    expect(installers.map((i) => [i.id, i.owner, i.accepts])).toEqual([["packages", "packages", [".hxp", ".hxext"]]]);
   });
 
   it("shows what the agent part of the package can do, line by line", async () => {
@@ -81,7 +81,7 @@ describe("installing a .hxext from a file", () => {
       },
     };
     const fake = fakeHost({
-      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxext" }),
+      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxp" }),
       "packages.installFile": () => asked,
     });
     render(wrap(<FileInstaller host={fake.host} file={file()} />));
@@ -99,21 +99,21 @@ describe("installing a .hxext from a file", () => {
   it("uploads it, shows the disclosure, and installs on consent to its digest", async () => {
     uploaded();
     const fake = fakeHost({
-      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxext" }),
+      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxp" }),
       "packages.installFile": (p) => (p.consent === "d1" ? { id: "acme.notes", version: "0.2.0", title: "Notes", trust: "trusted", source: "file" } : ASKED),
     });
     render(wrap(<FileInstaller host={fake.host} file={file()} />));
     await settle();
     expect(fake.calls.slice(0, 2)).toEqual([
-      ["harnix.bulk.upload", { name: "notes.hxext", bytes: 3 }],
-      ["packages.installFile", { path: "/up/abc-notes.hxext", ask: true }],
+      ["harnix.bulk.upload", { name: "notes.hxp", bytes: 3 }],
+      ["packages.installFile", { path: "/up/abc-notes.hxp", ask: true }],
     ]);
     expect(screen.getByTestId("package-file-status").dataset.step).toBe("asking");
     // The store's dialog: what it would be granted, and its "Install".
     render(wrap(fake.dialog()));
     expect(screen.getByTestId("package-disclosure").textContent).toContain("api.acme.test");
     await act(async () => fireEvent.click(screen.getByTestId("package-consent")));
-    expect(fake.calls.at(-1)).toEqual(["packages.installFile", { path: "/up/abc-notes.hxext", consent: "d1" }]);
+    expect(fake.calls.at(-1)).toEqual(["packages.installFile", { path: "/up/abc-notes.hxp", consent: "d1" }]);
     const status = screen.getByTestId("package-file-status");
     expect(status.dataset.step).toBe("installed");
     expect(status.textContent).toContain("Notes 0.2.0");
@@ -122,7 +122,7 @@ describe("installing a .hxext from a file", () => {
   it("installs nothing when the dialog is closed, and says a refusal", async () => {
     uploaded();
     const declined = fakeHost({
-      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxext" }),
+      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxp" }),
       "packages.installFile": () => ASKED,
     });
     render(wrap(<FileInstaller host={declined.host} file={file()} />));
@@ -135,7 +135,7 @@ describe("installing a .hxext from a file", () => {
 
     uploaded();
     const refused = fakeHost({
-      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxext" }),
+      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxp" }),
       "packages.installFile": () => {
         throw new Error("the package is unsigned, and installing an unsigned package from a file needs `[ext.packages] dev = true`");
       },
@@ -151,7 +151,7 @@ describe("installing a .hxext from a file", () => {
   it("a failure on consent is said where the install is, not as declined", async () => {
     uploaded();
     const fake = fakeHost({
-      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxext" }),
+      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxp" }),
       "packages.installFile": (p) => {
         if (p.consent) throw new Error("an instance named `notes` is there already");
         return ASKED;
@@ -171,7 +171,7 @@ describe("installing a .hxext from a file", () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     const { host, calls } = fakeHost({});
-    await expect(uploadFile(host, new File([new Uint8Array(10)], "big.hxext"), 4)).rejects.toThrow(/big\.hxext/);
+    await expect(uploadFile(host, new File([new Uint8Array(10)], "big.hxp"), 4)).rejects.toThrow(/big\.hxp/);
     expect(calls).toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
   });

@@ -14,7 +14,7 @@
  * anywhere else. An update that asks for nothing more is done without asking. Clearing and
  * uninstalling are confirmed in the shell's dialog too.
  *
- * From a file (`FileInstaller`, the Extensions section's installer of `.hxext`): the file is sent up
+ * From a file (`FileInstaller`, the Extensions section's installer of `.hxp`): the file is sent up
  * the bulk channel, and `packages.installFile {path, ask}` discloses it the same way, in the same
  * dialog; only its "Install" sends the digest back.
  */
@@ -150,6 +150,54 @@ function InlinePoints({ inline }: { inline: Inline | null | undefined }) {
   );
 }
 
+interface NativeAccess {
+  allowUnrestricted: boolean;
+  grants: { grant: string; program: string; project: string; unrestricted: boolean }[];
+}
+
+function ProjectAccess({ host, id, line }: { host: HostApi; id: string; line: Line }) {
+  const t = useT();
+  const [program, , , , sha256] = String(line.value).split(" ");
+  const [project, setProject] = useState("");
+  const [access, setAccess] = useState<NativeAccess>();
+  const [full, setFull] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void host.call<NativeAccess>("packages.sidecarGrant", { id, action: "list" })
+      .then((a) => { if (active) setAccess(a); }, (e) => { if (active) setError(explainError(e)); });
+    return () => { active = false; };
+  }, [host, id]);
+  async function change(grant?: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await host.call("packages.sidecarGrant", grant ? { id, action: "revoke", grant }
+        : { id, action: "authorize", project, program, sha256, unrestricted: full });
+      setProject("");
+      setFull(false);
+      setAccess(await host.call<NativeAccess>("packages.sidecarGrant", { id, action: "list" }));
+    } catch (e) {
+      setError(explainError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div>
+    <div className="packages-sub">{program} · {t("packages.nativeScope")}</div>
+    {access?.grants.filter((g) => g.program === program).map((g) => (
+      <div key={g.grant}><code>{g.project}</code> {g.unrestricted && t("packages.nativeFull")}
+        <button type="button" className="btn sm danger" disabled={busy} onClick={() => void change(g.grant)}>{t("packages.nativeRevoke")}</button>
+      </div>
+    ))}
+    <label>{t("packages.nativePath")} <input value={project} disabled={busy} onChange={(e) => setProject(e.target.value)} /></label>
+    {access?.allowUnrestricted && <label><input type="checkbox" checked={full} disabled={busy} onChange={(e) => setFull(e.target.checked)} />{t("packages.nativeFull")}</label>}
+    <button type="button" className="btn sm outline" disabled={busy || !access || !project.startsWith("/")} onClick={() => void change()}>{t("packages.nativeAllow")}</button>
+    {error && <div role="alert">{error}</div>}
+  </div>;
+}
+
 export function PackagesSettings({ host }: { host: HostApi }) {
   const t = useT();
   const reload = useSettingsReload();
@@ -271,6 +319,9 @@ export function PackagesSettings({ host }: { host: HostApi }) {
                     <div className="packages-permissions" data-testid="package-permissions">
                       <div className="packages-sub">{t("packages.permissions")}</div>
                       <Lines lines={a.ext?.lines ?? []} empty={t("packages.asksNothing")} />
+                      {a.enabled && a.ext?.lines?.filter((l) => l.capability === "native").map((line) => (
+                        <ProjectAccess key={String(line.value)} id={a.id} host={host} line={line} />
+                      ))}
                       <InlinePoints inline={a.ext?.inline} />
                     </div>
                     <SettingsRow label={t("packages.data", { size: fileSize(a.data_bytes ?? undefined) })}>
@@ -513,7 +564,7 @@ type FileStatus =
   | { step: "failed"; error: string };
 
 /**
- * A `.hxext` picked in the Extensions section: uploaded, disclosed (`packages.installFile {path,
+ * A `.hxp` picked in the Extensions section: uploaded, disclosed (`packages.installFile {path,
  * ask}`), and installed only on "Install" in the disclosure's dialog; how it went is said under
  * the button. Mounted fresh for each file.
  */

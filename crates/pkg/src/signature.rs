@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn a_name_with_a_line_break_cannot_be_signed_into_two() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("p.hxext");
+        let path = dir.path().join("p.hxp");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
         let forged = format!("ui/a.js\n{}  ui/b.js", sha256(b"b"));
         zip.start_file(forged.as_str(), zip::write::SimpleFileOptions::default())

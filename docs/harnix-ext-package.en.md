@@ -2,13 +2,15 @@
 
 [中文](harnix-ext-package.md)
 
+For Harnix App bundles (`.hxp`) targeting 0.5.0, see the [Sidecar and Flow contract](sidecar-0.5.0.md) (Chinese). The installer also accepts legacy `.hxext` files.
+
 > Audience: people writing WASM extensions for a Harnix product (third parties included), and product owners who choose a carrier for their own product and need to know what an extension package can do.
 >
 > An **extension** has three carriers: native (Rust, compiled into the binary, see [native extensions](harnix-ext.en.md)), WASM in-process (mode 2, the **default**), and WASM process (mode 3, opt-in).
-> This document covers the last two: the WASM component inside an **extension package** (扩展包, `.hxext`). A package is carrier-neutral: manifest, WIT, host functions, UI, bridge, signatures and store are exactly the same for both carriers;
+> This document covers the last two: the WASM component inside an **extension package** (扩展包, `.hxp`). A package is carrier-neutral: manifest, WIT, host functions, UI, bridge, signatures and store are exactly the same for both carriers;
 > the only differences an author can observe are in the table in §1. How to choose among the three modes is in [app development](app-development.en.md).
 >
-> Terms follow the [glossary](glossary.md) (Chinese only; the Chinese term is given at first use): an **extension package** (扩展包) is the `.hxext` file and the installed directory; an **extension** (扩展) is what it becomes once registered in the kernel (same descriptor, same routing table, same grants);
+> Terms follow the [glossary](glossary.md) (Chinese only; the Chinese term is given at first use): an **extension package** (扩展包) is the `.hxp` file and the installed directory; an **extension** (扩展) is what it becomes once registered in the kernel (same descriptor, same routing table, same grants);
 > Agix's package is called an **Agix plugin** (Agix 插件, a runtime package), and it can be one part of an extension package (§5).
 >
 > Two parts. **Part one (§1–§12) is the guide**: how to write one, and why. **Part two (§13 onward) is the interface reference.** The complete example is
@@ -33,7 +35,7 @@ rustup target add wasm32-wasip2
 harnix-pack new acme-notes --id acme.notes
 # 2. Build the component, and compile it for this engine (.wasm and .cwasm under build/)
 harnix-pack build acme-notes
-# 3. Pack: acme.notes-0.1.0.hxext (unsigned)
+# 3. Pack: acme.notes-0.1.0.hxp (unsigned)
 harnix-pack pack acme-notes --build
 
 # 4. A default Harnix build (the default features already include both carriers; with no carrier written it is mode 2), with developer mode on
@@ -43,7 +45,7 @@ printf '[ext.packages]\ndev = true\n' > dev.toml
 ./target/release/harnix --profile dev.toml
 ```
 
-5. From any client (or `connect(backend)` in a test, §11): `packages.installFile {"path": "/abs/path/acme.notes-0.1.0.hxext"}` first answers with the disclosure and a digest (`consent: "required"`); call it again with `consent: <digest>` and only then does it install.
+5. From any client (or `connect(backend)` in a test, §11): `packages.installFile {"path": "/abs/path/acme.notes-0.1.0.hxp"}` first answers with the disclosure and a digest (`consent: "required"`); call it again with `consent: <digest>` and only then does it install.
    It answers `{id, version, trust: "unsigned", …}`; a newly created session now has the tool `ext__acme_notes__hello`, and every call asks the person first.
 6. **Development loop**: do not uninstall and reinstall by hand; let `harnix-pack dev` watch the directory:
 
@@ -93,7 +95,7 @@ The same parts on the native side are in the opening of [native extensions](harn
 
 ### How the two carriers differ
 
-**A package is carrier-neutral, except for the rows below.** The same `.hxext` installs on either carrier.
+**A package is carrier-neutral, except for the rows below.** The same `.hxp` installs on either carrier.
 
 | | Mode 2 (in-process, default) | Mode 3 (process, opt-in) |
 |---|---|---|
@@ -188,7 +190,7 @@ shell ── the page's Harnix connection ──▶ admission ──▶ routing 
 
 ## 2. The package
 
-A `.hxext` is a zip, read through in full before unpacking; if anything is wrong it is refused and not one byte is written:
+A `.hxp` is a zip, read through in full before unpacking; if anything is wrong it is refused and not one byte is written:
 
 ```text
 harnix-ext.toml                     manifest (§3)
@@ -751,7 +753,7 @@ The extension-package store and consent are done by `packages`, independent of t
 - **Install from file**: `packages.installFile {path, replace?, ask?, consent?}`: a signed package is installed after signature verification; an unsigned one only when `[ext.packages] dev = true`. It follows the store's `install` (`ask` only says so in the first call, and works the same with or without it):
   the first call answers only the disclosure and a digest (`consent: "required"`) and installs nothing; call again with `consent: <digest>` to install, and if the file changes in between it is disclosed again (`changed: true`). Installing from file in settings takes exactly this path;
   there is no "direct install": only `replace: true` (the developer's reinstall) does not ask. It is also honored only under `dev`, is not used together with `ask` or `consent`: if the same id is already installed it takes the update path and swaps this file in (an identical version is fine), data and the consent in the record are kept; without `dev` it is refused.
-- **UI**: settings → extensions (`@harnix/packages`: install from the store or a local `.hxext` file, upgrade, uninstall, enable and disable, consent, data size and clearing; the disclosure is a modal, the same for both ways of installing, [Harnix app](harnix-app.md) §7.6), and "extension-package health" in settings → diagnostics (view only, [Harnix app](harnix-app.md) §12.1).
+- **UI**: settings → extensions (`@harnix/packages`: install from the store or a local `.hxp` file, upgrade, uninstall, enable and disable, consent, data size and clearing; the disclosure is a modal, the same for both ways of installing, [Harnix app](harnix-app.md) §7.6), and "extension-package health" in settings → diagnostics (view only, [Harnix app](harnix-app.md) §12.1).
   A mode 3 row carries a "no sandbox" mark (when the sandbox is not applied), and `off` and `unavailable` are red with the reason.
 - A product may swap in its own store (`[ext.packages] store`) and trusted publishers, or not open a store at all and only install local files with `installFile` (signed ones are still verified, unsigned ones only in developer mode; "Install…" in settings → extensions is this).
 - When the store cannot be reached (not set up yet, domain unreachable, offline), the "Store" tab in settings says "the store is coming soon" and points to "install from file", and does not put the network error in front of the person as is; other errors (catalog signature failure, revoked) are shown as usual.
@@ -764,12 +766,12 @@ The command line for authors and the store (`cargo build --release -p harnix-pkg
 |---|---|
 | `new <dir> --id <publisher.name> [--title <t>] [--with agent,ui]` | Start a package: manifest, a `tools-ext` component with one tool `hello` (`component/`, WIT at `component/wit/ext.wit`, the manifest's world uses the manifest constant `WORLD_TOOLS`), README; the `build` layer compiles it every time. `--with agent` also scaffolds the A part: `agent/plugin.toml` (the plugin name is the id with `.` replaced by `-`), a function `describe`, a skill that explains the `hello` tool, and `[agent]` in the manifest; `--with ui` also scaffolds the C part: `ui/frame/index.html`, `app.js`, and a `[[surface]]` for a `home.card` in the manifest. A package with all three parts starts from one command; how to write each part other than the component is in §5 and §6 |
 | `build <package dir> [-o <dir>]` | Runs `cargo build --release --target wasm32-wasip2` in `component/`, then compiles for this engine (baseline CPU) into `build/`; checks that the component's tools agree with the manifest's `[[tool]]`; warns, without refusing, about constructs that depend on carrier differences (`fs=${project}`, `events` combined with `resident=on-demand`, `[[x-harnix-ui]]` and `prompt.block` in `agent/`); prints the `.wasm`, `.cwasm` and fingerprint |
-| `pack <package dir> [--wasm <component>] [--build] [-o <out.hxext>]` | Packs: manifest, `ui/`, `agent/`, both forms of the component; default `<id>-<version>.hxext`. If a `[[surface]]`'s page mentions `vendor/harnix-ext-sdk.js`, `vendor/harnix-ext-kit.js` or `vendor/harnix-ext-kit.css`, packing puts the files **bundled with this `harnix-pack`** into `vendor/` next to the page (the author need not copy them; if the directory has a different one, the bundled one still goes into the package, and stderr says `note:`), so a package is always against the bridge of the Harnix version that packed it. The bundled files (`crates/pkg/assets/vendor/`) are byte-identical to showcase's copies (checked by `harnix-pkg`'s tests), and showcase's copies match the build output of `@harnix/ext-sdk` and `@harnix/ext-kit` (`node tests/app-ui-vendored.mjs`, run by the frontend check) |
+| `pack <package dir> [--wasm <component>] [--build] [-o <out.hxp>]` | Packs: manifest, `ui/`, `agent/`, both forms of the component; default `<id>-<version>.hxp`. If a `[[surface]]`'s page mentions `vendor/harnix-ext-sdk.js`, `vendor/harnix-ext-kit.js` or `vendor/harnix-ext-kit.css`, packing puts the files **bundled with this `harnix-pack`** into `vendor/` next to the page (the author need not copy them; if the directory has a different one, the bundled one still goes into the package, and stderr says `note:`), so a package is always against the bridge of the Harnix version that packed it. The bundled files (`crates/pkg/assets/vendor/`) are byte-identical to showcase's copies (checked by `harnix-pkg`'s tests), and showcase's copies match the build output of `@harnix/ext-sdk` and `@harnix/ext-kit` (`node tests/app-ui-vendored.mjs`, run by the frontend check) |
 | `keygen <key file>` | Generates an ed25519 key: the file holds the private key (0600, not overwritten), and the public key is printed in hex |
 | `sign <package> --key <key file> [-o <out>]` | Signs every file as the publisher |
 | `verify <package> [--store-key <hex>]… [--trust <publisher>=<hex>]…` | Verifies, prints id, version and trust tier |
 | `countersign <package> --key <store key> [--artifact <x.cwasm>]… [-o <out>]` | For the store: checks the publisher's signature, adds compiled artifacts, countersigns |
-| `index <store dir> --key <store key>… [--name <name>] [--days <days>] [--sequence <n>]` | For the store: writes `index.json` from `packages/*.hxext`, signs it, expiring after `--days` days (default 14); writes `issued` and `sequence` (one more than the existing one, `store-api.en.md` §5) |
+| `index <store dir> --key <store key>… [--name <name>] [--days <days>] [--sequence <n>]` | For the store: writes `index.json` from `packages/*.hxp`, signs it, expiring after `--days` days (default 14); writes `issued` and `sequence` (one more than the existing one, `store-api.en.md` §5) |
 | `sign-index <index.json> --key <store key>… [--days <days> \| --expires <time>] [--sequence <n>]` | For the store: re-signs after the catalog was changed (revoking a version, raising `min_version`); even unchanged it must be re-signed and re-published before it expires; `sequence` goes up by one by default; during a key rotation give `--key` twice, the old key first (`store-api.en.md` §4.4) |
 | `fingerprint` | Prints this engine's fingerprint |
 | `dev <package dir> --url <address> [--token-env <variable>] [--once]` (feature `dev`) | Development loop: whenever a file in the directory changes it builds and packs, then `packages.installFile {path, replace: true}` swaps it into the running Harnix (which must have `[ext.packages] dev = true` on), and prints this package's row in `packages.list` and the latest extension log; the token is read from the variable `--token-env` names (default `HARNIX_TOKEN`); `--once` runs one round only (§0) |
@@ -782,7 +784,7 @@ Toolchain: `rustup target add wasm32-wasip2`; rustc's wasip2 linker produces the
 |---|---|
 | UI pages | `createMockHost({ ext, point, calls, methods, requests, … })` from `@harnix/ext-sdk/mock`: the page does `connect({ port: host.port })`, unit-tested without Harnix; `host.requests`, `host.refused`, `host.publish(…)`, `host.setEnv(…)` |
 | The component | Write it like Rust unit tests; `harnix-pack build` produces the artifacts |
-| The whole package against a real product | LIVE: add `[ext.packages] dev = true` to the profile (for mode 3 also `carrier = "process"`), `packages.installFile {path}` to get the disclosure and digest, then call again with `consent` to install your `.hxext`, then call its methods, subscribe to its topics and create a session so the Agent uses its tools, like any client |
+| The whole package against a real product | LIVE: add `[ext.packages] dev = true` to the profile (for mode 3 also `carrier = "process"`), `packages.installFile {path}` to get the disclosure and digest, then call again with `consent` to install your `.hxp`, then call its methods, subscribe to its topics and create a session so the Agent uses its tools, like any client |
 | The turn where the Agent uses a tool | A hand-made recording: the model calls `ext__<id>__<tool>`, see [testing](testing.md) |
 
 ```ts
@@ -794,8 +796,8 @@ const backend = await startHarnix({
   replay: true,
 });
 const api = await connect(backend);
-const asked = await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxext" });
-await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxext", consent: asked.digest });
+const asked = await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxp" });
+await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxp", consent: asked.digest });
 await api.call("acme.notes.notes.add", { text: "hi" });
 ```
 

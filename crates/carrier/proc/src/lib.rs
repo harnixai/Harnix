@@ -492,6 +492,10 @@ impl Carrier for ProcCarrier {
         self.0.status_of(id.as_str()).await
     }
 
+    async fn sidecar_event(&self,id:&ExtId,value:Value) -> Rpc<()> {
+        self.0.registry.control(id.as_str()).ok_or_else(|| RpcError::refused("backend unavailable"))?.deliver(harnix_pkg_port::CallMeta::default(), harnix_pkg_port::TopicValue { package:id.to_string(),topic:"$sidecar".into(),value }).await
+    }
+
     fn changed(&self) -> watch::Receiver<u64> {
         self.0.changes.subscribe()
     }

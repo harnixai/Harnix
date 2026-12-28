@@ -80,7 +80,7 @@ test.describe("an application's inline points and its data", () => {
       ["unknown-tool", "which it does not declare as a `[[tool]]`", edit('tool = "count"', 'tool = "counted"')],
     ];
     for (const [name, says, change] of cases) {
-      const path = variant(join(scratch, `${name}.hxext`), change);
+      const path = variant(join(scratch, `${name}.hxp`), change);
       const error = await installFileRefused(api, { path });
       expect(error?.code, name).toBe(REFUSED);
       expect(error?.message, name).toContain(says);

@@ -15,7 +15,7 @@ pub(crate) const METHODS: &[(&str, &str)] = &[
     ("list", "every installed package, what its carrier says of it, and every extension registered while the process runs"),
     ("enable", "switch a package on and start it"),
     ("disable", "stop a package and switch it off"),
-    ("installFile", "install a local .hxext: a signed one, or under dev an unsigned one, never a version the store has withdrawn; disclosed first and installed on consent to that digest; under dev `replace` puts it over the installed one of its id, unasked"),
+    ("installFile", "install a local .hxp: a signed one, or under dev an unsigned one, never a version the store has withdrawn; disclosed first and installed on consent to that digest; under dev `replace` puts it over the installed one of its id, unasked"),
     ("uninstall", "stop a package, take back what it put in place, delete its directory"),
     ("trustedPublishers", "the publishers the person trusted from the installer (a store's tier, revocable), and the packages installed on that trust"),
     ("untrustPublisher", "stop trusting a publisher the person trusted from the installer: its packages installed on that trust are switched off"),
@@ -92,13 +92,42 @@ fn stage_file(state_dir: &std::path::Path, from: &std::path::Path) -> Result<(Pa
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o700));
     }
-    let name = from.file_name().and_then(|n| n.to_str()).unwrap_or("package.hxext");
+    let name = from.file_name().and_then(|n| n.to_str()).unwrap_or("package.hxp");
     let copy = staging.join(name);
     if let Err(e) = std::fs::write(&copy, bytes) {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(internal(format!("{}: {e}", copy.display())));
     }
     Ok((staging, copy))
+}
+
+/// A product's pinned files use the same admission as interactive installs. A receipt
+/// outside the app survives uninstall, so a restart cannot silently reinstall it.
+pub(crate) async fn preinstall(state: &State, file: &std::path::Path, digest: &str) -> Rpc<()> {
+    if !file.is_absolute() || digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(RpcError::invalid_params("preinstall requires an absolute path and sha256"));
+    }
+    let receipt = state.cx.data_dir().join(format!("preinstalled-{digest}"));
+    if receipt.exists() { return Ok(()); }
+    let _serial = state.serial.lock().await;
+    let (staging, path) = stage_file(&state.dir, file)?;
+    let outcome = async {
+        if harnix_pkg::signature::sha256(&std::fs::read(&path).map_err(internal)?) != digest {
+            return Err(RpcError::refused("preinstall digest mismatch"));
+        }
+        let disclosed = state.admission().disclose(&path, None, &state.carrier.fingerprint())?;
+        if disclosed.offer.is_some() || !disclosed.trust.signed() {
+            return Err(RpcError::refused("preinstall requires a trusted signature"));
+        }
+        if !state.package_dir(&disclosed.id).exists() {
+            refuse_withdrawn(state, &disclosed.id, &disclosed.version)?;
+            starting::install(state, &path, &disclosed, "preinstall").await?;
+        }
+        std::fs::create_dir_all(state.cx.data_dir()).map_err(internal)?;
+        std::fs::write(receipt, disclosed.id).map_err(internal)
+    }.await;
+    let _ = std::fs::remove_dir_all(staging);
+    outcome
 }
 
 async fn install_staged(
@@ -228,7 +257,7 @@ async fn untrust(state: &State, params: Value) -> Rpc<Value> {
             continue;
         }
         if let Ok(ext) = harnix_ext::ExtId::package(&record.id) {
-            state.carrier.stop(&ext, StopReason::Disabled).await;
+            state.stop_package(&ext, StopReason::Disabled).await;
         }
         record.enabled = false;
         record.reason = Some(format!("its publisher `{publisher}` is no longer trusted"));
@@ -426,7 +455,7 @@ async fn switch(state: &State, params: Value, enabled: bool) -> Rpc<Value> {
         // One set aside, or whose start failed, starts again from nothing: what was running of it
         // goes first, or its carrier would answer with it as it is.
         if matches!(state.carrier.status(&ext).await["state"].as_str(), Some("faulted" | "failed")) {
-            state.carrier.stop(&ext, StopReason::Disabled).await;
+            state.stop_package(&ext, StopReason::Disabled).await;
         }
         match starting::start(state, &record).await {
             Ok(summary) => started = summary,
@@ -438,7 +467,7 @@ async fn switch(state: &State, params: Value, enabled: bool) -> Rpc<Value> {
             }
         }
     } else {
-        state.carrier.stop(&ext, StopReason::Disabled).await;
+        state.stop_package(&ext, StopReason::Disabled).await;
         lock(&state.failed).remove(&id);
     }
     let registered = state.host.registrar().registered().iter().any(|s| s.id() == id);
@@ -465,7 +494,7 @@ async fn clear(state: &State, params: Value) -> Rpc<Value> {
     // otherwise.
     let running = record.enabled && status["state"] != json!("stopped");
     if running {
-        state.carrier.stop(&ext, StopReason::Disabled).await;
+        state.stop_package(&ext, StopReason::Disabled).await;
     }
     let cleared = records::clear_data(&run_dir);
     let mut started = Value::Null;
@@ -488,7 +517,7 @@ async fn uninstall(state: &State, params: Value) -> Rpc<Value> {
     let _serial = state.serial.lock().await;
     let record = read_one(&state.dir, &id)?;
     let ext = harnix_ext::ExtId::package(&id).map_err(|e| RpcError::invalid_params(e.to_string()))?;
-    state.carrier.stop(&ext, StopReason::Uninstalled).await;
+    state.stop_package(&ext, StopReason::Uninstalled).await;
     let removed = state.carrier.unplace(&state.cx, &starting::recorded(state, &record)?).await?;
     let package_dir = state.package_dir(&id);
     std::fs::remove_dir_all(&package_dir).map_err(|e| internal(format!("{}: {e}", package_dir.display())))?;
@@ -517,7 +546,7 @@ mod tests {
     #[test]
     fn a_package_file_is_copied_once_and_the_copy_is_what_is_used() {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("a.hxext");
+        let source = dir.path().join("a.hxp");
         std::fs::write(&source, b"verified").unwrap();
         let (staging, copy) = stage_file(&dir.path().join("state"), &source).unwrap();
         // The source is swapped after the copy: the copy is the file that was read.

@@ -62,7 +62,7 @@ fn package(dir: &Path, id: &str) -> PathBuf {
     );
     std::fs::write(src.join("harnix-ext.toml"), manifest).unwrap();
     std::fs::write(src.join("ui/page.html"), "<!doctype html>").unwrap();
-    let out = dir.join(format!("{id}.hxext"));
+    let out = dir.join(format!("{id}.hxp"));
     harnix_pkg::package::zip_dir(&src, &out).unwrap();
     out
 }

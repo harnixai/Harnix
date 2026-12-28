@@ -39,7 +39,7 @@ describe("the Extensions section", () => {
 
   it("names a built-in extension and says what it is for, and says the install hints in one line", async () => {
     const r = setup();
-    r.register(INSTALLER, { id: "a", accepts: [".hxext"], hint: () => "First hint.", render: () => null }, "packages");
+    r.register(INSTALLER, { id: "a", accepts: [".hxp"], hint: () => "First hint.", render: () => null }, "packages");
     r.register(INSTALLER, { id: "b", accepts: [".zip"], hint: () => "Second hint.", render: () => null }, "plugins");
     render(<HarnixUiProvider client={client} strings={en}><ExtensionsSection host={host} registry={r} /></HarnixUiProvider>);
     const row = await screen.findByTestId("extension-builtin");

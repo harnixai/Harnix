@@ -321,7 +321,7 @@ async function measureProcesses(root) {
   const testapp = await start(testappBin, { HARNIX_TESTAPP_APP_IDLE_MS: "1500" });
   try {
     const { client } = testapp;
-    const onDemand = variant(join(testapp.scratch, "on-demand.hxext"), (e) => {
+    const onDemand = variant(join(testapp.scratch, "on-demand.hxp"), (e) => {
       const manifest = e.get("harnix-ext.toml").toString().replace("watch_sessions = true", "watch_sessions = false");
       e.set("harnix-ext.toml", Buffer.from(`${manifest}\n[backend]\nresident = "on-demand"\nidle_secs = 60\n`));
     });

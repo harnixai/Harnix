@@ -1,4 +1,4 @@
-//! `flow.*`: what a device may do. Every method is open to devices only; the actor
+//! `flow.*`: what a device may do. Packages can opt into individual run operations; the actor
 //! recorded is `{kind: "device", id: <the device>}` — but for a person's own decisions (confirming,
 //! rejecting, forcing, releasing), recorded as the person every device of this process is
 //! (`{kind: "person", id: <owner>}`, `authorize.rs`) so that one person's devices are one vote —
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 
-use harnix_ext::{Access, Call, ExtId, Registrar, RpcError, Subject};
+use harnix_ext::{Access, Call, Registrar, RpcError, Subject};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -321,7 +321,11 @@ pub(super) fn method<C, P, F, Fut>(
     F: Fn(Arc<Shared>, Arc<dyn Packs>, Call, P) -> Fut + Send + Sync + Copy + 'static,
     Fut: Future<Output = Answer> + Send + 'static,
 {
-    method_for(m, sh, packs, name, Access::device(), describe, f);
+    let access = match name {
+        "list" | "history" | "cancel" | "schema" | "validate" => Access::device().with_extensions(),
+        _ => Access::device(),
+    };
+    method_for(m, sh, packs, name, access, describe, f);
 }
 
 /// [`method`], open as `access` says.
@@ -353,13 +357,23 @@ fn method_for<C, P, F, Fut>(
         });
 }
 
-/// The scheduler, which starts a project's task when its schedule says (`docs/harnix-app.md`
-/// §9) and reads whether the last one still runs: `flow.start` and `flow.get` are open to it by
-/// name, and to no other extension.
+/// Only the scheduler may start a scheduled run. A package owns its manual runs.
 const SCHEDULER: &str = "schedule";
 
-fn devices_and_the_scheduler() -> Access {
-    Access::device().with_extension(ExtId::native(SCHEDULER).expect("a native extension's id"))
+fn extension_owner(cx: &Call) -> Option<Trigger> {
+    cx.subject().extension_id().map(|_| Trigger::manual(caller(cx)))
+}
+
+async fn own_run(sh: &Arc<Shared>, cx: &Call, run: &str, scheduler: bool) -> Result<(), RpcError> {
+    if scheduler && cx.subject().extension_id().is_some_and(|id| id.as_str() == SCHEDULER) {
+        return Ok(());
+    }
+    if let Some(owner) = extension_owner(cx) {
+        if is_dry(run) || !engine(sh)?.record(run).await.is_ok_and(|r| r.trigger == owner) {
+            return Err(RpcError::refused("extensions may access only their own runs"));
+        }
+    }
+    Ok(())
 }
 
 /// Run a change, carry out what it produced (a dry run's: queue it in the sandbox), answer its
@@ -619,16 +633,26 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         packs,
         "list",
         "runs, newest first: {flow?, status?, subject?, parent?, project?, ended_before?, deleting?, limit?}; project: the runs of that project (its tasks); ended_before: ended (finished or cancelled) before this epoch-ms instant; deleting: only the runs whose deletion did not finish, instead of the others",
-        |sh, _, _, q: RunQuery| async move { to_value(engine(&sh)?.list(q).await.map_err(rpc_error)?) },
+        |sh, _, cx, mut q: RunQuery| async move {
+            let owner = extension_owner(&cx);
+            let limit = owner.as_ref().and_then(|_| q.limit.take());
+            let mut rows = engine(&sh)?.list(q).await.map_err(rpc_error)?;
+            if let Some(owner) = owner {
+                rows.retain(|row| row.trigger == owner);
+                if let Some(n) = limit { rows.truncate(n); }
+            }
+            to_value(rows)
+        },
     );
     method_for(
         m,
         sh,
         packs,
         "get",
-        devices_and_the_scheduler(),
+        Access::device().with_extensions(),
         "a run with its pinned definition and what each open station lacks (a dry run's session tasks carry `preview`): {run}",
-        |sh, _, _, p: RunIn| async move {
+        |sh, _, cx, p: RunIn| async move {
+            own_run(&sh, &cx, &p.run, true).await?;
             if in_sandbox(&sh, &p.run).await {
                 return sh.sandbox()?.get(&p.run).await.map_err(rpc_error);
             }
@@ -641,7 +665,8 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         packs,
         "history",
         "a run's history, oldest first: {run}",
-        |sh, _, _, p: RunIn| async move {
+        |sh, _, cx, p: RunIn| async move {
+            own_run(&sh, &cx, &p.run, false).await?;
             to_value(
                 engine_of(&sh, &p.run)
                     .await?
@@ -1013,11 +1038,15 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         sh,
         packs,
         "start",
-        devices_and_the_scheduler(),
+        Access::device().with_extensions(),
         "start a run: {flow, subject, inputs?, title?, project_root?, workspace?: project|worktree|scratch, output_dir?, trigger?: {kind: manual} | {kind: schedule, schedule, fire_at}, shown_in?, from_session?: {instance?, session_id, space}, pace?: auto|step, reason?} → {run, flow, routed, pace} | {run: null, triage: {bundle, skill, text, candidates: [{flow, title?, description?, inputs}]}}; flow may name a bundle: its start takes the first of its flows whose inputs accept these (routed says which and why), and when the inputs given cannot decide nothing starts and the answer is the bundle's triage — the skill to judge them by and the flows with what each takes — after which a start names the bundle again with the inputs judged and the reason, or one of the candidates; pace step holds every station for a person to release; with a project_root (an existing absolute directory) the run is a task of that project; output_dir (a template relative to the project, before the flow's and flows/${flow}-${date}${seq}) is made at start and must stay inside it; workspace (absent: the flow's, else project) worktree needs a git repository with a commit: the run works in a worktree of its own out of the project, on the branch harnix/flow/<run>, decided with worktree.merge|keep|discard once over; only the kernel and extensions start one on a schedule; shown_in names a space the main session is also shown in, to be looked at and talked to there; from_session names the conversation it was started from, which gets a card linking to the run (an entry task_started; one that cannot be written is logged and the run goes on)",
         |sh, _, cx, p: StartParams| async move {
             let by = caller(&cx);
-            let trigger = start_trigger(cx.device().is_some(), p.trigger, &by)?;
+            let app = cx.subject().extension_id().is_some_and(|id| id.as_str() != SCHEDULER);
+            if app && (p.from_session.is_some() || p.shown_in.is_some() || p.output_dir.is_some()) {
+                return Err(RpcError::refused("an extension cannot bind another session, space or output directory"));
+            }
+            let trigger = start_trigger(cx.device().is_some() || app, p.trigger, &by)?;
             let input = CreateIn {
                 flow: p.flow,
                 subject: p.subject,
@@ -1034,7 +1063,9 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
             let from = started_from(p.from_session)?;
             let engine = engine(&sh)?;
             if let Some(root) = &input.project_root {
-                sh.hear(root).await;
+                if !sh.hear(root).await && app {
+                    return Err(RpcError::refused("an extension can start a project flow only in a trusted project"));
+                }
             }
             // A bundle's name whose inputs do not decide: its triage, nothing started. A project's
             // own flow while the project is not trusted is refused as the start would refuse it.
@@ -1092,9 +1123,10 @@ pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Ar
         "cancel",
         "cancel a run, its tasks and its child runs: {run, reason}",
         |sh, _, cx, p: CancelIn| async move {
+            own_run(&sh, &cx, &p.run, false).await?;
             let r = engine_of(&sh, &p.run)
                 .await?
-                .cancel(&p.run, &p.reason, device(&cx))
+                .cancel(&p.run, &p.reason, caller(&cx))
                 .await;
             change(&sh, Some(&p.run), r).await
         },

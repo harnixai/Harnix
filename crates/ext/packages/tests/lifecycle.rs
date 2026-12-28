@@ -26,7 +26,7 @@ fn package(dir: &Path, id: &str, calls: &[&str], more: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::write(src.join("ui/page.html"), "<!doctype html>").unwrap();
-    let out = dir.join(format!("{id}.hxext"));
+    let out = dir.join(format!("{id}.hxp"));
     harnix_pkg::package::zip_dir(&src, &out).unwrap();
     out
 }
@@ -185,7 +185,7 @@ async fn replace_needs_dev_and_keeps_the_data() {
         let src = dir.path().join("src-acme.board/harnix-ext.toml");
         let manifest = std::fs::read_to_string(&src).unwrap().replace("1.0.0", "1.1.0");
         std::fs::write(&src, manifest).unwrap();
-        let next = dir.path().join("next.hxext");
+        let next = dir.path().join("next.hxp");
         harnix_pkg::package::zip_dir(&dir.path().join("src-acme.board"), &next).unwrap();
         let moved = call("packages.installFile", json!({"path": next, "replace": true})).await.unwrap();
         assert_eq!(moved["version"], "1.1.0");
@@ -379,7 +379,7 @@ async fn a_stranger_whose_signature_is_true_is_installed_only_when_the_person_tr
 
     let plain = package(dir.path(), "acme.stranger", &[], "");
     let (secret, _) = harnix_pkg::signature::SecretKey::generate().unwrap();
-    let signed = dir.path().join("acme.stranger.signed.hxext");
+    let signed = dir.path().join("acme.stranger.signed.hxp");
     harnix_pkg::publish::sign(&plain, &secret, &signed).unwrap();
     let key = secret.public().hex();
     let record = dir.path().join("state/ext/acme.stranger/install.json");

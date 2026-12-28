@@ -39,7 +39,7 @@ fn entries(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
 /// Write `entries` as a zip at `out`, through a temporary file beside it (`out` may be the zip
 /// they were read from).
 fn write(out: &Path, entries: &[(String, Vec<u8>)]) -> Result<(), String> {
-    let tmp = out.with_extension("hxext.tmp");
+    let tmp = out.with_extension("hxp.tmp");
     {
         let file = File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
         let mut zip = zip::ZipWriter::new(file);
@@ -155,7 +155,7 @@ pub const CATALOG_VALID: std::time::Duration = std::time::Duration::from_secs(14
 /// (store-api §4.2).
 pub const MAX_SEQUENCE: u64 = (1 << 53) - 1;
 
-/// List every `.hxext` under `store/packages/` as the store's index, signed with `keys` and valid
+/// List every `.hxp` under `store/packages/` as the store's index, signed with `keys` and valid
 /// for `valid` from now, written to `store/index.json`. Each package is listed under every engine
 /// it has a component for; the URLs are relative to the index. Its `sequence` is `sequence`, or
 /// one more than the catalog it replaces ([`sign_index`]).
@@ -174,7 +174,7 @@ pub fn index(
         .map_err(|e| format!("{}: {e}", packages.display()))?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "hxext"))
+        .filter(|p| p.extension().is_some_and(|e| e == "hxp" || e == "hxext"))
         .collect();
     files.sort();
     let mut packages: BTreeMap<String, CatalogPackage> = BTreeMap::new();
@@ -347,7 +347,7 @@ mod tests {
         std::fs::write(&cwasm, b"compiled").unwrap();
         let store_dir = dir.path().join("store");
         std::fs::create_dir_all(store_dir.join("packages")).unwrap();
-        let out = store_dir.join("packages/acme.probe-1.0.0.hxext");
+        let out = store_dir.join("packages/acme.probe-1.0.0.hxp");
         countersign(&pkg, &store, &[cwasm.as_path()], &out).unwrap();
         let (files, signatures) = signature::of_zip(&out).unwrap();
         assert!(files.contains_key(&format!("wasm/tools.{FP}.cwasm")));
@@ -391,7 +391,7 @@ mod tests {
         assert!(Index::verify(&bytes, &[publisher.public()], now).is_err());
         assert_eq!(
             written.packages[0].versions[0].artifacts[FP].url,
-            "packages/acme.probe-1.0.0.hxext"
+            "packages/acme.probe-1.0.0.hxp"
         );
     }
 
@@ -438,7 +438,7 @@ mod tests {
             ],
         );
         sign(&pkg, &key(1), &pkg).unwrap();
-        let err = countersign(&pkg, &key(2), &[], &dir.path().join("out.hxext")).unwrap_err();
+        let err = countersign(&pkg, &key(2), &[], &dir.path().join("out.hxp")).unwrap_err();
         assert!(err.contains("`127.0.0.1`") && err.contains("this machine"), "{err}");
     }
 
@@ -446,7 +446,7 @@ mod tests {
     fn a_package_its_publisher_did_not_sign_is_not_countersigned() {
         let dir = tempfile::tempdir().unwrap();
         let pkg = package(dir.path());
-        let out = dir.path().join("out.hxext");
+        let out = dir.path().join("out.hxp");
         assert!(countersign(&pkg, &key(2), &[], &out)
             .unwrap_err()
             .contains("not signed by its publisher"));

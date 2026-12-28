@@ -17,16 +17,16 @@
 
 ```
 https://store.harnix.app/index.json                              目录，签名，会过期
-https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录里的相对地址；下面 §3.4）
+https://store.harnix.app/packages/<id>-<version>.<engine>.hxp   包（目录里的相对地址；下面 §3.4）
 ```
 
 | 对象 | 是什么 | 谁写 | 谁读 |
 |---|---|---|---|
 | 目录 `index.json`（§3） | 包、版本、每个引擎一份的包、撤销、签发时间与序号，整份由商店签名 | 商店（`harnix-pack index` / `sign-index`） | 每个 Harnix 客户端，每次问都重读 |
-| 条目（§3.2–§3.4） | 目录里的包、版本、产物 | 同上，从 `.hxext` 里的清单与签名生成 | 同上 |
+| 条目（§3.2–§3.4） | 目录里的包、版本、产物 | 同上，从 `.hxp` 里的清单与签名生成 | 同上 |
 | 签名块（§4） | 商店对整份目录的 ed25519 签名（换钥期间几把钥各签一份，§4.1） | 商店 | 同上 |
 | 吊销表（§6） | 版本的 `revoked`、包的 `min_version`，在目录里，被目录的签名盖住 | 商店 | 同上 |
-| 包 `.hxext`（§7） | 一个 zip，带自己的 `SIGNATURES`（发布者签、商店副署） | 发布者、商店 | 客户端下载后再验一遍 |
+| 包 `.hxp`（§7） | 一个 zip，带自己的 `SIGNATURES`（发布者签、商店副署） | 发布者、商店 | 客户端下载后再验一遍 |
 
 两层信任互不替代：**目录的签名**保证「这份清单是商店发的、没过期」，**包自己的 `SIGNATURES`** 保证「这个包就是商店副署的那个」。
 目录里的 `capabilities`、`signatures` 只是在下载之前给人看，客户端从不据此放行（§8）。
@@ -86,7 +86,7 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
           "revoked": "the notes were readable by other extensions",
           "artifacts": {
             "*": {
-              "url": "packages/acme.notes-1.0.0.hxext",
+              "url": "packages/acme.notes-1.0.0.hxp",
               "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "size": 8120
             }
@@ -115,12 +115,12 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
           },
           "artifacts": {
             "wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835": {
-              "url": "packages/acme.notes-1.2.0.hxext",
+              "url": "packages/acme.notes-1.2.0.hxp",
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "size": 412345
             },
             "wasmtime-50.0.3+x86_64-unknown-linux-gnu+bcbed0091835": {
-              "url": "packages/acme.notes-1.2.0.hxext",
+              "url": "packages/acme.notes-1.2.0.hxp",
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "size": 412345
             }
@@ -178,19 +178,19 @@ https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   包（目录�
 | 字段 | 类型 | 必需 | 含义 |
 |---|---|---|---|
 | `url` | 字符串 | 是 | 包的地址，相对目录的地址（§3.4），或绝对的 `https://` |
-| `sha256` | 字符串，64 位十六进制 | 是 | 整个 `.hxext` 文件的 sha256，客户端比对时不分大小写 |
+| `sha256` | 字符串，64 位十六进制 | 是 | 整个 `.hxp` 文件的 sha256，客户端比对时不分大小写 |
 | `size` | 整数，字节 | 否 | 文件大小，只给人看，客户端不据此判断（上限另按 §2） |
 
 引擎指纹是客户端的 WebAssembly 引擎与目标的标识，形如 `wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835`，`harnix-pack fingerprint` 打印本机的。
-一个 `.hxext` 可以装着多个引擎的编译产物，这时目录里这些引擎的产物指向同一个 `url`。客户端先找自己引擎的指纹，没有再找 `"*"`，都没有就报错并列出商店有的引擎（§9）。
+一个 `.hxp` 可以装着多个引擎的编译产物，这时目录里这些引擎的产物指向同一个 `url`。客户端先找自己引擎的指纹，没有再找 `"*"`，都没有就报错并列出商店有的引擎（§9）。
 
 ### 3.4 地址的布局
 
 - 目录在 `https://store.harnix.app/index.json`（内置缺省，`harnix_pkg::store::DEFAULT_STORE`；产品可在 profile 的 `[ext.packages] store` 换成自己的商店）。
-- 产物的 `url` 按 RFC 3986 相对**目录的地址**解析：`packages/acme.notes-1.2.0.hxext` 解析成 `https://store.harnix.app/packages/acme.notes-1.2.0.hxext`；
+- 产物的 `url` 按 RFC 3986 相对**目录的地址**解析：`packages/acme.notes-1.2.0.hxp` 解析成 `https://store.harnix.app/packages/acme.notes-1.2.0.hxp`；
   写成绝对的 `https://cdn.example.com/…` 也行（包放在 CDN 上）。解析出来应当是 `https://`：客户端检查协议是 `https` 或 `file`，且目录经 `https://` 取得时，产物只接受 `https://`（`file://` 只在目录本身来自本机的 `file://` 时可用，测试与镜像），不限主机，
   因为目录是商店签的，主机由商店定；云服务的目录只写 `https://`。
-- `harnix-pack index` 写的约定：所有包在目录旁的 `packages/` 下，文件名 `<id>-<version>[.<engine>].hxext`，一个文件含多个引擎时，这些引擎的 `url` 相同。
+- `harnix-pack index` 写的约定：所有包在目录旁的 `packages/` 下，文件名 `<id>-<version>[.<engine>].hxp`，一个文件含多个引擎时，这些引擎的 `url` 相同。
 - 版本与文件之间没有别的接口：没有列表、搜索、分页、按 id 取，也没有 `latest` 的别名；客户端读完整份目录自己选。
 
 ## 4. 目录的签名
@@ -428,7 +428,7 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
 
 对应 `harnix-pack publish`（尚未实现）。发布者把**已签名**的包（`harnix-pack sign` 的输出，`SIGNATURES` 里只有发布者的签名）交给商店，商店审核、编译各引擎的组件、副署、写进目录。
 
-`POST /v1/submissions`，`Content-Type: application/octet-stream`，正文是 `.hxext`。同步答 `202`：
+`POST /v1/submissions`，`Content-Type: application/octet-stream`，正文是 `.hxp`。同步答 `202`：
 
 ```json planned
 {"submission": "sub_01hx", "package": "acme.notes", "version": "1.2.0", "status": "queued", "poll": "/v1/submissions/sub_01hx"}
@@ -519,7 +519,7 @@ ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
 
 1. 发布者 `harnix-pack sign` 后把包交给商店（带外）；
 2. 商店 `harnix-pack countersign <包> --key <商店钥> [--artifact <x.cwasm>]…`：查发布者签名，加自己为各引擎编出的组件，副署；
-3. 把副署过的 `.hxext` 放进商店目录的 `packages/`；`harnix-pack index <商店目录> --key <商店钥> [--name <名字>] [--days <天数>] [--sequence <n>]` 写出并签好 `index.json`
+3. 把副署过的 `.hxp` 放进商店目录的 `packages/`；`harnix-pack index <商店目录> --key <商店钥> [--name <名字>] [--days <天数>] [--sequence <n>]` 写出并签好 `index.json`
    （每个包按它有组件的每个引擎各列一个产物，地址是相对的；缺省 14 天后过期；`issued` 是此刻，`sequence` 接着已有的 `index.json` 加一，没有就是 1）；
 4. 撤一个版本、提高 `min_version`：直接改 `index.json`，再 `harnix-pack sign-index <index.json> --key <商店钥> [--days <天数> | --expires <时间>] [--sequence <n>]` 重签（`sequence` 缺省加一）；
    换钥的过渡期给两次 `--key`，旧钥在前（§4.4）；

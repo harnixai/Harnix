@@ -38,6 +38,15 @@ fn line(capability: &str, value: impl Into<Value>) -> Value {
 pub fn lines(manifest: &Manifest, agent: Option<&AgentPackage>) -> Vec<Value> {
     let caps = &manifest.capabilities;
     let mut out = Vec::new();
+    for sc in &manifest.sidecars {
+        out.push(line("sidecar", sc.id.as_str()));
+        for target in &sc.target {
+            out.push(line(if sc.current() == Some(target) { "native" } else { "native_other" }, format!("{} {} {} {} {}", sc.id, sc.mode, sc.project, target.platform, target.sha256)));
+        }
+        if sc.current().is_none() {
+            out.push(line("unsupported", sc.id.as_str()));
+        }
+    }
     out.extend(caps.net.iter().map(|h| {
         let kind = if crate::manifest::local_host(h) { "net_local" } else { "net" };
         line(kind, h.as_str())

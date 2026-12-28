@@ -71,17 +71,17 @@ const OFFERED = {
   },
 };
 
-const uploaded = () => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ path: "/up/abc-notes.hxext" }), { status: 200 })));
+const uploaded = () => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ path: "/up/abc-notes.hxp" }), { status: 200 })));
 
 describe("trusting a publisher from the install dialog", () => {
   it("offers it with the key, installs only once it is ticked, and sends the tick with the consent", async () => {
     registerPackagesStrings(new Registry());
     uploaded();
     const fake = fakeHost({
-      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxext" }),
+      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxp" }),
       "packages.installFile": (p) => (p.consent === "d1" ? { id: "acme.notes", version: "0.2.0", title: "Notes", trust: "store", source: "file" } : OFFERED),
     });
-    render(wrap(<FileInstaller host={fake.host} file={new File([new Uint8Array([1])], "notes.hxext")} />));
+    render(wrap(<FileInstaller host={fake.host} file={new File([new Uint8Array([1])], "notes.hxp")} />));
     await settle();
     render(wrap(fake.dialog()));
     const dialog = screen.getByTestId("package-disclosure");
@@ -99,7 +99,7 @@ describe("trusting a publisher from the install dialog", () => {
     await act(async () => fireEvent.click(screen.getByTestId("package-trust")));
     expect(install.disabled).toBe(false);
     await act(async () => fireEvent.click(install));
-    expect(fake.calls.at(-1)).toEqual(["packages.installFile", { path: "/up/abc-notes.hxext", consent: "d1", trust_publisher: true }]);
+    expect(fake.calls.at(-1)).toEqual(["packages.installFile", { path: "/up/abc-notes.hxp", consent: "d1", trust_publisher: true }]);
     expect(screen.getByTestId("package-file-status").dataset.step).toBe("installed");
   });
 
@@ -107,15 +107,15 @@ describe("trusting a publisher from the install dialog", () => {
     uploaded();
     const plain = { ...OFFERED, disclosure: { ...OFFERED.disclosure, trust: "trusted", trust_offer: undefined } };
     const fake = fakeHost({
-      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxext" }),
+      "harnix.bulk.upload": () => ({ url: "http://h/bulk/abc", path: "/up/abc-notes.hxp" }),
       "packages.installFile": (p) => (p.consent === "d1" ? { id: "acme.notes", version: "0.2.0", trust: "trusted" } : plain),
     });
-    render(wrap(<FileInstaller host={fake.host} file={new File([new Uint8Array([1])], "notes.hxext")} />));
+    render(wrap(<FileInstaller host={fake.host} file={new File([new Uint8Array([1])], "notes.hxp")} />));
     await settle();
     render(wrap(fake.dialog()));
     expect(screen.queryByTestId("package-trust-offer")).toBeNull();
     await act(async () => fireEvent.click(screen.getByTestId("package-consent")));
-    expect(fake.calls.at(-1)).toEqual(["packages.installFile", { path: "/up/abc-notes.hxext", consent: "d1" }]);
+    expect(fake.calls.at(-1)).toEqual(["packages.installFile", { path: "/up/abc-notes.hxp", consent: "d1" }]);
   });
 });
 

@@ -333,7 +333,7 @@ A is what an extension hands to the Agent: changing prompts, adding skills and a
 | Tier | What it is | Where to write it | Can it read host state |
 |---|---|---|---|
 | **Rust tier** | A Harnix-shaped "Agix Rust plugin": `SceneLayer`, `Tool`/`ToolProvider`/`ToolHook`, `PromptGate`; executes in this process | Native extensions only, §6.1 | Yes |
-| **Package tier** | An Agix plugin package: QuickJS scripts and hooks, skills, agent types, `[[command]]`, `[[function]]`, `[[mcp]]`, the host's `x-harnix-*` sections | A native extension brings one with `EngineContribution::agent_package`, as a plugin the host ships; the `agent/` of a `.hxext`; a separately installed Agix plugin is an extension with only an A part. §6.3 | No |
+| **Package tier** | An Agix plugin package: QuickJS scripts and hooks, skills, agent types, `[[command]]`, `[[function]]`, `[[mcp]]`, the host's `x-harnix-*` sections | A native extension brings one with `EngineContribution::agent_package`, as a plugin the host ships; the `agent/` of a `.hxp`; a separately installed Agix plugin is an extension with only an A part. §6.3 | No |
 
 - **The direction is only Harnix → Agix.** Scripts, commands and functions in an Agix plugin cannot call Harnix: no host JS library, no callback. For A to read host state (sessions, settings, an extension's own data) only the Rust tier works; for B to drive A, use `engine.plugin.call` to call its `[[function]]` (§6.3).
 - **Scope.** An A part currently applies to every session of the instance it is in; narrowing it to the extension's own space waits on harnixai/Agix#100. Skills are already given per space ([extension packages](harnix-ext-package.md) §5).

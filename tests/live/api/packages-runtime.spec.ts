@@ -146,13 +146,13 @@ carrier = "spawn"
       e.set("harnix-ext.toml", Buffer.from(e.get("harnix-ext.toml")!.toString().replace('install_into = ["main"]', 'install_into = ["nowhere"]')));
     }]);
     for (const [name, says, edit] of cases) {
-      const path = variant(join(scratch, `${name}.hxext`), edit);
+      const path = variant(join(scratch, `${name}.hxp`), edit);
       const error = await installFileRefused(api, { path });
       expect(error?.code, name).toBe(REFUSED);
       expect(error?.message, name).toContain(says);
       if (name === "other-engine") expect(error?.message, name).toContain(fingerprint);
     }
-    expect((await installFileRefused(api, { path: join(scratch, "missing.hxext") }))?.code).toBe(REFUSED);
+    expect((await installFileRefused(api, { path: join(scratch, "missing.hxp") }))?.code).toBe(REFUSED);
     expect((await api.refused("packages.installFile", {}))?.message).toContain("missing path");
     const listed = await api.call("packages.list");
     expect(listed.packages).toEqual([]);
@@ -567,7 +567,7 @@ test.describe("its event hook, as far as its manifest's [events]", () => {
   });
 
   test("a host on this machine is told as one", TAGS, async () => {
-    const local = variant(join(scratch, "local.hxext"), (entries) => {
+    const local = variant(join(scratch, "local.hxp"), (entries) => {
       const manifest = entries.get("harnix-ext.toml")!.toString("utf8");
       entries.set("harnix-ext.toml", Buffer.from(manifest.replace('net = ["api.showcase.test"]', 'net = ["127.0.0.1", "api.showcase.test"]')));
     });
@@ -579,7 +579,7 @@ test.describe("its event hook, as far as its manifest's [events]", () => {
   });
 
   test("all: every tool call of every session, and the installer is told so", TAGS, async () => {
-    const all = variant(join(scratch, "all.hxext"), (entries) => {
+    const all = variant(join(scratch, "all.hxp"), (entries) => {
       const manifest = entries.get("harnix-ext.toml")!.toString("utf8");
       entries.set("harnix-ext.toml", Buffer.from(manifest.replace('[events]\ntools = "own"', '[events]\ntools = "all"')));
     });

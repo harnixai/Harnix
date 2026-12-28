@@ -461,6 +461,14 @@ impl Bridge {
         }
     }
 
+    /// A private delivery must report loss to the program's session counter.
+    pub(crate) fn sidecar(&self, value: Value) -> Result<(), RpcError> {
+        self.topic_values.try_send(("$sidecar".into(), value)).map_err(|_| {
+            self.stats.counted().dropped_topic_values += 1;
+            RpcError::refused("sidecar receiver busy or closed")
+        })
+    }
+
     fn queue_value(&self, topic: String, value: Value) {
         if let Err(mpsc::error::TrySendError::Full(_)) = self.topic_values.try_send((topic, value)) {
             self.stats.counted().dropped_topic_values += 1;

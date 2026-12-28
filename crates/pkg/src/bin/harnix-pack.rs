@@ -2,16 +2,16 @@
 //!
 //!     harnix-pack new <dir> --id <publisher.name> [--title <title>] [--with agent,ui]
 //!     harnix-pack build <package dir> [-o <dir>]
-//!     harnix-pack pack <package dir> [--wasm <component.wasm>] [--build] [-o <out.hxext>]
+//!     harnix-pack pack <package dir> [--wasm <component.wasm>] [--build] [-o <out.hxp>]
 //!     harnix-pack keygen <secret key file>
-//!     harnix-pack sign <package.hxext> --key <secret key file> [-o <out.hxext>]
-//!     harnix-pack verify <package.hxext> [--store-key <hex>]… [--trust <publisher>=<hex>]…
+//!     harnix-pack sign <package.hxp> --key <secret key file> [-o <out.hxp>]
+//!     harnix-pack verify <package.hxp> [--store-key <hex>]… [--trust <publisher>=<hex>]…
 //!     harnix-pack fingerprint
 //!     harnix-pack dev <package dir> --url <addr> [--token-env HARNIX_TOKEN] [--once]
 //!
 //! (`dev` is built with `--features dev`.) and, on the store's side,
 //!
-//!     harnix-pack countersign <package.hxext> --key <store key file> [--artifact <x.cwasm>]… [-o <out>]
+//!     harnix-pack countersign <package.hxp> --key <store key file> [--artifact <x.cwasm>]… [-o <out>]
 //!     harnix-pack index <store dir> --key <store key file>… [--name <name>] [--days <n>] [--sequence <n>]
 //!     harnix-pack sign-index <index.json> --key <store key file>… [--days <n> | --expires <time>] [--sequence <n>]
 //!
@@ -20,7 +20,7 @@
 //! a function, one page in an isolated frame), so a package of all three starts from one command. `build` builds the component (`cargo build --release --target wasm32-wasip2` in
 //! `<package dir>/component`) and compiles it for this engine — for the target's baseline CPU, so the
 //! artifact loads on any machine of this target — into `<package dir>/build/` (or `-o`). `pack` zips
-//! the manifest, `ui/`, `agent/` and both forms of the component into a `.hxext` (`--build`
+//! the manifest, `ui/`, `agent/` and both forms of the component into a `.hxp` (`--build`
 //! builds first; `--wasm` takes a component already built) — putting in beside a frame's page the
 //! `@harnix/ext-sdk` and `@harnix/ext-kit` scripts it names as `vendor/…`, the ones this tool
 //! carries; it prints the package's path and the
@@ -31,7 +31,7 @@
 //! signs every file of a package as its publisher; a Harnix whose profile trusts that key for that
 //! publisher (`[ext.packages.trusted_publishers]`) installs it without dev mode. `countersign` is the
 //! store's: it checks the publisher's signature, adds the components it compiled, and signs the
-//! lot; `index` lists `<store dir>/packages/*.hxext` as `<store dir>/index.json`, the catalog a
+//! lot; `index` lists `<store dir>/packages/*.hxp` as `<store dir>/index.json`, the catalog a
 //! Harnix reads (`[ext.packages] store`), signed with the store's key and believed for `--days` (14
 //! unless said). `sign-index` signs a catalog again after the store edited it — a version
 //! `revoked`, a package's `min_version` raised — or to republish it before it expires;
@@ -57,7 +57,7 @@ use harnix_pkg::signature::{self, Keys, PublicKey, SecretKey};
 
 const USAGE: &str =
     "usage: harnix-pack new <dir> --id <publisher.name> [--title <t>] [--with agent,ui] | build <package dir> [-o <dir>] \
-                     | pack <package dir> [--wasm <component.wasm>] [--build] [-o <out.hxext>] \
+                     | pack <package dir> [--wasm <component.wasm>] [--build] [-o <out.hxp>] \
                      | keygen <key file> | sign <package> --key <key file> [-o <out>] \
                      | verify <package> [--store-key <hex>]… [--trust <publisher>=<hex>]… \
                      | countersign <package> --key <key file> [--artifact <x.cwasm>]… [-o <out>] \
@@ -242,7 +242,7 @@ fn pack(args: &[String]) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(format!(
-                "{}-{}.hxext",
+                "{}-{}.hxp",
                 manifest.package.id, manifest.package.version
             ))
         });
@@ -612,7 +612,7 @@ mod dev {
     fn round(client: &harnix_client::Client, dir: &Path, after: &mut u64) -> Result<()> {
         let manifest = read_manifest(dir)?;
         let id = manifest.package.id.clone();
-        let out = dir.join("build").join(format!("{id}.dev.hxext"));
+        let out = dir.join("build").join(format!("{id}.dev.hxp"));
         std::fs::create_dir_all(dir.join("build"))?;
         let mut pack_args = vec![dir.display().to_string(), "-o".into(), out.display().to_string()];
         if manifest.component.is_some() {
@@ -654,7 +654,7 @@ mod dev {
             std::fs::create_dir_all(dir.path().join("build")).unwrap();
             std::fs::create_dir_all(dir.path().join("component/target")).unwrap();
             let before = mtimes(dir.path());
-            std::fs::write(dir.path().join("build/x.hxext"), "z").unwrap();
+            std::fs::write(dir.path().join("build/x.hxp"), "z").unwrap();
             std::fs::write(dir.path().join("component/target/y"), "z").unwrap();
             assert_eq!(mtimes(dir.path()), before);
             std::fs::write(dir.path().join("ui.html"), "new").unwrap();

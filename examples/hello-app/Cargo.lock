@@ -2143,6 +2143,7 @@ dependencies = [
  "harnix-ext",
  "harnix-host-api",
  "harnix-pkg",
+ "harnix-sidecar",
  "serde",
  "serde_json",
  "tokio",
@@ -2423,6 +2424,18 @@ dependencies = [
  "harnix-kernel",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "harnix-sidecar"
+version = "0.4.13-2026122701"
+dependencies = [
+ "harnix-supervise",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

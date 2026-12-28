@@ -80,9 +80,9 @@ export function mockStore(): MockStore {
   };
   const packages: Record<string, string> = {};
   const sign = (entries: Entries, name: string) => {
-    const plain = join(staging, `${name}.hxext`);
+    const plain = join(staging, `${name}.hxp`);
     writeZip(plain, entries);
-    const signed = join(staging, `${name}.signed.hxext`);
+    const signed = join(staging, `${name}.signed.hxp`);
     tool(["sign", plain, "--key", key("mock-publisher.key"), "-o", signed]);
     return signed;
   };
@@ -98,7 +98,7 @@ export function mockStore(): MockStore {
       return ["--artifact", at];
     });
     const portable = sign(new Map([...entries].filter(([n]) => !compiled.includes(n))), `${version}.portable`);
-    const listed = join(dir, "packages", `${SHOWCASE_ID}-${version}.hxext`);
+    const listed = join(dir, "packages", `${SHOWCASE_ID}-${version}.hxp`);
     tool(["countersign", portable, "--key", key("mock-store.key"), ...added, "-o", listed]);
     packages[version] = listed;
   }
@@ -122,7 +122,7 @@ export function mockStore(): MockStore {
     derive(version: string, name: string, edit: (entries: Entries) => void): string {
       const entries = readZip(packages[version]);
       edit(entries);
-      const path = join(dir, "packages", `${name}.hxext`);
+      const path = join(dir, "packages", `${name}.hxp`);
       writeZip(path, entries);
       return path;
     },

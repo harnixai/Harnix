@@ -75,7 +75,7 @@ fn showcase_package() -> &'static Path {
             &[("CARGO_TARGET_DIR", &target)],
         );
         let wasm = target.join("wasm32-wasip2/release/showcase_tools.wasm");
-        let out = tmp.join("ext-proc-showcase.hxext");
+        let out = tmp.join("ext-proc-showcase.hxp");
         let (wasm, out_s) = (wasm.to_str().unwrap(), out.to_str().unwrap());
         cargo(
             &root(),

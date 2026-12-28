@@ -2,19 +2,19 @@
 # confirmed-consistent state. Both languages carry equal authority; after editing either
 # side, bring the other along and re-record with:
 #   node tests/readme-pairing.mjs --write
-README.md: 1d45f615f21b577ca03aa53cbf5f26f8fa0b651d
-docs/README.zh-CN.md: bb0e86ce78f0401c957e41d196512ce01cbfc87c
-user-guide/README.md: b804b3b7a7fa9918011ad5462b5b695680fa0a41
-user-guide/README.zh-CN.md: c76721f0c37d8e7aca9b58c8d31d53103f22ba2c
-docs/harnix-ext.en.md: 00ad5321029a588ec58f17801307b2a738446df0
-docs/harnix-ext.md: 342896d0b0614b16cbcbb9eb64a47da65bb471ea
+README.md: 5a9f096619194864198981894dbfe3a5fa110db0
+docs/README.zh-CN.md: 7cf54cd3e7964ffbca3718439ac513d79c075046
+user-guide/README.md: 1c89231e4040a183ba3e5cea9075aa896eabe751
+user-guide/README.zh-CN.md: 305e77918536ebaede24bc7be3774a8ff5dbfcf2
+docs/harnix-ext.en.md: 807d8e0b350186aaac2dcf22cabde81f3a6b61b1
+docs/harnix-ext.md: 15ace2eec1c59cf3e022dae7270d1b99fb77351d
 templates/desktop/README.en.md: e7d8f98959bad07eaf8414a398af21f2aa282e03
 templates/desktop/README.md: fd37154675b6110d48cd077040ed1b076918f0c9
 examples/xforge/README.en.md: 4b8a00febf82bf263f403a9bb0a5aaff24dfb885
 examples/xforge/README.md: 234e03da030641c3dfd97b4b802020f2458d7b7e
-docs/app-development.en.md: 7a956767d03b8ec14c30a727efe76a054df3dc43
-docs/app-development.md: 1a066097e40cc6556b7a2037a68cbcc133ae537b
-docs/harnix-ext-package.en.md: c2ab7fbe63b1522cd5196c4d2d45c9894019d4ff
-docs/harnix-ext-package.md: afb1b0252042f4a4d1cb8f6005964ae70f2fc9a4
-docs/store-api.en.md: 0682c4b5b105d14ad2d2413d01a9005e104e9500
-docs/store-api.md: a2e8e4e758ec579cbf21a0f9d501d5e0f640a33d
+docs/app-development.en.md: e68156f20a3309a4de25175fa874b2c8e7ecc7e3
+docs/app-development.md: 1a63e0d7968dfdb1108b341e6d46024b6b86002b
+docs/harnix-ext-package.en.md: b73e7f642db2170906a0c08e8101e7440e111ca8
+docs/harnix-ext-package.md: 7e6a11e06ef0f8195e9172c6059b025897336d23
+docs/store-api.en.md: fbffdc4b0ca3cca31205587cc398cd631b38ea43
+docs/store-api.md: 16477b0f49b315e70eef93611691700a398bf0e2

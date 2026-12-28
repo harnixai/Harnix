@@ -132,7 +132,7 @@ which links the engine's compiler and so is never part of the product:
 
 ```sh
 cargo build --release -p harnix-pkg --features compile --bin harnix-pack --target-dir target/packages
-target/packages/release/harnix-pack pack examples/packages/showcase --build -o showcase.hxext
+target/packages/release/harnix-pack pack examples/packages/showcase --build -o showcase.hxp
 ```
 
 `--build` runs `cargo build --release --target wasm32-wasip2` in `component/` (or give an already
@@ -167,7 +167,7 @@ EOF
 target/packages/release/harnix --profile /tmp/ext.toml
 ```
 
-Then, from any client: `packages.installFile {"path": "/abs/path/showcase.hxext"}` answers what the package would be granted and a digest; the same call with `"consent": "<that digest>"` installs it. New
+Then, from any client: `packages.installFile {"path": "/abs/path/showcase.hxp"}` answers what the package would be granted and a digest; the same call with `"consent": "<that digest>"` installs it. New
 sessions have the tools, the prompt block, the agent type and the `showcase-steps` command; the home screen has the card, and
 the left column the showcase's space. `fetch` reaches `api.showcase.test` only (any port), a name
 nothing answers for: point `HTTP_PROXY` at something that does to try it (the LIVE suite does). A
@@ -188,10 +188,10 @@ signature, adds the components it compiled, and countersigns:
 ```sh
 T=target/packages/release/harnix-pack
 $T keygen publisher.key                       # prints the public key
-$T sign showcase.hxext --key publisher.key
+$T sign showcase.hxp --key publisher.key
 # The store's side:
 mkdir -p store/packages
-$T countersign showcase.hxext --key store.key -o store/packages/example.showcase-0.1.0.hxext
+$T countersign showcase.hxp --key store.key -o store/packages/example.showcase-0.1.0.hxp
 $T index store --name "My store"              # store/index.json
 ```
 

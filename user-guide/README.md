@@ -219,7 +219,7 @@ Click your avatar at the bottom of the left column and choose **Settings**. The 
 
 ## 9. Extension packages
 
-An extension package (`.hxext`) adds something to Harnix: tools, a page, a skill. Open Settings, **Extension packages**.
+An extension package (`.hxp`) adds something to Harnix: tools, a page, a skill. Open Settings, **Extension packages**.
 
 - **Install from the store.** "Store" lists the packages that fit this Harnix. Press "Install…". If the store lists nothing, there is nothing for this Harnix. "No build for this Harnix" means that package is not made for your version.
 - **Consent.** Before installing, Harnix shows who published it, how it is signed ("Countersigned by the store", "Signed by a trusted publisher" or "Unsigned (developer mode)") and a list "It will be able to:", for example reach a host on the network, read a project, store data, show its own page. If an update asks for more than the installed version, the new items are marked. Only install it if you agree.

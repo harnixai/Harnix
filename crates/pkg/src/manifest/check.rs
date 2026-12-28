@@ -110,6 +110,26 @@ impl Manifest {
             }
         }
         let backend = self.component.as_ref().is_some_and(|c| c.world == WORLDS[1]);
+        if !self.sidecars.is_empty() && (!backend || self.backend.on_demand() || !caps.calls.iter().any(|n| n == "packages.sidecar")) {
+            return Err("sidecars require a resident backend and packages.sidecar in calls".into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        let mut paths = std::collections::BTreeSet::new();
+        for sc in &self.sidecars {
+            if !valid_name(&sc.id) || !ids.insert(&sc.id) || sc.target.is_empty()
+                || !matches!(sc.mode.as_str(), "persistent" | "oneshot")
+                || !matches!(sc.project.as_str(), "read" | "read-write") {
+                return Err(format!("invalid or duplicate sidecar `{}`", sc.id));
+            }
+            let mut targets = std::collections::BTreeSet::new();
+            for t in &sc.target {
+                if !valid_name(&t.platform.replace('_', "-")) || !targets.insert(&t.platform)
+                    || !safe_relative(&t.path) || !t.path.starts_with(&format!("sidecars/{}/{}/", sc.id, t.platform))
+                    || !paths.insert(&t.path) || t.sha256.len() != 64 || !t.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+                    return Err(format!("invalid sidecar target for `{}`", sc.id));
+                }
+            }
+        }
         if !RESIDENT.contains(&self.backend.resident.as_str()) {
             return Err(format!(
                 "{MANIFEST}: `[backend] resident` is one of {}, not `{}`",

@@ -1372,7 +1372,9 @@
       "access": {
         "consequential": false,
         "device": true,
-        "extensions": [],
+        "extensions": [
+          "*"
+        ],
         "hub_owned": false,
         "refused": null,
         "requires": [],
@@ -1611,7 +1613,7 @@
         "consequential": false,
         "device": true,
         "extensions": [
-          "schedule"
+          "*"
         ],
         "hub_owned": false,
         "refused": null,
@@ -1668,7 +1670,9 @@
       "access": {
         "consequential": false,
         "device": true,
-        "extensions": [],
+        "extensions": [
+          "*"
+        ],
         "hub_owned": false,
         "refused": null,
         "requires": [],
@@ -1696,7 +1700,9 @@
       "access": {
         "consequential": false,
         "device": true,
-        "extensions": [],
+        "extensions": [
+          "*"
+        ],
         "hub_owned": false,
         "refused": null,
         "requires": [],
@@ -1934,7 +1940,9 @@
       "access": {
         "consequential": false,
         "device": true,
-        "extensions": [],
+        "extensions": [
+          "*"
+        ],
         "hub_owned": false,
         "refused": null,
         "requires": [],
@@ -1977,7 +1985,7 @@
         "consequential": false,
         "device": true,
         "extensions": [
-          "schedule"
+          "*"
         ],
         "hub_owned": false,
         "refused": null,
@@ -2020,7 +2028,9 @@
       "access": {
         "consequential": false,
         "device": true,
-        "extensions": [],
+        "extensions": [
+          "*"
+        ],
         "hub_owned": false,
         "refused": null,
         "requires": [],
@@ -3524,6 +3534,36 @@
       },
       "kind": "method",
       "name": "packages.list",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.sidecar",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
+        "consequential": true,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.sidecarGrant",
       "owner": "ext:packages"
     },
     {

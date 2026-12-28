@@ -18,16 +18,16 @@ The store is **one static catalog**, `index.json`, plus the package files the ca
 
 ```
 https://store.harnix.app/index.json                              the catalog: signed, expires
-https://store.harnix.app/packages/<id>-<version>.<engine>.hxext   a package (a relative address in the catalog; §3.4)
+https://store.harnix.app/packages/<id>-<version>.<engine>.hxp   a package (a relative address in the catalog; §3.4)
 ```
 
 | Object | What it is | Written by | Read by |
 |---|---|---|---|
 | The catalog `index.json` (§3) | Packages, versions, one package per engine, revocations, when it was issued and its sequence; signed by the store as a whole | the store (`harnix-pack index` / `sign-index`) | every Harnix client, afresh on every question |
-| Entries (§3.2–§3.4) | The packages, versions and artifacts in the catalog | same, generated from the `.hxext` manifests and signatures | same |
+| Entries (§3.2–§3.4) | The packages, versions and artifacts in the catalog | same, generated from the `.hxp` manifests and signatures | same |
 | The signature block (§4) | The store's ed25519 signature over the whole catalog (during a key rotation, one per key, §4.1) | the store | same |
 | The revocation table (§6) | A version's `revoked` and a package's `min_version`, inside the catalog and covered by its signature | the store | same |
-| A package `.hxext` (§7) | A zip with its own `SIGNATURES` (signed by the publisher, countersigned by the store) | publisher, store | the client verifies it again after downloading |
+| A package `.hxp` (§7) | A zip with its own `SIGNATURES` (signed by the publisher, countersigned by the store) | publisher, store | the client verifies it again after downloading |
 
 The two layers of trust do not replace each other: **the catalog's signature** says "this list is the store's, and it has not expired"; **the package's own `SIGNATURES`** says "this package is the one the store countersigned".
 The catalog's `capabilities` and `signatures` are only shown to a person before a download; the client never lets anything through on their account (§8).
@@ -86,7 +86,7 @@ The sample is signed with the sample key of §4.3 and its `expires` is 2026-12-1
           "revoked": "the notes were readable by other extensions",
           "artifacts": {
             "*": {
-              "url": "packages/acme.notes-1.0.0.hxext",
+              "url": "packages/acme.notes-1.0.0.hxp",
               "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "size": 8120
             }
@@ -115,12 +115,12 @@ The sample is signed with the sample key of §4.3 and its `expires` is 2026-12-1
           },
           "artifacts": {
             "wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835": {
-              "url": "packages/acme.notes-1.2.0.hxext",
+              "url": "packages/acme.notes-1.2.0.hxp",
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "size": 412345
             },
             "wasmtime-50.0.3+x86_64-unknown-linux-gnu+bcbed0091835": {
-              "url": "packages/acme.notes-1.2.0.hxext",
+              "url": "packages/acme.notes-1.2.0.hxp",
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "size": 412345
             }
@@ -178,19 +178,19 @@ An artifact (a value of `artifacts`):
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `url` | string | yes | The package's address: relative to the catalog's address (§3.4), or an absolute `https://` |
-| `sha256` | string, 64 hex digits | yes | The sha256 of the whole `.hxext` file; the client compares it case-insensitively |
+| `sha256` | string, 64 hex digits | yes | The sha256 of the whole `.hxp` file; the client compares it case-insensitively |
 | `size` | integer, bytes | no | The file's size, for people to read only; the client does not decide on it (the limit is §2's) |
 
 An engine fingerprint identifies the client's WebAssembly engine and target, like `wasmtime-50.0.3+aarch64-apple-darwin+bcbed0091835`; `harnix-pack fingerprint` prints this machine's.
-One `.hxext` may hold the compiled components of several engines, in which case the catalog lists those engines' artifacts with the same `url`. The client looks for its own engine's fingerprint, then for `"*"`, and if neither is there it fails and lists the engines the store has (§9).
+One `.hxp` may hold the compiled components of several engines, in which case the catalog lists those engines' artifacts with the same `url`. The client looks for its own engine's fingerprint, then for `"*"`, and if neither is there it fails and lists the engines the store has (§9).
 
 ### 3.4 Where things are
 
 - The catalog is at `https://store.harnix.app/index.json` (the built-in default, `harnix_pkg::store::DEFAULT_STORE`; a product can change it in the profile's `[ext.packages] store`).
-- An artifact's `url` is resolved against **the catalog's address** (RFC 3986): `packages/acme.notes-1.2.0.hxext` becomes `https://store.harnix.app/packages/acme.notes-1.2.0.hxext`;
+- An artifact's `url` is resolved against **the catalog's address** (RFC 3986): `packages/acme.notes-1.2.0.hxp` becomes `https://store.harnix.app/packages/acme.notes-1.2.0.hxp`;
   an absolute `https://cdn.example.com/…` also works (packages on a CDN). The result SHOULD be `https://`: the client checks that the scheme is `https` or `file`, and when the catalog was fetched over `https://` an artifact must be `https://` too (`file://` is allowed only when the catalog itself is a local `file://`: tests and mirrors); it does not limit the host,
   since the catalog is the store's signed word and the store chooses the host; the cloud service's catalog writes `https://` only.
-- What `harnix-pack index` writes: every package under `packages/` beside the catalog, named `<id>-<version>[.<engine>].hxext`; when one file holds several engines, those engines' `url`s are the same.
+- What `harnix-pack index` writes: every package under `packages/` beside the catalog, named `<id>-<version>[.<engine>].hxp`; when one file holds several engines, those engines' `url`s are the same.
 - There is no other interface between versions and files: no list, search, paging, fetch-by-id, or `latest` alias; the client reads the whole catalog and chooses.
 
 ## 4. The catalog's signature
@@ -428,7 +428,7 @@ Errors share this envelope; `code` is for machines and `message` for people:
 
 Corresponds to `harnix-pack publish` (not implemented). A publisher hands the store a **signed** package (the output of `harnix-pack sign`, whose `SIGNATURES` has only the publisher's signature); the store reviews it, compiles the components for each engine, countersigns, and writes it into the catalog.
 
-`POST /v1/submissions`, `Content-Type: application/octet-stream`, the body is the `.hxext`. Answers `202` synchronously:
+`POST /v1/submissions`, `Content-Type: application/octet-stream`, the body is the `.hxp`. Answers `202` synchronously:
 
 ```json planned
 {"submission": "sub_01hx", "package": "acme.notes", "version": "1.2.0", "status": "queued", "poll": "/v1/submissions/sub_01hx"}
@@ -519,7 +519,7 @@ The store publishes with `harnix-pack` (extension packages §10) today; there is
 
 1. The publisher runs `harnix-pack sign` and hands the package to the store (out of band);
 2. the store runs `harnix-pack countersign <package> --key <store key> [--artifact <x.cwasm>]…`: it checks the publisher's signature, adds the components it built for each engine, and countersigns;
-3. the countersigned `.hxext` goes into the store directory's `packages/`; `harnix-pack index <store directory> --key <store key> [--name <name>] [--days <days>] [--sequence <n>]` writes and signs `index.json`
+3. the countersigned `.hxp` goes into the store directory's `packages/`; `harnix-pack index <store directory> --key <store key> [--name <name>] [--days <days>] [--sequence <n>]` writes and signs `index.json`
    (each package gets one artifact per engine it has a component for, with relative addresses; it expires after 14 days by default; `issued` is now, and `sequence` is one more than the existing `index.json`'s, or 1 without one);
 4. to revoke a version or raise `min_version`: edit `index.json` directly, then `harnix-pack sign-index <index.json> --key <store key> [--days <days> | --expires <time>] [--sequence <n>]` to sign again (`sequence` goes up by one by default);
    during a key rotation give `--key` twice, the old key first (§4.4);

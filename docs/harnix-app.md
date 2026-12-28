@@ -737,7 +737,7 @@ Agent 循环内部的参数不做表单。
 
 | 后缀 | 谁 | 怎么装 |
 |---|---|---|
-| `.hxext` | `packages` | 经大文件通道上传（`harnix.bulk.upload`，过了 hello 的 `max_upload_bytes` 就在本页拒），再 `packages.installFile {path, ask: true}`：答的是和商店一样的披露与 digest，什么都不装；披露在商店安装用的同一个对话框里，点「安装」才带 `consent: <digest>` 再调一次去装（文件在这之间变了就重新披露）。按钮下写着上传中 / 等你同意 / 已安装 / 没有安装 / 装不上（带后端的原话，比如未签名而没开开发模式） |
+| `.hxp` | `packages` | 经大文件通道上传（`harnix.bulk.upload`，过了 hello 的 `max_upload_bytes` 就在本页拒），再 `packages.installFile {path, ask: true}`：答的是和商店一样的披露与 digest，什么都不装；披露在商店安装用的同一个对话框里，点「安装」才带 `consent: <digest>` 再调一次去装（文件在这之间变了就重新披露）。按钮下写着上传中 / 等你同意 / 已安装 / 没有安装 / 装不上（带后端的原话，比如未签名而没开开发模式） |
 | `.zip` | `plugins` | 经 `plugins.upload` 上传，引擎装好后处于停用，读过披露再启用 |
 
 ## 8. 它是怎么用框架做的

@@ -879,6 +879,11 @@ pub trait Carrier: Send + Sync + 'static {
     /// A generation number: when it changes, the component reads the carriers' status again.
     fn changed(&self) -> watch::Receiver<u64>;
 
+    /// Deliver a private native notification to the owning backend only.
+    async fn sidecar_event(&self, _id: &ExtId, _value: Value) -> Rpc<()> {
+        Err(harnix_ext::RpcError::refused("no sidecar event receiver"))
+    }
+
     /// A turn of the running package `id`'s own space settled, as the hub recorded it: what the
     /// package's `turn.settled` says of how it ended. A notification; a package that is not
     /// running, or not up, is not told.

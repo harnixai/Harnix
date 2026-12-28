@@ -101,6 +101,18 @@ impl ChildSpec {
     /// stdio, is closed in the child before the exec, whether or not it was opened `CLOEXEC`.
     /// With a sandbox that cannot be had here, nothing is started: the error says why.
     pub fn spawn(self) -> io::Result<Child> {
+        self.spawn_inner(false)
+    }
+
+    /// A supervised stdio protocol. The caller owns both pipes until shutdown.
+    pub fn spawn_stdio(self) -> io::Result<(Child, tokio::process::ChildStdin, tokio::process::ChildStdout)> {
+        let mut child = self.spawn_inner(true)?;
+        let input = child.stdin.take().ok_or_else(|| io::Error::other("missing stdin"))?;
+        let output = child.inner.stdout.take().ok_or_else(|| io::Error::other("missing stdout"))?;
+        Ok((child, input, output))
+    }
+
+    fn spawn_inner(self, stdio: bool) -> io::Result<Child> {
         let wrapped = match &self.sandbox {
             Some(spec) => Some(sandbox::wrap(spec, &self.program, &self.args)?),
             None => None,
@@ -147,8 +159,8 @@ impl ChildSpec {
             .args(args)
             .envs(self.env.iter().cloned())
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(if self.stderr.is_some() { Stdio::piped() } else { Stdio::inherit() })
+            .stdout(if stdio { Stdio::piped() } else { Stdio::null() })
+            .stderr(if self.stderr.is_some() { Stdio::piped() } else if stdio { Stdio::null() } else { Stdio::inherit() })
             .kill_on_drop(true);
         if self.own_session {
             own_session_for(&mut command);

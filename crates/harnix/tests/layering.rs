@@ -860,6 +860,7 @@ fn every_harnix_dependency_resolves() {
         "pkg-port",
         "pkg-host",
         "supervise",
+        "sidecar",
         "pkg-proc",
     ];
     let known: BTreeSet<String> = crates
@@ -915,6 +916,7 @@ mod rules {
         pub const ENGINE_API: &str = "harnix-engine-api";
         pub const ENGINE_LINK: &str = "harnix-engine-link";
         pub const ENGINE: &str = "harnix-engine";
+        pub const SIDECAR: &str = "harnix-sidecar";
         pub const SUPERVISE: &str = "harnix-supervise";
         pub const ASSEMBLY: &str = "harnix-assembly";
         pub const HOST: &str = "harnix-host";
@@ -952,7 +954,7 @@ mod rules {
         pub const ALL: &[&str] = &[
             CONTRACT, KERNEL, AUTHZ, ROUTER, TRANSPORT, HUB, INSTANCE, ENGINE_API, ENGINE_LINK, ENGINE, SUPERVISE,
             ASSEMBLY, HOST, EXT, HOST_API, PACKAGES, CARRIER_SHARED, CARRIER_INPROC, CARRIER_PROC, PKG_PROC, PKG, PKG_PORT,
-            PKG_HOST, PKG_VM, CLIENT, FACADE, CLI, TESTAPP, FLOW,
+            PKG_HOST, PKG_VM, CLIENT, FACADE, CLI, TESTAPP, FLOW, SIDECAR,
             "harnix-ext-harnix-app",
             "harnix-ext-settings",
             "harnix-ext-plugins",
@@ -1355,7 +1357,9 @@ mod rules {
     #[test]
     fn l15_packages() {
         let forbidden = agix_and(&[CARRIER_SHARED, CARRIER_INPROC, CARRIER_PROC, PKG_VM, PKG_HOST]);
-        depends(PACKAGES, &[EXT, HOST_API, PKG], &forbidden, &[]);
+        depends(SIDECAR, &[SUPERVISE], &forbidden, &[]);
+        only_used_by(SIDECAR, &[PACKAGES], &[]);
+        depends(PACKAGES, &[EXT, HOST_API, PKG, SIDECAR], &forbidden, &[]);
     }
 
     #[test]
@@ -1516,7 +1520,7 @@ mod rules {
 
     #[test]
     fn l25_supervision_is_the_instance_layers_and_the_assemblys() {
-        only_used_by(SUPERVISE, &[INSTANCE, ASSEMBLY, HOST], &[]);
+        only_used_by(SUPERVISE, &[INSTANCE, ASSEMBLY, HOST, SIDECAR], &[]);
         assert!(member_names().iter().any(|n| n == SUPERVISE), "`{SUPERVISE}` does not exist (yet)");
     }
 

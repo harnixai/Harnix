@@ -226,7 +226,7 @@ pub(crate) async fn install(state: &State, path: &Path, disclosed: &Disclosure, 
     if let Err(e) = write_one(&state.dir, &record) {
         // The record is what makes it installed; without it, take the rest back.
         let id = ext_id(&record.id)?;
-        state.carrier.stop(&id, StopReason::Uninstalled).await;
+        state.stop_package(&id, StopReason::Uninstalled).await;
         if let Ok(installed) = recorded(state, &record) {
             let _ = state.carrier.unplace(&state.cx, &installed).await;
         }
@@ -285,7 +285,7 @@ pub(crate) async fn update(
         let _ = std::fs::remove_dir_all(&new_root);
     }
     // From here on the installed version is taken down: a failure says what became of it.
-    state.carrier.stop(&id, StopReason::Updating).await;
+    state.stop_package(&id, StopReason::Updating).await;
     state.carrier.unplace(&state.cx, &recorded(state, record)?).await?;
     if same {
         std::fs::rename(&old_root, &aside).map_err(|e| internal(format!("{}: {e}", old_root.display())))?;
@@ -311,7 +311,7 @@ pub(crate) async fn update(
             let (placed, summary) = running.into_parts();
             if !record.enabled {
                 // It stays switched off, as it was.
-                state.carrier.stop(&id, StopReason::Disabled).await;
+                state.stop_package(&id, StopReason::Disabled).await;
             }
             if let Err(e) = std::fs::remove_dir_all(if same { &aside } else { &old_root }) {
                 tracing::warn!(package = %record.id, error = %e, "the old version's files were not removed");
@@ -346,7 +346,7 @@ pub(crate) async fn update(
                 Ok(old) => match state.carrier.start(&*state.host, &state.cx, old).await {
                     Ok(running) => {
                         if !record.enabled {
-                            state.carrier.stop(&id, StopReason::Disabled).await;
+                            state.stop_package(&id, StopReason::Disabled).await;
                         }
                         Ok(running.into_parts().0)
                     }

@@ -25,6 +25,7 @@ harnix-carrier-shared = { path = "harnix/crates/carrier/shared" }
 harnix-carrier-inproc = { path = "harnix/crates/carrier/inproc" }
 harnix-carrier-proc = { path = "harnix/crates/carrier/proc" }
 harnix-instance  = { path = "harnix/crates/instance" }
+harnix-sidecar = { path = "harnix/crates/sidecar" }
 harnix-supervise = { path = "harnix/crates/supervise" }
 harnix-authz     = { path = "harnix/crates/authz" }
 harnix-client    = { path = "harnix/crates/client" }

@@ -805,6 +805,9 @@ impl Control for Host {
 
     async fn deliver(&self, _meta: CallMeta, value: TopicValue) -> Result<(), RpcError> {
         let bridge = lock(&self.bridges).get(&value.package).cloned();
+        if value.topic == "$sidecar" {
+            return bridge.ok_or_else(|| RpcError::refused("sidecar backend gone"))?.sidecar(value.value);
+        }
         if let Some(bridge) = bridge {
             bridge.deliver(value.topic, value.value);
             self.moved();

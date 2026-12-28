@@ -53,7 +53,7 @@ Anthropic 或兼容 OpenAI 的 API，其中一个是缺省——provider 存在�
  │             无头会话的 tap、主题
  │ extensions  原生：编进来的 Rust，能力在产品加它的地方授予——Harnix 自己的
  │             （harnix-app、observability、settings……）与产品的
- │             扩展包：装上的 .hxext，WebAssembly 在本进程里（模式 2，缺省）或每个
+ │             扩展包：装上的 .hxp，WebAssembly 在本进程里（模式 2，缺省）或每个
  │             扩展一个沙箱里的进程（模式 3）；按同意准入
  │ instances   一条链路后面的多个 Agix 引擎：进程内、spawn 的 daemon、attach 的、收养的；
  │             由模板建、彼此隔离、记在台账里跨重启
@@ -68,7 +68,7 @@ Anthropic 或兼容 OpenAI 的 API，其中一个是缺省——provider 存在�
   拿到的是一个上下文，不是 hub 的内部；它的特权是产品在加它的地方授予的能力。迁移或启动失败的扩展只停掉它自己，原因写在诊断页上。
   一个扩展是一个身份（授予、审计），带至多三个部分：Agent 部分（一个 Agix 插件，原生扩展另有 Rust 一层）、后端部分（原生或 WebAssembly，载体只在这一部分）、
   前端部分（工作台的贡献点）。方向只有 Harnix 调 Agix，没有回头路。
-- **扩展包跑在沙箱里。** 一个扩展包是一个签了名的 `.hxext`——WebAssembly 的后端与工具、Agent 一侧的 Agix 插件、隔离 iframe 里的界面——
+- **扩展包跑在沙箱里。** 一个扩展包是一个签了名的 `.hxp`——WebAssembly 的后端与工具、Agent 一侧的 Agix 插件、隔离 iframe 里的界面——
   它要的每一项能力都写在清单里，得到的是人同意的那些。模式 2（缺省）里它跑在产品进程里；模式 3 里每个包一个自己的进程，
   带着自己的 Agix，关在操作系统沙箱里，Harnix 只路由。两种都登记成同一种扩展、进同一张路由表。
 - **界面按 space 分三栏**：space 自己的左栏、中区（缺省是对话，旁边可以开二级栏）、右栏——打开的会话自己的停靠面，
@@ -156,7 +156,7 @@ fn main() -> anyhow::Result<()> {
 | 自己的样子 | `[brand]`、主题 tokens、语言包 | [原生扩展](harnix-ext.md) |
 | 让 Agent 按流程干活 | 流程：站、skill、规则、策略、门禁、钩子 | 流程 space 的「参考」页、`crates/flow/docs/guide.*.md` |
 | 桌面应用 | `templates/desktop`（Tauri 2，本地或连远程） | `templates/desktop/README.md` |
-| 让别人往产品里装东西 | 扩展包：一个签了名的 `.hxext`，WebAssembly 后端、Agix 插件、隔离的界面——在你的进程里（模式 2）或各一个进程（模式 3） | [扩展包](harnix-ext-package.md) |
+| 让别人往产品里装东西 | 扩展包：一个签了名的 `.hxp`，WebAssembly 后端、Agix 插件、隔离的界面——在你的进程里（模式 2）或各一个进程（模式 3） | [扩展包](harnix-ext-package.md) |
 | 对着真二进制的测试 | `@harnix/testkit`：回放模型调用，接口与浏览器测试 | [测试](testing.md) |
 
 profile 说明这个进程是什么，命令行开关覆盖它：

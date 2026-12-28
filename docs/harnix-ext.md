@@ -332,7 +332,7 @@ A 是扩展交给 Agent 的东西：改提示词、加 skill 与 agent 类型、
 | 层 | 是什么 | 在哪写 | 能读宿主状态吗 |
 |---|---|---|---|
 | **Rust 一层** | Harnix 形状的「Agix Rust 插件」：`SceneLayer`、`Tool`/`ToolProvider`/`ToolHook`、`PromptGate`；在本进程执行 | 只有原生扩展，§6.1 | 能 |
-| **包一层** | 一个 Agix 插件包：QuickJS 脚本与钩子、skill、agent 类型、`[[command]]`、`[[function]]`、`[[mcp]]`、宿主的 `x-harnix-*` 段 | 原生扩展用 `EngineContribution::agent_package` 带一个，作为宿主自带插件；`.hxext` 的 `agent/`；单独装的 Agix 插件就是只有 A 部分的扩展。§6.3 | 不能 |
+| **包一层** | 一个 Agix 插件包：QuickJS 脚本与钩子、skill、agent 类型、`[[command]]`、`[[function]]`、`[[mcp]]`、宿主的 `x-harnix-*` 段 | 原生扩展用 `EngineContribution::agent_package` 带一个，作为宿主自带插件；`.hxp` 的 `agent/`；单独装的 Agix 插件就是只有 A 部分的扩展。§6.3 | 不能 |
 
 - **方向只有 Harnix → Agix。** Agix 插件里的脚本、命令、函数调不到 Harnix：没有宿主 JS 库，没有回调。A 要读宿主状态（会话、设置、扩展自己的数据）只能用 Rust 一层；B 要驱动 A，用 `engine.plugin.call` 调它的 `[[function]]`（§6.3）。
 - **范围。** 一个 A 部分现在作用于它所在实例的每个会话；收窄到扩展自己的 space 要等 harnixai/Agix#100。skill 已经按 space 给（[扩展包](harnix-ext-package.md) §5）。

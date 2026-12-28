@@ -90,7 +90,7 @@ function hashTree(hash: ReturnType<typeof createHash>, dir: string, root = dir):
 
 let packed: { path: string; fingerprint: string } | null = null;
 
-/** The showcase, packed for the apps binary's engine: the `.hxext`, and the fingerprint. */
+/** The showcase, packed for the apps binary's engine: the `.hxp`, and the fingerprint. */
 export function showcasePackage(): { path: string; fingerprint: string } {
   if (packed) return packed;
   const { pack } = appsTools();
@@ -99,7 +99,7 @@ export function showcasePackage(): { path: string; fingerprint: string } {
   hashTree(hash, join(ROOT, "crates", "pkg-vm", "wit"));
   hash.update(String(statSync(pack).mtimeMs));
   const dir = join(TARGET, "showcase", hash.digest("hex").slice(0, 16));
-  const out = join(dir, "showcase.hxext");
+  const out = join(dir, "showcase.hxp");
   const fingerprintFile = join(dir, "fingerprint");
   if (!existsSync(out) || !existsSync(fingerprintFile)) {
     mkdirSync(dir, { recursive: true });

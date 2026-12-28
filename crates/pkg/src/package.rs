@@ -1,4 +1,4 @@
-//! The `.hxext`: a zip, read before anything of it is written, and unpacked whole.
+//! The `.hxp`: a zip, read before anything of it is written, and unpacked whole.
 //!
 //! ```text
 //! harnix-ext.toml                     the manifest (manifest.rs)
@@ -26,7 +26,7 @@ pub const MAX_UNPACKED: u64 = 256 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 10_000;
 
 /// The top level of a package.
-const PARTS: &[&str] = &["ui", "agent", "wasm"];
+const PARTS: &[&str] = &["ui", "agent", "wasm", "sidecars"];
 /// Beside the manifest, and read by nobody: a package's own description of itself.
 const NOTES: &[&str] = &["README.md", "LICENSE", "SIGNATURES"];
 
@@ -150,7 +150,7 @@ pub fn inspect(path: &Path, fingerprint: &str) -> Result<Inspected, String> {
         if !known {
             return Err(format!(
                 "the package's entry `{name}` is not part of an extension package (it has \
-                 {MANIFEST}, ui/, agent/, wasm/)"
+                 {MANIFEST}, ui/, agent/, wasm/, sidecars/)"
             ));
         }
         total = total.saturating_add(entry.size());
@@ -174,6 +174,19 @@ pub fn inspect(path: &Path, fingerprint: &str) -> Result<Inspected, String> {
             .map_err(|_| format!("`{name}` is not UTF-8 text"))
     };
     let manifest = Manifest::parse(&read_text(&mut archive, MANIFEST)?)?;
+    let mut declared = BTreeSet::new();
+    for target in manifest.sidecars.iter().flat_map(|s| &s.target) {
+        let mut entry = archive.by_name(&target.path).map_err(|_| format!("missing sidecar {}", target.path))?;
+        let size = entry.size();
+        let bytes = read_entry(&mut entry, size, &target.path)?;
+        if bytes.is_empty() || !crate::signature::sha256(&bytes).eq_ignore_ascii_case(&target.sha256) {
+            return Err(format!("sidecar digest mismatch: {}", target.path));
+        }
+        declared.insert(target.path.as_str());
+    }
+    if names.iter().any(|n| n.starts_with("sidecars/") && !declared.contains(n.as_str())) {
+        return Err("undeclared sidecar in package".into());
+    }
 
     let artifact = match &manifest.component {
         None => {
@@ -578,7 +591,7 @@ pub struct Artifact<'a> {
 }
 
 /// Pack a package directory — its `harnix-ext.toml`, `ui/`, `agent/` — and its compiled
-/// component into a `.hxext` at `out`. Anything else in the directory (the component's sources) is
+/// component into a `.hxp` at `out`. Anything else in the directory (the component's sources) is
 /// left out. The manifest is checked first.
 pub fn pack(
     package_dir: &Path,
@@ -617,7 +630,7 @@ pub fn pack_noted(
             notes.push(format!("ui/{path} is not what this harnix-pack carries; the packed one is the carried one"));
         }
     }
-    for part in ["ui", "agent"] {
+    for part in ["ui", "agent", "sidecars"] {
         let dir = package_dir.join(part);
         if !dir.is_dir() {
             continue;
@@ -691,7 +704,7 @@ pub(crate) mod tests {
             std::io::Read::read_to_end(&mut zip.by_name(name).unwrap(), &mut bytes).unwrap();
             bytes
         };
-        let out = dir.path().join("a.hxext");
+        let out = dir.path().join("a.hxp");
         let (_, notes) = pack_noted(&pkg, None, &out).unwrap();
         assert!(notes.is_empty());
         let packed = names(&out);
@@ -753,9 +766,9 @@ module = "card.js"
 api_version = 5
 "#;
 
-    /// A zip of `entries` (name, bytes) at `dir/name.hxext`.
+    /// A zip of `entries` (name, bytes) at `dir/name.hxp`.
     pub fn zip_of(dir: &Path, name: &str, entries: &[(&str, &[u8])]) -> PathBuf {
-        let path = dir.join(format!("{name}.hxext"));
+        let path = dir.join(format!("{name}.hxp"));
         let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
         for (n, bytes) in entries {
             zip.start_file(*n, zip::write::SimpleFileOptions::default())
@@ -987,7 +1000,7 @@ api_version = 5
                 .unwrap_or_else(|| panic!("{name} was accepted"));
             assert!(err.contains(&says), "{name}: wanted `{says}`, got: {err}");
         }
-        let not_zip = dir.path().join("plain.hxext");
+        let not_zip = dir.path().join("plain.hxp");
         std::fs::write(&not_zip, "hello").unwrap();
         assert!(inspect(&not_zip, FP).unwrap_err().contains("not a package"));
     }
@@ -1008,7 +1021,7 @@ api_version = 5
         .unwrap();
         std::fs::write(package.join("agent/skills/s/SKILL.md"), "x").unwrap();
         std::fs::write(package.join("component/src/lib.rs"), "x").unwrap();
-        let out = dir.path().join("package.hxext");
+        let out = dir.path().join("package.hxp");
         let artifact = Artifact {
             fingerprint: FP,
             cwasm: b"compiled",
@@ -1039,7 +1052,7 @@ api_version = 5
     /// `entries` deflated, with `liar`'s uncompressed size rewritten to `declared` in its local
     /// header and in the central directory: what a zip bomb looks like to a reader that trusts it.
     pub fn lying_zip(dir: &Path, name: &str, entries: &[(&str, &[u8])], liar: &str, declared: u32) -> PathBuf {
-        let path = dir.join(format!("{name}.hxext"));
+        let path = dir.join(format!("{name}.hxp"));
         let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);

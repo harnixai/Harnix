@@ -2,13 +2,15 @@
 
 [English](harnix-ext-package.en.md)
 
+0.5.0 目标版本的 Harnix App（`.hxp`）见 [Sidecar 与 Flow 接口约定](sidecar-0.5.0.md)。安装器兼容旧 `.hxext` 文件。
+
 > 读者：给 Harnix 产品写 WASM 扩展的人（第三方也可以）；在自己的产品里选载体、要知道扩展包能做什么的产品方。
 >
 > 一个**扩展**有三种载体：原生（Rust，编进二进制，见 [原生扩展](harnix-ext.md)）、WASM 同进程（模式 2，**缺省**）、WASM 进程（模式 3，选用）。
-> 本文写后两种：**扩展包**（`.hxext`）里的 WASM 组件。包对两种载体中立：清单、WIT、宿主函数、界面、桥、签名与商店，两种载体完全一样；
+> 本文写后两种：**扩展包**（`.hxp`）里的 WASM 组件。包对两种载体中立：清单、WIT、宿主函数、界面、桥、签名与商店，两种载体完全一样；
 > 作者能观察到的不同只有 §1 的差异表。三种模式怎么选见 [应用开发](app-development.md)。
 >
-> 用词照 [术语](glossary.md)：**扩展包**是 `.hxext` 文件和装好的目录，**扩展**是它登记进内核之后的样子（同一种描述、同一张路由表、同一套授予）；
+> 用词照 [术语](glossary.md)：**扩展包**是 `.hxp` 文件和装好的目录，**扩展**是它登记进内核之后的样子（同一种描述、同一张路由表、同一套授予）；
 > Agix 的包叫 **Agix 插件**（运行期包），它可以是扩展包的一部分（§5）。
 >
 > 分两部分。**第一部分（§1–§12）是指南**：怎么写、为什么。**第二部分（§13 起）是接口清单**。完整的例子是
@@ -31,7 +33,7 @@ rustup target add wasm32-wasip2
 harnix-pack new acme-notes --id acme.notes
 # 2. 编组件，并为这个引擎编好（build/ 下的 .wasm、.cwasm）
 harnix-pack build acme-notes
-# 3. 打包：acme.notes-0.1.0.hxext（未签名）
+# 3. 打包：acme.notes-0.1.0.hxp（未签名）
 harnix-pack pack acme-notes --build
 
 # 4. Harnix 缺省构建（缺省 feature 已带两个载体，不写 carrier 就是模式 2），开着开发模式
@@ -41,7 +43,7 @@ printf '[ext.packages]\ndev = true\n' > dev.toml
 ./target/release/harnix --profile dev.toml
 ```
 
-5. 从任何客户端（或测试里的 `connect(backend)`，§11）：`packages.installFile {"path": "/abs/path/acme.notes-0.1.0.hxext"}` 先答披露与 digest（`consent: "required"`），带上 `consent: <digest>` 再调一次才装。
+5. 从任何客户端（或测试里的 `connect(backend)`，§11）：`packages.installFile {"path": "/abs/path/acme.notes-0.1.0.hxp"}` 先答披露与 digest（`consent: "required"`），带上 `consent: <digest>` 再调一次才装。
    答 `{id, version, trust: "unsigned", …}`；新建的会话里就有工具 `ext__acme_notes__hello`，每次调用先问人。
 6. **开发循环**：别手动卸了再装，让 `harnix-pack dev` 盯着目录：
 
@@ -91,7 +93,7 @@ B 给 Agent 工具与事件钩子，**不碰提示词**（那是 A 的）。方�
 
 ### 两种载体的差异
 
-**包对载体中立——除了下面这几条。** 同一个 `.hxext` 两种载体都装。
+**包对载体中立——除了下面这几条。** 同一个 `.hxp` 两种载体都装。
 
 | | 模式 2（同进程，缺省） | 模式 3（进程，选用） |
 |---|---|---|
@@ -187,7 +189,7 @@ spawn 出来的 daemon 实例不起虚拟机：这个包的工具由主进程在
 
 ## 2. 包
 
-`.hxext` 是一个 zip，解包前整个读一遍，有一样不对就拒，一个字节都不写：
+`.hxp` 是一个 zip，解包前整个读一遍，有一样不对就拒，一个字节都不写：
 
 ```text
 harnix-ext.toml                     清单（§3）
@@ -750,7 +752,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 - **从文件装**：`packages.installFile {path, replace?, ask?, consent?}`：签了的验签后装；未签名的只在 `[ext.packages] dev = true` 时装。照商店的 `install` 走（`ask` 只是在第一次调用里这么说，带不带都一样）：
   第一次只答披露与 digest（`consent: "required"`），什么都不装；带上 `consent: <digest>` 再调一次才装，文件在这之间变了就重新披露（`changed: true`）。设置里从文件装走的就是这条路；
   不会有「直接装」：只有 `replace: true`（开发者的重装）不问。它也只在 `dev` 时认，不和 `ask`、`consent` 一起用：同 id 已装就走更新的路换上这个文件（版本号相同也行），数据与记录里的同意保留；没开 `dev` 就拒。
-- **界面**：设置 → 扩展（`@harnix/packages`：从商店或本机的 `.hxext` 文件装、升、卸、启停、同意、数据大小与清空；披露是一个模态框，两种装法同一个，[Harnix app](harnix-app.md) §7.6），设置 → 诊断里的「扩展包运行状况」（只看，[Harnix app](harnix-app.md) §12.1）。
+- **界面**：设置 → 扩展（`@harnix/packages`：从商店或本机的 `.hxp` 文件装、升、卸、启停、同意、数据大小与清空；披露是一个模态框，两种装法同一个，[Harnix app](harnix-app.md) §7.6），设置 → 诊断里的「扩展包运行状况」（只看，[Harnix app](harnix-app.md) §12.1）。
   模式 3 的行带「无沙箱」标记（沙箱没套上时），`off` 与 `unavailable` 标红并带原因。
 - 产品可以换自己的商店（`[ext.packages] store`）与受信发布者，也可以不开商店，只用 `installFile` 装本地文件（签了名的照样验签，未签名的只在开发模式；设置 → 扩展的「安装…」就是它）。
 - 商店连不上时（没有立起来、域名不通、断网），设置里的「商店」页签写「商店即将上线」，并指向「从文件安装」，不把网络错误原样摆给人；其他的错（目录验签不过、被撤）照样显示。
@@ -763,12 +765,12 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 |---|---|
 | `new <目录> --id <发布者.名字> [--title <t>] [--with agent,ui]` | 起一个包：清单、一个带一个工具 `hello` 的 `tools-ext` 组件（`component/`，WIT 在 `component/wit/ext.wit`，清单的 world 用清单的常量 `WORLD_TOOLS`）、README；`build` 层每次都把它编一遍。`--with agent` 再搭 A 部分：`agent/plugin.toml`（插件名是 id 的 `.` 换成 `-`）、一个函数 `describe`、一个说明 `hello` 工具的 skill，清单里 `[agent]`；`--with ui` 再搭 C 部分：`ui/frame/index.html`、`app.js`，清单里一个 `home.card` 的 `[[surface]]`。三个部分的包一条命令起头，组件以外的部分各自的写法见 §5、§6 |
 | `build <包目录> [-o <目录>]` | 在 `component/` 里 `cargo build --release --target wasm32-wasip2`，再为这个引擎编译（基线 CPU）到 `build/`；检查组件的工具与清单的 `[[tool]]` 一致；对依赖载体差异的写法报警告（`fs=${project}`、`events` 加 `resident=on-demand`、`agent/` 里的 `[[x-harnix-ui]]` 与 `prompt.block`），不拒；打印 `.wasm`、`.cwasm` 与指纹 |
-| `pack <包目录> [--wasm <组件>] [--build] [-o <out.hxext>]` | 打包：清单、`ui/`、`agent/`、组件的两种形式；缺省 `<id>-<version>.hxext`。某个 `[[surface]]` 的页面里写了 `vendor/harnix-ext-sdk.js`、`vendor/harnix-ext-kit.js`、`vendor/harnix-ext-kit.css`，打包就把**这个 `harnix-pack` 自带的**那几个文件放进页面旁边的 `vendor/`（作者不必拷；目录里有一份不一样的，包里放的还是自带的，stderr 说一声 `note:`），所以包总是对着打包它的这版 Harnix 的桥。自带的文件（`crates/pkg/assets/vendor/`）与 showcase 的副本字节相同（`harnix-pkg` 的测试查），showcase 的副本与 `@harnix/ext-sdk`、`@harnix/ext-kit` 的构建产物一致（`node tests/app-ui-vendored.mjs`，前端检查跑它） |
+| `pack <包目录> [--wasm <组件>] [--build] [-o <out.hxp>]` | 打包：清单、`ui/`、`agent/`、组件的两种形式；缺省 `<id>-<version>.hxp`。某个 `[[surface]]` 的页面里写了 `vendor/harnix-ext-sdk.js`、`vendor/harnix-ext-kit.js`、`vendor/harnix-ext-kit.css`，打包就把**这个 `harnix-pack` 自带的**那几个文件放进页面旁边的 `vendor/`（作者不必拷；目录里有一份不一样的，包里放的还是自带的，stderr 说一声 `note:`），所以包总是对着打包它的这版 Harnix 的桥。自带的文件（`crates/pkg/assets/vendor/`）与 showcase 的副本字节相同（`harnix-pkg` 的测试查），showcase 的副本与 `@harnix/ext-sdk`、`@harnix/ext-kit` 的构建产物一致（`node tests/app-ui-vendored.mjs`，前端检查跑它） |
 | `keygen <钥文件>` | 生成 ed25519 钥：文件里是私钥（0600，不覆盖），打印公钥 hex |
 | `sign <包> --key <钥文件> [-o <out>]` | 以发布者签每一个文件 |
 | `verify <包> [--store-key <hex>]… [--trust <发布者>=<hex>]…` | 验，打印 id、版本与信任等级 |
 | `countersign <包> --key <商店钥> [--artifact <x.cwasm>]… [-o <out>]` | 商店用：查发布者的签名，加编译产物，副署 |
-| `index <商店目录> --key <商店钥>… [--name <名字>] [--days <天数>] [--sequence <n>]` | 商店用：从 `packages/*.hxext` 写出 `index.json`，签好，`--days` 天后过期（缺省 14）；写 `issued` 与 `sequence`（接着已有的加一，`store-api.md` §5） |
+| `index <商店目录> --key <商店钥>… [--name <名字>] [--days <天数>] [--sequence <n>]` | 商店用：从 `packages/*.hxp` 写出 `index.json`，签好，`--days` 天后过期（缺省 14）；写 `issued` 与 `sequence`（接着已有的加一，`store-api.md` §5） |
 | `sign-index <index.json> --key <商店钥>… [--days <天数> \| --expires <时间>] [--sequence <n>]` | 商店用：改过目录（撤一个版本、提高 `min_version`）之后重签；没改也要在过期前重签再发；`sequence` 缺省加一；换钥期间给两次 `--key`，旧钥在前（`store-api.md` §4.4） |
 | `fingerprint` | 打印这个引擎的指纹 |
 | `dev <包目录> --url <地址> [--token-env <变量>] [--once]`（feature `dev`） | 开发循环：目录里的文件一变就编、打包，再 `packages.installFile {path, replace: true}` 换到在跑的 Harnix 上（要它开着 `[ext.packages] dev = true`），打印这个包在 `packages.list` 的行与最近的扩展日志；令牌从 `--token-env` 指的变量读（缺省 `HARNIX_TOKEN`）；`--once` 只跑一轮（§0） |
@@ -781,7 +783,7 @@ ext.onEnv((env) => (document.documentElement.dataset.theme = env.theme));
 |---|---|
 | 界面页面 | `@harnix/ext-sdk/mock` 的 `createMockHost({ ext, point, calls, methods, requests, … })`：页面 `connect({ port: host.port })`，脱离 Harnix 单测；`host.requests`、`host.refused`、`host.publish(…)`、`host.setEnv(…)` |
 | 组件 | 照 Rust 的单测写；`harnix-pack build` 出产物 |
-| 整个包对着真的产品 | LIVE：profile 加 `[ext.packages] dev = true`（要模式 3 再加 `carrier = "process"`），`packages.installFile {path}` 取披露与 digest、再带 `consent` 调一次装你的 `.hxext`，再像任何客户端一样调它的方法、订它的主题、建会话让 Agent 用它的工具 |
+| 整个包对着真的产品 | LIVE：profile 加 `[ext.packages] dev = true`（要模式 3 再加 `carrier = "process"`），`packages.installFile {path}` 取披露与 digest、再带 `consent` 调一次装你的 `.hxp`，再像任何客户端一样调它的方法、订它的主题、建会话让 Agent 用它的工具 |
 | Agent 用工具的那一轮 | 手做的录像：模型调 `ext__<id>__<tool>`，见 [测试](testing.md) |
 
 ```ts
@@ -793,8 +795,8 @@ const backend = await startHarnix({
   replay: true,
 });
 const api = await connect(backend);
-const asked = await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxext" });
-await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxext", consent: asked.digest });
+const asked = await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxp" });
+await api.call("packages.installFile", { path: "/abs/path/acme.notes-0.1.0.hxp", consent: asked.digest });
 await api.call("acme.notes.notes.add", { text: "hi" });
 ```
 

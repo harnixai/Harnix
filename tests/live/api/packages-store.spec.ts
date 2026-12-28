@@ -125,7 +125,7 @@ test.describe("the store, trusted", () => {
             s.store.signature = (s.store.signature.startsWith("00") ? "11" : "00") + s.store.signature.slice(2);
             e.set("SIGNATURES", Buffer.from(JSON.stringify(s)));
           });
-          return withArtifacts(store.index, "0.1.0", { [showcasePackage().fingerprint]: { url: "packages/bad-signature.hxext", sha256: sha256(path) } });
+          return withArtifacts(store.index, "0.1.0", { [showcasePackage().fingerprint]: { url: "packages/bad-signature.hxp", sha256: sha256(path) } });
         },
         "the store's countersignature does not verify",
       ],
@@ -137,7 +137,7 @@ test.describe("the store, trusted", () => {
             s.publisher.signature = "00".repeat(64);
             e.set("SIGNATURES", Buffer.from(JSON.stringify(s)));
           });
-          return withArtifacts(store.index, "0.1.0", { [showcasePackage().fingerprint]: { url: "packages/bad-publisher.hxext", sha256: sha256(path) } });
+          return withArtifacts(store.index, "0.1.0", { [showcasePackage().fingerprint]: { url: "packages/bad-publisher.hxp", sha256: sha256(path) } });
         },
         "the publisher's signature does not verify",
       ],
@@ -147,18 +147,18 @@ test.describe("the store, trusted", () => {
           const path = store.derive("0.1.0", "tampered", (e) => {
             e.set("ui/showcase.js", Buffer.from(`${e.get("ui/showcase.js")!.toString()}\n// and something else\n`));
           });
-          return withArtifacts(store.index, "0.1.0", { [showcasePackage().fingerprint]: { url: "packages/tampered.hxext", sha256: sha256(path) } });
+          return withArtifacts(store.index, "0.1.0", { [showcasePackage().fingerprint]: { url: "packages/tampered.hxp", sha256: sha256(path) } });
         },
         "`ui/showcase.js` is not the file that was signed",
       ],
       [
         "a download that is not the one listed",
-        () => withArtifacts(store.index, "0.1.0", { [showcasePackage().fingerprint]: { url: "packages/example.showcase-0.2.0.hxext", sha256: sha256(original) } }),
+        () => withArtifacts(store.index, "0.1.0", { [showcasePackage().fingerprint]: { url: "packages/example.showcase-0.2.0.hxp", sha256: sha256(original) } }),
         "is not the one the store lists",
       ],
       [
         "no build for this engine",
-        () => withArtifacts(store.index, "0.1.0", { [OTHER_ENGINE]: { url: "packages/example.showcase-0.1.0.hxext", sha256: sha256(original) } }),
+        () => withArtifacts(store.index, "0.1.0", { [OTHER_ENGINE]: { url: "packages/example.showcase-0.1.0.hxp", sha256: sha256(original) } }),
         "has no build for this Harnix's engine",
       ],
     ];

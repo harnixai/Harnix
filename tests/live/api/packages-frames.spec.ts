@@ -36,11 +36,11 @@ test.afterAll(() => {
 
 /** The showcase with its manifest edited, `signed` by the mock publisher or not. */
 function edited(name: string, edit: (manifest: string) => string, signed = false): string {
-  const plain = variant(join(scratch, `${name}.hxext`), (entries) => {
+  const plain = variant(join(scratch, `${name}.hxp`), (entries) => {
     entries.set("harnix-ext.toml", Buffer.from(edit(entries.get("harnix-ext.toml")!.toString())));
   });
   if (!signed) return plain;
-  const out = join(scratch, `${name}.signed.hxext`);
+  const out = join(scratch, `${name}.signed.hxp`);
   execFileSync(appsTools().pack, ["sign", plain, "--key", join(STORE_FIXTURE, "mock-publisher.key"), "-o", out], { encoding: "utf8" });
   return out;
 }

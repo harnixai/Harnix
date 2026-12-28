@@ -140,6 +140,7 @@ const SECTIONS: &[&str] = &[
     "extension",
     "capabilities",
     "component",
+    "sidecar",
     "tool",
     "config",
     "ui",
@@ -161,6 +162,7 @@ const CAPABILITIES: &[&str] = &["net", "env", "storage_mb", "calls", "fs"];
 #[derive(Debug, Clone, PartialEq)]
 pub struct Manifest {
     pub package: PackageMeta,
+    pub sidecars: Vec<Sidecar>,
     pub capabilities: Capabilities,
     pub component: Option<Component>,
     /// `[[tool]]`: every tool the component provides.
@@ -491,3 +493,29 @@ fn default_install_into() -> Vec<String> {
 /// What the manifest says, in a sentence for whoever is installing it.
 pub type Error = String;
 
+
+
+/// A native executable distributed with the app. The manifest pins its bytes even in development.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sidecar {
+    pub id: String,
+    pub mode: String,
+    pub project: String,
+    pub target: Vec<SidecarTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SidecarTarget {
+    pub platform: String,
+    pub path: String,
+    pub sha256: String,
+}
+
+impl Sidecar {
+    pub fn current(&self) -> Option<&SidecarTarget> {
+        let target = format!("{}-apple-darwin", std::env::consts::ARCH);
+        self.target.iter().find(|t| cfg!(target_os = "macos") && t.platform == target)
+    }
+}

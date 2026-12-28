@@ -1,5 +1,5 @@
 //! Writing a package that does not mean the same in both carriers: what `harnix-pack build` warns
-//! of. The package is one `.hxext` for both, but a few things it can write are read differently
+//! of. The package is one `.hxp` for both, but a few things it can write are read differently
 //! in-process (mode 2) and in a process of its own (mode 3) — `docs/harnix-ext-package.md` §1.
 
 use crate::manifest::Manifest;

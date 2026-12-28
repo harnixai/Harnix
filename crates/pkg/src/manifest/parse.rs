@@ -106,7 +106,12 @@ impl Manifest {
             Some(v) => v.try_into().map_err(|e| field_error("[route]]", e))?,
             None => Vec::new(),
         };
+        let sidecars = match section("sidecar") {
+            Some(v) => v.try_into().map_err(|e| field_error("[sidecar]", e))?,
+            None => Vec::new(),
+        };
         let manifest = Manifest {
+            sidecars,
             package,
             capabilities,
             component: components.into_iter().next(),

@@ -5,7 +5,7 @@
 > All three modes are implemented. **The default is mode 2**, and Harnix's own binary uses it; mode 3 is opt-in, for security-sensitive scenarios.
 >
 > Terms follow the [glossary](glossary.md) (Chinese): an "application" (应用) is a product built on Harnix; whatever registers methods, themes, spaces, UI or tools into a product is called an **extension** (扩展);
-> one written in Rust and compiled into the binary is a **native extension** (原生扩展), and an installed `.hxext` is an **extension package** (扩展包). An Agix package is an **Agix plugin** (Agix 插件), which can be part of an extension package.
+> one written in Rust and compiled into the binary is a **native extension** (原生扩展), and an installed `.hxp` is an **extension package** (扩展包). An Agix package is an **Agix plugin** (Agix 插件), which can be part of an extension package.
 >
 > This is the overview. How to write a native extension is in [Native extensions](harnix-ext.md); how to write an extension package (shared by modes 2 and 3) is in [Extension packages](harnix-ext-package.md);
 > why it has this shape is in [Concept and architecture](concept_and_architecture.md) §2.2 and §4; the Harnix app that ships with Harnix (home, sessions, projects), the flow space and diagnostics are in [Harnix app](harnix-app.md).
@@ -95,7 +95,7 @@ See "Three parts x three modes" in §0 for what the three parts look like in eac
 - **Basically either/or, but not hard-coded.** Both carriers can be linked at once (the `harnix` binary does), and `packages` picks the carrier by the name in `[ext.packages] carrier` (when both are linked and none is written, it takes `wasm`);
   there is no per-feature branching in the skeleton or the host component code. In this version all of a product's extension packages follow the one carrier the product chose; the place for choosing a carrier per package is already reserved in the install record.
   "Where a package's Agent runs" (§10) is a property of the carrier, and authors should not depend on it.
-- **Extension packages are carrier-neutral.** The same `.hxext` installs in every product, under either carrier. The store has only one kind of package, and authors write it once.
+- **Extension packages are carrier-neutral.** The same `.hxp` installs in every product, under either carrier. The store has only one kind of package, and authors write it once.
 - **The default is mode 2.** Harnix's own binary is mode 2, and it is what we recommend to product owners who want to install extension packages; mode 3 is something a product deliberately chooses for security, not an upgrade path.
   `templates/app` starts with no carrier, which is mode 1; turn on a feature when you want to install extension packages.
   Create a new application with `node scripts/new-app.mjs <name> <dir>` (`--link-harnix` links `harnix/` to the current checkout, `--offline-lock` starts from Harnix's `Cargo.lock`: `tests/app-template.mjs` builds apps this way): it copies the template, renames it, writes `[brand]`, generates the dependency block, runs `check-pins` when `harnix/` is present, and otherwise prints the command to add the submodule ([Native extension guide](harnix-ext.md) §4).
@@ -341,7 +341,7 @@ and do not assume the product's prompt gate or tool hooks will block anything fo
 | Extension package management | `harnix-ext-packages` | Install records and consent, the store, upgrade and rollback, choosing a carrier by name, registering a package as an extension | | ✔ | ✔ |
 | Carriers | `harnix-carrier-inproc` · `harnix-carrier-proc` | The mode 2 carrier · the product side of the mode 3 carrier (starting, rechecking, the product end of the extension wire, adoption of `proc.<id>`) | | ✔ · | · ✔ |
 | Shared by carriers | `harnix-carrier-shared` | What the two carriers share: the roster of running packages, UI entries, how a package's tools look in a session, the `ui` route of `/ext/<id>/` | | ✔ | ✔ |
-| Distribution and trust | `harnix-pkg` | The manifest `harnix-ext.toml`, the package `.hxext`, signatures, the store and downloads, disclosure, egress policy; the packing tool `harnix-pack` | | ✔ | ✔ |
+| Distribution and trust | `harnix-pkg` | The manifest `harnix-ext.toml`, the package `.hxp`, signatures, the store and downloads, disclosure, egress policy; the packing tool `harnix-pack` | | ✔ | ✔ |
 | Port and wire | `harnix-pkg-port` | What the host core needs done outside (`Kernel`: the product's; `Agent`: the engine's) and what the outside needs it to do (`Control`), each call carrying `CallMeta`; feature `socket` is the extension wire over a stream | | ✔ | ✔ |
 | Host core | `harnix-pkg-host` | Lifecycle, registry, health, dispatch, progress, hibernation | | ✔ | ✔ (extension process side) |
 | VM | `harnix-pkg-vm` | wasmtime's engine, Store, health, accounting, hibernation; feature `compile` brings Cranelift | | ✔ | ✔ (extension process side) |

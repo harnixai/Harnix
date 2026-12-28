@@ -210,7 +210,7 @@ const OLD_WORDS = [
   [new RegExp("harnix\\." + "apps\\."), "harnix.apps.* — packages.*"],
   [new RegExp("\\[mod" + "ules\\."), "[modules.*] — [ext.*]"],
   [new RegExp("harnix-" + "builtin\\b"), "harnix-builtin"],
-  [new RegExp("\\.hx" + "app\\b"), ".hxapp — .hxext"],
+  [new RegExp("\\.hx" + "app\\b"), ".hxapp — .hxp"],
   [new RegExp("features " + "apps\\b"), "--features apps"],
 ];
 const oldWordsAt = /^(crates|examples|ui\/packages|templates)\//;

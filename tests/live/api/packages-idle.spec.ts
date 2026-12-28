@@ -32,7 +32,7 @@ const stateOf = async (api: TestClient) => (await listed(api))?.runtime?.state;
 
 /** The showcase as an on-demand backend; `watch` keeps its subscription in `init`. */
 function onDemand(scratch: string, name: string, watch = false, extra = ""): string {
-  return variant(join(scratch, `${name}.hxext`), (e) => {
+  return variant(join(scratch, `${name}.hxp`), (e) => {
     let manifest = e.get("harnix-ext.toml")!.toString();
     if (!watch) manifest = manifest.replace("watch_sessions = true", "watch_sessions = false");
     manifest += `\n[backend]\nresident = "on-demand"\n${extra}`;
@@ -82,7 +82,7 @@ test.describe("an application whose backend idles", () => {
       ["unknown-mode", "`[backend] resident`", 'resident = "sometimes"\n'],
     ];
     for (const [name, says, extra] of cases) {
-      const path = variant(join(scratch, `${name}.hxext`), (e) => {
+      const path = variant(join(scratch, `${name}.hxp`), (e) => {
         const manifest = e.get("harnix-ext.toml")!.toString();
         const backendSection = extra.startsWith("resident") ? `\n[backend]\n${extra}` : `\n[backend]\nresident = "on-demand"\n${extra}`;
         e.set("harnix-ext.toml", Buffer.from(manifest + backendSection));

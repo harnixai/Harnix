@@ -466,10 +466,10 @@ test.describe("who signed it decides where it runs", () => {
 
   /** The showcase signed by the mock publisher (which the backend trusts), `edit` applied first. */
   function trusted(name: string, edit: (manifest: string) => string): string {
-    const plain = variant(join(scratch, `${name}.hxext`), (entries) => {
+    const plain = variant(join(scratch, `${name}.hxp`), (entries) => {
       entries.set("harnix-ext.toml", Buffer.from(edit(entries.get("harnix-ext.toml")!.toString())));
     });
-    const signed = join(scratch, `${name}.signed.hxext`);
+    const signed = join(scratch, `${name}.signed.hxp`);
     execFileSync(appsTools().pack, ["sign", plain, "--key", join(STORE_FIXTURE, "mock-publisher.key"), "-o", signed], { encoding: "utf8" });
     return signed;
   }

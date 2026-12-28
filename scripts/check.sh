@@ -60,7 +60,7 @@ free_port() {
 CRATES=(-p harnix -p harnix-cli -p harnix-assembly -p harnix-host -p harnix-instance -p harnix-engine -p harnix-engine-api -p harnix-engine-link -p harnix-authz -p harnix-kernel -p harnix-router
         -p harnix-client -p harnix-contract -p harnix-flow -p harnix-ext-flow -p harnix-hub -p harnix-transport
         -p harnix-testapp -p harnix-pkg-vm -p harnix-pkg -p harnix-pkg-port -p harnix-pkg-host
-        -p harnix-carrier-shared -p harnix-carrier-inproc -p harnix-carrier-proc -p harnix-ext-packages -p harnix-supervise -p harnix-pkg-proc -p harnix-ext -p harnix-host-api
+        -p harnix-carrier-shared -p harnix-carrier-inproc -p harnix-carrier-proc -p harnix-ext-packages -p harnix-sidecar -p harnix-supervise -p harnix-pkg-proc -p harnix-ext -p harnix-host-api
         -p harnix-ext-harnix-app -p harnix-ext-settings -p harnix-ext-plugins
         -p harnix-ext-observability -p harnix-ext-devices -p harnix-ext-schedule)
 

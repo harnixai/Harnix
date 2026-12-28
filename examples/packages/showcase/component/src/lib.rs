@@ -69,6 +69,7 @@ const CARDS: &str = "cards";
 /// The backend's memory: gone when the instance is replaced, which is the point of `counter`.
 #[derive(Default)]
 struct Memory {
+    notification: Value,
     counter: u64,
     ticks: u64,
     /// Firings left of the timer `timer.start` armed.
@@ -215,6 +216,20 @@ impl Backend for Showcase {
     fn handle(method: String, params: String, caller: String) -> Result<String, ExtError> {
         let params: Value = serde_json::from_str(&params).unwrap_or(Value::Null);
         let answer = match method.as_str() {
+            // Opt-in fixture methods. Only packages declaring these methods can call them.
+            "native.event" => memory(|m| m.notification.clone()),
+            "native.call" | "workflow.call" => {
+                let target = if method == "native.call" {
+                    "packages.sidecar"
+                } else {
+                    match params["target"].as_str() {
+                        Some(name @ ("flow.start" | "flow.list" | "flow.get" | "flow.cancel" | "flow.confirm")) => name,
+                        _ => return Err(error(5, "unknown flow operation")),
+                    }
+                };
+                let result = host::call(target, &params["input"].to_string()).map_err(|e| error(5, e))?;
+                serde_json::from_str(&result).map_err(|e| error(5, format!("{e}")))?
+            }
             "notes.add" => {
                 let caller: Value = serde_json::from_str(&caller).unwrap_or(Value::Null);
                 let mut all = notes();
@@ -389,6 +404,10 @@ impl Backend for Showcase {
     }
 
     fn on_topic(topic: String, value: String) {
+        if topic == "$sidecar" {
+            memory(|m| m.notification = serde_json::from_str(&value).unwrap_or(Value::Null));
+            return;
+        }
         if topic != "harnix.sessions.status" {
             return;
         }

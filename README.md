@@ -66,7 +66,7 @@ conversations, on the first free port from 4080 — nothing to set; delete the d
  │             turn ownership, queue, steer, interrupt, headless taps, topics
  │ extensions  native: Rust linked in, capabilities granted where the product adds them —
  │             Harnix's own (harnix-app, observability, settings, …) and the product's
- │             packages: installed .hxext, WebAssembly in this process (mode 2, the default)
+ │             packages: installed .hxp, WebAssembly in this process (mode 2, the default)
  │             or one process per extension, sandboxed (mode 3); admitted by consent
  │ instances   Agix engines behind one link: in process, spawned daemons, attached, adopted;
  │             from templates, isolated, kept in a ledger across restarts
@@ -86,7 +86,7 @@ conversations, on the first free port from 4080 — nothing to set; delete the d
   An extension is one identity (grants, audit) with up to three parts: an Agent part (an Agix plugin;
   natives also have a Rust tier), a backend part (native or WebAssembly; only this part has a carrier)
   and a frontend part (the workbench's contribution points). Harnix calls Agix, never the reverse.
-- **Packages run sandboxed.** An extension package is a signed `.hxext` — a WebAssembly backend and
+- **Packages run sandboxed.** An extension package is a signed `.hxp` — a WebAssembly backend and
   tools, an Agix plugin for the agent side, an interface in isolated frames — that asks for each
   capability in its manifest and gets what a person consents to. In mode 2 (the default) it runs in
   the product's process; in mode 3 each one gets a process of its own with its own Agix, inside an
@@ -188,7 +188,7 @@ What you write, and where it goes:
 | Your look | `[brand]`, theme tokens, language packs | [extensions](docs/harnix-ext.md) |
 | Agents that follow a process | flows: stations, skills, rules, policies, gates, hooks | the flow space's Reference tab, `crates/flow/docs/guide.*.md` |
 | A desktop app | `templates/desktop` (Tauri 2, local or remote) | `templates/desktop/README.md` |
-| Let others add to your product | an extension package: a signed `.hxext` with a WebAssembly backend, an Agix plugin, an isolated interface — in your process (mode 2) or in one of its own (mode 3) | [extension packages](docs/harnix-ext-package.md) |
+| Let others add to your product | an extension package: a signed `.hxp` with a WebAssembly backend, an Agix plugin, an isolated interface — in your process (mode 2) or in one of its own (mode 3) | [extension packages](docs/harnix-ext-package.md) |
 | Tests against the real binary | `@harnix/testkit`: replayed model calls, API and browser suites | [testing](docs/testing.md) |
 
 A profile says what the process is; flags override it:

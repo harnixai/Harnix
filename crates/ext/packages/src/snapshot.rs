@@ -64,6 +64,9 @@ pub(crate) async fn snapshot(state: &State, fresh: bool) -> Value {
                 (status, kept)
             }
         };
+        if matches!(status["state"].as_str(), Some("failed" | "faulted" | "stopped")) || r.revoked.is_some() {
+            state.sidecars.stop(Some(&r.id)).await;
+        }
         statuses.insert(r.id.clone(), (status.clone(), kept));
         packages.push(PackageRow {
             id: r.id.clone(),

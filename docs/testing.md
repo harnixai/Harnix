@@ -424,7 +424,7 @@ node tests/live/coverage.mjs --check               # scripts/check.sh 跑的就�
 | `harnix` | 缺省构建（`target/release`），同 `pnpm live`；载体由 `--carrier` 定（`tests/live/api/packages-host.ts`） |
 | 打包工具 `harnix-pack` | `cargo build --release -p harnix-pkg --features compile --bin harnix-pack --target-dir target/packages`；`scripts/check.sh` 编好（设了 `HARNIX_BIN` 时套件不再问 cargo），单跑时套件自己编 |
 | 带 `wasm,proc` 的 `harnix-testapp` | 同一个目录；信 mock 商店、能缩短休眠的只有它（见下面的两个构建方法） |
-| 示例包 | `examples/packages/showcase`：测试开始时编组件（`wasm32-wasip2`）、为这个引擎编译、打成 `.hxext`，按源码哈希缓存在 `target/packages/showcase/` |
+| 示例包 | `examples/packages/showcase`：测试开始时编组件（`wasm32-wasip2`）、为这个引擎编译、打成 `.hxp`，按源码哈希缓存在 `target/packages/showcase/` |
 | mock 商店 | `tests/live/api/packages-store.ts` 在 `target/live/` 下的临时目录里用 `harnix-pack sign` / `countersign` / `index` 把 showcase 做成两个版本（0.2.0 多要几项能力）、写出 `index.json`，经 `[ext.packages] store = "file://…"` 给后端；mock 的发布者与商店密钥在 `tests/live/fixtures/store/`，只是测试钥 |
 
 **Rust 这边**（载体与沙箱的测试见 §2.1）：
@@ -471,7 +471,7 @@ node tests/live/coverage.mjs --check               # scripts/check.sh 跑的就�
 - **收尾**：`await backend.dispose()`（等进程退出再删目录），不要用 `stop()`；起过一轮的用例以 `finish(client, sessionId)` 结束。
 - **组件测试**：`link:` 进来的 `@harnix/react` 会从 `harnix/` 那边解析 `react`，vitest 里写 `resolve: { dedupe: ["react", "react-dom"] }`。
 
-写扩展包的人测法一样：`bin` 指带 `wasm`（或 `proc`）的二进制，profile 写 `[ext.packages]` 的 `dev = true` 与 `carrier`，`packages.installFile` 装自己的 `.hxext`（先答披露与 digest，带 `consent: <digest>` 再调一次才装；`tests/live/api/packages-host.ts` 的 `installFile` 把两步合成一个）
+写扩展包的人测法一样：`bin` 指带 `wasm`（或 `proc`）的二进制，profile 写 `[ext.packages]` 的 `dev = true` 与 `carrier`，`packages.installFile` 装自己的 `.hxp`（先答披露与 digest，带 `consent: <digest>` 再调一次才装；`tests/live/api/packages-host.ts` 的 `installFile` 把两步合成一个）
 （见 [扩展包](harnix-ext-package.md)）；要真模型的用例先 `provideModel`（§3）。
 
 ## 10. 协议类型

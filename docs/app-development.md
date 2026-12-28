@@ -5,7 +5,7 @@
 > 三种模式都已实现。**缺省是模式 2**，Harnix 自己的二进制也是；模式 3 是选用的，给安全要求高的场景。
 >
 > 用词照 [术语](glossary.md)：「应用」是在 Harnix 上做出来的产品；往产品里登记方法、主题、space、界面、工具的东西都叫**扩展**，
-> Rust 写、编进二进制的是**原生扩展**，装上的 `.hxext` 是**扩展包**。Agix 的包叫 **Agix 插件**，它可以是扩展包的一部分。
+> Rust 写、编进二进制的是**原生扩展**，装上的 `.hxp` 是**扩展包**。Agix 的包叫 **Agix 插件**，它可以是扩展包的一部分。
 >
 > 这是总览。原生扩展怎么写在 [原生扩展](harnix-ext.md)；扩展包怎么写（模式 2 / 3 共用）在 [扩展包](harnix-ext-package.md)；
 > 为什么是这个形状在 [概念与架构](concept_and_architecture.md) §2.2、§4；Harnix 自带的 Harnix app（首页、会话、项目）、流程 space 与诊断在 [Harnix app](harnix-app.md)。
@@ -95,7 +95,7 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 - **基本二选一，但不写死在代码里。** 两个载体可以同时链进来（`harnix` 二进制就是），`packages` 按 `[ext.packages] carrier` 的名字取载体（两个都链又没写，取 `wasm`）；
   骨架与宿主组件的代码里没有按 feature 的分支。这一版里一个产品的全部扩展包都跟产品选的那一个载体走；按扩展包选载体的位置已经留在安装记录里。
   「扩展包的 Agent 在哪」（§10）是载体的属性，作者不该依赖它。
-- **扩展包对载体中立。** 同一个 `.hxext` 在各个产品、两种载体下都能装。商店只有一种包，作者只写一遍。
+- **扩展包对载体中立。** 同一个 `.hxp` 在各个产品、两种载体下都能装。商店只有一种包，作者只写一遍。
 - **缺省是模式 2。** Harnix 自己的二进制是它，推荐给要装扩展包的产品方的也是它；模式 3 是一个产品为了安全有意选的，不是升级路线。
   `templates/app` 起步时不开载体，是模式 1，要装扩展包时再开 feature。
   新建应用用 `node scripts/new-app.mjs <name> <dir>`（`--link-harnix` 把 `harnix/` 链到当前检出、`--offline-lock` 以 Harnix 的 `Cargo.lock` 起步：`tests/app-template.mjs` 就是这样建的）：它复制模板、改名、写 `[brand]`、生成依赖块，有 `harnix/` 时再跑 `check-pins`，没有就打印加子模块的命令（[原生扩展指南](harnix-ext.md) §4）。
@@ -341,7 +341,7 @@ B 给 Agent 工具与事件钩子，不碰提示词（提示词是 A 的）；B 
 | 扩展包的管理 | `harnix-ext-packages` | 安装记录与同意、商店、升级与回滚、按名字选载体、把包登记成扩展 | | ✔ | ✔ |
 | 载体 | `harnix-carrier-inproc` · `harnix-carrier-proc` | 模式 2 的载体 · 模式 3 载体的产品侧（拉起、复核、扩展线的产品一端、`proc.<id>` 的收养） | | ✔ · | · ✔ |
 | 载体共用 | `harnix-carrier-shared` | 两个载体共用的部分：运行中包的名册、界面条目、包的工具在会话里的样子、`/ext/<id>/` 的 `ui` 路由 | | ✔ | ✔ |
-| 分发与信任 | `harnix-pkg` | 清单 `harnix-ext.toml`、包 `.hxext`、签名、商店与下载、披露、出口策略；打包工具 `harnix-pack` | | ✔ | ✔ |
+| 分发与信任 | `harnix-pkg` | 清单 `harnix-ext.toml`、包 `.hxp`、签名、商店与下载、披露、出口策略；打包工具 `harnix-pack` | | ✔ | ✔ |
 | 端口与线 | `harnix-pkg-port` | 宿主核心要外面做的（`Kernel`：产品的；`Agent`：引擎的）与外面要它做的（`Control`），每个调用带 `CallMeta`；feature `socket` 是流上的扩展线 | | ✔ | ✔ |
 | 宿主核心 | `harnix-pkg-host` | 生命周期、注册表、健康、分派、进度、休眠 | | ✔ | ✔（扩展进程侧） |
 | 虚拟机 | `harnix-pkg-vm` | wasmtime 的引擎、Store、健康、记账、休眠；feature `compile` 带 Cranelift | | ✔ | ✔（扩展进程侧） |
