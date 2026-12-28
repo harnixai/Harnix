@@ -64,6 +64,19 @@ export function livePrimary(file?: Record<string, string>): "cc" | "ds" {
   return primary === "ds" ? "ds" : "cc";
 }
 
+/** Milliseconds left in the configured Beijing-time window. The end is exclusive. */
+export function flashWindowMs(window: string, now = Date.now()): number {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/.exec(window);
+  if (!match) throw new Error("HARNIX_LIVE_DS_WINDOW expects HH:mm-HH:mm (Asia/Shanghai)");
+  const [h1, m1, h2, m2] = match.slice(1).map(Number) as [number, number, number, number];
+  const day = 86_400_000;
+  const start = (h1 * 60 + m1) * 60_000;
+  const end = (h2 * 60 + m2) * 60_000;
+  if (start === end) throw new Error("DeepSeek window must have different start and end times");
+  const elapsed = (now + 8 * 3_600_000 - start + day) % day;
+  return Math.max(0, (end - start + day) % day - elapsed);
+}
+
 /**
  * The environment a backend with a model is started with: the `ANTHROPIC_*`, `CLAUDE_*` and
  * `HARNIX_*` variables of `envFile()`, with the
@@ -81,7 +94,7 @@ export function livePrimary(file?: Record<string, string>): "cc" | "ds" {
  * Tests that need a model are skipped without one rather than failed: a missing credential is a
  * fact about the machine, and turning it into a red test trains people to ignore red tests.
  */
-export function loadEnv(): Record<string, string> {
+export function loadEnv(now = Date.now()): Record<string, string> {
   const path = envFile();
   if (!path) return {};
   // The model's variables and Harnix's own only: a file shared with another checkout (`../Agix/.env`)
@@ -104,6 +117,14 @@ export function loadEnv(): Record<string, string> {
   if (dsKey) env.HARNIX_LIVE_DS_API_KEY = dsKey;
   if (file.ANTHROPIC_BASE_URL) env.HARNIX_LIVE_DS_BASE_URL = file.ANTHROPIC_BASE_URL;
   if (file.ANTHROPIC_MODEL) env.HARNIX_LIVE_DS_MODEL = file.ANTHROPIC_MODEL;
+  const window = file.HARNIX_LIVE_DS_WINDOW;
+  if (dsKey && window !== undefined && !flashWindowMs(window, now)) {
+    // Remove both aliases before selecting a primary or secondary provider.
+    for (const key of Object.keys(env)) {
+      if (key.startsWith("ANTHROPIC_") || key.startsWith("HARNIX_LIVE_DS_")) delete env[key];
+    }
+    env.HARNIX_LIVE_DS_BLOCKED = window;
+  }
   env.HARNIX_LIVE_PRIMARY = livePrimary(file);
   if (env.HARNIX_LIVE_PRIMARY === "cc") {
     for (const k of Object.keys(env)) if (k.startsWith("ANTHROPIC_")) delete env[k];

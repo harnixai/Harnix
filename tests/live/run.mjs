@@ -29,6 +29,13 @@ try {
     process.exit(0);
   }
   runs = plan(process.argv.slice(2), process.env);
+  if (runs.some(({ env }) => env.HARNIX_MODEL === "live")) {
+    const { loadEnv } = await import("../../ui/packages/testkit/src/env.ts");
+    const profile = loadEnv();
+    if (profile.HARNIX_LIVE_DS_BLOCKED && (profile.HARNIX_LIVE_PRIMARY === "ds" || runs.some(({ env }) => env.HARNIX_LIVE_PRIMARY === "ds"))) {
+      throw new Error(`DeepSeek LIVE is restricted to ${profile.HARNIX_LIVE_DS_BLOCKED} (Asia/Shanghai)`);
+    }
+  }
   if (process.argv[2] === "--matrix" && process.argv[3] === "browser") {
     // A browser that cannot start would otherwise fail every test and retry identically.
     const { chromium } = await import("@playwright/test");

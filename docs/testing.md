@@ -172,6 +172,9 @@ testkit 的 `carrier()` 读它，套件的 profile 里用 `onCarrier()` 把 `[ex
 将本地配置保存在 `.env/deepseek.env`（权限 600），设置 `HARNIX_LIVE_PRIMARY=ds`、`ANTHROPIC_AUTH_TOKEN`、
 `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic` 和 `ANTHROPIC_MODEL=deepseek-flash`。所有模型别名也必须使用 Flash。
 
+在配置文件中设置 `HARNIX_LIVE_DS_WINDOW=00:30-07:30`，可限制 DeepSeek 真实调用时段。使用北京时间，包含开始时间，不包含结束时间，支持跨午夜。
+窗口外不向测试后端提供 DeepSeek 密钥。窗口结束时 testkit 会终止持有该密钥的测试后端，正在执行的测试可能失败。离线回放不受限制。
+
 `pnpm live --codex` 单独用当前登录的 Codex CLI 非交互验证结构化回复，不经过 Harnix 协议。需要代理时可设置 `HTTPS_PROXY`。
 `pnpm live --matrix browser` 先检查 Chromium 能否启动，再执行浏览器回归。
 

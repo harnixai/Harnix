@@ -61,6 +61,18 @@ fn developer_dir() -> Option<&'static Path> {
     .as_deref()
 }
 
+/// Xcode's git shim starts xcodebuild, which loads libraries outside Developer.
+/// Standalone Command Line Tools have no such sibling directories.
+fn xcode_frameworks(dir: &Path) -> Vec<PathBuf> {
+    if !dir.ends_with("Contents/Developer") {
+        return Vec::new();
+    }
+    let Some(bundle) = dir.ancestors().nth(2).filter(|p| p.extension().is_some_and(|ext| ext == "app")) else {
+        return Vec::new();
+    };
+    ["Frameworks", "SharedFrameworks"].map(|name| bundle.join("Contents").join(name)).into()
+}
+
 /// The profile `program` runs under: everything denied but what `bsd.sb` lets any program do
 /// (the system's libraries, the dyld cache, `/dev/null`, `/dev/urandom`, file metadata) and what
 /// is added here. A path is named by its real path, which is what the sandbox compares
@@ -85,10 +97,13 @@ pub fn profile(spec: &SandboxSpec, program: &Path) -> io::Result<String> {
         Ok(out)
     };
     let mut tools: String = SYSTEM_TOOLS.iter().map(|t| format!(" (subpath {})", quote(t))).collect();
+    let mut system: String = SYSTEM_READ.iter().map(|p| format!(" (subpath {})", quote(p))).collect();
     if let Some(dir) = developer_dir() {
         tools.push_str(&format!(" (subpath {})", quote(text(dir)?)));
+        for path in xcode_frameworks(dir) {
+            system.push_str(&format!(" (subpath {})", quote(text(&path)?)));
+        }
     }
-    let system: String = SYSTEM_READ.iter().map(|p| format!(" (subpath {})", quote(p))).collect();
     let read_write = subpaths(&spec.read_write)?;
     let read_only = subpaths(&spec.read_only)?;
     let own_sockets = |side: &str| -> io::Result<String> {
@@ -135,6 +150,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn framework_access_is_limited_to_the_selected_xcode_bundle() {
+        let contents = Path::new("/Applications/Xcode Beta.app/Contents");
+        assert_eq!(xcode_frameworks(&contents.join("Developer")), [contents.join("Frameworks"), contents.join("SharedFrameworks")]);
+        assert!(xcode_frameworks(Path::new("/Library/Developer/CommandLineTools")).is_empty());
+        assert!(xcode_frameworks(Path::new("/tmp/Contents/Developer")).is_empty());
+    }
+
+    #[test]
     fn the_profile_lets_the_child_reach_its_own_paths_and_no_others() {
         let spec = SandboxSpec::new().read_write("/s/ext/a.b/run").read_only("/s/ext/a.b/0.1.0");
         let p = profile(&spec, Path::new("/opt/product")).unwrap();
@@ -149,8 +172,12 @@ mod tests {
     fn what_the_systems_tools_read_is_read_only() {
         let p = profile(&SandboxSpec::new().read_write("/run"), Path::new("/opt/product")).unwrap();
         let rule = |allow: &str| p.lines().find(|l| l.starts_with(allow)).unwrap_or_default().to_string();
-        for path in SYSTEM_READ {
-            let path = format!("(subpath \"{path}\")");
+        let mut paths: Vec<PathBuf> = SYSTEM_READ.iter().map(PathBuf::from).collect();
+        if let Some(dir) = developer_dir() {
+            paths.extend(xcode_frameworks(dir));
+        }
+        for path in paths {
+            let path = format!("(subpath {})", quote(text(&path).unwrap()));
             assert!(rule("(allow file-read*").contains(&path), "{p}");
             assert!(!rule("(allow file-write*").contains(&path), "{p}");
             assert!(!rule("(allow process-exec").contains(&path), "{p}");

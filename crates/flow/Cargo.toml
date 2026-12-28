@@ -60,7 +60,7 @@ libc        = "0.2"
 regex       = "1"
 # The script gates' runtime (feature `script`). The same version as Agix's: two copies of QuickJS's
 # C library in one binary do not link.
-rquickjs    = { version = "0.12", default-features = false, features = ["std", "loader"], optional = true }
+rquickjs    = { version = "0.15.0", default-features = false, features = ["std", "loader"], optional = true }
 # The runner's tasks, tracked and told to stop.
 tokio-util  = { version = "0.7", features = ["rt"], optional = true }
 # A session read as a stream of frames.

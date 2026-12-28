@@ -16,17 +16,21 @@ number after the last breaking change up to the current one (`docs/harnix-ext.md
 
 ## Harnix-v0.4.13-2026122701
 
-Agix: Agix-v0.5.0-2026120301
+Agix: Agix-v0.5.1-2026122802
 
 Since `Harnix-v0.4.12-2026121101`.
 
 ### Security
+
+- Flow and Agix share rquickjs 0.15.0, addressing RUSTSEC-2026-0709.
 
 - Wasmtime and WASI move to 50.0.5 for RUSTSEC-2026-0691, RUSTSEC-2026-0692 and RUSTSEC-2026-0693.
   The engine fingerprint changes. Recompile precompiled components for the new engine.
 - Updated rustls to 0.23.49.
 
 ### Fixed
+
+- On macOS, sandboxed package tools can read the selected Xcode bundle’s frameworks required by the Git shim.
 
 - Each test kernel keeps its state and lock in its own temporary directory, leaving the developer's state alone.
 - LIVE checks use one test matrix locally and in CI. Each combination keeps its own results.

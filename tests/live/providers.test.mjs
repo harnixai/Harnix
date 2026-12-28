@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { envFile, livePrimary, loadEnv } from "../../ui/packages/testkit/src/env.ts";
+import { flashWindowMs, envFile, livePrimary, loadEnv } from "../../ui/packages/testkit/src/env.ts";
 import { checkCodex } from "./codex.mjs";
 import { plan } from "./plan.mjs";
 
@@ -34,6 +34,12 @@ test("a directory and an explicit file select the same Flash profile, including 
     assert.equal(env.HARNIX_LIVE_DS_API_KEY, "fake");
     assert.equal(env.OPENAI_API_KEY, undefined);
   }
+  writeFileSync(profile, sample + "\nHARNIX_LIVE_DS_WINDOW=00:30-07:30");
+  assert.equal(loadEnv(Date.parse("2026-12-28T00:30:00+08:00")).HARNIX_LIVE_DS_API_KEY, "fake");
+  const closed = loadEnv(Date.parse("2026-12-28T07:30:00+08:00"));
+  assert.equal(closed.HARNIX_LIVE_DS_API_KEY, undefined);
+  assert.equal(closed.ANTHROPIC_AUTH_TOKEN, undefined);
+  assert.equal(closed.HARNIX_LIVE_DS_BLOCKED, "00:30-07:30");
   writeFileSync(profile, sample.replace("deepseek-flash", "deepseek-pro"));
   assert.throws(loadEnv, /only allows Flash/);
   writeFileSync(profile, sample + "\nANTHROPIC_DEFAULT_OPUS_MODEL=other");
@@ -68,4 +74,13 @@ test("Codex uses an isolated CLI turn and cleans up after invalid replies too", 
   };
   assert.throws(() => checkCodex(run), /Unexpected Codex reply/);
   assert.equal(existsSync(dir), false);
+});
+
+test("Flash windows span midnight and reject invalid times", () => {
+  const at = (time) => Date.parse(`2026-12-28T${time}+08:00`);
+  assert.equal(flashWindowMs("23:00-07:00", at("22:59:59")), 0);
+  assert.equal(flashWindowMs("23:00-07:00", at("23:00:00")), 8 * 3600000);
+  assert.equal(flashWindowMs("23:00-07:00", at("06:59:59")), 1000);
+  assert.throws(() => flashWindowMs("24:00-07:30"));
+  assert.throws(() => flashWindowMs("00:00-00:00"));
 });
