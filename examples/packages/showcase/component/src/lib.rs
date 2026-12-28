@@ -70,6 +70,7 @@ const CARDS: &str = "cards";
 #[derive(Default)]
 struct Memory {
     notification: Value,
+    inboxes: std::collections::BTreeMap<String, Inbox>,
     counter: u64,
     ticks: u64,
     /// Firings left of the timer `timer.start` armed.
@@ -84,6 +85,58 @@ struct Memory {
     fetching: Vec<(u64, String)>,
     /// How the call back into itself a `recall {later}` timer made went.
     recalled: Value,
+}
+
+struct Inbox {
+    grant: String,
+    handle: String,
+    subscription: String,
+    events: Vec<Value>,
+}
+
+fn space_events(method: &str, params: &Value) -> Result<Value, ExtError> {
+    let space = match params["space"].as_str() {
+        Some(space @ (ID | "example.showcase.chats")) => space,
+        _ => return Err(error(5, "unknown showcase space")),
+    };
+    let invoke = |input: Value| -> Result<Value, ExtError> {
+        let result = host::call("packages.sidecar", &input.to_string()).map_err(|e| error(5, e))?;
+        serde_json::from_str(&result).map_err(|e| error(5, format!("{e}")))
+    };
+    match method {
+        "native.watch" => {
+            let grant = params["grant"].as_str().ok_or_else(|| error(5, "missing grant"))?;
+            let grants = invoke(json!({"action":"list"}))?;
+            let rows = grants.as_array().ok_or_else(|| error(5, "invalid grant list"))?;
+            let g = rows.iter().find(|g| g["grant"] == grant).ok_or_else(|| error(5, "unknown grant"))?;
+            // An app may be reauthorized while its VM stays resident.
+            if memory(|m| m.inboxes.get(space).is_some_and(|i| {
+                rows.iter().any(|row| row["grant"] == i.grant && row["handle"] == i.handle)
+            })) {
+                return Err(error(5, "already watching"));
+            }
+            let handle = match g["handle"].as_str() {
+                Some(h) => h.to_owned(),
+                None => invoke(json!({"action":"open","grant":grant}))?["handle"].as_str()
+                    .ok_or_else(|| error(5, "missing handle"))?.to_owned(),
+            };
+            let subscribed = invoke(json!({"action":"subscribe","event":"changed","grant":grant,"handle":handle}))?;
+            let subscription = subscribed["subscription"].as_str().ok_or_else(|| error(5, "missing subscription"))?;
+            let reply = json!({"handle":handle,"subscription":subscription});
+            memory(|m| m.inboxes.insert(space.to_owned(), Inbox {
+                grant: grant.to_owned(), handle, subscription: subscription.to_owned(), events: Vec::new(),
+            }));
+            Ok(reply)
+        }
+        "native.unwatch" => {
+            let input = memory(|m| m.inboxes.get(space).map(|i| json!({
+                "action":"unsubscribe","grant":i.grant,"handle":i.handle,"subscription":i.subscription,
+            }))).ok_or_else(|| error(5, "not watching"))?;
+            memory(|m| m.inboxes.remove(space));
+            invoke(input)
+        }
+        _ => Ok(memory(|m| m.inboxes.get(space).map_or_else(|| json!([]), |i| json!(i.events)))),
+    }
 }
 
 static MEMORY: Mutex<Option<Memory>> = Mutex::new(None);
@@ -217,6 +270,7 @@ impl Backend for Showcase {
         let params: Value = serde_json::from_str(&params).unwrap_or(Value::Null);
         let answer = match method.as_str() {
             // Opt-in fixture methods. Only packages declaring these methods can call them.
+            "native.watch" | "native.unwatch" | "native.events" => space_events(&method, &params)?,
             "native.event" => memory(|m| m.notification.clone()),
             "native.call" | "workflow.call" => {
                 let target = if method == "native.call" {
@@ -405,7 +459,16 @@ impl Backend for Showcase {
 
     fn on_topic(topic: String, value: String) {
         if topic == "$sidecar" {
-            memory(|m| m.notification = serde_json::from_str(&value).unwrap_or(Value::Null));
+            let event: Value = serde_json::from_str(&value).unwrap_or(Value::Null);
+            memory(|m| {
+                for inbox in m.inboxes.values_mut() {
+                    if event["handle"] == inbox.handle && event["grant"] == inbox.grant && event["subscription"] == inbox.subscription {
+                        if inbox.events.len() == 32 { inbox.events.remove(0); }
+                        inbox.events.push(event.clone());
+                    }
+                }
+                m.notification = event;
+            });
             return;
         }
         if topic != "harnix.sessions.status" {

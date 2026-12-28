@@ -127,6 +127,39 @@ describe("the Extensions section", () => {
     ...extra,
   });
 
+  it("binds native access to the disclosed digest and resets full access after authorization", async () => {
+    const sha256 = "a".repeat(64);
+    const id = "acme.notes";
+    const line = { capability: "native", value: `demo persistent read aarch64-apple-darwin ${sha256}` };
+    let grants: object[] = [];
+    const fake = fakeHost({
+      ...answers(),
+      "packages.list": () => ({ packages: [{ id, enabled: true, version: "1.0.0", ext: { lines: [line] } }] }),
+      "packages.sidecarGrant": (p) => {
+        if (p.action === "authorize") grants = [{ ...p, grant: "G" }];
+        if (p.action === "revoke") grants = [];
+        return { grants, allowUnrestricted: true };
+      },
+    });
+    render(wrap(group(fake.host)));
+    await settle();
+    const path = screen.getByRole("textbox");
+    const full = screen.getByRole("checkbox") as HTMLInputElement;
+    expect(full.checked).toBe(false);
+    fireEvent.change(path, { target: { value: "relative" } });
+    expect((screen.getByTestId("native-authorize") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(path, { target: { value: "/tmp/proj" } });
+    fireEvent.click(full);
+    await act(async () => fireEvent.click(screen.getByTestId("native-authorize")));
+    expect(fake.calls).toContainEqual(["packages.sidecarGrant", {
+      action: "authorize", id, program: "demo", project: "/tmp/proj", sha256, unrestricted: true,
+    }]);
+    expect(full.checked).toBe(false);
+    await act(async () => fireEvent.click(screen.getByTestId("native-revoke")));
+    expect(fake.calls).toContainEqual(["packages.sidecarGrant", { action: "revoke", id, grant: "G" }]);
+    expect(screen.queryByTestId("native-revoke")).toBeNull();
+  });
+
   it("says the store is coming, not a network failure, when there is no store to reach", async () => {
     const fake = fakeHost(answers());
     render(wrap(group(fake.host)));

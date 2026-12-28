@@ -8,7 +8,8 @@
 //                          `process`, which runs only the suites that hold on both
 //                          (features.mjs, CARRIER_SUITES)
 //
-//   --matrix <layer>       api, live, browser or the two-topology Flash checks
+//   --matrix <layer>       api, live, browser, sidecar or flash
+//   --codex-sidecar        check real callback traces and two negative controls with Codex
 //   --codex                exercise the authenticated CLI separately
 //
 // Everything else goes to `playwright test` as is.
@@ -18,6 +19,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { checkCodex } from "./codex.mjs";
+import { execute } from "./matrix.mjs";
 import { plan } from "./plan.mjs";
 
 let runs;
@@ -29,6 +31,9 @@ try {
     process.exit(0);
   }
   runs = plan(process.argv.slice(2), process.env);
+  if (process.argv[2] === "--codex-sidecar" && process.platform !== "darwin") {
+    throw new Error("Codex Sidecar acceptance requires the macOS fixture");
+  }
   if (runs.some(({ env }) => env.HARNIX_MODEL === "live")) {
     const { loadEnv } = await import("../../ui/packages/testkit/src/env.ts");
     const profile = loadEnv();
@@ -46,14 +51,17 @@ try {
   console.error(error.message);
   process.exit(2);
 }
-for (const { label, args, env } of runs) {
+const outcomes = execute(runs, ({ label, args, env }) => {
   if (label) console.log(`── ${label} ──`);
   const output = label ? ["--output", `../../test-results/live/${label}`] : [];
   const result = spawnSync("pnpm", ["exec", "playwright", "test", ...output, ...args], {
-    cwd: dirname(fileURLToPath(import.meta.url)),
-    env,
-    stdio: "inherit",
+    cwd: dirname(fileURLToPath(import.meta.url)), env, stdio: "inherit",
   });
   if (result.error) console.error(result.error.message);
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  return result.status ?? 1;
+});
+for (const row of outcomes) {
+  if (row.label) console.log(`${row.state.padEnd(8)} ${row.label}${row.reason ? " — " + row.reason : ""}`);
 }
+process.exitCode = outcomes.find((r) => r.state === "failed")?.code
+  ?? (outcomes.some((r) => r.state === "blocked") ? 2 : 0);

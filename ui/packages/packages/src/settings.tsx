@@ -184,16 +184,16 @@ function ProjectAccess({ host, id, line }: { host: HostApi; id: string; line: Li
       setBusy(false);
     }
   }
-  return <div>
+  return <div data-testid="native-access" data-program={program}>
     <div className="packages-sub">{program} · {t("packages.nativeScope")}</div>
     {access?.grants.filter((g) => g.program === program).map((g) => (
       <div key={g.grant}><code>{g.project}</code> {g.unrestricted && t("packages.nativeFull")}
-        <button type="button" className="btn sm danger" disabled={busy} onClick={() => void change(g.grant)}>{t("packages.nativeRevoke")}</button>
+        <button type="button" className="btn sm danger" data-testid="native-revoke" disabled={busy} onClick={() => void change(g.grant)}>{t("packages.nativeRevoke")}</button>
       </div>
     ))}
     <label>{t("packages.nativePath")} <input value={project} disabled={busy} onChange={(e) => setProject(e.target.value)} /></label>
     {access?.allowUnrestricted && <label><input type="checkbox" checked={full} disabled={busy} onChange={(e) => setFull(e.target.checked)} />{t("packages.nativeFull")}</label>}
-    <button type="button" className="btn sm outline" disabled={busy || !access || !project.startsWith("/")} onClick={() => void change()}>{t("packages.nativeAllow")}</button>
+    <button type="button" className="btn sm outline" data-testid="native-authorize" disabled={busy || !access || !project.startsWith("/")} onClick={() => void change()}>{t("packages.nativeAllow")}</button>
     {error && <div role="alert">{error}</div>}
   </div>;
 }

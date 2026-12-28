@@ -35,7 +35,7 @@ scripts/prune.sh                 # 清构建缓存：增量缓存全删，超过
 | `api` | LIVE 的 `api` project，回放，两种拓扑；`HARNIX_COVERAGE_GATE=1`（§7）；真录的录像在其中严格回放（`strict-replay.spec.ts`，§3）；扩展包的套件在 `--carrier process` 下再跑一遍（`single_duplex`，§3）；方法表快照（§2.1） | — |
 | `template` | `tests/app-template.mjs`：用 `scripts/new-app.mjs` 从 `templates/app` 建一个新应用（`--link-harnix --offline-lock`），离线构建，查 `--version` 的每一行（`target/template`） | — |
 | `live` | `api` project 连真模型，两种拓扑 | 模型环境（`.env` 或 `../Agix/.env`）里有主 provider 的凭据 |
-| `browser` | LIVE 的 `ui` project，两种拓扑（后端只给这一种，页面得自己走过去）；扩展包的套件在 `--carrier process` 下再跑一遍（`single_duplex`） | chromium（`pnpm install:browser`） |
+| `browser` | LIVE 的 `ui` project，两种拓扑（后端只给这一种，页面得自己走过去）；扩展包的套件在 `--carrier process` 下也跑两种拓扑 | chromium（`pnpm install:browser`） |
 | `interface` | 起一个同时给两种拓扑的后端，`tests/topology-parity.mjs` 逐条比两边的答 | 模型 |
 | `remote` | 绑非回环、带 TLS，`tests/remote-smoke.mjs` 走配对 | `--with-remote` 与模型 |
 | `budget` | `tests/budget.mjs`：二进制体积（缺省构建带两种载体 ≤ 104 MB）、界面产物、冷启动、内存、延迟；扩展进程（带它自己的引擎，开着沙箱）的常驻、拉起到 `proc.hello`、`ctl.start` 到应答、启用与按需唤醒的冷启动；最后一个、单独跑 | 发布构建 |
@@ -48,7 +48,7 @@ scripts/prune.sh                 # 清构建缓存：增量缓存全删，超过
 层的输出写进临时文件，只有失败时才显示最后 30 行。
 
 **时长**：一次完整的 `scripts/check.sh`（0.4.3 的第三轮）一共 2643 s，约 44 分钟，比没有进程载体时长；其中进程载体多出的
-`api`、`browser` 各一遍每个包多一个扩展进程，没有改变套件时长的量级。每层的用时在 `check.sh` 汇总里逐层打印，要看哪层变慢了看那里。
+每层的用时在 `check.sh` 汇总里逐层打印，要看哪层变慢了看那里。
 
 一次从零开始的全量检查要编几十 G。`check.sh` 开头看一眼剩余空间，不到 15G（`HARNIX_CHECK_NEED_GB`）就
 拒跑并说明，免得跑到一半在某一层报出一个看不出原因的错。cargo 只增不删，每个里程碑、每次发布之后跑一次
@@ -120,9 +120,8 @@ scripts/prune.sh                       # 清构建缓存：增量缓存全删，
 testkit 的 `carrier()` 读它，套件的 profile 里用 `onCarrier()` 把 `[ext.packages] carrier` 写成它。`process` 下只跑 `features.mjs` 的
 `CARRIER_SUITES`（`api/packages*.spec.ts`、`ui/packages*.spec.ts`：两种载体都该成立的套件）；把载体钉在自己 profile 里的套件（`CARRIER_PINNED`，
 即 `packages-process.spec.ts`）不再跑一遍，因为它每次都跑。只在一种载体成立的断言（两种载体的差异见 [扩展包](harnix-ext-package.md)）用
-`test.skip(carrier() !== …)` 写明。`scripts/check.sh` 在 `api`、`browser` 两层各多跑一遍 `single_duplex × 扩展包套件 × process`：
-多出的是扩展包套件在一种拓扑下的一遍（API 7 个文件、界面 5 个文件），每个包多一个扩展进程，拉起到能答约 50 ms。
-两种拓扑不再在进程载体上乘一遍：载体在产品背后，不在客户端的线上，前两遍已经覆盖线。
+`test.skip(carrier() !== …)` 写明。`scripts/check.sh` 的 API 回放会额外覆盖 `single_duplex × process` 的扩展包套件。
+浏览器矩阵和 Sidecar 专项会额外覆盖独立进程载体的两种拓扑。各回放组合独立报告，某一组失败时继续跑其他组。真模型矩阵在首次失败时停止。
 
 **覆盖表有「进程载体」一列**（§7）：标了 `carrier` 的行在进程载体上也必须有用例，零就失败。
 
@@ -176,7 +175,14 @@ testkit 的 `carrier()` 读它，套件的 profile 里用 `onCarrier()` 把 `[ex
 窗口外不向测试后端提供 DeepSeek 密钥。窗口结束时 testkit 会终止持有该密钥的测试后端，正在执行的测试可能失败。离线回放不受限制。
 
 `pnpm live --codex` 单独用当前登录的 Codex CLI 非交互验证结构化回复，不经过 Harnix 协议。需要代理时可设置 `HTTPS_PROXY`。
-`pnpm live --matrix browser` 先检查 Chromium 能否启动，再执行浏览器回归。
+`pnpm live --matrix browser` 先检查 Chromium 能否启动，再执行浏览器回归。包含设置页原生授权、状态复核和撤权。需要先构建前端，并准备与源码匹配的后端和打包工具。
+
+### macOS 原生扩展验收
+
+- `pnpm live --matrix sidecar` 对两种传输和两个 WASM 载体分别执行本机授权、项目沙箱用例。后者必须在可运行 sandbox-exec 的普通 macOS 终端执行。前置检查不通过时相应组显示 blocked，退出码为 2。已失败的功能测试按其失败码退出。测试不会自动把沙箱组降级为本机执行。
+- 原生测试先编译 C 程序，使用 codesign 本地临时签名，并验证去掉签名的副本被拒绝。另用测试发布者密钥签署 .hxp，覆盖用户安装、签名预装和被篡改的包。这不能替代发布时的 Developer ID 和公证流程。
+- 通过文件变化触发主动事件。两个 SPACE 的订阅分别验证程序 PID、投递顺序、注销和重连。只读与读写目标分别探测项目内写入及项目外的读写，沙箱组须拒绝越界。
+- `pnpm live --codex-sidecar` 在已登录 Codex CLI 的 Mac 上执行一次双 SPACE 测试。仅将测试用数字标记及错投、乱序对照交给非交互式 CLI 分类。程序断言先执行，再检查分类结果。普通回放不调用 Codex，此项无需 DeepSeek。
 
 模型的凭据从一个文件读，目录按其中的 `deepseek.env` 处理。`HARNIX_LIVE_ENV` 点名的那个；没点名就用这个检出里的 `.env`（里面有模型的 key 时）；再没有就用旁边的
 `../Agix/.env`——引擎自己的 LIVE 层读的那份，变量相同（DeepSeek 是 `ANTHROPIC_*`，Claude 是 `CLAUDE_*`）。只有 `ANTHROPIC_*`、

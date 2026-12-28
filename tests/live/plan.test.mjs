@@ -12,6 +12,7 @@ test("replay checks both topologies and repeats just the package suites on proce
       ["single_duplex", "wasm", gate],
       ["split_streams", "wasm", gate],
       ["single_duplex", "process", "0"],
+      ...(layer === "browser" ? [["split_streams", "process", "0"]] : []),
     ]);
     for (const { args, env } of runs) {
       assert.deepEqual(args, ["--project", project]);
@@ -37,4 +38,19 @@ test("single runs keep Playwright options and do not change the shell", () => {
 test("reject typos, missing values and accidental partial matrices", () => {
   for (const args of [["--topology"], ["--topology", "split"], ["--carrier", "proc"], ["--matrix", "ui"],
     ["--matrix", "api", "--grep", "one"]]) assert.throws(() => plan(args, {}));
+});
+
+test("macOS sidecar runs use all four transport/carrier pairs for each permission mode", async () => {
+  const { execute } = await import("./matrix.mjs");
+  const rows = plan(["--matrix", "sidecar"], { HARNIX_MODEL: "live", HARNIX_COVERAGE_GATE: "1" });
+  assert.equal(new Set(rows.map((r) => r.label)).size, 8);
+  assert.ok(rows.every((r) => r.env.HARNIX_MODEL === "replay" && r.env.HARNIX_COVERAGE_GATE === "0"));
+  let probes = 0;
+  const blocked = execute(rows, () => 0, () => { probes++; return "EPERM"; }, "darwin");
+  assert.equal(probes, 1);
+  assert.equal(blocked.filter((r) => r.state === "blocked").length, 4);
+  assert.equal(blocked.filter((r) => r.state === "passed").length, 4);
+  assert.ok(execute(rows, () => assert.fail(), () => assert.fail(), "linux").every((r) => r.state === "blocked"));
+  assert.equal(execute(rows, () => 1, () => null, "darwin").length, 8);
+  assert.equal(execute(plan(["--matrix", "live"], {}), () => 1).length, 1);
 });

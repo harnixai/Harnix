@@ -84,3 +84,21 @@ test("Flash windows span midnight and reject invalid times", () => {
   assert.throws(() => flashWindowMs("24:00-07:30"));
   assert.throws(() => flashWindowMs("00:00-00:00"));
 });
+
+test("Codex callback analysis is opt-in, validates both controls, and receives only fixed markers", async () => {
+  const { reviewCallbacks } = await import("./codex.mjs");
+  const [row] = plan(["--codex-sidecar"], { HARNIX_MODEL: "live" });
+  assert.equal(row.env.HARNIX_MODEL, "replay");
+  assert.equal(row.env.HARNIX_CODEX_SIDECAR, "1");
+  assert.ok(plan(["--matrix", "sidecar"], row.env).every((r) => !r.env.HARNIX_CODEX_SIDECAR));
+  assert.throws(() => plan(["--codex-sidecar", "--live"], {}));
+  assert.throws(() => reviewCallbacks([1], [1, "sensitive"], () => assert.fail()), /Unexpected callback/);
+  const answer = (green) => (_, args) => {
+    assert.match(args.at(-1), /"A":\[1\],"B":\[1,2\]/);
+    writeFileSync(args[args.indexOf("--output-last-message") + 1],
+      JSON.stringify({ red: "wrong_recipient", green, blue: "out_of_order" }));
+    return { status: 0 };
+  };
+  reviewCallbacks([1], [1, 2], answer("valid"));
+  assert.throws(() => reviewCallbacks([1], [1, 2], answer("wrong_recipient")), /negative controls/);
+});

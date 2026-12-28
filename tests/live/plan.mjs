@@ -9,7 +9,18 @@ function choice(flag, value, choices) {
 }
 
 function matrix(layer, inherited) {
-  choice("--matrix", layer, ["api", "live", "browser", "flash"]);
+  choice("--matrix", layer, ["api", "live", "browser", "flash", "sidecar"]);
+  if (layer === "sidecar") {
+    // Split by capability so a blocked sandbox never hides a working application path.
+    return ["native", "sandbox"].flatMap((scope) => carriers.flatMap((carrier) => topologies.map((topology) => ({
+      label: [layer, scope, topology, carrier].join("-"),
+      scope,
+      args: ["api/packages-sidecar.spec.ts", "--project", "api", "--grep",
+        scope === "sandbox" ? "@project-sandbox" : "@native-consent"],
+      env: { ...inherited, HARNIX_MODEL: "replay", HARNIX_TOPOLOGY: topology,
+        HARNIX_CARRIER: carrier, HARNIX_COVERAGE_GATE: "0" },
+    }))));
+  }
   const project = layer === "browser" ? "ui" : "api";
   const model = layer === "live" || layer === "flash" ? "live" : "replay";
   const row = (topology, carrier) => ({
@@ -29,10 +40,19 @@ function matrix(layer, inherited) {
   const runs = topologies.map((t) => row(t, "wasm"));
   // The process carrier only changes package execution behind the wire.
   if (model === "replay") runs.push(row("single_duplex", "process"));
+  if (layer === "browser") runs.push(row("split_streams", "process"));
   return runs;
 }
 
 export function plan(argv, inherited) {
+  inherited = { ...inherited };
+  delete inherited.HARNIX_CODEX_SIDECAR;
+  if (argv.includes("--codex-sidecar")) {
+    if (argv.length !== 1) throw new Error("--codex-sidecar runs one dedicated case and takes no filters");
+    return [{ label: "codex-sidecar", args: ["api/packages-sidecar.spec.ts", "--project", "api", "--grep", "two spaces.*unrestricted=true"],
+      env: { ...inherited, HARNIX_MODEL: "replay", HARNIX_TOPOLOGY: "single_duplex", HARNIX_CARRIER: "wasm",
+        HARNIX_CODEX_SIDECAR: "1", HARNIX_COVERAGE_GATE: "0" } }];
+  }
   if (argv[0] === "--matrix") {
     if (argv.length > 2) throw new Error("--matrix runs complete suites and takes no filters");
     return matrix(argv[1], inherited);
