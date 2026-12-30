@@ -135,8 +135,9 @@ impl Extension for HarnixApp {
         r.method("recentProjects").access(open()).describe("the project roots recent sessions ran in").raw(|c, _| with(c, |a, c| async move { a.recent_projects(&c).await }));
         r.method("projects.create").access(open()).describe("create a project directory under the projects root and add it as a workspace {name}").raw(|c, p| with(c, |a, _| async move { a.projects_create(p).await }));
         r.method("projects.status")
-            // The settings ask it whether a `project_root` they are given is a project here.
-            .access(open().with_extension(ExtId::native(SETTINGS).expect("a native extension's id")))
+            // Settings and the native inbox recheck the project's current visibility and trust.
+            .access(open().with_extension(ExtId::native(SETTINGS).expect("a native extension's id"))
+                .with_extension(ExtId::native("packages").expect("native packages")))
             .describe("a project's trust: what waits on it, what is withheld now; only a project added here or a listed session's")
             .raw(|c, p| with(c, |a, c| async move { a.project_status(&c, p).await }));
         r.method("projects.trust")

@@ -2,7 +2,7 @@
 
 [English](harnix-ext-package.en.md)
 
-0.5.0 目标版本的 Harnix App（`.hxp`）见 [Sidecar 与 Flow 接口约定](sidecar-0.5.0.md)。安装器兼容旧 `.hxext` 文件。
+0.5.0 目标版本的 Harnix App（`.hxp`）见 [Sidecar 与 Flow 接口约定](sidecar-0.5.0.md)。应用间隔离、页面定位与提醒见[同包 SPACE 定位与后台待办](space-inbox.md)。安装器兼容旧 `.hxext` 文件。
 
 > 读者：给 Harnix 产品写 WASM 扩展的人（第三方也可以）；在自己的产品里选载体、要知道扩展包能做什么的产品方。
 >

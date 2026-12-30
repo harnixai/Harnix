@@ -324,3 +324,78 @@ describe("what hello says", () => {
     }
   });
 });
+
+it("delivers same-app SPACE navigation on cold hello, foreground and return only", async () => {
+  const { space } = await import("./scripted");
+  const target = "acme.notes.review";
+  const centre = { ...decl("space"), space: target };
+  const iface = { ...IFACE, surfaces: [decl("space"), centre] };
+  app.registry.register("space", space(target), iface.id);
+  app.registry.register("space", space("other.app"), "other.app");
+  const source = bridgeFor(decl("space"), iface);
+  source.load();
+  const from = framePort(source.handed[0]!.port);
+  await from.ask("hello");
+  const send = (revision: number) => from.ask("spaces.switch", { space: target, location: { revision } });
+  expect((await from.ask("spaces.switch", { space: "other.app", location: {} })).error?.code).toBe("refused");
+  expect((await from.ask("spaces.switch", { space: target, location: { text: "字".repeat(6000) } })).error?.code).toBe("invalid");
+  expect((await send(1)).error).toBeUndefined();
+  await send(2);
+  const frame = bridgeFor(centre, iface);
+  frame.load();
+  const to = framePort(frame.handed[0]!.port);
+  await to.ask("hello");
+  const locations = () => to.received.flatMap(m => m.kind === "event" && m.name === "navigate" && m.data ? [(m.data as any).location.revision] : []);
+  expect(locations()).toEqual([2]);
+  await send(3);
+  await app.switchSpace("other.app");
+  await from.ask("spaces.switch", { space: target });
+  await send(4);
+  await settle();
+  expect(locations()).toEqual([2, 3, 4]);
+});
+
+it("isolates windows and drops undelivered targets on uninstall", async () => {
+  const other = new App(client as unknown as HarnixClient, new Registry());
+  for (const [window, object] of [[app, "A"], [other, "B"]] as const) {
+    window.navigation.switch("detail", { owner: IFACE.id, location: { object } });
+  }
+  app.navigation.drop(IFACE.id);
+  const got: unknown[] = [];
+  app.navigation.listen(IFACE.id, "detail", n => got.push(n?.location));
+  other.navigation.listen(IFACE.id, "detail", n => got.push(n?.location));
+  expect(got).toEqual([{ object: "B" }]);
+});
+
+it("opens a snapshot item from an unmounted SPACE and clears its badge on disconnect", async () => {
+  const { space } = await import("./scripted");
+  const { packageInbox } = await import("../src/surfaces/inbox");
+  const r = app.registry;
+  r.activate("harnix-app", () => r.definePoint("harnix-app.inbox", { kind: "register" }));
+  r.register("space", space(IFACE.id), IFACE.id);
+  app.set({ connection: "open" });
+  const row = { id: "one", revision: 1, owner: IFACE.id, space: IFACE.id, title: "Check", location: { revision: 7 } };
+  vi.spyOn(client, "call").mockImplementation(async (method) =>
+    method === "packages.inbox.list" ? { items: [row] } :
+      method === "packages.inbox.open" ? row : { value: null });
+  const badge = packageInbox(app, { ...IFACE, surfaces: [decl("space")] });
+  r.settle();
+  const source = r.list<{ items(): unknown[]; subscribe(cb: () => void): () => void; open(item: unknown): Promise<void> }>("harnix-app.inbox")[0]!;
+  const off = source.subscribe(() => {});
+  try {
+    await settle();
+    expect(badge(IFACE.id)).toBe(1);
+    await source.open(source.items()[0]);
+    const got: unknown[] = [];
+    app.navigation.listen(IFACE.id, IFACE.id, n => got.push(n?.location));
+    expect(got).toEqual([row.location]);
+    surfaces.setStopped(IFACE.id, true);
+    expect(source.items()).toEqual([]);
+    surfaces.setStopped(IFACE.id, false);
+    await settle();
+    expect(badge(IFACE.id)).toBe(1);
+    app.set({ connection: "closed" });
+    expect(source.items()).toEqual([]);
+    expect(badge(IFACE.id)).toBeNull();
+  } finally { off(); surfaces.setStopped(IFACE.id, false); }
+});

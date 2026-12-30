@@ -41,6 +41,8 @@ int main(void) {
         if (!fgets(line, sizeof line, stdin)) return 0;
         char *at = strstr(line, "\"id\":\"");
         if (!at || sscanf(at, "\"id\":\"%36[a-f0-9-]", id) != 1) return 3;
+        if (strstr(line, "\"method\":\"wait\"") || strstr(line, "$/cancelRequest")) continue;
+        if (strstr(line, "\"method\":\"exit\"")) return 9;
         if (strstr(line, "\"method\":\"probe\"")) {
             if (read_byte("scope.txt") != 'i') return 4;
             int outside = read_byte("../outside.txt");

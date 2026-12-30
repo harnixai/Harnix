@@ -43,6 +43,7 @@ import {
   type Welcome,
 } from "@harnix/ext-sdk/protocol";
 
+import { navigateTo, validLocation } from "./navigation.ts";
 import type { App } from "../app.ts";
 import { openSettings } from "../settings.tsx";
 import { openResource, openTab } from "../sidebar/controller.ts";
@@ -291,6 +292,10 @@ export class FrameBridge {
         this.helloTimer = null;
         this.start();
         this.host.ready();
+        if (decl.point === "space" && decl.space) {
+          this.offs.push(app.navigation.listen(iface.id, decl.space, (data) =>
+            this.send({ kind: "event", name: "navigate", data })));
+        }
         return {
           surface: {
             ext: iface.id,
@@ -370,7 +375,13 @@ export class FrameBridge {
       case "spaces.switch": {
         const space = text("space", 200);
         if (!app.registry.at("space").some((c) => c.id === space)) throw new Error(t("host.noSpace", { space }));
-        await app.switchSpace(space);
+        if ("location" in p) {
+          if (space !== p.space || !iface.surfaces.some((s) => s.space === space && s.point === "space" && s.frame && s.center !== "chat")) {
+            this.refuse(method, t("surface.why.otherSpace"));
+          }
+          if (!validLocation(p.location)) throw new Invalid("location must be a JSON object of at most 16 KiB");
+          await navigateTo(app, iface, space, p.location);
+        } else await app.switchSpace(space);
         return null;
       }
       case "sidebar.openResource": {

@@ -1699,6 +1699,22 @@
     {
       "access": {
         "consequential": false,
+        "device": false,
+        "extensions": [
+          "packages"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "flow.inboxBinding",
+      "owner": "ext:flow"
+    },
+    {
+      "access": {
+        "consequential": false,
         "device": true,
         "extensions": [
           "*"
@@ -2199,6 +2215,7 @@
         "consequential": false,
         "device": true,
         "extensions": [
+          "packages",
           "settings"
         ],
         "hub_owned": false,
@@ -3512,6 +3529,84 @@
     },
     {
       "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.inbox.list",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.inbox.open",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.inbox.resolve",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.inbox.upsert",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": false,
+        "extensions": [
+          "*"
+        ],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "method",
+      "name": "packages.inbox.withdraw",
+      "owner": "ext:packages"
+    },
+    {
+      "access": {
         "consequential": true,
         "device": true,
         "extensions": [],
@@ -4553,6 +4648,20 @@
       "kind": "topic",
       "name": "observability.process",
       "owner": "ext:observability"
+    },
+    {
+      "access": {
+        "consequential": false,
+        "device": true,
+        "extensions": [],
+        "hub_owned": false,
+        "refused": null,
+        "requires": [],
+        "scope": "open"
+      },
+      "kind": "topic",
+      "name": "packages.inbox.changed",
+      "owner": "ext:packages"
     },
     {
       "access": {

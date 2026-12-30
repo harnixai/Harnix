@@ -34,7 +34,9 @@ export function app(dir: string, bad = false) {
     const file = `sidecars/demo/${platform}/demo`;
     entries.set(`sidecars/report/${platform}/demo`, fixture);
     entries.set(file, bad ? Buffer.from("changed") : fixture);
-    entries.set("harnix-ext.toml", Buffer.from(manifest.replace("calls = [", 'calls = ["packages.sidecar", "flow.start", "flow.list", "flow.get", "flow.cancel", ') + `
+    entries.set("harnix-ext.toml", Buffer.from(manifest.replace("calls = [", 'calls = ["packages.inbox.upsert", "packages.inbox.resolve", "packages.sidecar", "flow.start", "flow.list", "flow.get", "flow.cancel", ') + `
+[[method]]
+name = "review.update"
 [[method]]
 name = "checks.spec"
 subject = "flow_gate"

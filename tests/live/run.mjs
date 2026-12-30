@@ -8,7 +8,7 @@
 //                          `process`, which runs only the suites that hold on both
 //                          (features.mjs, CARRIER_SUITES)
 //
-//   --matrix <layer>       api, live, browser, sidecar or flash
+//   --matrix <layer>       api, live, browser, inbox, sidecar or flash
 //   --codex-sidecar        check real callback traces and two negative controls with Codex
 //   --codex                exercise the authenticated CLI separately
 //

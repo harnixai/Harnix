@@ -1,3 +1,4 @@
+import { SpaceNavigation, type SpaceTarget } from "./surfaces/navigation.ts";
 /**
  * 外壳的状态与动作：连接、hello、前台 space 的会话列表、当前会话、右栏、横幅、模态框、搜索框、主题。
  *
@@ -296,6 +297,7 @@ function storedTheme(): ThemeChoice {
 }
 
 export class App {
+  readonly navigation = new SpaceNavigation();
   readonly conn: HarnixClient;
   readonly registry: Registry;
   private state: ShellState;
@@ -369,6 +371,7 @@ export class App {
   }
 
   set(change: Partial<ShellState>): void {
+    if (change.space !== undefined) this.navigation.leaveUnless(change.space);
     const before = this.state;
     const next = { ...this.state, ...change };
     next.current = next.currentBySpace[next.space] ?? null;
@@ -790,7 +793,8 @@ export class App {
    * Bring a space to the front, with its own current session. One that has gone since — deleted,
    * its instance stopped — falls back to the space's list, never to another space's session.
    */
-  async switchSpace(space: string): Promise<void> {
+  async switchSpace(space: string, target?: SpaceTarget): Promise<void> {
+    this.navigation.switch(space, target);
     remember(SPACE_KEY, space);
     // Each space starts on its first tab, unless the host API chose one for it — or the space says
     // which tab is current (`tab()`): then the one clicked last is kept too, and `tab()` has its say.

@@ -23,9 +23,9 @@ for (const pkg of new Set(files.map(([p]) => p))) {
   execFileSync("pnpm", ["--filter", `@harnix/${pkg}`, "run", "build"], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 }
 let stale = 0;
-for (const [pkg, name] of files) {
+for (const dir of [vendor, join(root, "crates/pkg/assets/vendor")]) for (const [pkg, name] of files) {
   const built = join(root, "ui", "packages", pkg, "dist", name);
-  const copy = join(vendor, name);
+  const copy = join(dir, name);
   if (write) {
     copyFileSync(built, copy);
     console.log(`wrote ${copy.slice(root.length + 1)}`);

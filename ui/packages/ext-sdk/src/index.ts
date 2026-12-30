@@ -37,6 +37,7 @@ import {
   type FrameRequests,
   type KeyPress,
   type Message,
+  type Navigation,
   type SessionRef,
   type SurfaceInfo,
   type Welcome,
@@ -221,8 +222,34 @@ export class HarnixExt {
 
   /* ── the shell's hands ── */
 
+  private navigation?: AbortController;
+  private queued?: Navigation;
+  private readonly routes = new Set<Listener<Navigation & { signal: AbortSignal }>>();
+
+  private navigate(request: Navigation | null): void {
+    this.navigation?.abort();
+    this.queued = undefined;
+    if (!request) return;
+    if (!this.routes.size) {
+      this.queued = request;
+      return;
+    }
+    this.navigation = new AbortController();
+    for (const fn of this.routes) fn({ ...request, signal: this.navigation.signal });
+  }
+
   readonly spaces = {
-    switch: (space: string): Promise<void> => this.request("spaces.switch", { space }).then(() => undefined),
+    switch: (space: string, options?: { location: Navigation["location"] }): Promise<void> =>
+      this.request("spaces.switch", options ? { space, location: options.location } : { space }).then(() => undefined),
+    /** Check signal.aborted after awaiting a lookup. A newer switch supersedes it. */
+    onNavigate: (fn: Listener<Navigation & { signal: AbortSignal }>): (() => void) => {
+      this.routes.add(fn);
+      if (this.queued) this.navigate(this.queued);
+      return () => {
+        this.routes.delete(fn);
+        if (!this.routes.size) this.navigate(null);
+      };
+    },
   };
 
   /** The right sidebar: answers the id of the tab it landed on. */
@@ -288,6 +315,8 @@ export class HarnixExt {
   disconnect(): void {
     if (this.closed) return;
     this.closed = true;
+    this.navigate(null);
+    this.routes.clear();
     for (const fn of this.cleanups.splice(0)) fn();
     this.port.removeEventListener("message", this.receive);
     this.port.close?.();
@@ -334,7 +363,8 @@ export class HarnixExt {
   };
 
   private onEvent(name: string, data: unknown): void {
-    if (name === "topic") {
+    if (name === "navigate") this.navigate(data as Navigation | null);
+    else if (name === "topic") {
       const { sub, value } = data as { sub: number; value: unknown };
       this.topics.get(sub)?.(value);
     } else if (name === "topic.end") {

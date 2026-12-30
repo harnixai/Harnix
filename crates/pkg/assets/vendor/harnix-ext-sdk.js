@@ -146,8 +146,31 @@ var HarnixExt = (function(exports) {
       }
     };
     /* ── the shell's hands ── */
+    navigation;
+    queued;
+    routes = /* @__PURE__ */ new Set();
+    navigate(request) {
+      this.navigation?.abort();
+      this.queued = void 0;
+      if (!request) return;
+      if (!this.routes.size) {
+        this.queued = request;
+        return;
+      }
+      this.navigation = new AbortController();
+      for (const fn of this.routes) fn({ ...request, signal: this.navigation.signal });
+    }
     spaces = {
-      switch: (space) => this.request("spaces.switch", { space }).then(() => void 0)
+      switch: (space, options) => this.request("spaces.switch", options ? { space, location: options.location } : { space }).then(() => void 0),
+      /** Check signal.aborted after awaiting a lookup. A newer switch supersedes it. */
+      onNavigate: (fn) => {
+        this.routes.add(fn);
+        if (this.queued) this.navigate(this.queued);
+        return () => {
+          this.routes.delete(fn);
+          if (!this.routes.size) this.navigate(null);
+        };
+      }
     };
     /** The right sidebar: answers the id of the tab it landed on. */
     sidebar = {
@@ -200,6 +223,8 @@ var HarnixExt = (function(exports) {
     disconnect() {
       if (this.closed) return;
       this.closed = true;
+      this.navigate(null);
+      this.routes.clear();
       for (const fn of this.cleanups.splice(0)) fn();
       this.port.removeEventListener("message", this.receive);
       this.port.close?.();
@@ -240,7 +265,8 @@ var HarnixExt = (function(exports) {
       }
     };
     onEvent(name, data) {
-      if (name === "topic") {
+      if (name === "navigate") this.navigate(data);
+      else if (name === "topic") {
         const { sub, value } = data;
         this.topics.get(sub)?.(value);
       } else if (name === "topic.end") {
@@ -385,6 +411,7 @@ var HarnixExt = (function(exports) {
     const subs = /* @__PURE__ */ new Map();
     let nextSub = 1;
     let nextPing = 1;
+    let nextNavigation = 1;
     const pings = /* @__PURE__ */ new Map();
     const requests = [];
     const events = [];
@@ -476,6 +503,9 @@ var HarnixExt = (function(exports) {
       setCurrent(next) {
         current = next;
         send({ kind: "event", name: "session", data: { current } });
+      },
+      navigate(location2) {
+        send({ kind: "event", name: "navigate", data: location2 && { requestId: nextNavigation++, location: location2 } });
       },
       setParams(params) {
         surface.params = params;

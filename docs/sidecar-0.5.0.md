@@ -1,6 +1,6 @@
 # Harnix 0.5.0 接口约定 · WASM、Sidecar 与 Flow
 
-供 [#101](https://github.com/harnixai/harnix/issues/101) 的应用方并行开发。目标版本为 **0.5.0**，尚未发布。本文单独提交，分支不含运行时实现。首批支持 macOS。文中程序名、事件名和业务数据仅为示例，所有应用共用同一接口。
+供 [#101](https://github.com/harnixai/harnix/issues/101) 的应用方并行开发。目标版本为 **0.5.0**，尚未发布。后台回调需要提醒用户时，见[同包 SPACE 定位与后台待办](space-inbox.md)。首批支持 macOS。文中程序名、事件名和业务数据仅为示例，所有应用共用同一接口。
 
 ## 1. 可以先独立开发的部分
 

@@ -80,6 +80,7 @@ export interface MockHost {
   setCurrent(current: SessionRef | null): void;
   /** Push new params, as the shell does when a modal or panel is given another item. */
   setParams(params: unknown): void;
+  navigate(location: Record<string, unknown> | null): void;
   /** The heartbeat: resolves "pong" when the page is alive. */
   ping(): Promise<unknown>;
   /** Until an event of this name arrives (or one that already did). */
@@ -106,6 +107,7 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
   const subs = new Map<number, string>();
   let nextSub = 1;
   let nextPing = 1;
+  let nextNavigation = 1;
   const pings = new Map<number, (v: unknown) => void>();
   const requests: MockHost["requests"] = [];
   const events: MockHost["events"] = [];
@@ -202,6 +204,9 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
     setCurrent(next) {
       current = next;
       send({ kind: "event", name: "session", data: { current } });
+    },
+    navigate(location) {
+      send({ kind: "event", name: "navigate", data: location && { requestId: nextNavigation++, location } });
     },
     setParams(params) {
       surface.params = params;

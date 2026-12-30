@@ -54,3 +54,15 @@ test("macOS sidecar runs use all four transport/carrier pairs for each permissio
   assert.equal(execute(rows, () => 1, () => null, "darwin").length, 8);
   assert.equal(execute(plan(["--matrix", "live"], {}), () => 1).length, 1);
 });
+
+test("inbox runs backend cases before window cases on both carriers and transports", () => {
+  const rows = plan(["--matrix", "inbox"], { HARNIX_MODEL: "live", HARNIX_CODEX_SIDECAR: "1" });
+  assert.equal(new Set(rows.map(r => r.label)).size, 8);
+  for (const [index, { args, env }] of rows.entries()) {
+    const project = index < 4 ? "api" : "ui";
+    assert.deepEqual(args, [project + "/packages-inbox.spec.ts", "--project", project]);
+    assert.equal(env.HARNIX_MODEL, "replay");
+    assert.equal(env.HARNIX_COVERAGE_GATE, "0");
+    assert.equal(env.HARNIX_CODEX_SIDECAR, undefined);
+  }
+});

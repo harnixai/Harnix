@@ -69,6 +69,7 @@ const CARDS: &str = "cards";
 /// The backend's memory: gone when the instance is replaced, which is the point of `counter`.
 #[derive(Default)]
 struct Memory {
+    pending_review: Value,
     flow_request: Value,
     previous: Value,
     notification: Value,
@@ -306,6 +307,22 @@ impl Backend for Showcase {
                 }
                 reply
             }
+            "review.queue" => {
+                memory(|m| m.pending_review = params.clone());
+                host::set_timer("review", 150).map_err(|e| error(3, e))?;
+                json!({"queued":true})
+            }
+            "review.update" => {
+                let name = match params["action"].as_str() {
+                    Some("upsert") => "packages.inbox.upsert",
+                    Some("resolve") => "packages.inbox.resolve",
+                    Some("withdraw") => "packages.inbox.withdraw",
+                    Some("list") => "packages.inbox.list",
+                    _ => return Err(error(5, "unknown review action")),
+                };
+                let raw = host::call(name, &params["item"].to_string()).map_err(|e| error(5, e))?;
+                serde_json::from_str(&raw).map_err(|e| error(5, e.to_string()))?
+            }
             "native.event" => memory(|m| m.notification.clone()),
             "native.call" | "workflow.call" => {
                 let target = if method == "native.call" {
@@ -495,6 +512,12 @@ impl Backend for Showcase {
     fn on_topic(topic: String, value: String) {
         if topic == "$sidecar" {
             let event: Value = serde_json::from_str(&value).unwrap_or(Value::Null);
+            if event["event"] == "changed" && event["params"]["marker"] == 42 {
+                let item = json!({"id":"signal","revision":1,"title":"Inspect signal","space":ID,"location":{"marker":42}});
+                if let Err(why) = host::call("packages.inbox.upsert", &item.to_string()) {
+                    host::log("error", &why);
+                }
+            }
             memory(|m| {
                 for inbox in m.inboxes.values_mut() {
                     if event["handle"] == inbox.handle && event["grant"] == inbox.grant && event["subscription"] == inbox.subscription {
@@ -518,6 +541,13 @@ impl Backend for Showcase {
     }
 
     fn on_timer(id: String) {
+        if id == "review" {
+            let item = memory(|m| m.pending_review.take());
+            if let Err(why) = host::call("packages.inbox.upsert", &item.to_string()) {
+                host::log("error", &why);
+            }
+            return;
+        }
         if id == "recall" {
             let began = host::now_ms();
             let outcome = host::call(&format!("{ID}.state"), "{}");

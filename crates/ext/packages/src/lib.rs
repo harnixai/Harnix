@@ -56,6 +56,7 @@
 
 mod methods;
 mod sidecars;
+mod inbox;
 mod records;
 mod skills;
 mod snapshot;
@@ -204,6 +205,7 @@ pub(crate) struct State {
     /// The state's `ext/`: each package's directory is under it.
     dir: PathBuf,
     sidecars: sidecars::Manager,
+    inbox_rate: inbox::Rate,
     dev: bool,
     store: Option<String>,
     /// What the profile trusts and the store countersigns; the person's own trust is added to it
@@ -288,6 +290,13 @@ impl Extension for Packages {
             method.describe(describe).raw(move |call, params| methods::answer(name, call, params));
         }
         r.method("flow").access(Access::only(harnix_ext::ExtId::native("flow").expect("native flow"))).describe("resolve a Flow method and its current project authorization").raw(sidecars::flow);
+        for action in ["upsert", "resolve", "withdraw"] {
+            r.method(&format!("inbox.{action}")).access(Access::extensions()).describe("update an app-owned pending item")
+                .raw(move |call, params| inbox::write(call, params, action));
+        }
+        r.method("inbox.list").access(person().with_extensions()).describe("visible pending items, restricted to the calling app for extensions").raw(inbox::list);
+        r.method("inbox.open").access(person()).describe("revalidate one pending item before navigation").raw(inbox::open);
+        r.topic(inbox::CHANGED).access(person());
         r.method("sidecar").access(Access::extensions()).describe("use an authorized native program belonging to this app").raw(sidecars::call);
         r.method("sidecarGrant").access(person()).consequential().describe("list, authorize or revoke native project access for this session").raw(sidecars::grant);
         r.topic(LIST_TOPIC).access(person());
@@ -322,6 +331,7 @@ impl Extension for Packages {
         let sections = host.package_sections();
         let state = Arc::new(State {
             dir,
+            inbox_rate: Default::default(),
             sidecars: sidecars::Manager::new(config.allow_unrestricted_sidecars),
             dev: config.dev,
             store: config.store.clone(),
@@ -418,6 +428,7 @@ async fn relay(mut feed: TurnFeed, carrier: Arc<dyn Carrier>) {
 /// What a method that changed something tells: the next look reads `id` again, and the list is
 /// pushed now rather than at the next move of the carrier's generation.
 pub(crate) async fn changed(state: &State, id: Option<&str>) {
+    inbox::notify(state).await;
     state.forget(id);
     // Who sees which skills moves with what is installed, switched on or removed.
     skills::publish(state);

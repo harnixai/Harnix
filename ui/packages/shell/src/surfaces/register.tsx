@@ -25,6 +25,7 @@ import type { SidebarTabParams } from "@harnix/ext-sdk/protocol";
 
 import type { App } from "../app.ts";
 import { Body } from "../dialogs.tsx";
+import { packageInbox } from "./inbox.ts";
 import { topicsOf } from "../topics.ts";
 import { QuestionLayer } from "./confirm.tsx";
 import { SurfaceView, type SurfaceActions } from "./frame.tsx";
@@ -135,6 +136,7 @@ function register(app: App, iface: PackageInterface): void {
   const reg = app.registry;
   const of = (point: SurfaceDecl["point"], space?: string | null) => iface.surfaces.filter((s) => s.point === point && (space === undefined || s.space === space));
 
+  const pending = app.snapshot.reachable.includes("packages.inbox.list") ? packageInbox(app, iface) : () => null;
   for (const centre of of("space")) {
     const space = centre.space!;
     const actions = actionsFor(app, iface, space);
@@ -156,7 +158,7 @@ function register(app: App, iface: PackageInterface): void {
         ...(centre.sessions ? { sessions: centre.sessions } : { conversation: { newSession: false } }),
         sidebar: {
           ...(sidebar ? { render: () => <KeptSlot app={app} iface={iface} decl={sidebar} actions={actions} /> } : {}),
-          badge: () => badges.get(space) ?? null,
+          badge: () => pending(space) ?? badges.get(space) ?? null,
         },
         ...(tabs.length ? { details: { tabs } } : {}),
         center: {
@@ -325,7 +327,7 @@ function follow(app: App, ids: Set<string>): void {
       if (!ids.has(row.id)) continue;
       const running = Boolean(row.enabled) && row.runtime?.state === "running";
       surfaces.setStopped(row.id, !running);
-      if (!running) keeper.drop(row.id);
+      if (!running) { app.navigation.drop(row.id); keeper.drop(row.id); }
       const rev = row.runtime?.ui_rev;
       if (!rev) continue;
       const was = revs.get(row.id);
@@ -359,6 +361,7 @@ export async function followSurfaces(app: App, view: Pick<UiView, "contributions
     if (now.get(id) === state.declared.get(id)) continue;
     state.ids.delete(id);
     state.declared.delete(id);
+    app.navigation.drop(id);
     keeper.drop(id);
     app.registry.withdraw(id);
   }

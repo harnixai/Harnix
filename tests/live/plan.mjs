@@ -9,7 +9,15 @@ function choice(flag, value, choices) {
 }
 
 function matrix(layer, inherited) {
-  choice("--matrix", layer, ["api", "live", "browser", "flash", "sidecar"]);
+  choice("--matrix", layer, ["api", "live", "browser", "flash", "sidecar", "inbox"]);
+  if (layer === "inbox") {
+    return ["api", "ui"].flatMap((project) => carriers.flatMap((carrier) => topologies.map((topology) => ({
+      label: [layer, project, topology, carrier].join("-"),
+      args: [project + "/packages-inbox.spec.ts", "--project", project],
+      env: { ...inherited, HARNIX_MODEL: "replay", HARNIX_TOPOLOGY: topology,
+        HARNIX_CARRIER: carrier, HARNIX_COVERAGE_GATE: "0" },
+    }))));
+  }
   if (layer === "sidecar") {
     // Split by capability so a blocked sandbox never hides a working application path.
     return ["native", "sandbox"].flatMap((scope) => carriers.flatMap((carrier) => topologies.map((topology) => ({

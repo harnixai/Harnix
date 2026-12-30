@@ -6,6 +6,8 @@ through its own protocol, `ui/` drives the interface in chromium.
 ```sh
 pnpm live                       # both, model calls replayed
 pnpm live --matrix api          # both topologies, then process packages, with API coverage checks on full runs
+pnpm live --matrix inbox        # background items and two-window SPACE navigation, API then Chromium, four pairs each
+pnpm live --matrix sidecar      # macOS callbacks, helper lifecycle and Flow under both permission modes
 pnpm live --matrix browser      # the same replay matrix in Chromium
 pnpm live --matrix flash        # Agix capabilities, structured output and Flash subagents on both transports
 pnpm live --codex               # standalone structured reply via authenticated codex exec

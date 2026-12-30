@@ -496,7 +496,7 @@ async fn clear(state: &State, params: Value) -> Rpc<Value> {
     if running {
         state.stop_package(&ext, StopReason::Disabled).await;
     }
-    let cleared = records::clear_data(&run_dir);
+    let cleared = records::clear_data(&run_dir).and_then(|_| super::inbox::clear(state, &id));
     let mut started = Value::Null;
     if running {
         started = match starting::start(state, &record).await {

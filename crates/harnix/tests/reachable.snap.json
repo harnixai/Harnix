@@ -158,6 +158,8 @@
       "packages.clearData",
       "packages.disable",
       "packages.enable",
+      "packages.inbox.list",
+      "packages.inbox.open",
       "packages.install",
       "packages.installFile",
       "packages.list",
@@ -215,6 +217,7 @@
       "harnix.spaces",
       "harnix.ui",
       "observability.process",
+      "packages.inbox.changed",
       "packages.list",
       "packages.progress",
       "schedule.list"

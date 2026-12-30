@@ -2,7 +2,7 @@
 
 [中文](harnix-ext-package.md)
 
-For Harnix App bundles (`.hxp`) targeting 0.5.0, see the [Sidecar and Flow contract](sidecar-0.5.0.md) (Chinese). The installer also accepts legacy `.hxext` files.
+For Harnix App bundles (`.hxp`) targeting 0.5.0, see the [Sidecar and Flow contract](sidecar-0.5.0.md) (Chinese). See [SPACE navigation and background inbox items](space-inbox.md) for the SDK and WASM APIs (Chinese). The installer also accepts legacy `.hxext` files.
 
 > Audience: people writing WASM extensions for a Harnix product (third parties included), and product owners who choose a carrier for their own product and need to know what an extension package can do.
 >

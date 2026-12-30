@@ -178,7 +178,7 @@ export interface FrameRequests {
   "session.open": { params: SessionRef; result: null };
   /** A new session, in the package's own space; opened there. */
   "harnix.session.create": { params: { scene?: string; options?: Record<string, unknown> }; result: SessionRef };
-  "spaces.switch": { params: { space: string }; result: null };
+  "spaces.switch": { params: { space: string; location?: Record<string, unknown> }; result: null };
   /** Open a resource in the right sidebar: the shell's tab type that claims `address`
    *  (`harnix-resource://<type>/…`) draws it. Answers the tab's id. */
   "sidebar.openResource": { params: { address: string; options?: SidebarOpenOptions & { kind?: string } }; result: { tab: string } };
@@ -221,7 +221,13 @@ export interface ShellRequests {
   ping: { params: Record<string, never>; result: "pong" };
 }
 
+export interface Navigation {
+  requestId: number;
+  location: Record<string, unknown>;
+}
+
 export interface ShellEvents {
+  navigate: Navigation | null;
   env: Environment;
   topic: { sub: number; value: unknown };
   /** A subscription the shell ended (the topic went away). */

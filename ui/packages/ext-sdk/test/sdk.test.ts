@@ -289,3 +289,29 @@ describe("where a frame is sized to its content", () => {
     for (const point of ["space", "space.tab", "details.panel", "sidebar.tab", "conversation.view"]) expect(sizedToContent(point)).toBe(false);
   });
 });
+
+it("hands off the newest cold navigation once and cancels obsolete lookups", async () => {
+  const { host, ext } = await connected();
+  host.navigate({ revision: 1 });
+  host.navigate({ revision: 2 });
+  await host.ping();
+  const seen: number[] = [];
+  const signals: AbortSignal[] = [];
+  const off = ext.spaces.onNavigate(({ location, signal }) => {
+    seen.push(Number(location.revision));
+    signals.push(signal);
+  });
+  expect(seen).toEqual([2]);
+  host.navigate({ revision: 3 });
+  await host.ping();
+  expect(signals.map(s => s.aborted)).toEqual([true, false]);
+  host.navigate(null);
+  await host.ping();
+  expect(signals[1]?.aborted).toBe(true);
+  off();
+  ext.spaces.onNavigate(() => seen.push(4));
+  await ext.spaces.switch("acme.notes", { location: { object: "A" } });
+  await ext.spaces.switch("acme.notes");
+  expect(host.requests.slice(-2).map(r => r.params)).toEqual([{ space: "acme.notes", location: { object: "A" } }, { space: "acme.notes" }]);
+  expect(seen).toEqual([2, 3]);
+});

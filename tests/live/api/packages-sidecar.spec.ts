@@ -122,3 +122,46 @@ for (const unrestricted of [false, true]) {
     });
   });
 }
+
+test("running helpers stop on replacement and uninstall, cancellation and EOF have distinct results", tags(true), async () => {
+  test.skip(process.platform !== "darwin", "macOS native target");
+  await withSidecar(false, true, async ({ api, project, sha256 }) => {
+    const authorize = () => api.call("packages.sidecarGrant", { id, action: "authorize", program: "demo", sha256, project, unrestricted: true });
+    const native = (action: string, params: object) => api.call(`${id}.native.call`, { input: { action, ...params } });
+    const launch = async (grant: string) => {
+      const { handle } = await native("open", { grant });
+      const { result: { pid } } = await native("invoke", { grant, handle, method: "probe" });
+      expect(pid).toBeGreaterThan(1);
+      return { grant, handle, pid };
+    };
+    const stopped = async (pid: number) => {
+      await expect.poll(() => {
+        try { process.kill(pid, 0); return false; }
+        catch (e) { return (e as NodeJS.ErrnoException).code === "ESRCH"; }
+      }).toBe(true);
+    };
+    const { grant } = await authorize();
+    const first = await launch(grant);
+    await native("subscribe", { ...first, event: "changed" });
+    writeFileSync(join(project, "signal"), Buffer.from([42]));
+    const pending = async () => (await api.call("packages.inbox.list")).items;
+    await expect.poll(pending).toMatchObject([{ owner: id, id: "signal", location: { marker: 42 } }]);
+    await api.call(id + ".review.update", { action: "resolve", item: { id: "signal", revision: 2 } });
+    expect(await pending()).toEqual([]);
+    const { request } = await native("request", { ...first, method: "wait" });
+    expect(await native("cancel", { ...first, request })).toMatchObject({ state: "cancelled" });
+    expect(await native("status", { ...first, request })).toMatchObject({ state: "cancelled" });
+    expect(await native("invoke", { ...first, method: "exit" })).toMatchObject({ state: "disconnected" });
+    await stopped(first.pid);
+    await native("close", first);
+    const second = await launch(grant);
+    await native("request", { ...second, method: "wait" });
+    await installFile(api, { path: app(project), replace: true });
+    await stopped(second.pid);
+    expect(await native("list", {})).toEqual([]);
+    const third = await launch((await authorize()).grant);
+    await api.call("packages.uninstall", { id });
+    await stopped(third.pid);
+    expect((await api.call("packages.sidecarGrant", { action: "list", id })).grants).toEqual([]);
+  });
+});

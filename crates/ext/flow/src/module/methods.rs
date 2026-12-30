@@ -626,6 +626,18 @@ pub(super) fn to_value(v: impl serde::Serialize) -> Answer {
 }
 
 pub(crate) fn register<C>(m: &mut Registrar<'_, C>, sh: &Arc<Shared>, packs: &Arc<dyn Packs>) {
+    method_for(
+        m, sh, packs, "inboxBinding",
+        Access::only(harnix_ext::ExtId::native("packages").expect("native packages")),
+        "verify a pending item's run owner, project and liveness",
+        |sh, _, _, p: RunIn| async move {
+            let r = engine(&sh)?.record(&p.run).await.map_err(rpc_error)?;
+            let active = r.is_active();
+            let Trigger::Manual { by } = r.trigger else { return Ok(json!(null)); };
+            if by.kind != "extension" || !active { return Ok(json!(null)); }
+            Ok(json!({"owner":by.id, "project_root":r.project_root}))
+        },
+    );
     // ── reads ────────────────────────────────────────────────────────────────
     method(
         m,
