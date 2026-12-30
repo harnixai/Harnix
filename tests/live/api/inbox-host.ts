@@ -19,6 +19,7 @@ name = "review.update"
 name = "workflow.call"
 [[surface]]
 point = "space"
+id = "review"
 space = "${reviewSpace}"
 page = "frame/review.html"
 title = "Review desk"

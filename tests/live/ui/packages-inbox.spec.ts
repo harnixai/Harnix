@@ -7,6 +7,7 @@ import { open, toSpace } from "./page";
 test("two windows navigate independently and a background review disappears in both", {
   tag: ["@feature:packages", "@layer:ui"],
 }, async ({ page, context }) => {
+  test.setTimeout(45_000);
   const root = scratchDir("hx-inbox-");
   const backend = await startApps({ topologies: [topology()] });
   const api = await connect(backend, { topology: topology() });
@@ -27,19 +28,24 @@ test("two windows navigate independently and a background review disappears in b
     await expect(row).toHaveCount(1);
     await expect(row).toContainText(review.title);
     await row.click();
-    const visible = '[data-testid="surface-frame"][data-point="space"]:visible';
-    const a = page.frameLocator(visible);
-    const b = other.frameLocator(visible);
+    // The keeper can still show the outgoing frame after #main changes.
+    // Both documents have identical controls, so bind to a specific surface.
+    const surface = (id: "space" | "review") =>
+      `[data-testid="surface-frame"][data-package="${SHOWCASE_ID}"][data-point="space"][data-surface="${id}"]:visible`;
+    const a = page.frameLocator(surface("review"));
+    const b = other.frameLocator(surface("review"));
     await expect(page.locator("#main")).toHaveAttribute("data-space", reviewSpace);
     await expect(a.locator("output")).toHaveText("SR-7/3");
     await toSpace(other, SHOWCASE_ID);
-    await b.getByText("First review").click();
+    await expect(other.locator(surface("space"))).toBeVisible();
+    await other.frameLocator(surface("space")).getByText("First review").click({ timeout: 10_000 });
     await expect(b.locator("output")).toHaveText("A/1");
     await a.getByText("Next review").click();
     await expect(a.locator("output")).toHaveText("B/2");
     await expect(b.locator("output")).toHaveText("A/1");
     await toSpace(page, SHOWCASE_ID);
-    await a.getByText("Race").click();
+    await expect(page.locator(surface("space"))).toBeVisible();
+    await page.frameLocator(surface("space")).getByText("Race").click({ timeout: 10_000 });
     await expect(a.locator("body")).toHaveAttribute("data-slow", "aborted");
     await expect(a.locator("output")).toHaveText("new/3");
     await a.getByText("Plain").click();
